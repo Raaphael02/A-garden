@@ -18,6 +18,10 @@ import type {
 import type { AreaId } from '../storage/saveSchema';
 import { GARDEN_AREAS_LIST, getGardenArea } from '../world/areasCatalog';
 import {
+  MAX_PET_COMPANIONS,
+  getPetFamilyRelations,
+} from '../world/petBreeding';
+import {
   PET_PERSONALITY_LIST,
   PET_SPECIES_LIST,
   PET_SPECIES_MAP,
@@ -39,6 +43,7 @@ export function PetCompanionsPanel() {
   const companions = useGameStore(
     (s) => s.personalContent.petCompanions ?? [],
   );
+  const petEggs = useGameStore((s) => s.personalContent.petEggs ?? []);
   const addPetCompanion = useGameStore((s) => s.addPetCompanion);
   const updatePetCompanion = useGameStore((s) => s.updatePetCompanion);
   const deletePetCompanion = useGameStore((s) => s.deletePetCompanion);
@@ -124,6 +129,23 @@ export function PetCompanionsPanel() {
         </button>
       </div>
 
+      {petEggs.length > 0 && (
+        <div className="rounded-2xl border border-[#c99b4d]/35 bg-[#fbf4e3] px-3.5 py-2.5 text-xs text-[#7c561c]">
+          {petEggs.map((egg) => {
+            const parents = egg.parentIds
+              .map((id) => companions.find((c) => c.id === id)?.name)
+              .filter(Boolean)
+              .join(' & ');
+            return (
+              <p key={egg.id}>
+                Entenei im Nest{parents ? ` von ${parents}` : ''} – wird
+                gebrütet, das Küken schlüpft bald.
+              </p>
+            );
+          })}
+        </div>
+      )}
+
       {/* Active companions */}
       <div className="space-y-2.5">
         {companions.length === 0 ? (
@@ -174,6 +196,31 @@ export function PetCompanionsPanel() {
                     <p className="text-[11px] leading-relaxed text-[#4a5d51]">
                       {species.description}
                     </p>
+
+                    {(() => {
+                      const family = getPetFamilyRelations(pet, companions);
+                      const parts: string[] = [];
+                      if (family.partner) parts.push(`Partner: ${family.partner.name}`);
+                      if (family.parents.length > 0)
+                        parts.push(
+                          `Eltern: ${family.parents.map((p) => p.name).join(' & ')}`,
+                        );
+                      if (family.siblings.length > 0)
+                        parts.push(
+                          `Geschwister: ${family.siblings.map((p) => p.name).join(', ')}`,
+                        );
+                      if (family.children.length > 0)
+                        parts.push(
+                          `Kinder: ${family.children.map((p) => p.name).join(', ')}`,
+                        );
+                      if (parts.length === 0) return null;
+                      return (
+                        <p className="flex items-center gap-1.5 text-[11px] text-[#7c4a56]">
+                          <Heart className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>{parts.join(' · ')}</span>
+                        </p>
+                      );
+                    })()}
 
                     <div className="grid grid-cols-3 gap-2 pt-0.5 text-[11px] text-[#3d4f43]">
                       <div>
@@ -385,12 +432,18 @@ export function PetCompanionsPanel() {
         <div className="flex items-center justify-between gap-2 pt-1">
           <p className="flex items-center gap-1.5 text-[11px] text-[#4a5d51]">
             <Heart className="h-3.5 w-3.5 text-[#b56767]" aria-hidden="true" />
-            <span>Klicke ein Tier im Garten an oder drücke E zum Streicheln.</span>
+            <span>
+              {companions.length}/{MAX_PET_COMPANIONS} Begleiter
+              {companions.length >= MAX_PET_COMPANIONS
+                ? ' – der Garten ist voll.'
+                : ' · Klicke ein Tier im Garten an oder drücke E zum Streicheln.'}
+            </span>
           </p>
 
           <button
             type="submit"
-            className="flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#3b6b4c] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#31593f]"
+            disabled={companions.length >= MAX_PET_COMPANIONS}
+            className="flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#3b6b4c] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#31593f] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Einladen</span>

@@ -20,13 +20,25 @@ import {
   getAreaAnimalStation,
   getPreferredHabitatForSpecies,
   petRuntimeRegistry,
+  requestPetCare,
   resolvePetPersonality,
   unregisterPetRuntimeState,
   updatePetRuntimeState,
   type PetBehaviorState,
 } from './petCatalog';
-import { getEffectiveAtmosphereModes } from './atmosphereCatalog';
-import { getAreaHeight, getExpandedAreaWalkSurfaceHeight } from './terrainMath';
+import {
+  getAtmosphereElapsedSec,
+  getEffectiveAtmosphereModes,
+} from './atmosphereCatalog';
+import {
+  POND_CENTER,
+  WHISPERING_BROOK_WATERFALL_POOL,
+  getAreaHeight,
+  getExpandedAreaWalkSurfaceHeight,
+  getWhisperingBrookChannelMetrics,
+  getWhisperingBrookStreamCenterZ,
+} from './terrainMath';
+import { sampleDuckSwim, type DuckSwimSample } from './waterLife';
 import { getProceduralTextureSet } from './proceduralTextures';
 import { resolvePetWorldCollision } from './worldCollision';
 
@@ -42,6 +54,13 @@ interface GardenPet3DProps {
 }
 
 const PET_COLLISION_OUT = { x: 0, z: 0 };
+const DUCK_SWIM_SCRATCH: DuckSwimSample = {
+  swimming: false,
+  waterY: 0,
+  swimY: 0,
+  currentVx: 0,
+  currentVz: 0,
+};
 const HOUSE_BASE_GROUND_Y = getAreaHeight(
   'first-meadow',
   GARDEN_HOUSE_CENTER.x,
@@ -91,17 +110,27 @@ export function GardenPet3D({
     thirst: companion.thirst ?? 86,
     energy: companion.energy ?? 88,
     aiLodTimer: 0,
+    // 0 = walking on land, 1 = floating on water (ducks only).
+    swimBlend: 0,
+    careTimer: 6,
   });
 
+  const initialX = initialPosition[0];
+  const initialZ = initialPosition[2];
   useEffect(() => {
     const pet = stateRef.current;
     const currentArea = useGameStore.getState().currentArea;
     pet.areaId = currentArea;
-    pet.x = initialPosition[0];
-    pet.z = initialPosition[2];
+    pet.x = initialX;
+    pet.z = initialZ;
     pet.hunger = companion.hunger ?? 84;
     pet.thirst = companion.thirst ?? 86;
     pet.energy = companion.energy ?? 88;
+    pet.swimBlend =
+      companion.type === 'duck' &&
+      sampleDuckSwim(currentArea, pet.x, pet.z).swimming
+        ? 1
+        : 0;
 
     const y = getAreaHeight(currentArea, pet.x, pet.z);
     updatePetRuntimeState(
@@ -118,6 +147,7 @@ export function GardenPet3D({
         hunger: pet.hunger,
         thirst: pet.thirst,
         energy: pet.energy,
+        parentIds: companion.parentIds,
       },
     );
 
@@ -127,14 +157,7 @@ export function GardenPet3D({
     // Initial runtime sync only: hunger/thirst/energy are read once here;
     // depending on them would reset the pet's position on every stat change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    companion.id,
-    companion.name,
-    companion.type,
-    companion.growthStage,
-    initialPosition,
-    isWild,
-  ]);
+  }, [companion.id, companion.type, initialX, initialZ, isWild]);
 
   const triggerHappyReaction = (mode: 'pet' | 'play') => {
     playPetSound(companion.type, mode);
@@ -176,15 +199,24 @@ export function GardenPet3D({
       water: 0.9,
       updatedAt: 0,
     };
-    const { timeOfDay } = getEffectiveAtmosphereModes(store, t);
-    const isNight = timeOfDay === 'night';
+    const { resolvedTimeOfDay } = getEffectiveAtmosphereModes(
+      store,
+      getAtmosphereElapsedSec(),
+    );
+    const isNight = resolvedTimeOfDay === 'night';
 
     // Reposition cleanly if the player switched garden areas
     if (pet.areaId !== store.currentArea) {
       pet.areaId = store.currentArea;
       pet.x = initialPosition[0];
       pet.z = initialPosition[2];
+      pet.swimBlend =
+        companion.type === 'duck' &&
+        sampleDuckSwim(store.currentArea, pet.x, pet.z).swimming
+          ? 1
+          : 0;
     }
+    const isDuck = companion.type === 'duck';
 
     const runtimeEntry = petRuntimeRegistry.get(companion.id);
     if (runtimeEntry?.pendingAction) {
@@ -197,6 +229,18 @@ export function GardenPet3D({
         pet.actionTimer = 3.0;
       } else {
         triggerHappyReaction(action);
+      }
+    }
+
+    if (runtimeEntry?.pendingCare) {
+      runtimeEntry.pendingCare = false;
+      // Elternfürsorge: gefüttert und beruhigt.
+      pet.hunger = Math.min(100, pet.hunger + 7);
+      pet.thirst = Math.min(100, pet.thirst + 5);
+      pet.energy = Math.min(100, pet.energy + 3);
+      if (pet.state !== 'eat' && pet.state !== 'drink' && pet.state !== 'sleep') {
+        pet.state = 'happy';
+        pet.actionTimer = Math.max(pet.actionTimer, 1.6);
       }
     }
 
@@ -358,6 +402,32 @@ export function GardenPet3D({
           pet.state = 'walk';
           pet.actionTimer = 2.8 + Math.random() * 4.0;
           if (
+            isDuck &&
+            (store.currentArea === 'first-meadow' ||
+              store.currentArea === 'whispering-brook') &&
+            Math.random() < 0.6
+          ) {
+            // Water-lover: head for a swim spot — a slow circuit point on
+            // the pond, the nearest brook channel point, or downstream /
+            // into the pool when already afloat.
+            let anchorX: number;
+            let anchorZ: number;
+            if (store.currentArea === 'first-meadow') {
+              anchorX = POND_CENTER.x + Math.cos(t * 0.11 + pet.animPhase) * 1.35;
+              anchorZ = POND_CENTER.z + Math.sin(t * 0.11 + pet.animPhase) * 0.95;
+            } else if (pet.swimBlend > 0.5 && pet.x > 8) {
+              anchorX = WHISPERING_BROOK_WATERFALL_POOL.x - 0.8;
+              anchorZ = WHISPERING_BROOK_WATERFALL_POOL.z + 0.6;
+            } else if (pet.swimBlend > 0.5) {
+              anchorX = pet.x - 2.4;
+              anchorZ = getWhisperingBrookStreamCenterZ(anchorX);
+            } else {
+              const metrics = getWhisperingBrookChannelMetrics(pet.x, pet.z);
+              anchorX = metrics.nearestX;
+              anchorZ = metrics.nearestZ;
+            }
+            pet.wanderAngle = Math.atan2(anchorX - pet.x, anchorZ - pet.z);
+          } else if (
             store.currentArea === 'first-meadow' &&
             species.preferredSpot &&
             Math.random() < 0.42
@@ -387,21 +457,130 @@ export function GardenPet3D({
         }
       }
 
-      // Juvenile offspring closely follows a parent if present
-      const parentId = companion.parentIds?.[0];
-      const parentRt = parentId ? petRuntimeRegistry.get(parentId) : undefined;
-      if (
-        companion.growthStage === 'juvenile' &&
-        parentRt &&
+      // Familie & Sozialverhalten (nur Begleiter, nicht Wildtiere):
+      // Jungtier folgt dem näheren Elternteil, Eltern bleiben beim
+      // Jungtier und füttern/beruhigen es, Partner werben einander.
+      const isAdult = (companion.growthStage ?? 'adult') === 'adult';
+      const freeToSocialize =
+        !isWild &&
+        pet.state !== 'happy' &&
+        pet.state !== 'sleep' &&
         pet.state !== 'eat' &&
-        pet.state !== 'drink' &&
-        pet.state !== 'sleep'
+        pet.state !== 'drink';
+      const nearestParentRt =
+        companion.growthStage === 'juvenile' && companion.parentIds
+          ? companion.parentIds
+              .map((id) => petRuntimeRegistry.get(id))
+              .filter((entry) => entry !== undefined)
+              .sort(
+                (a, b) =>
+                  Math.hypot(a.x - pet.x, a.z - pet.z) -
+                  Math.hypot(b.x - pet.x, b.z - pet.z),
+              )[0]
+          : undefined;
+      // Elternfürsorge gilt auch für Wildtiere (Runtime-Registry).
+      let juvenileChildRt: ReturnType<typeof petRuntimeRegistry.get>;
+      if (
+        isAdult &&
+        pet.state !== 'happy' &&
+        pet.state !== 'sleep' &&
+        pet.state !== 'eat' &&
+        pet.state !== 'drink'
       ) {
-        const dp = Math.hypot(parentRt.x - pet.x, parentRt.z - pet.z);
+        petRuntimeRegistry.forEach((entry) => {
+          if (
+            !juvenileChildRt &&
+            entry.growthStage === 'juvenile' &&
+            entry.parentIds?.includes(companion.id)
+          ) {
+            juvenileChildRt = entry;
+          }
+        });
+      }
+      let socialRt =
+        isAdult && companion.partnerId
+          ? petRuntimeRegistry.get(companion.partnerId)
+          : undefined;
+      if (!socialRt && isAdult && !companion.partnerId) {
+        petRuntimeRegistry.forEach((entry) => {
+          if (
+            !socialRt &&
+            entry.id !== companion.id &&
+            !entry.isWild &&
+            entry.type === companion.type &&
+            entry.growthStage === 'adult' &&
+            Math.hypot(entry.x - pet.x, entry.z - pet.z) <= 2.8
+          ) {
+            socialRt = entry;
+          }
+        });
+      }
+      const broodEgg =
+        isAdult && freeToSocialize
+          ? (store.personalContent.petEggs ?? []).find(
+              (egg) =>
+                egg.areaId === store.currentArea &&
+                egg.parentIds.includes(companion.id),
+            )
+          : undefined;
+      const socialPhase = (t + pet.animPhase * 3) % 18 < 7;
+      pet.careTimer -= delta;
+
+      if (nearestParentRt && pet.state !== 'sleep' && pet.state !== 'eat' && pet.state !== 'drink') {
+        const dp = Math.hypot(nearestParentRt.x - pet.x, nearestParentRt.z - pet.z);
         if (dp > 1.85) {
           pet.state = 'walk';
-          pet.wanderAngle = Math.atan2(parentRt.x - pet.x, parentRt.z - pet.z);
+          pet.wanderAngle = Math.atan2(nearestParentRt.x - pet.x, nearestParentRt.z - pet.z);
           speed = species.baseSpeed * 1.24;
+        }
+      } else if (juvenileChildRt) {
+        // Elternfürsorge: in der Nähe bleiben, zuwenden, füttern/beruhigen.
+        const dc = Math.hypot(juvenileChildRt.x - pet.x, juvenileChildRt.z - pet.z);
+        if (dc > 2.4) {
+          pet.state = 'walk';
+          pet.wanderAngle = Math.atan2(juvenileChildRt.x - pet.x, juvenileChildRt.z - pet.z);
+          speed = species.baseSpeed * 0.9;
+        } else if (dc <= 1.35) {
+          pet.state = 'groom';
+          pet.rotY +=
+            normalizeAngleDelta(
+              Math.atan2(juvenileChildRt.x - pet.x, juvenileChildRt.z - pet.z),
+              pet.rotY,
+            ) * Math.min(1, delta * 5);
+          if (pet.careTimer <= 0) {
+            pet.careTimer = 14;
+            requestPetCare(juvenileChildRt.id);
+          }
+        }
+      } else if (broodEgg) {
+        // Brüten: zum Nest zurückkehren und auf dem Ei sitzen.
+        const de = Math.hypot(broodEgg.x - pet.x, broodEgg.z - pet.z);
+        if (de > 0.42) {
+          pet.state = 'walk';
+          pet.wanderAngle = Math.atan2(broodEgg.x - pet.x, broodEgg.z - pet.z);
+          speed = species.baseSpeed * 0.85;
+        } else {
+          pet.state = 'sit';
+        }
+      } else if (
+        freeToSocialize &&
+        isAdult &&
+        socialRt &&
+        socialPhase &&
+        Math.hypot(socialRt.x - pet.x, socialRt.z - pet.z) <= 6.5
+      ) {
+        const ds = Math.hypot(socialRt.x - pet.x, socialRt.z - pet.z);
+        if (ds > 1.15) {
+          pet.state = 'walk';
+          pet.wanderAngle = Math.atan2(socialRt.x - pet.x, socialRt.z - pet.z);
+          speed = species.baseSpeed * 0.72;
+        } else {
+          pet.state = 'groom';
+          pet.rotY +=
+            normalizeAngleDelta(
+              Math.atan2(socialRt.x - pet.x, socialRt.z - pet.z),
+              pet.rotY,
+            ) * Math.min(1, delta * 5);
         }
       } else if (
         !isWild &&
@@ -424,8 +603,21 @@ export function GardenPet3D({
     }
 
     if (speed > 0 && !forcedPose) {
-      const nextX = pet.x + Math.sin(pet.wanderAngle) * speed * delta;
-      const nextZ = pet.z + Math.cos(pet.wanderAngle) * speed * delta;
+      // Paddling is a touch slower than waddling, and the brook current
+      // carries a swimming duck a little downstream.
+      const swimBefore = isDuck
+        ? sampleDuckSwim(store.currentArea, pet.x, pet.z, DUCK_SWIM_SCRATCH)
+        : null;
+      const effectiveSpeed = speed * (1 - 0.18 * pet.swimBlend);
+      const drift = swimBefore?.swimming ? 0.35 * pet.swimBlend : 0;
+      const nextX =
+        pet.x +
+        Math.sin(pet.wanderAngle) * effectiveSpeed * delta +
+        (swimBefore ? swimBefore.currentVx * drift * delta : 0);
+      const nextZ =
+        pet.z +
+        Math.cos(pet.wanderAngle) * effectiveSpeed * delta +
+        (swimBefore ? swimBefore.currentVz * drift * delta : 0);
 
       resolvePetWorldCollision(
         store.currentArea,
@@ -436,13 +628,14 @@ export function GardenPet3D({
         store.gardenSave.decorations,
         PET_COLLISION_OUT,
         store.gardenHouseDoorOpen,
+        isDuck,
       );
 
       const movedDist = Math.hypot(
         PET_COLLISION_OUT.x - pet.x,
         PET_COLLISION_OUT.z - pet.z,
       );
-      if (movedDist < speed * delta * 0.28) {
+      if (movedDist < effectiveSpeed * delta * 0.28) {
         pet.wanderAngle += Math.PI * 0.68;
       }
 
@@ -470,11 +663,48 @@ export function GardenPet3D({
             group.position.y,
           );
 
+    // Shore transition: blend between walk surface and floating height so
+    // entering/leaving the water reads as wading in, not a teleport.
+    let floatY = groundY;
+    if (isDuck) {
+      const swim = sampleDuckSwim(
+        store.currentArea,
+        pet.x,
+        pet.z,
+        DUCK_SWIM_SCRATCH,
+      );
+      pet.swimBlend = THREE.MathUtils.damp(
+        pet.swimBlend,
+        swim.swimming ? 1 : 0,
+        3.5,
+        delta,
+      );
+      // A resting duck still drifts gently with the brook current.
+      if (
+        swim.swimming &&
+        speed === 0 &&
+        pet.state !== 'sleep' &&
+        pet.state !== 'eat' &&
+        pet.state !== 'drink'
+      ) {
+        pet.x += swim.currentVx * 0.3 * delta;
+        pet.z += swim.currentVz * 0.3 * delta;
+      }
+      if (pet.swimBlend > 0.001) {
+        const bob = Math.sin(t * 2.2 + pet.animPhase) * 0.012;
+        floatY = THREE.MathUtils.lerp(
+          groundY,
+          swim.swimY + bob,
+          pet.swimBlend,
+        );
+      }
+    }
+
     const growthStage = companion.growthStage ?? 'adult';
     const stageScale =
       growthStage === 'juvenile' ? 0.62 : growthStage === 'adolescent' ? 0.81 : 1.0;
 
-    group.position.set(pet.x, groundY, pet.z);
+    group.position.set(pet.x, floatY, pet.z);
     group.rotation.y = pet.rotY;
     group.scale.setScalar(stageScale);
 
@@ -483,7 +713,7 @@ export function GardenPet3D({
       companion.name,
       companion.type,
       pet.x,
-      groundY,
+      floatY,
       pet.z,
       pet.state,
       {
@@ -492,6 +722,7 @@ export function GardenPet3D({
         hunger: pet.hunger,
         thirst: pet.thirst,
         energy: pet.energy,
+        parentIds: companion.parentIds,
       },
     );
 
@@ -509,7 +740,8 @@ export function GardenPet3D({
       speed > 0
         ? companion.type === 'rabbit'
           ? hopHeight * 0.15
-          : Math.abs(hopSin) * (companion.type === 'duck' ? 0.045 : 0.065)
+          : Math.abs(hopSin) *
+            (companion.type === 'duck' ? 0.045 * (1 - pet.swimBlend) : 0.065)
         : 0;
 
     if (pet.state === 'sleep') {
@@ -567,13 +799,16 @@ export function GardenPet3D({
             body.rotation.x = landingImpact * 0.08;
           }
         } else if (companion.type === 'duck') {
+          // Waddle roll on land eases into a gentle paddling sway afloat.
+          const rollAmp = THREE.MathUtils.lerp(0.15, 0.045, pet.swimBlend);
           body.rotation.z = THREE.MathUtils.damp(
             body.rotation.z,
-            Math.sin(pet.animPhase) * 0.15,
+            Math.sin(pet.animPhase) * rollAmp,
             7,
             delta,
           );
-          body.rotation.x = -0.04 + Math.cos(pet.animPhase) * 0.06;
+          body.rotation.x =
+            -0.04 + Math.cos(pet.animPhase) * 0.06 * (1 - pet.swimBlend * 0.6);
         } else {
           body.rotation.x = THREE.MathUtils.damp(body.rotation.x, 0, 5, delta);
           body.rotation.z = THREE.MathUtils.damp(
@@ -618,11 +853,12 @@ export function GardenPet3D({
     }
     if (wingLeftRef.current && wingRightRef.current) {
       const flap =
-        pet.state === 'happy'
+        (pet.state === 'happy'
           ? Math.abs(Math.sin(t * 16)) * 0.45
           : speed > 0
             ? Math.sin(pet.animPhase) * 0.08
-            : 0;
+            : 0) *
+        (1 - pet.swimBlend);
       wingLeftRef.current.rotation.z = -0.18 - flap;
       wingRightRef.current.rotation.z = 0.18 + flap;
     }

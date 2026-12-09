@@ -706,7 +706,7 @@ const _colorDistantHill = new THREE.Color('#7e9f76');
  * Computes natural vertex tinting for the First Meadow based on elevation,
  * moisture near the pond basin, and distance from the central clearing.
  */
-export function getFirstMeadowVertexColor(
+function getFirstMeadowVertexColor(
   x: number,
   z: number,
   height: number,
@@ -1000,14 +1000,6 @@ export interface BrookSteppingStoneMetrics {
   nearestZ: number;
 }
 
-const _brookSteppingStoneScratch: BrookSteppingStoneMetrics = {
-  onPath: false,
-  distToPath: 99,
-  surfaceY: 0,
-  nearestX: 0,
-  nearestZ: 0,
-};
-
 export const WHISPERING_BROOK_STEPPING_STONES: ReadonlyArray<WhisperingBrookSteppingStoneSpec> =
   (() => {
     const baseX = -10.85;
@@ -1021,10 +1013,14 @@ export const WHISPERING_BROOK_STEPPING_STONES: ReadonlyArray<WhisperingBrookStep
       rotY: number;
     }> = [
       { dx: -1.15, dzOffset: -2.18, topY: 0.035, topRadius: 0.48, obRadius: 0.42, minBottomY: -0.14, rotY: 0.35 },
-      { dx: -0.78, dzOffset: -1.32, topY: 0.035, topRadius: 0.46, obRadius: 0.40, minBottomY: -0.38, rotY: 1.42 },
-      { dx: -0.38, dzOffset: -0.47, topY: 0.050, topRadius: 0.45, obRadius: 0.36, minBottomY: -0.56, rotY: 2.38 },
-      { dx: 0.38, dzOffset: 0.47, topY: 0.050, topRadius: 0.45, obRadius: 0.36, minBottomY: -0.56, rotY: 0.92 },
-      { dx: 0.78, dzOffset: 1.32, topY: 0.035, topRadius: 0.46, obRadius: 0.40, minBottomY: -0.38, rotY: 1.98 },
+      // Spacing is evened out so every adjacent pair of stone tops nearly
+      // touches (max nominal edge gap ~0.02 m between the middle stones,
+      // previously ~0.22 m): the crossing is stepped stone to stone, with
+      // no invisible walkable lane bridging a visible gap.
+      { dx: -0.78, dzOffset: -1.26, topY: 0.035, topRadius: 0.46, obRadius: 0.40, minBottomY: -0.38, rotY: 1.42 },
+      { dx: -0.30, dzOffset: -0.40, topY: 0.050, topRadius: 0.45, obRadius: 0.36, minBottomY: -0.56, rotY: 2.38 },
+      { dx: 0.30, dzOffset: 0.40, topY: 0.050, topRadius: 0.45, obRadius: 0.36, minBottomY: -0.56, rotY: 0.92 },
+      { dx: 0.78, dzOffset: 1.26, topY: 0.035, topRadius: 0.46, obRadius: 0.40, minBottomY: -0.38, rotY: 1.98 },
       { dx: 1.15, dzOffset: 2.18, topY: 0.035, topRadius: 0.48, obRadius: 0.42, minBottomY: -0.14, rotY: 2.86 },
     ];
 
@@ -1057,6 +1053,12 @@ export const WHISPERING_BROOK_STEPPING_STONES: ReadonlyArray<WhisperingBrookStep
     });
   })();
 
+/**
+ * Distance-to-centreline metric for the stepping-stone crossing. This is a
+ * keep-clear / placement-exclusion measure only; walkability is governed by
+ * the per-stone support discs from getWhisperingBrookSteppingStoneSupport,
+ * not by this lane.
+ */
 export function getWhisperingBrookSteppingStoneMetrics(
   x: number,
   z: number,
@@ -1115,6 +1117,78 @@ export function getWhisperingBrookSteppingStoneMetrics(
   return target;
 }
 
+/** Small foothold tolerance beyond a stone's visible top radius. */
+export const WHISPERING_BROOK_STONE_SUPPORT_TOLERANCE = 0.04;
+
+export interface BrookSteppingStoneSupport {
+  /** True when the point stands on a stone top (plus tolerance). */
+  onStone: boolean;
+  /** Index of the stone whose support disc is closest (signed edge distance). */
+  stoneIndex: number;
+  stoneX: number;
+  stoneZ: number;
+  /** Walkable radius around the stone centre: topRadius + tolerance. */
+  supportRadius: number;
+  distToStoneCenter: number;
+  /** Signed distance past the support edge: <= 0 on the stone. */
+  edgeDistance: number;
+  /** Top height of the nearest stone. */
+  surfaceY: number;
+}
+
+const _brookSteppingStoneSupportScratch: BrookSteppingStoneSupport = {
+  onStone: false,
+  stoneIndex: -1,
+  stoneX: 0,
+  stoneZ: 0,
+  supportRadius: 0,
+  distToStoneCenter: 99,
+  edgeDistance: 99,
+  surfaceY: 0,
+};
+
+/**
+ * Per-stone foothold query for the brook crossing: a point is supported only
+ * on an actual stone top (plus WHISPERING_BROOK_STONE_SUPPORT_TOLERANCE).
+ * Adjacent support discs overlap, so stepping stone to stone is continuous,
+ * but there is no walkable surface in the water beside or between stones.
+ */
+export function getWhisperingBrookSteppingStoneSupport(
+  x: number,
+  z: number,
+  out?: BrookSteppingStoneSupport,
+): BrookSteppingStoneSupport {
+  const target = out ?? {
+    onStone: false,
+    stoneIndex: -1,
+    stoneX: 0,
+    stoneZ: 0,
+    supportRadius: 0,
+    distToStoneCenter: 99,
+    edgeDistance: 99,
+    surfaceY: 0,
+  };
+
+  let bestEdge = Infinity;
+  for (const stone of WHISPERING_BROOK_STEPPING_STONES) {
+    const supportRadius = stone.topRadius + WHISPERING_BROOK_STONE_SUPPORT_TOLERANCE;
+    const dist = Math.hypot(x - stone.x, z - stone.z);
+    const edge = dist - supportRadius;
+    if (edge < bestEdge) {
+      bestEdge = edge;
+      target.stoneIndex = stone.idx;
+      target.stoneX = stone.x;
+      target.stoneZ = stone.z;
+      target.supportRadius = supportRadius;
+      target.distToStoneCenter = dist;
+      target.edgeDistance = edge;
+      target.surfaceY = stone.topY;
+    }
+  }
+  target.onStone = bestEdge <= 0;
+  return target;
+}
+
 /**
  * Resolves walk surface height including elevated wooden bridges, stairs, and decks in expanded areas.
  */
@@ -1135,15 +1209,15 @@ export function getExpandedAreaWalkSurfaceHeight(
       const deckY = getWhisperingBrookBridgeDeckY(relX);
       return Math.max(terrainY, deckY);
     }
-    const stepMetrics = getWhisperingBrookSteppingStoneMetrics(
+    // Stepping stones support only their own tops: off a stone the walk
+    // surface is the terrain (channel bed), never an invisible lane.
+    const support = getWhisperingBrookSteppingStoneSupport(
       x,
       z,
-      _brookSteppingStoneScratch,
+      _brookSteppingStoneSupportScratch,
     );
-    if (stepMetrics.distToPath <= 0.58) {
-      const edgeBlend = 1 - smoothstep(0.36, 0.58, stepMetrics.distToPath);
-      const blended = THREE.MathUtils.lerp(terrainY, stepMetrics.surfaceY, edgeBlend);
-      return Math.max(terrainY, blended);
+    if (support.onStone) {
+      return Math.max(terrainY, support.surfaceY);
     }
   }
   if (areaId === 'treehouse') {

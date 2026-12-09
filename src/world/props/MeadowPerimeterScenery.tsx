@@ -6,6 +6,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { useGameStore } from '../../state/useGameStore';
 import {
   createAtmosphereFrameState,
+  getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
   resolveAtmosphereFrame,
 } from '../atmosphereCatalog';
@@ -520,16 +521,16 @@ export function MeadowPerimeterScenery() {
     sharedPropResources,
   ]);
 
-  useFrame(({ clock }) => {
-    const elapsed = clock.getElapsedTime();
+  useFrame(() => {
+    const elapsed = getAtmosphereElapsedSec();
     const state = useGameStore.getState();
-    const { timeOfDay, weatherMode } = getEffectiveAtmosphereModes(
+    const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
       state,
       elapsed,
     );
     resolveAtmosphereFrame(
-      timeOfDay,
-      weatherMode,
+      rawTimeOfDay,
+      rawWeatherMode,
       elapsed,
       atmosphereStateRef.current,
     );

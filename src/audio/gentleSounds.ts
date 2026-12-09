@@ -2,7 +2,10 @@
 // Klangfarbe, Rauschen und Tonhöhen-Jitter – keine Spielmechanik und
 // keine Spielstände. Seedbarer Mechanik-Zufall lebt in `core/random.ts`.
 import type { AreaId } from '../storage/saveSchema';
-import type { TimeOfDayMode, WeatherMode } from '../world/atmosphereCatalog';
+import type {
+  EffectiveTimeOfDay,
+  EffectiveWeatherMode,
+} from '../world/atmosphereCatalog';
 import { isWeatherRaining } from '../world/atmosphereCatalog';
 import type { CompanionPetType } from '../storage/personalContentSchema';
 import {
@@ -27,8 +30,10 @@ let ambientNatureEnabled = true;
 
 // Active state tracking
 let activeArea: AreaId = 'first-meadow';
-let activeWeather: WeatherMode = 'clear';
-let activeTimeOfDay: TimeOfDayMode = 'day';
+// Nur aufgelöste Modi (nie 'auto') – Auflösung macht der Controller
+// über getEffectiveAtmosphereModes, damit Audio und Bild synchron sind.
+let activeWeather: EffectiveWeatherMode = 'clear';
+let activeTimeOfDay: EffectiveTimeOfDay = 'day';
 let activeInsideHouse = false;
 let herbalModulationIntensity = 0;
 
@@ -53,7 +58,7 @@ function smoothstepAudio(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-export function computeSpatialWaterTargets(
+function computeSpatialWaterTargets(
   areaId: AreaId,
   x: number,
   z: number,
@@ -104,7 +109,7 @@ export function computeSpatialWaterTargets(
   return { brook: 0.0001, waterfall: 0.0001 };
 }
 
-export function getAudioContext(): AudioContext | null {
+function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const Ctx =
     window.AudioContext ||
@@ -538,8 +543,8 @@ function playOccasionalNatureDetails(): void {
 
 export function updateAmbientSoundscape(params: {
   areaId: AreaId;
-  weatherMode: WeatherMode;
-  timeOfDay: TimeOfDayMode;
+  weatherMode: EffectiveWeatherMode;
+  timeOfDay: EffectiveTimeOfDay;
   isInsideHouse?: boolean;
 }): void {
   activeArea = params.areaId;
@@ -619,10 +624,6 @@ export function startStarGardenMusic(): void {
     timeOfDay: activeTimeOfDay,
     isInsideHouse: activeInsideHouse,
   });
-}
-
-export function stopStarGardenMusic(): void {
-  // Handled smoothly by updateAmbientSoundscape on area switch
 }
 
 /* =========================================================================
@@ -854,7 +855,21 @@ export function playFrogCroakSound(): void {
   }
 }
 
-export function playCricketChirpSound(): void {
+/** Eulenruf: zwei weiche, tiefe Töne („hu-huu“). */
+export function playOwlHootSound(): void {
+  try {
+    if (!ambientNatureEnabled) return;
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const dest = natureBus ?? masterGain ?? undefined;
+    scheduleTone(ctx, 392, 0, 0.28, 0.028, 'sine', dest);
+    scheduleTone(ctx, 330, 0.38, 0.42, 0.032, 'sine', dest);
+  } catch {
+    // Non-blocking
+  }
+}
+
+function playCricketChirpSound(): void {
   try {
     const ctx = getAudioContext();
     if (!ctx) return;

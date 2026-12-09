@@ -35,7 +35,9 @@ import {
   type PlantingHoverTarget,
 } from '../plants/PlantingGhostRing';
 import { WaterSplashEffects } from '../plants/WaterSplashEffects';
+import { AmbientFauna } from './AmbientFauna';
 import { MeadowWildlife } from './MeadowWildlife';
+import { BrookWaterLife } from './BrookWaterLife';
 import { CustomMomentsLayer } from './props/CustomMomentsLayer';
 import { MemorySpotsLayer } from './props/MemorySpotsLayer';
 import { SurprisesLayer } from './props/SurprisesLayer';
@@ -327,6 +329,7 @@ export function GardenCanvas() {
               />
             </Suspense>
           )}
+          {currentArea === 'whispering-brook' && <BrookWaterLife />}
           <OuterWorldScenery areaId={currentArea} />
           <AreaPortalsLayer />
           <TeleportWaystonesLayer />
@@ -347,6 +350,7 @@ export function GardenCanvas() {
         </Fragment>
         <GardenPetsLayer />
         <MeadowWildlife />
+        <AmbientFauna />
         <WeatherAtmosphere />
         <AmbientSoundscapeController />
         <PlantingGhostRing hoverTargetRef={hoverTargetRef} />

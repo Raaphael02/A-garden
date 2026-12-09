@@ -6,9 +6,11 @@ import { useGameStore } from '../../state/useGameStore';
 import type { WorldLightingWarmth } from '../../storage/saveSchema';
 import {
   createAtmosphereFrameState,
+  getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
   resolveAtmosphereFrame,
 } from '../atmosphereCatalog';
+import { resolveWindForStoreState } from '../windSystem';
 
 export interface FairyLightStringProps {
   start: [number, number, number];
@@ -214,11 +216,12 @@ export function FairyLightString({
   useFrame(({ clock }) => {
     const elapsed = clock.getElapsedTime();
     const storeState = useGameStore.getState();
-    const { timeOfDay, weatherMode } = getEffectiveAtmosphereModes(
+    const atmosphereElapsed = getAtmosphereElapsedSec();
+    const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
       storeState,
-      elapsed,
+      atmosphereElapsed,
     );
-    resolveAtmosphereFrame(timeOfDay, weatherMode, elapsed, atmosphereState);
+    resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, atmosphereElapsed, atmosphereState);
 
     const lightingCfg = storeState.worldLighting;
     const isEnabled = lightingCfg?.fairyLightsOn ?? true;
@@ -238,8 +241,8 @@ export function FairyLightString({
       : 0.02;
 
     // Gentle wind-synchronized sway along cord & bulbs (zero GC allocations)
-    const windStrength =
-      0.032 + atmosphereState.rainFactor * 0.028 + atmosphereState.cloudFactor * 0.01;
+    const wind = resolveWindForStoreState(storeState, atmosphereElapsed);
+    const windStrength = 0.01 + wind.strength * 0.055;
     const swayAmt =
       Math.sin(elapsed * 1.55 + start[0] * 0.7 + start[2] * 0.5) * windStrength +
       Math.sin(elapsed * 2.85 + end[0] * 0.9) * windStrength * 0.35;

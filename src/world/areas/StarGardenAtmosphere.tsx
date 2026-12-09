@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
-import { startStarGardenMusic, stopStarGardenMusic } from '../../audio/gentleSounds';
+import { startStarGardenMusic } from '../../audio/gentleSounds';
 import { useGameStore } from '../../state/useGameStore';
 import { getAreaHeight } from '../terrainMath';
 import {
@@ -135,7 +135,8 @@ export function StarGardenAtmosphere() {
   useEffect(() => {
     startStarGardenMusic();
     return () => {
-      stopStarGardenMusic();
+      // Kein Stop nötig: updateAmbientSoundscape blendet beim
+      // Gebietswechsel sanft auf die neue Klanglandschaft über.
       moteGeo.dispose();
       moteMat.dispose();
       moonShrubGeo.dispose();

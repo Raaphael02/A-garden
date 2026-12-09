@@ -86,7 +86,7 @@ const MOON_PHASE_NAMES: Array<{ max: number; label: string }> = [
   { max: 1.01, label: 'Neumond' },
 ];
 
-export function getAreaBaseAuroraAffinity(areaId: AreaId): number {
+function getAreaBaseAuroraAffinity(areaId: AreaId): number {
   switch (areaId) {
     case 'star-garden':
       return 0.92;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { PaperBoatSaveRecord } from '../../storage/saveSchema';
 import {
   evalWhisperingBrookWaterfallCascade,
   getWhisperingBrookWaterSurfaceY,
@@ -42,6 +43,32 @@ export const PAPER_BOAT_SPECS: ReadonlyArray<PaperBoatSpec> = [
 ];
 
 export const PAPER_BOAT_MIN_SEPARATION = 0.5;
+
+/**
+ * Single interaction reach shared by E key, click pickup and click launch:
+ * horizontal distance from the character plus a height window so a boat
+ * below the cliff cannot be grabbed from the ridge (or vice versa). The
+ * radius is generous enough to reach from the bank, the bridge deck and
+ * the outer spring-ridge path, but prevents teleporting boats across
+ * the valley.
+ */
+export const PAPER_BOAT_REACH_RADIUS = 3.2;
+export const PAPER_BOAT_REACH_MAX_HEIGHT_DIFF = 1.75;
+
+export function isWithinPaperBoatReach(
+  charX: number,
+  charY: number,
+  charZ: number,
+  targetX: number,
+  targetY: number,
+  targetZ: number,
+): boolean {
+  return (
+    Math.hypot(targetX - charX, targetZ - charZ) <= PAPER_BOAT_REACH_RADIUS &&
+    Math.abs(targetY - charY) <= PAPER_BOAT_REACH_MAX_HEIGHT_DIFF
+  );
+}
+
 export const PAPER_BOAT_MIN_WATER_DEPTH = 0.035;
 
 export interface BoatObstacleCircle {
@@ -103,6 +130,8 @@ export interface PaperBoatRuntime {
   roll: number;
   wakeScaleX: number;
   wakeScaleY: number;
+  /** Seconds spent in bank/shallow water; drives stranded recovery. */
+  strandedForSec: number;
 }
 
 const WB_FLOW_X = -Math.SQRT1_2;
@@ -176,6 +205,7 @@ export function ensurePaperBoatRuntime(id: string): PaperBoatRuntime {
     roll: 0,
     wakeScaleX: 1,
     wakeScaleY: 1,
+    strandedForSec: 0,
   };
   paperBoatRuntimeMap.set(id, runtime);
   return runtime;
@@ -192,6 +222,7 @@ export function setPaperBoatHeldRuntime(id: string): void {
   rt.mode = 'float';
   rt.vx = 0;
   rt.vz = 0;
+  rt.strandedForSec = 0;
 }
 
 export function placePaperBoatInWaterRuntime(
@@ -215,6 +246,7 @@ export function placePaperBoatInWaterRuntime(
   }
   rt.cascadeV = 0;
   rt.cascadeAcross = 0;
+  rt.strandedForSec = 0;
   rt.bobY = 0;
   rt.pitch = 0;
   rt.roll = 0;
@@ -348,7 +380,7 @@ export function findNearestValidWaterLaunchPoint(
   charY: number,
   yaw: number,
   excludeBoatId?: string,
-  maxRadius = 3.15,
+  maxRadius = PAPER_BOAT_REACH_RADIUS,
 ): { x: number; z: number; dist: number; cur: BrookWaterCurrentSample } | null {
   const fwdX = Math.sin(yaw);
   const fwdZ = Math.cos(yaw);
@@ -372,7 +404,7 @@ export function findNearestValidWaterLaunchPoint(
       if (!check.valid) continue;
 
       // Require launch water surface to be within arm/bridge/cliff-edge reach
-      if (Math.abs(check.cur.waterY - charY) > 1.45) continue;
+      if (Math.abs(check.cur.waterY - charY) > PAPER_BOAT_REACH_MAX_HEIGHT_DIFF) continue;
 
       const ux = (cx - charX) / (r || 1);
       const uz = (cz - charZ) / (r || 1);
@@ -391,6 +423,92 @@ export function findNearestValidWaterLaunchPoint(
   }
 
   return best;
+}
+
+/**
+ * Serializes the active fleet for the garden save. Cascade boats store
+ * their waterfall position; on restore they are nudged to the nearest
+ * valid water (pool or spring) instead of resuming mid-cascade.
+ */
+export function snapshotPaperBoatRuntimes(
+  activeBoatIds: ReadonlyArray<string>,
+  heldBoatId: string | null,
+): PaperBoatSaveRecord[] {
+  const records: PaperBoatSaveRecord[] = [];
+  for (const id of activeBoatIds) {
+    const spec = getPaperBoatSpec(id);
+    if (!spec) continue;
+    const rt = paperBoatRuntimeMap.get(id);
+    records.push({
+      id,
+      location: id === heldBoatId || rt?.location === 'held' ? 'held' : 'water',
+      x: Math.round((rt?.x ?? spec.defaultX) * 1000) / 1000,
+      z: Math.round((rt?.z ?? spec.defaultZ) * 1000) / 1000,
+      yaw: Math.round((rt?.yaw ?? 0) * 1000) / 1000,
+    });
+  }
+  return records;
+}
+
+/**
+ * Rebuilds runtimes from save records (legacy saves without the field get
+ * the default primary boat via normalizePaperBoatSaveRecords). Unknown ids
+ * are dropped, water positions are re-validated and fall back to the spec
+ * spawn when they no longer sit on valid water.
+ */
+export function restorePaperBoatRuntimes(
+  records: ReadonlyArray<PaperBoatSaveRecord> | undefined,
+): { activeBoatIds: string[]; heldBoatId: string | null } {
+  paperBoatRuntimeMap.clear();
+  const activeBoatIds: string[] = [];
+  let heldBoatId: string | null = null;
+  for (const record of records ?? []) {
+    const spec = getPaperBoatSpec(record.id);
+    if (!spec || activeBoatIds.includes(record.id)) continue;
+    activeBoatIds.push(record.id);
+    if (record.location === 'held' && heldBoatId === null) {
+      const rt = ensurePaperBoatRuntime(record.id);
+      rt.x = record.x;
+      rt.z = record.z;
+      rt.yaw = record.yaw;
+      rt.prevYaw = record.yaw;
+      setPaperBoatHeldRuntime(record.id);
+      heldBoatId = record.id;
+      continue;
+    }
+    const placement =
+      resolveBoatWaterPlacement(record.x, record.z, record.id) ??
+      resolveBoatWaterPlacement(spec.defaultX, spec.defaultZ, record.id);
+    if (placement) {
+      placePaperBoatInWaterRuntime(record.id, placement.x, placement.z);
+    } else {
+      ensurePaperBoatRuntime(record.id);
+    }
+    const rt = ensurePaperBoatRuntime(record.id);
+    rt.yaw = record.yaw;
+    rt.prevYaw = record.yaw;
+  }
+  if (activeBoatIds.length === 0) {
+    resetAllPaperBoatRuntimes();
+    return { activeBoatIds: ['egg-paperboat-brook'], heldBoatId: null };
+  }
+  return { activeBoatIds, heldBoatId };
+}
+
+/**
+ * Nearest valid water a stranded (bank/shallow) boat can glide back to:
+ * first a small corrective nudge around the hull, then the nearest point
+ * on the channel/spring axis from the current sample.
+ */
+export function findStrandedBoatRecoveryPoint(
+  phys: PaperBoatRuntime,
+  cur: BrookWaterCurrentSample,
+): { x: number; z: number } | null {
+  const nearby = resolveBoatWaterPlacement(phys.x, phys.z, phys.id);
+  if (nearby) return { x: nearby.x, z: nearby.z };
+  const axis = resolveBoatWaterPlacement(cur.nearestX, cur.nearestZ, phys.id);
+  if (axis) return { x: axis.x, z: axis.z };
+  return null;
 }
 
 function constrainFloatBoatToObstaclesAndBanks(
@@ -547,6 +665,39 @@ export function stepPaperBoatSimulationFrame(
     phys.z += phys.vz * dt;
 
     constrainFloatBoatToObstaclesAndBanks(phys, cur, activeLayer);
+
+    // Stranded recovery: a hull pushed into the bank zone or shallows has
+    // no current to carry it, so it gently glides back to the nearest
+    // valid water (faster the longer it is stuck, with a hard snap as a
+    // last resort). It also stays pickable from the shore within reach.
+    const postCur = sampleWhisperingBrookWaterCurrent(
+      phys.x,
+      phys.z,
+      _validateScratch,
+    );
+    if (postCur.zone === 'bank' || postCur.depth < PAPER_BOAT_MIN_WATER_DEPTH) {
+      phys.strandedForSec += dt;
+      const recovery = findStrandedBoatRecoveryPoint(phys, postCur);
+      if (recovery) {
+        const dx = recovery.x - phys.x;
+        const dz = recovery.z - phys.z;
+        const dist = Math.hypot(dx, dz);
+        if (phys.strandedForSec > 6) {
+          placePaperBoatInWaterRuntime(phys.id, recovery.x, recovery.z);
+          continue;
+        }
+        if (dist > 1e-4) {
+          const glideSpeed = 0.32 + Math.min(0.5, phys.strandedForSec * 0.12);
+          const step = Math.min(dist, glideSpeed * dt);
+          phys.x += (dx / dist) * step;
+          phys.z += (dz / dist) * step;
+          phys.vx = (dx / dist) * glideSpeed;
+          phys.vz = (dz / dist) * glideSpeed;
+        }
+      }
+    } else {
+      phys.strandedForSec = 0;
+    }
 
     if (isUpper) {
       const springProj = projectToWhisperingBrookSpring(phys.x, phys.z);

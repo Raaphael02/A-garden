@@ -5,6 +5,10 @@ import { INTERACTIVE_INSPECTABLES, INTERACTIVE_PICKUPS } from '../../world/props
 import { isEasterEggDiscovered } from '../../world/props/HiddenEasterEggsLayer';
 import { getPaperBoatSpec } from '../../world/props/paperBoatState';
 import {
+  getAtmosphereElapsedSec,
+  getEffectiveTimeOfDay,
+} from '../../world/atmosphereCatalog';
+import {
   useHasActiveCustomMoment,
   useHasActiveMemory,
   useHasActiveSurprise,
@@ -156,7 +160,7 @@ export function HudWorldStatus() {
                       In der Hand: {heldPaperBoat.title}
                     </p>
                     <p className="truncate text-[11px] text-[#4f6456]">
-                      Klicke auf eine Wasserstelle (Bach, Becken oder Quelle) oder drücke E am Ufer.
+                      Klicke auf eine Wasserstelle in Reichweite (Bach, Becken oder Quelllauf) oder drücke E am Ufer.
                     </p>
                   </div>
                   <button
@@ -220,7 +224,11 @@ export function HudWorldStatus() {
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
-                  {activeGardenActivity === 'stargaze' && timeOfDay !== 'night' && (
+                  {activeGardenActivity === 'stargaze' &&
+                    getEffectiveTimeOfDay(
+                      timeOfDay,
+                      getAtmosphereElapsedSec(),
+                    ) !== 'night' && (
                     <button
                       type="button"
                       onClick={() => setTimeOfDay('night')}

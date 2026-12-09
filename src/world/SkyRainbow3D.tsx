@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { useGameStore } from '../state/useGameStore';
 import {
   createAtmosphereFrameState,
+  getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
   resolveAtmosphereFrame,
 } from './atmosphereCatalog';
@@ -101,14 +102,14 @@ export function SkyRainbow3D() {
     };
   }, [geometry, material]);
 
-  useFrame(({ clock }, rawDelta) => {
+  useFrame((_, rawDelta) => {
     const delta = Math.min(rawDelta, 0.1);
     const state = useGameStore.getState();
-    const elapsed = clock.getElapsedTime();
-    const { timeOfDay, weatherMode, resolvedWeather } =
+    const elapsed = getAtmosphereElapsedSec();
+    const { rawTimeOfDay, rawWeatherMode, resolvedWeather } =
       getEffectiveAtmosphereModes(state, elapsed);
 
-    resolveAtmosphereFrame(timeOfDay, weatherMode, elapsed, targetAtmosphere);
+    resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, elapsed, targetAtmosphere);
 
     // Rainbow forms when:
     // 1. Daylight/sun is present (not dark night)
@@ -124,7 +125,7 @@ export function SkyRainbow3D() {
         targetOpacity = 0.95;
       } else if (resolvedWeather === 'rain' && sunIntensity > 0.55) {
         targetOpacity = 0.62;
-      } else if (weatherMode === 'auto' && targetAtmosphere.rainbowFactor > 0.1) {
+      } else if (rawWeatherMode === 'auto' && targetAtmosphere.rainbowFactor > 0.1) {
         targetOpacity = targetAtmosphere.rainbowFactor * 0.88;
       }
     }

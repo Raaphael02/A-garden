@@ -12,6 +12,11 @@ export type WeatherMode =
   | 'heavy-rain'
   | 'thunderstorm';
 
+/** Tagesphase nach Auflösung von `'auto'` – nie `'auto'` selbst. */
+export type EffectiveTimeOfDay = Exclude<TimeOfDayMode, 'auto'>;
+/** Wetter nach Auflösung von `'auto'` – nie `'auto'` selbst. */
+export type EffectiveWeatherMode = Exclude<WeatherMode, 'auto'>;
+
 export const TIME_OF_DAY_OPTIONS: Array<{
   id: TimeOfDayMode;
   label: string;
@@ -130,6 +135,31 @@ export function getWeatherFogDistances(weather: WeatherMode): { near: number; fa
     default:
       return { near: 34, far: 92 };
   }
+}
+
+/**
+ * Bodennebel-Stärke aus dem `fogFactor` der Frame-Auflösung
+ * (0 = klar, 1 = Nebelwetter). Die bodennahe Nebelschicht in
+ * `WeatherAtmosphere` liest ausschließlich diesen Wert, damit
+ * Beschreibung („Bodennebel“), Distanz-Fog und Schicht übereinstimmen.
+ * Kleine Faktoren (Nieselregen 0.2) bleiben fast unsichtbar, erst
+ * Regen/Gewitter/Nebel bilden eine sichtbare Schicht.
+ */
+export function getGroundFogOpacity(fogFactor: number): number {
+  if (!Number.isFinite(fogFactor)) return 0;
+  const clamped = Math.min(1, Math.max(0, fogFactor));
+  return clamped * clamped * 0.42;
+}
+
+/** Anzahl aktiver Nebelschwaden (von `maxPuffs`) für einen fogFactor. */
+export function getGroundFogPuffCount(
+  fogFactor: number,
+  maxPuffs: number,
+): number {
+  if (!Number.isFinite(fogFactor) || maxPuffs <= 0) return 0;
+  const clamped = Math.min(1, Math.max(0, fogFactor));
+  if (clamped < 0.15) return 0;
+  return Math.max(1, Math.round(maxPuffs * clamped));
 }
 
 interface TimePresetPalette {
@@ -262,6 +292,7 @@ const THUNDER_HAZE = new THREE.Color('#586270');
 const THUNDER_HEMI_SKY = new THREE.Color('#5e6978');
 
 const CYCLE_DURATION_SEC = 200;
+const WEATHER_CYCLE_DURATION_SEC = 240;
 const CYCLE_STOPS: Array<{
   at: number;
   key: Exclude<TimeOfDayMode, 'auto'>;
@@ -352,27 +383,76 @@ function getCycleSegment(phase: number): {
   return { a: PRESETS.morning, b: PRESETS.morning, t: 0 };
 }
 
-let lastEffectiveCyclePhase: Exclude<TimeOfDayMode, 'auto'> = 'morning';
+/**
+ * Einzige Zeitbasis der Atmosphäre: Sekunden seit Sitzungsstart
+ * (Modul-Laden). Bild, Audio, Wachstum und Trigger teilen sich diese
+ * Uhr, damit Auto-Tageszeit und Auto-Wetter überall dieselbe Phase
+ * haben. Der Zyklus startet wie bisher mit der R3F-Clock bei Morgen
+ * bzw. klarem Wetter. Wanduhr-Zeitstempel vor Sitzungsstart (z. B.
+ * Offline-Wachstum) ergeben negative Werte; die reine Auflösung unten
+ * rechnet sie per Modulo in den Zyklus zurück.
+ */
+const ATMOSPHERE_SESSION_START_MS = Date.now();
 
-export function getEffectiveTimeOfDay(
-  timeMode: TimeOfDayMode,
-): Exclude<TimeOfDayMode, 'auto'> {
-  return timeMode === 'auto' ? lastEffectiveCyclePhase : timeMode;
+export function getAtmosphereElapsedSec(nowMs: number = Date.now()): number {
+  return (nowMs - ATMOSPHERE_SESSION_START_MS) / 1000;
 }
 
+/** Position im Zyklus in Sekunden, immer in [0, durationSec). */
+function cycleElapsedSec(elapsedSec: number, durationSec: number): number {
+  if (!Number.isFinite(elapsedSec)) return 0;
+  return ((elapsedSec % durationSec) + durationSec) % durationSec;
+}
+
+/**
+ * Reine Auflösung der Tagesphase: manuelle Modi bleiben unverändert,
+ * `'auto'` folgt dem 200-s-Zyklus (Schwellen wie bisher: Morgen bis
+ * 44 s, Tag bis 100 s, Abendlicht bis 152 s, Nacht bis 192 s, dann
+ * wieder Morgen). `elapsedSec` kommt von `getAtmosphereElapsedSec`.
+ */
+export function getEffectiveTimeOfDay(
+  timeMode: TimeOfDayMode,
+  elapsedSec: number = 0,
+): EffectiveTimeOfDay {
+  if (timeMode !== 'auto') return timeMode;
+  const phaseSec = cycleElapsedSec(elapsedSec, CYCLE_DURATION_SEC);
+  if (phaseSec < 44) return 'morning';
+  if (phaseSec < 100) return 'day';
+  if (phaseSec < 152) return 'golden';
+  if (phaseSec < 192) return 'night';
+  return 'morning';
+}
+
+/**
+ * Reine Auflösung des Wetters: manuelle Modi bleiben unverändert,
+ * `'auto'` folgt dem 240-s-Zyklus. `elapsedSec` kommt von
+ * `getAtmosphereElapsedSec`.
+ */
 export function getEffectiveWeatherMode(
   mode: WeatherMode,
   elapsedSec: number = 0,
-): Exclude<WeatherMode, 'auto'> {
+): EffectiveWeatherMode {
   if (mode !== 'auto') return mode;
-  // 240 seconds full natural weather loop
-  const phase = ((elapsedSec % 240) + 240) % 240;
-  if (phase < 75) return 'clear';
-  if (phase < 120) return 'cloudy';
-  if (phase < 155) return 'light-rain'; // soft sun shower with rainbow
-  if (phase < 190) return 'rain';
-  if (phase < 215) return 'foggy';
+  const phaseSec = cycleElapsedSec(elapsedSec, WEATHER_CYCLE_DURATION_SEC);
+  if (phaseSec < 75) return 'clear';
+  if (phaseSec < 120) return 'cloudy';
+  if (phaseSec < 155) return 'light-rain'; // soft sun shower with rainbow
+  if (phaseSec < 190) return 'rain';
+  if (phaseSec < 215) return 'foggy';
   return 'clear';
+}
+
+export interface EffectiveAtmosphereModes {
+  /**
+   * Rohwerte inkl. `'auto'` (nach Foto-Override). Nur für die weiche
+   * Frame-Interpolation in `resolveAtmosphereFrame` und die Anzeige
+   * des gewählten Modus – diskrete Verbraucher (Vögel, Haustiere,
+   * Audio, Motes) müssen die `resolved*`-Werte nutzen.
+   */
+  rawTimeOfDay: TimeOfDayMode;
+  rawWeatherMode: WeatherMode;
+  resolvedTimeOfDay: EffectiveTimeOfDay;
+  resolvedWeather: EffectiveWeatherMode;
 }
 
 export function getEffectiveAtmosphereModes(
@@ -384,25 +464,27 @@ export function getEffectiveAtmosphereModes(
     photoWeatherOverride?: WeatherMode | null;
   },
   elapsedSec: number = 0,
-): {
-  timeOfDay: TimeOfDayMode;
-  weatherMode: WeatherMode;
-  resolvedWeather: Exclude<WeatherMode, 'auto'>;
-} {
-  const activeTime = state.photoModeActive
+): EffectiveAtmosphereModes {
+  const rawTimeOfDay = state.photoModeActive
     ? state.photoTimeOverride ?? state.timeOfDay
     : state.timeOfDay;
-  const activeWeather = state.photoModeActive
+  const rawWeatherMode = state.photoModeActive
     ? state.photoWeatherOverride ?? state.weatherMode
     : state.weatherMode;
-  const resolved = getEffectiveWeatherMode(activeWeather, elapsedSec);
   return {
-    timeOfDay: activeTime,
-    weatherMode: activeWeather,
-    resolvedWeather: resolved,
+    rawTimeOfDay,
+    rawWeatherMode,
+    resolvedTimeOfDay: getEffectiveTimeOfDay(rawTimeOfDay, elapsedSec),
+    resolvedWeather: getEffectiveWeatherMode(rawWeatherMode, elapsedSec),
   };
 }
 
+/**
+ * Weiche Frame-Interpolation der Atmosphäre. Erwartet die Rohwerte
+ * (`rawTimeOfDay`/`rawWeatherMode`), damit `'auto'` kontinuierlich
+ * zwischen den Presets überblendet statt an den Phasengrenzen zu
+ * springen. `elapsedSec` kommt von `getAtmosphereElapsedSec`.
+ */
 export function resolveAtmosphereFrame(
   timeMode: TimeOfDayMode,
   weatherMode: WeatherMode,
@@ -414,20 +496,7 @@ export function resolveAtmosphereFrame(
 
   if (timeMode === 'auto') {
     const phase =
-      ((elapsedSec % CYCLE_DURATION_SEC) + CYCLE_DURATION_SEC) %
-      CYCLE_DURATION_SEC /
-      CYCLE_DURATION_SEC;
-    if (phase < 0.22) {
-      lastEffectiveCyclePhase = 'morning';
-    } else if (phase < 0.5) {
-      lastEffectiveCyclePhase = 'day';
-    } else if (phase < 0.76) {
-      lastEffectiveCyclePhase = 'golden';
-    } else if (phase < 0.96) {
-      lastEffectiveCyclePhase = 'night';
-    } else {
-      lastEffectiveCyclePhase = 'morning';
-    }
+      cycleElapsedSec(elapsedSec, CYCLE_DURATION_SEC) / CYCLE_DURATION_SEC;
     const { a, b, t } = getCycleSegment(phase);
 
     out.zenithColor.copy(a.zenith).lerp(b.zenith, t);
@@ -449,7 +518,6 @@ export function resolveAtmosphereFrame(
     out.butterflyFactor = THREE.MathUtils.lerp(a.butterflyFactor, b.butterflyFactor, t);
     out.lanternGlowFactor = THREE.MathUtils.lerp(a.lanternGlowFactor, b.lanternGlowFactor, t);
   } else {
-    lastEffectiveCyclePhase = timeMode;
     const p = PRESETS[timeMode];
     out.zenithColor.copy(p.zenith);
     out.midSkyColor.copy(p.midSky);

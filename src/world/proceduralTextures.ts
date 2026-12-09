@@ -749,3 +749,38 @@ export function getProceduralTextureSet(
   TEXTURE_CACHE.set(key, repeated);
   return repeated;
 }
+
+/**
+ * Returns an independent copy of a (cached, shared) texture set.
+ *
+ * The cached sets from getProceduralTextureSet are shared between every
+ * consumer with the same kind/repeat, so animating `offset`/`repeat` on one
+ * would move the texture for all of them. Any consumer that scrolls a
+ * texture (e.g. flowing water normals) must work on its own clone; the
+ * underlying canvas image is still shared, so this costs no extra memory
+ * beyond one GPU texture upload. Dispose the clone with
+ * disposeProceduralTextureSet when the consumer unmounts — never dispose
+ * the cached original.
+ */
+export function cloneProceduralTextureSet(
+  source: ProceduralTextureSet,
+): ProceduralTextureSet {
+  const cloneOne = (src: THREE.CanvasTexture): THREE.CanvasTexture => {
+    const tex = src.clone();
+    tex.image = src.image;
+    tex.needsUpdate = true;
+    return tex;
+  };
+  return {
+    map: cloneOne(source.map),
+    normalMap: cloneOne(source.normalMap),
+    roughnessMap: cloneOne(source.roughnessMap),
+  };
+}
+
+/** Disposes a cloned texture set (see cloneProceduralTextureSet). */
+export function disposeProceduralTextureSet(set: ProceduralTextureSet): void {
+  set.map.dispose();
+  set.normalMap.dispose();
+  set.roughnessMap.dispose();
+}

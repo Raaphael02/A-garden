@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_PET_COMPANIONS,
   PERSONAL_CONTENT_SCHEMA_VERSION,
   createDefaultPersonalContentVault,
   normalizePersonalContentVault,
@@ -78,5 +79,37 @@ describe('normalizePersonalContentVault', () => {
     });
     // Normalizing twice is stable.
     expect(normalizePersonalContentVault(normalized)).toEqual(normalized);
+  });
+  it('caps companions, dedupes ids and cleans orphan references', () => {
+    const many = Array.from({ length: MAX_PET_COMPANIONS + 3 }, (_, i) => ({
+      id: `pet-${i}`,
+      type: 'rabbit',
+      name: `Tier ${i}`,
+      personality: 'Neugierig & sanft',
+      createdAt: i,
+    }));
+    const capped = normalizePersonalContentVault({ version: 2, petCompanions: many });
+    expect(capped.petCompanions).toHaveLength(MAX_PET_COMPANIONS);
+
+    const cleaned = normalizePersonalContentVault({
+      version: 2,
+      petCompanions: [
+        { id: 'a', type: 'cat', name: 'A', personality: 'x', createdAt: 1, partnerId: 'b' },
+        { id: 'a', type: 'cat', name: 'Duplikat', personality: 'x', createdAt: 2 },
+        { id: 'b', type: 'cat', name: 'B', personality: 'x', createdAt: 3, lastBredAt: 42 },
+        // Elternteil 'gone' existiert nicht mehr -> parentIds fallen weg.
+        { id: 'kid', type: 'cat', name: 'Kid', personality: 'x', createdAt: 4, parentIds: ['a', 'gone'] },
+        { id: 'self', type: 'cat', name: 'Self', personality: 'x', createdAt: 5, parentIds: ['self', 'a'], partnerId: 'ghost' },
+      ],
+    });
+    const byId = new Map(cleaned.petCompanions?.map((p) => [p.id, p]));
+    expect([...byId.keys()]).toEqual(['a', 'b', 'kid', 'self']);
+    // Einseitige Partnerbindung wird symmetrisch.
+    expect(byId.get('a')?.partnerId).toBe('b');
+    expect(byId.get('b')?.partnerId).toBe('a');
+    expect(byId.get('b')?.lastBredAt).toBe(42);
+    expect(byId.get('kid')?.parentIds).toBeUndefined();
+    expect(byId.get('self')?.parentIds).toBeUndefined();
+    expect(byId.get('self')?.partnerId).toBeUndefined();
   });
 });

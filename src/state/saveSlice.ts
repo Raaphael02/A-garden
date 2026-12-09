@@ -4,7 +4,16 @@ import { clearCameraPose } from '../storage/localSettingsStorage';
 import { loadPreResetBackup, saveGardenSave, savePreResetBackup } from '../storage/indexedDbStorage';
 import { resetCharacterToAreaSpawn } from '../character/characterState';
 import { createDefaultGardenSaveData, type GardenSaveData } from '../storage/saveSchema';
-import { resetAllPaperBoatRuntimes } from '../world/props/paperBoatState';
+import {
+  clearLegacyEasterEggIds,
+  loadLegacyEasterEggIds,
+  mergeDiscoveredIds,
+} from '../storage/secretDiscovery';
+import { restorePaperBoatRuntimes } from '../world/props/paperBoatState';
+import {
+  MAX_PET_COMPANIONS,
+  sanitizePetCompanionReferences,
+} from '../storage/personalContentSchema';
 import type {
   GameState,
   GameStateSlice,
@@ -69,7 +78,9 @@ export const createSaveSlice: GameStateSlice<
     freshSave.hasSeenWelcome = false;
 
     clearCameraPose();
+    clearLegacyEasterEggIds();
     resetCharacterToAreaSpawn('first-meadow');
+    const freshBoats = restorePaperBoatRuntimes(freshSave.paperBoats);
     await saveGardenSave(freshSave);
 
     set((prev) => ({
@@ -88,6 +99,7 @@ export const createSaveSlice: GameStateSlice<
       activeCustomMomentId: null,
       activeSurpriseId: null,
       discoveredWhisperSurpriseId: null,
+      discoveredSecretFeatures: [],
       dismissedWhisperIds: [],
       selectedBredSeedId: null,
       journalOpen: false,
@@ -97,15 +109,14 @@ export const createSaveSlice: GameStateSlice<
       gardenHouseFloor: 'ground',
       houseCustomizerOpen: false,
       preResetBackupInfo: snapshotInfo,
-      heldPaperBoatId: null,
-      activePaperBoatIds: ['egg-paperboat-brook'],
+      heldPaperBoatId: freshBoats.heldBoatId,
+      activePaperBoatIds: freshBoats.activeBoatIds,
       actionFeedback: 'Ein neuer Garten für Vanessa ist bereit',
       lastGrowthTickAt: now,
       lastSavedAt: now,
       gardenSave: freshSave,
       saveRevision: prev.saveRevision + 1,
     }));
-    resetAllPaperBoatRuntimes();
   },
   restorePreResetGarden: async () => {
     const backup = await loadPreResetBackup();
@@ -120,6 +131,7 @@ export const createSaveSlice: GameStateSlice<
       updatedAt: now,
     };
     resetCharacterToAreaSpawn(restored.lastSavedArea);
+    const restoredBoats = restorePaperBoatRuntimes(restored.paperBoats);
     await saveGardenSave(restored);
 
     set((prev) => ({
@@ -135,19 +147,19 @@ export const createSaveSlice: GameStateSlice<
       activeCustomMomentId: null,
       activeSurpriseId: null,
       discoveredWhisperSurpriseId: null,
+      discoveredSecretFeatures: restored.discoveredSecretFeatureIds ?? [],
       dismissedWhisperIds: [],
       selectedBredSeedId: null,
       journalOpen: false,
       newGardenModalOpen: false,
-      heldPaperBoatId: null,
-      activePaperBoatIds: ['egg-paperboat-brook'],
+      heldPaperBoatId: restoredBoats.heldBoatId,
+      activePaperBoatIds: restoredBoats.activeBoatIds,
       actionFeedback: 'Vorheriger Spielstand wiederhergestellt',
       lastGrowthTickAt: now,
       lastSavedAt: now,
       gardenSave: restored,
       saveRevision: prev.saveRevision + 1,
     }));
-    resetAllPaperBoatRuntimes();
     return true;
   },
   dismissWelcomeIntro: () =>
@@ -168,19 +180,39 @@ export const createSaveSlice: GameStateSlice<
       now,
       get().weatherMode,
     );
+    // Easter Eggs aus dem alten localStorage-Key in den Spielstand
+    // übernehmen (idempotent; Key wird danach entfernt).
+    const legacyEggIds = loadLegacyEasterEggIds();
+    const mergedEggIds = mergeDiscoveredIds(
+      seeded.discoveredEasterEggIds,
+      legacyEggIds,
+    );
+    const eggsMigrated =
+      mergedEggIds.length !== (seeded.discoveredEasterEggIds?.length ?? 0);
+    if (legacyEggIds.length > 0) clearLegacyEasterEggIds();
+
     const hydrated: GardenSaveData = {
       ...seeded,
       plants: offlineSummary.plants,
+      discoveredEasterEggIds: mergedEggIds,
+      discoveredSecretFeatureIds: seeded.discoveredSecretFeatureIds ?? [],
       updatedAt: now,
     };
 
     const needsInitialSave =
       !rawLoaded.initializedStarter ||
       !rawLoaded.initializedDecorations ||
+      !rawLoaded.paperBoats ||
+      eggsMigrated ||
       offlineSummary.changed;
+    // Legacy saves without paperBoats were backfilled by normalization.
+    const boats = restorePaperBoatRuntimes(hydrated.paperBoats);
 
     set((state) => ({
       gardenSave: hydrated,
+      discoveredSecretFeatures: hydrated.discoveredSecretFeatureIds ?? [],
+      heldPaperBoatId: boats.heldBoatId,
+      activePaperBoatIds: boats.activeBoatIds,
       currentArea: hydrated.lastSavedArea,
       storageReady: true,
       lastSavedAt: now,
@@ -197,6 +229,7 @@ export const createSaveSlice: GameStateSlice<
   markGardenSaved: () => set({ lastSavedAt: Date.now() }),
   importGardenBackup: (data, importedPersonalContent) => {
     const now = Date.now();
+    const boats = restorePaperBoatRuntimes(data.paperBoats);
     set((prev) => {
       // Merge incoming personal content cleanly without ever erasing existing memories/notes
       const existingNotes = prev.personalContent.personalNotes;
@@ -229,11 +262,22 @@ export const createSaveSlice: GameStateSlice<
 
       const existingPets = prev.personalContent.petCompanions ?? [];
       const existingPetIds = new Set(existingPets.map((p) => p.id));
+      // The companion cap also holds for backup imports: only as many
+      // new pets move in as there are free places.
       const incomingPets = (
         importedPersonalContent?.petCompanions ?? []
-      ).filter((p) => !existingPetIds.has(p.id));
+      )
+        .filter((p) => !existingPetIds.has(p.id))
+        .slice(0, Math.max(0, MAX_PET_COMPANIONS - existingPets.length));
+
+      const existingEggs = prev.personalContent.petEggs ?? [];
+      const existingEggIds = new Set(existingEggs.map((e) => e.id));
+      const incomingEggs = (importedPersonalContent?.petEggs ?? [])
+        .filter((e) => !existingEggIds.has(e.id))
+        .slice(0, Math.max(0, 3 - existingEggs.length));
 
       const personalChanged =
+        incomingEggs.length > 0 ||
         incomingNotes.length > 0 ||
         incomingMoments.length > 0 ||
         incomingSurprises.length > 0 ||
@@ -242,6 +286,8 @@ export const createSaveSlice: GameStateSlice<
 
       return {
         currentArea: data.lastSavedArea,
+        heldPaperBoatId: boats.heldBoatId,
+        activePaperBoatIds: boats.activeBoatIds,
         selectedPlantId: null,
         selectedDecorationId: null,
         movingDecorationId: null,
@@ -250,6 +296,7 @@ export const createSaveSlice: GameStateSlice<
         activeCustomMomentId: null,
         activeSurpriseId: null,
         discoveredWhisperSurpriseId: null,
+        discoveredSecretFeatures: data.discoveredSecretFeatureIds ?? [],
         dismissedWhisperIds: [],
         selectedBredSeedId: null,
         actionFeedback: 'Garten-Backup erfolgreich geladen',
@@ -275,7 +322,11 @@ export const createSaveSlice: GameStateSlice<
                 ...prev.personalContent.keepsakePhotos,
                 ...incomingPhotos,
               ],
-              petCompanions: [...existingPets, ...incomingPets],
+              petCompanions: sanitizePetCompanionReferences([
+                ...existingPets,
+                ...incomingPets,
+              ]),
+              petEggs: [...existingEggs, ...incomingEggs],
             }
           : prev.personalContent,
         personalContentRevision: personalChanged

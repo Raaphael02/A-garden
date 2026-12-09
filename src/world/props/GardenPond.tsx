@@ -3,9 +3,18 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { playFrogCroakSound } from '../../audio/gentleSounds';
+import {
+  getAtmosphereElapsedSec,
+  getEffectiveAtmosphereModes,
+} from '../atmosphereCatalog';
+import { getFrogActivity, getKoiActivity } from '../wildlifeActivity';
 import { characterMotionState } from '../../character/characterState';
 import { useGameStore } from '../../state/useGameStore';
-import { getProceduralTextureSet } from '../proceduralTextures';
+import {
+  cloneProceduralTextureSet,
+  disposeProceduralTextureSet,
+  getProceduralTextureSet,
+} from '../proceduralTextures';
 import {
   getFirstMeadowHeight,
   getPondContourScale,
@@ -316,13 +325,19 @@ export function GardenPond() {
       yaw: f.rotY,
     })),
   );
+  const koiPhaseRefs = useRef<number[]>(POND_KOI.map((koi) => koi.phase));
+  const koiDepthRef = useRef(0);
   const rippleRefs = useRef<Array<THREE.Mesh | null>>([]);
   const rippleMatsRef = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
   const waterShaderRef = useRef<{ uniforms: { uTime: { value: number } } } | null>(null);
 
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
-  const waterTex = useMemo(() => getProceduralTextureSet('water-normal', 3, 3), []);
+  // Own clone: offset is animated below and must not scroll other waters sharing the cache.
+  const waterTex = useMemo(
+    () => cloneProceduralTextureSet(getProceduralTextureSet('water-normal', 3, 3)),
+    [],
+  );
   const stoneNormalScale = useMemo(() => new THREE.Vector2(0.85, 0.85), []);
   const foliageNormalScale = useMemo(() => new THREE.Vector2(0.48, 0.48), []);
   const waterNormalScale = useMemo(() => new THREE.Vector2(0.32, 0.32), []);
@@ -560,6 +575,7 @@ export function GardenPond() {
       frogBodyGeometry.dispose();
       frogLegGeometry.dispose();
       rippleGeometry.dispose();
+      disposeProceduralTextureSet(waterTex);
     };
   }, [
     waterGeometry,
@@ -573,6 +589,7 @@ export function GardenPond() {
     frogBodyGeometry,
     frogLegGeometry,
     rippleGeometry,
+    waterTex,
   ]);
 
   useFrame(({ clock }, rawDelta) => {
@@ -591,11 +608,28 @@ export function GardenPond() {
       group.rotation.z = Math.sin(elapsed * 0.8 + item.phase) * 0.025;
     });
 
+    const { resolvedTimeOfDay, resolvedWeather } =
+      getEffectiveAtmosphereModes(
+        useGameStore.getState(),
+        getAtmosphereElapsedSec(),
+      );
+    const koiActivity = getKoiActivity(resolvedTimeOfDay, resolvedWeather);
+    const frogActivity = getFrogActivity(resolvedTimeOfDay, resolvedWeather);
+    koiDepthRef.current = THREE.MathUtils.damp(
+      koiDepthRef.current,
+      koiActivity.depthOffset,
+      1.5,
+      delta,
+    );
+
     for (let i = 0; i < POND_KOI.length; i++) {
       const group = koiGroupRefs.current[i];
       if (!group) continue;
       const koi = POND_KOI[i];
-      const a = elapsed * koi.speed + koi.phase;
+      // Phase akkumulieren, damit Tempoänderungen nicht springen.
+      koiPhaseRefs.current[i] +=
+        delta * koi.speed * koiActivity.speedFactor;
+      const a = koiPhaseRefs.current[i];
       const dirSign = koi.speed >= 0 ? 1 : -1;
       const x = POND_CENTER.x + Math.cos(a) * koi.radiusX;
       const z = POND_CENTER.z + Math.sin(a * 1.15) * koi.radiusZ;
@@ -605,16 +639,22 @@ export function GardenPond() {
 
       group.position.set(
         x,
-        POND_WATER_Y - 0.13 + Math.sin(elapsed * 1.6 + koi.phase) * 0.015,
+        POND_WATER_Y -
+          0.13 +
+          koiDepthRef.current +
+          Math.sin(elapsed * 1.6 + koi.phase) * 0.015,
         z,
       );
       group.rotation.y =
         Math.atan2(nextX - x, nextZ - z) +
-        Math.sin(elapsed * 6.5 + koi.phase) * 0.06;
+        Math.sin(elapsed * 6.5 * koiActivity.speedFactor + koi.phase) * 0.06;
 
       const tail = koiTailRefs.current[i];
       if (tail) {
-        tail.rotation.y = Math.sin(elapsed * 6.5 + koi.phase) * 0.38;
+        tail.rotation.y =
+          Math.sin(elapsed * 6.5 * koiActivity.speedFactor + koi.phase) *
+          0.38 *
+          (0.45 + koiActivity.speedFactor * 0.55);
       }
     }
 
@@ -630,17 +670,21 @@ export function GardenPond() {
       const wz = POND_CENTER.z + cfg.z;
       const dPlayer = Math.hypot(playerX - wx, playerZ - wz);
 
-      if (!fState.dived && dPlayer < 2.25) {
+      if (!fState.dived && (dPlayer < 2.25 || frogActivity.sheltered)) {
         fState.dived = true;
         fState.returnTimer = 7.0;
-        playFrogCroakSound();
+        if (dPlayer < 2.25) playFrogCroakSound();
       }
 
       if (fState.dived) {
         fState.diveProgress = Math.min(1, fState.diveProgress + delta * 1.9);
         if (fState.diveProgress >= 1) {
           fState.returnTimer -= delta;
-          if (fState.returnTimer <= 0 && dPlayer > 2.95) {
+          if (
+            fState.returnTimer <= 0 &&
+            dPlayer > 2.95 &&
+            !frogActivity.sheltered
+          ) {
             fState.dived = false;
           }
         }
@@ -663,10 +707,10 @@ export function GardenPond() {
       frogGroup.rotation.x = u > 0.01 ? -Math.sin(u * Math.PI) * 0.45 : 0;
 
       // Occasional cozy pond croak with throat pouch puff
-      fState.croakTimer -= delta;
+      fState.croakTimer -= delta * (0.15 + frogActivity.croakFactor);
       if (fState.croakTimer <= 0 && !fState.dived) {
         fState.croakTimer = 8.0 + ((i * 3.7 + elapsed) % 6.0);
-        if (dPlayer < 11.0) {
+        if (dPlayer < 11.0 && frogActivity.croakFactor > 0.05) {
           playFrogCroakSound();
         }
       }

@@ -66,6 +66,8 @@ import {
   resolvePropWorldY,
 } from '../world/props/worldInteractionCatalog';
 import {
+  PAPER_BOAT_REACH_MAX_HEIGHT_DIFF,
+  PAPER_BOAT_REACH_RADIUS,
   findNearestValidWaterLaunchPoint,
   getPaperBoatRuntime,
   getPaperBoatSpec,
@@ -297,7 +299,7 @@ export function checkAndDismissOutOfRangeInteractions(
   }
 }
 
-export function findNearestInteractiveTarget(
+function findNearestInteractiveTarget(
   areaId: AreaId,
   charX: number,
   charZ: number,
@@ -723,7 +725,7 @@ export function findNearestInteractiveTarget(
           const rt = getPaperBoatRuntime(boatId);
           if (!rt || rt.location !== 'water') continue;
           const dist = Math.hypot(rt.x - charX, rt.z - charZ);
-          if (dist <= 2.45 && Math.abs(rt.y - charY) <= 1.75) {
+          if (dist <= PAPER_BOAT_REACH_RADIUS && Math.abs(rt.y - charY) <= PAPER_BOAT_REACH_MAX_HEIGHT_DIFF) {
             const isPrimaryUndiscovered =
               boatId === 'egg-paperboat-brook' && !isEasterEggDiscovered(boatId);
             const spec = getPaperBoatSpec(boatId);
@@ -1267,11 +1269,8 @@ export function triggerNearestCharacterInteraction(): boolean {
     ) {
       const egg = HIDDEN_EASTER_EGGS.find((e) => e.id === 'egg-paperboat-brook');
       const picked = state.pickUpPaperBoat(target.id, { silentFeedback: true });
-      if (egg) {
-        discoverEasterEgg(
-          egg,
-          picked ? ' — Du hältst das Boot nun in der Hand.' : '',
-        );
+      if (egg && picked) {
+        discoverEasterEgg(egg, ' — Du hältst das Boot nun in der Hand.');
       }
       return true;
     }

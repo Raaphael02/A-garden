@@ -1,26 +1,55 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFrame } from '@react-three/fiber';
+import * as THREE from 'three';
 import { useGameStore } from '../state/useGameStore';
 import type {
   PetCompanionRecord,
+  PetEggRecord,
   PetGrowthStage,
 } from '../storage/personalContentSchema';
+import { getAreaHeight } from './terrainMath';
 import { GardenPet3D } from './GardenPet3D';
+import {
+  BREEDING_MAX_DISTANCE,
+  BREEDING_MIN_HUNGER,
+  BREEDING_MIN_THIRST,
+  MAX_PET_COMPANIONS,
+  inheritCoatVariant,
+  inheritPersonalityId,
+  nextGrowthStage,
+  offspringChance,
+  wildGrowthStage,
+} from './petBreeding';
+import {
+  getAtmosphereElapsedSec,
+  getEffectiveAtmosphereModes,
+} from './atmosphereCatalog';
+import { gameRandom } from '../core/random';
+import type { AreaId } from '../storage/saveSchema';
 import {
   WILD_AREA_RESIDENTS,
   getPetInitialSpawn,
   petRuntimeRegistry,
 } from './petCatalog';
 
-const JUVENILE_TO_ADOLESCENT_MS = 210_000;
-const ADOLESCENT_TO_ADULT_MS = 480_000;
-const BREEDING_COOLDOWN_MS = 90_000;
 
 export function GardenPetsLayer() {
   const currentArea = useGameStore((s) => s.currentArea);
   const petCompanions = useGameStore(
     (s) => s.personalContent.petCompanions ?? [],
   );
-  const lastBreedingAttemptRef = useRef<number>(0);
+  const petEggs = useGameStore((s) => s.personalContent.petEggs ?? []);
+  // Wildtiere werden nicht persistiert: Wachstum und Nachwuchs laufen
+  // über die Sitzungszeit bzw. Runtime-State, ohne Spielstand-Bruch.
+  const [sessionStart] = useState(() => Date.now());
+  const [wildNow, setWildNow] = useState(() => Date.now());
+  const [wildOffspring, setWildOffspring] = useState<
+    Array<{ areaId: AreaId; seed: PetCompanionRecord; spawn: [number, number, number] }>
+  >([]);
+  const wildOffspringRef = useRef(wildOffspring);
+  useEffect(() => {
+    wildOffspringRef.current = wildOffspring;
+  }, [wildOffspring]);
 
   const visibleCompanions = useMemo(() => {
     return petCompanions.filter(
@@ -33,7 +62,7 @@ export function GardenPetsLayer() {
     Array<{ seed: PetCompanionRecord; spawn: [number, number, number] }>
   >(() => {
     const seeds = WILD_AREA_RESIDENTS[currentArea] ?? [];
-    return seeds.map((s) => ({
+    const residents = seeds.map((s) => ({
       seed: {
         id: s.id,
         type: s.type,
@@ -46,18 +75,106 @@ export function GardenPetsLayer() {
         thirst: 82,
         energy: 86,
         mood: 88,
-        growthStage: s.growthStage,
+        // Wilde Jungtiere wachsen mit der Sitzungszeit.
+        growthStage: wildGrowthStage(s.growthStage, wildNow - sessionStart),
         coatVariant: s.coatVariant,
-      },
+      } as PetCompanionRecord,
       spawn: s.spawn,
     }));
-  }, [currentArea]);
+    for (const child of wildOffspring) {
+      if (child.areaId !== currentArea) continue;
+      residents.push({
+        seed: {
+          ...child.seed,
+          growthStage: nextGrowthStage(
+            child.seed.growthStage ?? 'juvenile',
+            wildNow - child.seed.createdAt,
+          ),
+        },
+        spawn: child.spawn,
+      });
+    }
+    return residents;
+  }, [currentArea, wildNow, sessionStart, wildOffspring]);
+
+  // Wildtier-Nachwuchs: gleichartiges wildes Adult-Paar in der Nähe,
+  // Wahrscheinlichkeit wie bei Begleitern, max. 1 Jungtier pro Gebiet
+  // und Sitzung, nur Runtime (kein Spielstand-Eintrag).
+  const maybeSpawnWildOffspring = (state: ReturnType<typeof useGameStore.getState>) => {
+    const areaId = state.currentArea;
+    if (wildOffspringRef.current.some((c) => c.areaId === areaId)) return;
+    const seeds = (WILD_AREA_RESIDENTS[areaId] ?? []).filter(
+      (seed) => seed.growthStage === 'adult',
+    );
+    const { resolvedTimeOfDay } = getEffectiveAtmosphereModes(
+      state,
+      getAtmosphereElapsedSec(),
+    );
+    const chance =
+      offspringChance({
+        month: new Date().getMonth(),
+        timeOfDay: resolvedTimeOfDay,
+      }) * 0.5;
+    for (let i = 0; i < seeds.length; i++) {
+      for (let j = i + 1; j < seeds.length; j++) {
+        const a = seeds[i];
+        const b = seeds[j];
+        if (a.type !== b.type) continue;
+        const rtA = petRuntimeRegistry.get(a.id);
+        const rtB = petRuntimeRegistry.get(b.id);
+        if (!rtA || !rtB) continue;
+        if (Math.hypot(rtA.x - rtB.x, rtA.z - rtB.z) > BREEDING_MAX_DISTANCE) continue;
+        if (gameRandom.next() >= chance) return;
+        const now = Date.now();
+        const parentA: PetCompanionRecord = {
+          id: a.id, type: a.type, name: a.name, personality: a.personalityId,
+          personalityId: a.personalityId, createdAt: now, coatVariant: a.coatVariant,
+        };
+        const parentB: PetCompanionRecord = {
+          id: b.id, type: b.type, name: b.name, personality: b.personalityId,
+          personalityId: b.personalityId, createdAt: now, coatVariant: b.coatVariant,
+        };
+        const child: PetCompanionRecord = {
+          id: `wild-offspring-${areaId}-${now}`,
+          type: a.type,
+          name: a.type === 'duck' ? 'Wildes Küken' : 'Wildes Jungtier',
+          personality: '',
+          personalityId: inheritPersonalityId(parentA, parentB, gameRandom.next),
+          homeAreaId: areaId,
+          createdAt: now,
+          hunger: 85,
+          thirst: 85,
+          energy: 95,
+          mood: 96,
+          growthStage: 'juvenile',
+          parentIds: [a.id, b.id],
+          coatVariant: inheritCoatVariant(parentA, parentB, gameRandom.next),
+        };
+        setWildOffspring((prev) => [
+          ...prev,
+          {
+            areaId,
+            seed: child,
+            spawn: [(rtA.x + rtB.x) / 2, 0, (rtA.z + rtB.z) / 2] as [number, number, number],
+          },
+        ]);
+        state.setActionFeedback(
+          `Wildtier-Nachwuchs! Bei ${a.name} und ${b.name} trippelt nun ein Jungtier mit.`,
+        );
+        return;
+      }
+    }
+  };
 
   // Periodic lightweight ecosystem sync: persist runtime hunger/thirst/energy, juvenile growth, and controlled breeding
   useEffect(() => {
     const timer = window.setInterval(() => {
       const state = useGameStore.getState();
       const companions = state.personalContent.petCompanions ?? [];
+      // Enteneier schlüpfen, sobald die Brutzeit um ist (Cap wartet).
+      state.hatchReadyEggs();
+      setWildNow(Date.now());
+      maybeSpawnWildOffspring(state);
       if (companions.length === 0) return;
 
       const now = Date.now();
@@ -74,15 +191,10 @@ export function GardenPetsLayer() {
         const runtime = petRuntimeRegistry.get(pet.id);
         if (!runtime) continue;
 
-        let nextStage: PetGrowthStage = pet.growthStage ?? 'adult';
-        if (nextStage !== 'adult') {
-          const ageMs = now - pet.createdAt;
-          if (ageMs >= ADOLESCENT_TO_ADULT_MS) {
-            nextStage = 'adult';
-          } else if (ageMs >= JUVENILE_TO_ADOLESCENT_MS && nextStage === 'juvenile') {
-            nextStage = 'adolescent';
-          }
-        }
+        const nextStage: PetGrowthStage = nextGrowthStage(
+          pet.growthStage ?? 'adult',
+          now - pet.createdAt,
+        );
 
         const avgMood = Math.round(
           (runtime.hunger * 0.35 + runtime.thirst * 0.35 + runtime.energy * 0.3),
@@ -101,17 +213,16 @@ export function GardenPetsLayer() {
         state.syncPetSimulationBatch(batch);
       }
 
-      // Rare controlled reproduction when 2 healthy adults of the same species meet near each other
-      if (
-        companions.length < 6 &&
-        now - lastBreedingAttemptRef.current >= BREEDING_COOLDOWN_MS
-      ) {
+      // Controlled reproduction when 2 healthy adults of the same species
+      // meet. Thresholds/cooldown/kinship live in petBreeding; the store
+      // re-checks eligibility, so a failed attempt consumes nothing.
+      if (companions.length < MAX_PET_COMPANIONS) {
         const activeAdults = companions.filter(
           (c) =>
             (c.growthStage ?? 'adult') === 'adult' &&
             (!c.homeAreaId || c.homeAreaId === 'all' || c.homeAreaId === state.currentArea) &&
-            (c.hunger ?? 80) >= 65 &&
-            (c.thirst ?? 80) >= 65,
+            (c.hunger ?? 80) >= BREEDING_MIN_HUNGER &&
+            (c.thirst ?? 80) >= BREEDING_MIN_THIRST,
         );
         for (let i = 0; i < activeAdults.length; i++) {
           for (let j = i + 1; j < activeAdults.length; j++) {
@@ -122,8 +233,7 @@ export function GardenPetsLayer() {
             const rtB = petRuntimeRegistry.get(b.id);
             if (!rtA || !rtB) continue;
             const d = Math.hypot(rtA.x - rtB.x, rtA.z - rtB.z);
-            if (d <= 2.8) {
-              lastBreedingAttemptRef.current = now;
+            if (d <= BREEDING_MAX_DISTANCE) {
               if (state.trySpawnOffspring(a.id, b.id, state.currentArea)) {
                 return;
               }
@@ -136,15 +246,38 @@ export function GardenPetsLayer() {
     return () => window.clearInterval(timer);
   }, []);
 
+  // Stabile Spawn-Positionen: Jungtiere erscheinen am Geburtsort bei den
+  // Eltern/im Nest, alle anderen am generischen Startpunkt.
+  const companionSpawns = useMemo(
+    () =>
+      visibleCompanions.map((companion, index) => ({
+        companion,
+        spawn:
+          companion.spawnHint && companion.spawnHint.areaId === currentArea
+            ? ([companion.spawnHint.x, 0, companion.spawnHint.z] as [
+                number,
+                number,
+                number,
+              ])
+            : getPetInitialSpawn(companion.type, index, currentArea),
+      })),
+    [visibleCompanions, currentArea],
+  );
+
   return (
     <group>
-      {visibleCompanions.map((companion, index) => (
+      {companionSpawns.map(({ companion, spawn }) => (
         <GardenPet3D
           key={companion.id}
           companion={companion}
-          initialPosition={getPetInitialSpawn(companion.type, index, currentArea)}
+          initialPosition={spawn}
         />
       ))}
+      {petEggs
+        .filter((egg) => egg.areaId === currentArea)
+        .map((egg) => (
+          <PetEgg3D key={egg.id} egg={egg} />
+        ))}
       {wildResidents.map(({ seed, spawn }) => (
         <GardenPet3D
           key={seed.id}
@@ -152,6 +285,38 @@ export function GardenPetsLayer() {
           initialPosition={spawn}
           isWild
         />
+      ))}
+    </group>
+  );
+}
+
+
+/** Entenei im Nest; wackelt kurz vor dem Schlüpfen. */
+function PetEgg3D({ egg }: { egg: PetEggRecord }) {
+  const groupRef = useRef<THREE.Group>(null);
+  const y = getAreaHeight(egg.areaId, egg.x, egg.z);
+  useFrame((state) => {
+    const group = groupRef.current;
+    if (!group) return;
+    const msLeft = egg.hatchAt - Date.now();
+    const wobble = msLeft < 30_000 ? Math.sin(state.clock.elapsedTime * 7) * 0.09 : 0;
+    group.rotation.z = wobble;
+  });
+  return (
+    <group ref={groupRef} position={[egg.x, y + 0.09, egg.z]}>
+      <mesh scale={[0.82, 1.08, 0.82]} castShadow>
+        <sphereGeometry args={[0.11, 16, 14]} />
+        <meshPhysicalMaterial color="#f6efdc" roughness={0.55} clearcoat={0.25} />
+      </mesh>
+      {[
+        [0.05, 0.05, 0.07],
+        [-0.06, 0.02, 0.06],
+        [0.01, 0.09, -0.06],
+      ].map(([x, yy, z], i) => (
+        <mesh key={i} position={[x, yy, z]} scale={[1, 0.6, 1]}>
+          <sphereGeometry args={[0.022, 8, 8]} />
+          <meshStandardMaterial color="#cbb489" roughness={0.8} />
+        </mesh>
       ))}
     </group>
   );

@@ -6,6 +6,7 @@ import {
   normalizeCameraPoseSave,
   normalizeGardenSaveData,
   normalizeHouseInterior,
+  normalizePaperBoatSaveRecords,
   normalizeUserSettings,
   normalizeWorldLighting,
 } from './saveSchema';
@@ -154,5 +155,46 @@ describe('normalizeCameraPoseSave', () => {
     expect(
       normalizeCameraPoseSave({ position: [1, 2, Number.NaN], target: [0, 0, 0] }),
     ).toBeNull();
+  });
+});
+
+describe('paperBoats save field', () => {
+  it('backfills the default primary boat for legacy saves without the field', () => {
+    const legacy = normalizeGardenSaveData({ initializedStarter: true, plants: [] });
+    expect(legacy.paperBoats).toEqual([
+      { id: 'egg-paperboat-brook', location: 'water', x: 12.25, z: -11.95, yaw: 0 },
+    ]);
+    expect(normalizePaperBoatSaveRecords(undefined)).toEqual(legacy.paperBoats);
+    expect(normalizePaperBoatSaveRecords([])).toEqual(legacy.paperBoats);
+    expect(normalizePaperBoatSaveRecords('kaputt')).toEqual(legacy.paperBoats);
+  });
+
+  it('round-trips a three-boat fleet including the held boat', () => {
+    const paperBoats = [
+      { id: 'egg-paperboat-brook', location: 'water' as const, x: 1.5, z: -2.5, yaw: 0.3 },
+      { id: 'paperboat-sky', location: 'held' as const, x: 14.55, z: -12.35, yaw: -1 },
+      { id: 'paperboat-blossom', location: 'water' as const, x: 11.45, z: -12.65, yaw: 2 },
+    ];
+    const save = normalizeGardenSaveData({ paperBoats });
+    expect(save.paperBoats).toEqual(paperBoats);
+    expect(normalizeGardenSaveData(save).paperBoats).toEqual(paperBoats);
+  });
+
+  it('drops malformed/duplicate records, caps at three and one held boat', () => {
+    const records = normalizePaperBoatSaveRecords([
+      { id: 'a', location: 'held', x: 1, z: 2, yaw: Number.NaN },
+      { id: 'a', location: 'water', x: 3, z: 4, yaw: 0 },
+      { id: 'b', location: 'held', x: 5, z: 6, yaw: 0 },
+      { id: 'c', location: 'water', x: Number.POSITIVE_INFINITY, z: 0, yaw: 0 },
+      { id: 'd', location: 'water', x: 7, z: 8 },
+      { id: 'e', location: 'water', x: 9, z: 10, yaw: 0 },
+      null,
+      { location: 'water', x: 0, z: 0 },
+    ]);
+    expect(records).toEqual([
+      { id: 'a', location: 'held', x: 1, z: 2, yaw: 0 },
+      { id: 'b', location: 'water', x: 5, z: 6, yaw: 0 },
+      { id: 'd', location: 'water', x: 7, z: 8, yaw: 0 },
+    ]);
   });
 });

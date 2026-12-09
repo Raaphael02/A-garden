@@ -11,6 +11,7 @@ import { useGameStore } from '../state/useGameStore';
 import type { DecorationRecord } from '../storage/saveSchema';
 import {
   createAtmosphereFrameState,
+  getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
   resolveAtmosphereFrame,
 } from '../world/atmosphereCatalog';
@@ -130,14 +131,14 @@ function LanternModel() {
 
   useFrame(({ clock }, rawDelta) => {
     const delta = Math.min(rawDelta, 0.1);
-    const elapsed = clock.getElapsedTime();
-    const { timeOfDay, weatherMode } = getEffectiveAtmosphereModes(
+    const elapsed = getAtmosphereElapsedSec();
+    const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
       useGameStore.getState(),
       elapsed,
     );
     resolveAtmosphereFrame(
-      timeOfDay,
-      weatherMode,
+      rawTimeOfDay,
+      rawWeatherMode,
       elapsed,
       atmosphereTarget,
     );

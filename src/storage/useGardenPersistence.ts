@@ -103,6 +103,8 @@ export function useGardenPersistence(): void {
 
   useEffect(() => {
     const flushNow = () => {
+      // Capture current boat drift before the page-hide write.
+      useGameStore.getState().syncPaperBoatPositionsToSave();
       const state = useGameStore.getState();
       if (state.storageReady) {
         void saveGardenSave(state.gardenSave);

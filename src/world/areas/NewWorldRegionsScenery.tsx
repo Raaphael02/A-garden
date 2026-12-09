@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { useGameStore } from '../../state/useGameStore';
 import {
   createAtmosphereFrameState,
+  getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
   resolveAtmosphereFrame,
 } from '../atmosphereCatalog';
@@ -27,7 +28,11 @@ import {
   WHISPERING_BROOK_WATERFALL_POOL,
 } from '../terrainMath';
 import { ZoneStreamingSection } from './ZoneStreamingSection';
-import { getProceduralTextureSet } from '../proceduralTextures';
+import {
+  cloneProceduralTextureSet,
+  disposeProceduralTextureSet,
+  getProceduralTextureSet,
+} from '../proceduralTextures';
 import {
   createOrganicBoulderGeometry,
   createOrganicPebbleGeometry,
@@ -144,13 +149,13 @@ export function SunlitGladeScenery() {
     };
   }, [flowerGeo, flowerMat, birchTrunkGeo, birchCrownGeo]);
 
-  useFrame(({ clock }) => {
-    const elapsed = clock.getElapsedTime();
-    const { timeOfDay, weatherMode } = getEffectiveAtmosphereModes(
+  useFrame(() => {
+    const elapsed = getAtmosphereElapsedSec();
+    const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
       useGameStore.getState(),
       elapsed,
     );
-    resolveAtmosphereFrame(timeOfDay, weatherMode, elapsed, atmosphereState);
+    resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, elapsed, atmosphereState);
     const glow = Math.max(0.28, atmosphereState.lanternGlowFactor);
     if (lanternMatRef.current) lanternMatRef.current.emissiveIntensity = 1.55 * glow;
     if (lanternLightRef.current) lanternLightRef.current.intensity = 1.0 * glow;
@@ -346,6 +351,8 @@ export function WhisperingBrookScenery() {
   const splashDropsRef = useRef<THREE.InstancedMesh>(null);
   const mistPuffsRef = useRef<THREE.InstancedMesh>(null);
   const splashRingRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const springFoamRef = useRef<THREE.Mesh>(null);
+  const springFoamMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const splashBoundsReadyRef = useRef(false);
   const mistBoundsReadyRef = useRef(false);
   const splashDummy = useMemo(() => new THREE.Object3D(), []);
@@ -360,7 +367,21 @@ export function WhisperingBrookScenery() {
   const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
-  const waterTex = useMemo(() => getProceduralTextureSet('water-normal', 2, 2), []);
+  // Each water body scrolls its normal map at its own rate, so each needs an
+  // independent clone — the cached set is shared with the waterwheel flume
+  // and other areas and must never be offset-animated directly.
+  const brookWaterTex = useMemo(
+    () => cloneProceduralTextureSet(getProceduralTextureSet('water-normal', 2, 2)),
+    [],
+  );
+  const poolWaterTex = useMemo(
+    () => cloneProceduralTextureSet(getProceduralTextureSet('water-normal', 2, 2)),
+    [],
+  );
+  const springWaterTex = useMemo(
+    () => cloneProceduralTextureSet(getProceduralTextureSet('water-normal', 2, 2)),
+    [],
+  );
 
   useEffect(() => {
     if (!heldPaperBoatId) {
@@ -392,7 +413,12 @@ export function WhisperingBrookScenery() {
     const westSegments = 72;
     const xStart = -50;
     const xJunction = 6.0;
-    const crossCols = 4;
+    // Cross-section columns as fractions of halfW. The outermost pair is a
+    // bank skirt: it reaches past the waterline and drops to (below) the
+    // terrain, so the ribbon edge ends inside the bank instead of floating
+    // above the carved channel wall.
+    const crossFracs = [-1.3, -1, -0.5, 0, 0.5, 1, 1.3];
+    const crossCols = crossFracs.length - 1;
     const positions: number[] = [];
     const uvs: number[] = [];
     const indices: number[] = [];
@@ -453,10 +479,16 @@ export function WhisperingBrookScenery() {
       const st = stations[i];
       const u = st.arcLen * 0.28;
       for (let col = 0; col <= crossCols; col++) {
-        const vAcross = col / crossCols;
-        const offset = (vAcross * 2 - 1) * st.halfW;
-        positions.push(st.x + st.nx * offset, st.y, st.z + st.nz * offset);
-        uvs.push(u, vAcross);
+        const frac = crossFracs[col];
+        const offset = frac * st.halfW;
+        const vx = st.x + st.nx * offset;
+        const vz = st.z + st.nz * offset;
+        const isSkirt = Math.abs(frac) > 1;
+        const vy = isSkirt
+          ? Math.min(st.y, getAreaHeight('whispering-brook', vx, vz) - 0.03)
+          : st.y;
+        positions.push(vx, vy, vz);
+        uvs.push(u, (frac + 1) / 2);
       }
     }
 
@@ -496,8 +528,13 @@ export function WhisperingBrookScenery() {
     positions.push(0, -0.165, 0);
     uvs.push(0.5, 0.5);
 
-    for (let ir = 1; ir <= rings; ir++) {
-      const rNorm = ir / rings;
+    // One extra skirt ring past the rim drops to (below) the terrain so the
+    // pool edge ends inside the bank/cliff instead of floating over the
+    // carved basin wall; against the high north/east cliff it stays at water
+    // level and disappears into the rock.
+    for (let ir = 1; ir <= rings + 1; ir++) {
+      const isSkirt = ir > rings;
+      const rNorm = isSkirt ? 1.16 : ir / rings;
       for (let ia = 0; ia <= radial; ia++) {
         const theta = (ia / radial) * Math.PI * 2;
         const contour =
@@ -513,9 +550,19 @@ export function WhisperingBrookScenery() {
         const edgeSlope = THREE.MathUtils.lerp(
           -0.165,
           -0.18,
-          Math.pow(rNorm, 1.35),
+          Math.pow(Math.min(rNorm, 1), 1.35),
         );
-        positions.push(lx, edgeSlope, lz);
+        const vy = isSkirt
+          ? Math.min(
+              edgeSlope,
+              getAreaHeight(
+                'whispering-brook',
+                WHISPERING_BROOK_WATERFALL_POOL.x + lx,
+                WHISPERING_BROOK_WATERFALL_POOL.z + lz,
+              ) - 0.03,
+            )
+          : edgeSlope;
+        positions.push(lx, vy, lz);
         // Increasing U northward toward waterfall so +normalMap.offset.x flows southward out of the pool
         uvs.push(0.5 - lz * 0.28, 0.5 + lx * 0.28);
       }
@@ -526,8 +573,8 @@ export function WhisperingBrookScenery() {
     for (let ia = 0; ia < radial; ia++) {
       indices.push(0, 1 + ia + 1, 1 + ia);
     }
-    // Outer rings
-    for (let ir = 1; ir < rings; ir++) {
+    // Outer rings (including the skirt ring)
+    for (let ir = 1; ir <= rings; ir++) {
       const ringStart = 1 + (ir - 1) * ringStride;
       const nextRingStart = 1 + ir * ringStride;
       for (let ia = 0; ia < radial; ia++) {
@@ -552,7 +599,13 @@ export function WhisperingBrookScenery() {
   // Build upper spring basin & carved feeder channel water surface flowing out of the rock cleft to the cliff lip
   const upperSourceWaterGeo = useMemo(() => {
     const segments = 28;
-    const alongStart = -0.85;
+    // Start tucked into the grotto rock face so the band has no open end cap;
+    // the visible source is the rivulet landing in front of it (below).
+    const alongStart = -1.02;
+    // Cross-section columns as fractions of halfW; the outermost pair is a
+    // bank skirt dropping to (below) the terrain, embedding the ribbon edge
+    // in the channel wall instead of leaving it floating above it.
+    const crossFracs = [-1.45, -1, -0.5, 0, 0.5, 1, 1.45];
     const alongEnd = WHISPERING_BROOK_SPRING_AXIS_LEN - 0.02;
     const flowX = -Math.SQRT1_2;
     const flowZ = Math.SQRT1_2;
@@ -572,16 +625,25 @@ export function WhisperingBrookScenery() {
       const cz = WHISPERING_BROOK_SPRING_HEAD.z + flowZ * along + acrossZ * wander;
       const y = getWhisperingBrookSpringWaterSurfaceY(along);
 
-      positions.push(cx - acrossX * halfW, y, cz - acrossZ * halfW);
-      positions.push(cx + acrossX * halfW, y, cz + acrossZ * halfW);
-      // U decreases downstream so +normalMap.offset.x scrolls ripples toward cliff lip
-      uvs.push((1 - t) * 5.2, 0);
-      uvs.push((1 - t) * 5.2, 1);
+      for (const frac of crossFracs) {
+        const vx = cx + acrossX * frac * halfW;
+        const vz = cz + acrossZ * frac * halfW;
+        const vy =
+          Math.abs(frac) > 1
+            ? Math.min(y, getAreaHeight('whispering-brook', vx, vz) - 0.04)
+            : y;
+        positions.push(vx, vy, vz);
+        // U decreases downstream so +normalMap.offset.x scrolls ripples toward cliff lip
+        uvs.push((1 - t) * 5.2, (frac + 1) / 2);
+      }
     }
+    const stride = crossFracs.length;
     for (let i = 0; i < segments; i++) {
-      const r = i * 2;
-      indices.push(r, r + 2, r + 1);
-      indices.push(r + 1, r + 2, r + 3);
+      for (let col = 0; col < stride - 1; col++) {
+        const r = i * stride + col;
+        indices.push(r, r + stride, r + 1);
+        indices.push(r + 1, r + stride, r + stride + 1);
+      }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -590,6 +652,44 @@ export function WhisperingBrookScenery() {
     geo.computeVertexNormals();
     geo.computeBoundingSphere();
     return geo;
+  }, []);
+
+  // Visible spring outlet: a rivulet (plus a thinner side trickle) arcs out
+  // of the grotto cleft above the spring basin and lands in it with foam, so
+  // the feeder channel has a readable source instead of starting mid-pool.
+  // Coordinates are in spring-axis space (along/across from the spring head).
+  const springRivuletGeos = useMemo(() => {
+    const flowX = -Math.SQRT1_2;
+    const flowZ = Math.SQRT1_2;
+    const acrossX = Math.SQRT1_2;
+    const acrossZ = Math.SQRT1_2;
+    const axisPoint = (along: number, across: number, y: number) =>
+      new THREE.Vector3(
+        WHISPERING_BROOK_SPRING_HEAD.x + flowX * along + acrossX * across,
+        y,
+        WHISPERING_BROOK_SPRING_HEAD.z + flowZ * along + acrossZ * across,
+      );
+    const basinY = getWhisperingBrookSpringWaterSurfaceY(-0.3);
+    // Starts inside the grotto rock, exits under the mossy arch lip and
+    // falls into the spring basin.
+    const mainCurve = new THREE.CatmullRomCurve3([
+      axisPoint(-1.05, 0, basinY + 0.55),
+      axisPoint(-0.8, 0, basinY + 0.5),
+      axisPoint(-0.6, 0.02, basinY + 0.34),
+      axisPoint(-0.42, 0.02, basinY + 0.14),
+      axisPoint(-0.3, 0.02, basinY - 0.03),
+    ]);
+    const trickleCurve = new THREE.CatmullRomCurve3([
+      axisPoint(-0.95, 0.34, basinY + 0.42),
+      axisPoint(-0.72, 0.36, basinY + 0.3),
+      axisPoint(-0.52, 0.38, basinY + 0.12),
+      axisPoint(-0.4, 0.4, basinY - 0.03),
+    ]);
+    const main = new THREE.TubeGeometry(mainCurve, 20, 0.085, 10, false);
+    const trickle = new THREE.TubeGeometry(trickleCurve, 16, 0.042, 8, false);
+    main.computeBoundingSphere();
+    trickle.computeBoundingSphere();
+    return { main, trickle };
   }, []);
 
   // Build sculpted 3D waterfall curtain hugging the spillway lip, mid-cliff rock shelf, and plunging below pool surface
@@ -1065,7 +1165,7 @@ diffuseColor.a *= clamp(radialMask * (0.28 + 0.68 * foamMix), 0.0, 0.92);`,
       color: '#3f7c7c',
       emissive: '#5ca8a4',
       emissiveIntensity: 0.22,
-      normalMap: waterTex.normalMap,
+      normalMap: brookWaterTex.normalMap,
       normalScale: SHARED_WATER_N,
       roughness: 0.06,
       metalness: 0.22,
@@ -1119,14 +1219,14 @@ diffuseColor.rgb = mix(diffuseColor.rgb, glintCol, clamp(streamShimmer * 0.14 + 
         );
     };
     return mat;
-  }, [waterTex]);
+  }, [brookWaterTex]);
 
   const poolWaterMat = useMemo(() => {
     const mat = new THREE.MeshPhysicalMaterial({
       color: '#438b8c',
       emissive: '#6ac2be',
       emissiveIntensity: 0.26,
-      normalMap: waterTex.normalMap,
+      normalMap: poolWaterTex.normalMap,
       normalScale: SHARED_WATER_N,
       roughness: 0.05,
       metalness: 0.22,
@@ -1179,7 +1279,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
         );
     };
     return mat;
-  }, [waterTex]);
+  }, [poolWaterTex]);
 
   const splashDroplets = useMemo(() => {
     const rand = seededRand(8419);
@@ -1309,6 +1409,11 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
       cliffBoulderGeoB.dispose();
       valleyTrunkGeo.dispose();
       valleyCrownGeo.dispose();
+      springRivuletGeos.main.dispose();
+      springRivuletGeos.trickle.dispose();
+      disposeProceduralTextureSet(brookWaterTex);
+      disposeProceduralTextureSet(poolWaterTex);
+      disposeProceduralTextureSet(springWaterTex);
     };
   }, [
     brookWaterGeo,
@@ -1335,12 +1440,28 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
     cliffBoulderGeoB,
     valleyTrunkGeo,
     valleyCrownGeo,
+    springRivuletGeos,
+    brookWaterTex,
+    poolWaterTex,
+    springWaterTex,
   ]);
 
   useFrame(({ clock }) => {
     const elapsed = clock.getElapsedTime();
-    waterTex.normalMap.offset.x = (elapsed * 0.16) % 1;
-    waterTex.normalMap.offset.y = (elapsed * 0.03) % 1;
+    // Independent clones, independent flow rates: brook fastest, pool calm,
+    // spring feeder in between (its U runs against the flow, see geometry).
+    brookWaterTex.normalMap.offset.x = (elapsed * 0.16) % 1;
+    brookWaterTex.normalMap.offset.y = (elapsed * 0.03) % 1;
+    poolWaterTex.normalMap.offset.x = (elapsed * 0.055) % 1;
+    poolWaterTex.normalMap.offset.y = (elapsed * 0.012) % 1;
+    springWaterTex.normalMap.offset.x = (elapsed * 0.11) % 1;
+    springWaterTex.normalMap.offset.y = (elapsed * 0.02) % 1;
+    if (springFoamRef.current && springFoamMatRef.current) {
+      const pulse = (elapsed * 0.9) % 1;
+      const foamScale = 0.75 + pulse * 0.85;
+      springFoamRef.current.scale.set(foamScale, foamScale, 1);
+      springFoamMatRef.current.opacity = (1 - pulse) * 0.5;
+    }
     brookWaterMat.emissiveIntensity = 0.22 + Math.sin(elapsed * 1.9) * 0.05;
     poolWaterMat.emissiveIntensity = 0.25 + Math.cos(elapsed * 2.2) * 0.05;
     brookWaterMat.userData.uTime.value = elapsed;
@@ -1420,11 +1541,12 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
       mistBoundsReadyRef.current = false;
     }
 
-    const { timeOfDay, weatherMode } = getEffectiveAtmosphereModes(
+    const atmosphereElapsed = getAtmosphereElapsedSec();
+    const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
       useGameStore.getState(),
-      elapsed,
+      atmosphereElapsed,
     );
-    resolveAtmosphereFrame(timeOfDay, weatherMode, elapsed, atmosphereState);
+    resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, atmosphereElapsed, atmosphereState);
     const glow = Math.max(0.3, atmosphereState.lanternGlowFactor);
     if (lanternMatRef.current) lanternMatRef.current.emissiveIntensity = 1.6 * glow;
   });
@@ -1802,13 +1924,93 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               color="#479393"
               emissive="#64b8b4"
               emissiveIntensity={0.24}
-              normalMap={waterTex.normalMap}
+              normalMap={springWaterTex.normalMap}
               normalScale={SHARED_WATER_N}
               roughness={0.05}
               metalness={0.22}
               clearcoat={1.0}
               clearcoatRoughness={0.05}
               ior={1.333}
+            />
+          </mesh>
+
+          {/* Visible Spring Outlet: dark cleft mouth under the arch, wet rock
+              streak, rivulet + side trickle falling into the basin, foam ring */}
+          <mesh
+            position={[23.11, 3.66, -22.71]}
+            rotation={[0, -Math.PI / 4, 0]}
+            scale={[1, 1.35, 1]}
+            raycast={NO_RAYCAST}
+          >
+            <circleGeometry args={[0.21, 20]} />
+            <meshStandardMaterial color="#22302c" roughness={0.65} />
+          </mesh>
+          <mesh
+            position={[23.04, 3.4, -22.64]}
+            rotation={[0, -Math.PI / 4, 0]}
+            raycast={NO_RAYCAST}
+          >
+            <planeGeometry args={[0.52, 0.58]} />
+            <meshStandardMaterial
+              color="#33463e"
+              roughness={0.35}
+              transparent
+              opacity={0.42}
+              depthWrite={false}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+          <mesh geometry={springRivuletGeos.main} raycast={NO_RAYCAST}>
+            <meshPhysicalMaterial
+              color="#c2eff4"
+              emissive="#8ae0e8"
+              emissiveIntensity={0.5}
+              normalMap={springWaterTex.normalMap}
+              roughness={0.06}
+              clearcoat={1.0}
+              transparent
+              opacity={0.85}
+            />
+          </mesh>
+          <mesh geometry={springRivuletGeos.trickle} raycast={NO_RAYCAST}>
+            <meshPhysicalMaterial
+              color="#d8f5f9"
+              emissive="#98e6ee"
+              emissiveIntensity={0.42}
+              normalMap={springWaterTex.normalMap}
+              roughness={0.08}
+              clearcoat={0.95}
+              transparent
+              opacity={0.72}
+            />
+          </mesh>
+          {/* Foam where the rivulet lands in the spring basin */}
+          <mesh
+            position={[22.83, 3.192, -22.4]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            raycast={NO_RAYCAST}
+          >
+            <circleGeometry args={[0.3, 24]} />
+            <meshBasicMaterial
+              color="#eafcfc"
+              transparent
+              opacity={0.4}
+              depthWrite={false}
+            />
+          </mesh>
+          <mesh
+            ref={springFoamRef}
+            position={[22.83, 3.198, -22.4]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            raycast={NO_RAYCAST}
+          >
+            <ringGeometry args={[0.2, 0.3, 28]} />
+            <meshBasicMaterial
+              ref={springFoamMatRef}
+              color="#f2ffff"
+              transparent
+              opacity={0.5}
+              depthWrite={false}
             />
           </mesh>
 

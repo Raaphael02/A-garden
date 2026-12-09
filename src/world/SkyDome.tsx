@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { useGameStore } from '../state/useGameStore';
 import {
   createAtmosphereFrameState,
+  getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
   resolveAtmosphereFrame,
 } from './atmosphereCatalog';
@@ -473,22 +474,23 @@ export function SkyDome() {
     const blend = Math.min(1, delta * 2.2);
     const elapsed = clock.getElapsedTime();
     const storeState = useGameStore.getState();
-    const { timeOfDay, weatherMode } = getEffectiveAtmosphereModes(
+    const atmosphereElapsed = getAtmosphereElapsedSec();
+    const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
       storeState,
-      elapsed,
+      atmosphereElapsed,
     );
 
     targetRef.lightningFlash = weatherRuntimeState.lightningFlash;
     resolveAtmosphereFrame(
-      timeOfDay,
-      weatherMode,
-      elapsed,
+      rawTimeOfDay,
+      rawWeatherMode,
+      atmosphereElapsed,
       targetRef,
       storeState.currentArea,
     );
 
     const celestial = getCelestialSkySnapshot(
-      elapsed,
+      atmosphereElapsed,
       storeState.currentArea,
       targetRef.starIntensity,
     );

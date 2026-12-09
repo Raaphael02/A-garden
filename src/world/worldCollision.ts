@@ -7,7 +7,8 @@ import {
   getFirstMeadowHeight,
   getNormalizedPondDistance,
   getWhisperingBrookChannelMetrics,
-  getWhisperingBrookSteppingStoneMetrics,
+  getWhisperingBrookSteppingStoneSupport,
+  projectToWhisperingBrookSpring,
   POND_CENTER,
   SECRET_GROVE_SPRING_CENTER,
   SUNLIT_GLADE_OVERLOOK_CENTER,
@@ -21,12 +22,23 @@ import {
 } from './terrainMath';
 
 const _brookStepScratch = {
-  onPath: false,
-  distToPath: 99,
+  onStone: false,
+  stoneIndex: -1,
+  stoneX: 0,
+  stoneZ: 0,
+  supportRadius: 0,
+  distToStoneCenter: 99,
+  edgeDistance: 99,
   surfaceY: 0,
-  nearestX: 0,
-  nearestZ: 0,
 };
+
+/**
+ * How far past a stepping stone's support edge a step may land and still be
+ * set back onto that stone instead of being pushed to the bank. Covers a
+ * running frame step off the edge; larger excursions into the channel (a
+ * deliberate wade attempt away from the stones) resolve to the bank.
+ */
+const BROOK_STONE_STEP_BACK_CAPTURE = 0.18;
 import {
   GARDEN_HOUSE_ATTIC_CAMERA_BOXES,
   GARDEN_HOUSE_ATTIC_HALF_D,
@@ -70,6 +82,8 @@ export interface CircleCollider {
   radius: number;
   height?: number;
   minActorY?: number;
+  /** Keeps land actors out of a water body; swimming ducks may enter. */
+  waterExclusion?: boolean;
 }
 
 interface OrientedBoxCollider {
@@ -230,16 +244,30 @@ const SUNLIT_GLADE_CIRCLES: CircleCollider[] = [
 ];
 
 const WHISPERING_BROOK_CIRCLES: CircleCollider[] = [
-  // Waterfall pool & cliff rock face + spring ridge boulders
+  // Waterfall pool basin (keeps actors out of the plunge pool)
   {
     x: WHISPERING_BROOK_WATERFALL_POOL.x,
     z: WHISPERING_BROOK_WATERFALL_POOL.z,
     radius: 2.85,
     height: 0.45,
+    waterExclusion: true,
   },
-  { x: 17.4, z: -16.8, radius: 2.4, height: 3.8 },
-  { x: 20.1, z: -19.7, radius: 2.3, height: 4.0 },
-  { x: 22.8, z: -22.4, radius: 2.6, height: 4.6 },
+  // Spring grotto & feeder-channel bank boulders, matched to the visible
+  // rocks in NewWorldRegionsScenery. The former oversized cliff circles
+  // centred on the channel sealed the whole ridge; instead the channel
+  // itself is kept clear by the spring-channel collision below and the
+  // bank path over the ridge flank (|across| ~3.1) stays walkable, so a
+  // boat can legitimately be launched above the waterfall on foot.
+  { x: 23.8, z: -23.4, radius: 1.65, height: 3.4 },
+  { x: 21.4, z: -23.1, radius: 0.8, height: 1.6 },
+  { x: 23.4, z: -21.0, radius: 0.8, height: 1.6 },
+  { x: 19.28, z: -21.63, radius: 0.8, height: 1.2 },
+  { x: 22.0, z: -18.84, radius: 0.8, height: 1.2 },
+  { x: 17.05, z: -19.55, radius: 0.8, height: 1.2 },
+  { x: 19.88, z: -16.72, radius: 0.8, height: 1.2 },
+  // Waterfall chute flank boulders flanking the lip
+  { x: 14.36, z: -16.3, radius: 0.9, height: 2.2 },
+  { x: 16.7, z: -13.96, radius: 0.9, height: 2.2 },
   // Mossy valley boulders & trees
   { x: -9.5, z: -7.8, radius: 0.52, height: 3.8 },
   { x: -12.6, z: 7.2, radius: 0.46, height: 4.2 },
@@ -433,6 +461,7 @@ function resolveActorWorldCollision(
   gardenHouseDoorOpen = false,
   gardenHouseFloor: 'ground' | 'attic' = 'ground',
   actorY?: number,
+  allowWater = false,
 ): void {
   let x = rawX;
   let z = rawZ;
@@ -504,7 +533,7 @@ function resolveActorWorldCollision(
       [x, z] = pushOutFromObb(x, z, GARDEN_HOUSE_APOTHECARY_OBB, actorRadius);
     } else if (areaId === 'star-garden') {
       [x, z] = pushOutFromObb(x, z, STAR_GARDEN_BENCH_OBB, actorRadius);
-    } else if (areaId === 'whispering-brook') {
+    } else if (areaId === 'whispering-brook' && !allowWater) {
       const onBridgeSpan =
         Math.abs(x - WHISPERING_BROOK_BRIDGE_CENTER.x) <=
           WHISPERING_BROOK_BRIDGE_HALF_LEN + 0.15 &&
@@ -519,21 +548,26 @@ function resolveActorWorldCollision(
         const metrics = getWhisperingBrookChannelMetrics(x, z);
         const minBankDist = 1.25 + actorRadius;
         if (metrics.distFromCenter < minBankDist) {
-          const stepMetrics = getWhisperingBrookSteppingStoneMetrics(
+          // The crossing is stone-to-stone: free movement on each stone top
+          // (support disc), no lateral lane guidance. Stepping just past a
+          // stone's edge sets the actor back onto that stone rather than
+          // dropping them in the water or flinging them to the bank.
+          const support = getWhisperingBrookSteppingStoneSupport(
             x,
             z,
             _brookStepScratch,
           );
-          const onSteppingCrossing =
-            stepMetrics.distToPath <= 0.58 ||
-            (metrics.distFromCenter < 1.18 && stepMetrics.distToPath <= 0.95);
-          if (onSteppingCrossing) {
-            const maxLateral = 0.42;
-            if (stepMetrics.distToPath > maxLateral && stepMetrics.distToPath > 1e-4) {
-              const pullScale = maxLateral / stepMetrics.distToPath;
-              x = stepMetrics.nearestX + (x - stepMetrics.nearestX) * pullScale;
-              z = stepMetrics.nearestZ + (z - stepMetrics.nearestZ) * pullScale;
-            }
+          if (support.onStone) {
+            // Standing on a stone: leave the position untouched.
+          } else if (
+            support.edgeDistance <= BROOK_STONE_STEP_BACK_CAPTURE &&
+            support.distToStoneCenter > 1e-4
+          ) {
+            // Land just inside the edge so the support query reads onStone.
+            const pullScale =
+              (support.supportRadius - 0.002) / support.distToStoneCenter;
+            x = support.stoneX + (x - support.stoneX) * pullScale;
+            z = support.stoneZ + (z - support.stoneZ) * pullScale;
           } else if (metrics.distFromCenter > 1e-4) {
             const scale = minBankDist / metrics.distFromCenter;
             x = metrics.nearestX + (x - metrics.nearestX) * scale;
@@ -585,6 +619,7 @@ function resolveActorWorldCollision(
 
     for (let i = 0; i < staticCircles.length; i++) {
       const c = staticCircles[i];
+      if (allowWater && c.waterExclusion) continue;
       if (c.minActorY !== undefined && (actorY ?? 0) < c.minActorY) continue;
       [x, z] = pushOutFromCircle(x, z, c.x, c.z, c.radius + actorRadius);
     }
@@ -602,6 +637,28 @@ function resolveActorWorldCollision(
         deco.position[2],
         propRadius + actorRadius,
       );
+    }
+
+    if (areaId === 'whispering-brook') {
+      // Upper spring feeder channel: actors stay on the bank instead of
+      // wading the channel (previously missing from channel collision, so
+      // the ridge edges led straight into the water). Applied after the
+      // boulder circles so the channel bound wins in the squeeze between
+      // bank boulders and water. The along range ends at the waterfall
+      // lip; below it the pool/flank colliders take over.
+      const spring = projectToWhisperingBrookSpring(x, z);
+      const minAcross = 0.95 + actorRadius;
+      if (
+        spring.along >= -1.2 &&
+        spring.along <= 9.55 &&
+        Math.abs(spring.across) < minAcross
+      ) {
+        const targetAcross = (spring.across >= 0 ? 1 : -1) * minAcross;
+        const corr = targetAcross - spring.across;
+        // Across axis is (SQRT1_2, SQRT1_2) in world space.
+        x += Math.SQRT1_2 * corr;
+        z += Math.SQRT1_2 * corr;
+      }
     }
 
     // Clamp softly to walkable perimeter (skip inside cottage where walls bound the room)
@@ -655,9 +712,12 @@ export function resolvePetWorldCollision(
   decorations: DecorationRecord[],
   outPos: { x: number; z: number },
   gardenHouseDoorOpen = false,
+  allowWater = false,
 ): void {
   const maxRadius = Math.max(7.2, getCharacterMaxRadius(areaId) - 0.35);
-  const minPondNorm = allowShallowPondRim ? 0.62 : 1.04;
+  // Swimming pets (ducks) may enter the pond, brook channel and pool;
+  // everyone else is kept on land / the shallow rim as before.
+  const minPondNorm = allowWater ? 0 : allowShallowPondRim ? 0.62 : 1.04;
   resolveActorWorldCollision(
     areaId,
     rawX,
@@ -668,6 +728,9 @@ export function resolvePetWorldCollision(
     decorations,
     outPos,
     gardenHouseDoorOpen,
+    'ground',
+    undefined,
+    allowWater,
   );
 }
 

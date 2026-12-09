@@ -7,6 +7,7 @@ import { useGameStore } from '../../state/useGameStore';
 import { characterMotionState } from '../../character/characterState';
 import {
   createAtmosphereFrameState,
+  getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
   resolveAtmosphereFrame,
 } from '../atmosphereCatalog';
@@ -19,6 +20,8 @@ import {
   TREEHOUSE_STAIR_Z_BOTTOM,
   TREEHOUSE_STAIR_Z_TOP,
 } from '../terrainMath';
+import { GREENHOUSE_RADIUS } from '../weatherShelter';
+import { getFireflyActivity } from '../wildlifeActivity';
 import { ExpandedAreasDecorations } from './ExpandedAreasDecorations';
 import { StarGardenAtmosphere } from './StarGardenAtmosphere';
 import { ZoneStreamingSection } from './ZoneStreamingSection';
@@ -26,7 +29,11 @@ import {
   SunlitGladeScenery,
   WhisperingBrookScenery,
 } from './NewWorldRegionsScenery';
-import { getProceduralTextureSet } from '../proceduralTextures';
+import {
+  cloneProceduralTextureSet,
+  disposeProceduralTextureSet,
+  getProceduralTextureSet,
+} from '../proceduralTextures';
 import {
   createBrilliantCrystalGeometry,
   createLavenderClusterGeometry,
@@ -388,13 +395,13 @@ function EveningFieldScenery() {
     };
   }, [lavenderGeo, lavenderMat, vineFoliageGeo]);
 
-  useFrame(({ clock }) => {
-    const elapsed = clock.getElapsedTime();
-    const { timeOfDay, weatherMode } = getEffectiveAtmosphereModes(
+  useFrame(() => {
+    const elapsed = getAtmosphereElapsedSec();
+    const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
       useGameStore.getState(),
       elapsed,
     );
-    resolveAtmosphereFrame(timeOfDay, weatherMode, elapsed, atmosphereState);
+    resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, elapsed, atmosphereState);
     const glow = Math.max(0.2, atmosphereState.lanternGlowFactor);
 
     if (lanternLightARef.current) lanternLightARef.current.intensity = 0.85 * glow;
@@ -558,7 +565,11 @@ function StarGardenScenery() {
   const pebbleMeshRef = useRef<THREE.InstancedMesh>(null);
   const waterMatRef = useRef<THREE.MeshPhysicalMaterial>(null);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  const waterTex = useMemo(() => getProceduralTextureSet('water-normal', 2, 2), []);
+  // Own clone: offset is animated below and must not scroll other waters sharing the cache.
+  const waterTex = useMemo(
+    () => cloneProceduralTextureSet(getProceduralTextureSet('water-normal', 2, 2)),
+    [],
+  );
   const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
   const starCrystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.16, 0.38), []);
 
@@ -616,8 +627,9 @@ function StarGardenScenery() {
       pebbleGeo.dispose();
       pebbleMat.dispose();
       starCrystalGeo.dispose();
+      disposeProceduralTextureSet(waterTex);
     };
-  }, [pebbleGeo, pebbleMat, starCrystalGeo]);
+  }, [pebbleGeo, pebbleMat, starCrystalGeo, waterTex]);
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
@@ -739,7 +751,7 @@ function StarGardenScenery() {
 
 function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
   const pillarCount = 8;
-  const radius = 8.25;
+  const radius = GREENHOUSE_RADIUS;
   const warmLightRef = useRef<THREE.PointLight>(null);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 4, 1), []);
   const plasterTex = useMemo(() => getProceduralTextureSet('plaster', 1, 1), []);
@@ -755,7 +767,7 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
         isEntranceGap: idx === 1 || idx === 2,
       };
     });
-  }, []);
+  }, [radius]);
 
   const potShrubGeo = useMemo(() => createOrganicShrubGeometry(9), []);
   useEffect(() => {
@@ -1163,14 +1175,14 @@ function TreehouseScenery() {
     };
   }, [deckY, oakGroundY, stairBottomStepY, stairTopStepY]);
 
-  useFrame(({ clock }, rawDelta) => {
+  useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.08);
-    const elapsed = clock.getElapsedTime();
-    const { timeOfDay, weatherMode } = getEffectiveAtmosphereModes(
+    const elapsed = getAtmosphereElapsedSec();
+    const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
       useGameStore.getState(),
       elapsed,
     );
-    resolveAtmosphereFrame(timeOfDay, weatherMode, elapsed, atmosphereState);
+    resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, elapsed, atmosphereState);
     const glow = Math.max(0.32, atmosphereState.lanternGlowFactor);
     if (lanternARef.current) lanternARef.current.emissiveIntensity = 1.65 * glow;
     if (lanternBRef.current) lanternBRef.current.emissiveIntensity = 1.65 * glow;
@@ -1925,7 +1937,11 @@ function SecretGroveScenery() {
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
-  const waterTex = useMemo(() => getProceduralTextureSet('water-normal', 2, 2), []);
+  // Own clone: offset is animated below and must not scroll other waters sharing the cache.
+  const waterTex = useMemo(
+    () => cloneProceduralTextureSet(getProceduralTextureSet('water-normal', 2, 2)),
+    [],
+  );
   const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
 
   const springStoneGeo = useMemo(() => createOrganicPebbleGeometry(8, 0.3), []);
@@ -1996,6 +2012,7 @@ function SecretGroveScenery() {
     }));
   }, []);
   const dummy = useMemo(() => new THREE.Object3D(), []);
+  const fireflyFadeRef = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -2005,6 +2022,7 @@ function SecretGroveScenery() {
       shrineCrystalGeo.dispose();
       groveTrunkGeo.dispose();
       groveCrownGeo.dispose();
+      disposeProceduralTextureSet(waterTex);
     };
   }, [
     fireflyGeo,
@@ -2013,10 +2031,12 @@ function SecretGroveScenery() {
     shrineCrystalGeo,
     groveTrunkGeo,
     groveCrownGeo,
+    waterTex,
   ]);
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock }, rawDelta) => {
     const t = clock.getElapsedTime();
+    const delta = Math.min(rawDelta, 0.08);
     waterTex.normalMap.offset.x = (t * 0.018) % 1;
     waterTex.normalMap.offset.y = -(t * 0.014) % 1;
     if (springWaterRef.current) {
@@ -2030,6 +2050,21 @@ function SecretGroveScenery() {
     }
     const mesh = fireflyMeshRef.current;
     if (mesh) {
+      // Glühwürmchen nur abends/nachts (vorher leuchteten sie immer).
+      const { resolvedTimeOfDay, resolvedWeather } =
+        getEffectiveAtmosphereModes(
+          useGameStore.getState(),
+          getAtmosphereElapsedSec(),
+        );
+      fireflyFadeRef.current = THREE.MathUtils.damp(
+        fireflyFadeRef.current,
+        getFireflyActivity(resolvedTimeOfDay, resolvedWeather),
+        2.0,
+        delta,
+      );
+      const fireflyFade = fireflyFadeRef.current;
+      mesh.visible = fireflyFade > 0.02;
+      fireflyMat.opacity = 0.92 * fireflyFade;
       for (let i = 0; i < fireflySeeds.length; i++) {
         const f = fireflySeeds[i];
         const x = f.baseX + Math.sin(t * f.speed + f.phase) * 0.45;
@@ -2040,7 +2075,7 @@ function SecretGroveScenery() {
           Math.sin(t * 1.6 + f.phase) * 0.25;
         const pulse = 0.65 + Math.sin(t * 3.1 + f.phase) * 0.35;
         dummy.position.set(x, y, z);
-        dummy.scale.setScalar(pulse);
+        dummy.scale.setScalar(pulse * fireflyFade);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
       }
