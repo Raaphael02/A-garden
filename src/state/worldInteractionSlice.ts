@@ -1,0 +1,418 @@
+import { getSeedInventoryKey } from '../growth/starterGarden';
+import { getResourceInventoryKey, type ResourceId } from '../inventory/inventoryCatalog';
+import { characterMotionState } from '../character/characterState';
+import {
+  playAeolianHarpSound,
+  playCrystalResonanceSound,
+  playGentleSurpriseSound,
+  playHerbGatherSound,
+  playPaperRustleSound,
+  playWaterMechanismSound,
+  playWoodenLatchSound,
+} from '../audio/gentleSounds';
+import {
+  INTERACTIVE_GATHER_SPOTS,
+  INTERACTIVE_INSPECTABLES,
+  INTERACTIVE_LIGHTS,
+  INTERACTIVE_MECHANISMS,
+  INTERACTIVE_OPENABLES,
+  INTERACTIVE_PICKUPS,
+  INTERACTIVE_PLACE_SPOTS,
+  resolvePropWorldY,
+} from '../world/props/worldInteractionCatalog';
+import {
+  PAPER_BOAT_SPECS,
+  findNearestValidWaterLaunchPoint,
+  getPaperBoatSpec,
+  placePaperBoatInWaterRuntime,
+  resolveBoatWaterPlacement,
+  setPaperBoatHeldRuntime,
+} from '../world/props/paperBoatState';
+import type {
+  GameState,
+  GameStateSlice,
+} from './gameStateTypes';
+
+/** Weltinteraktionen: Lichter, Mechanismen, Sammeln, Tragen und Papierboote. */
+export const createWorldInteractionSlice: GameStateSlice<
+  Pick<
+    GameState,
+  | 'toggledWorldLights'
+  | 'openedWorldObjects'
+  | 'activatedMechanisms'
+  | 'gatherSpotTimestamps'
+  | 'heldWorldItemId'
+  | 'heldPaperBoatId'
+  | 'activePaperBoatIds'
+  | 'placedWorldItems'
+  | 'inspectedFeature'
+  | 'discoveredSecretFeatures'
+  | 'worldInteractionRevision'
+  | 'toggleWorldLight'
+  | 'toggleOpenedWorldObject'
+  | 'triggerWorldMechanism'
+  | 'gatherWorldSpot'
+  | 'pickUpWorldItem'
+  | 'placeHeldWorldItemAt'
+  | 'dropHeldWorldItemAtCharacter'
+  | 'pickUpPaperBoat'
+  | 'launchHeldPaperBoatAt'
+  | 'launchHeldPaperBoatNearCharacter'
+  | 'foldExtraPaperBoat'
+  | 'inspectWorldFeature'
+  | 'closeInspectedFeature'
+  >
+> = (set, get) => ({
+  toggledWorldLights: {},
+  openedWorldObjects: {},
+  activatedMechanisms: {},
+  gatherSpotTimestamps: {},
+  heldWorldItemId: null,
+  heldPaperBoatId: null,
+  activePaperBoatIds: ['egg-paperboat-brook'],
+  placedWorldItems: {},
+  inspectedFeature: null,
+  discoveredSecretFeatures: [],
+  worldInteractionRevision: 0,
+  toggleWorldLight: (lightId) => {
+    const def = INTERACTIVE_LIGHTS.find((l) => l.id === lightId);
+    if (!def) return;
+    set((prev) => {
+      const current = prev.toggledWorldLights[lightId] ?? (def.defaultOn ?? true);
+      const next = !current;
+      playWoodenLatchSound(next);
+      return {
+        toggledWorldLights: {
+          ...prev.toggledWorldLights,
+          [lightId]: next,
+        },
+        worldInteractionRevision: prev.worldInteractionRevision + 1,
+        actionFeedback: next
+          ? `${def.title} eingeschaltet`
+          : `${def.title} ausgeschaltet`,
+      };
+    });
+  },
+  toggleOpenedWorldObject: (openableId) => {
+    const def = INTERACTIVE_OPENABLES.find((o) => o.id === openableId);
+    if (!def) return;
+    set((prev) => {
+      const current = Boolean(prev.openedWorldObjects[openableId]);
+      const next = !current;
+      playWoodenLatchSound(next);
+      const inspectPatch =
+        next && def.inspectTitle && def.inspectBody
+          ? {
+              inspectedFeature: {
+                id: def.id,
+                title: def.inspectTitle,
+                subtitle: def.inspectSubtitle ?? def.title,
+                body: def.inspectBody,
+                loreTag: def.title,
+              },
+            }
+          : {};
+      return {
+        openedWorldObjects: {
+          ...prev.openedWorldObjects,
+          [openableId]: next,
+        },
+        worldInteractionRevision: prev.worldInteractionRevision + 1,
+        actionFeedback: next ? `${def.title} geöffnet` : `${def.title} geschlossen`,
+        ...inspectPatch,
+      };
+    });
+  },
+  triggerWorldMechanism: (mechanismId) => {
+    const def = INTERACTIVE_MECHANISMS.find((m) => m.id === mechanismId);
+    if (!def) return;
+    set((prev) => {
+      const current = Boolean(prev.activatedMechanisms[mechanismId]);
+      const next = def.kind === 'wind-harp' || def.kind === 'moon-fountain' || def.kind === 'water-touch' ? true : !current;
+      if (def.soundKind === 'water') {
+        playWaterMechanismSound();
+      } else if (def.soundKind === 'harp') {
+        playAeolianHarpSound();
+      } else if (def.soundKind === 'crystal') {
+        playCrystalResonanceSound(def.crystalIndex ?? 0);
+      } else if (def.soundKind === 'latch') {
+        playWoodenLatchSound(next);
+      } else {
+        playGentleSurpriseSound('wind-bell');
+      }
+
+      if (def.kind === 'moon-fountain' || def.kind === 'water-touch' || def.kind === 'birdbath-fountain' || def.kind === 'moon-well') {
+        const y = resolvePropWorldY(def.areaId, def.x, def.z, { absoluteY: def.absoluteY });
+        get().spawnWaterSplash([def.x, y + 0.12, def.z]);
+      }
+
+      return {
+        activatedMechanisms: {
+          ...prev.activatedMechanisms,
+          [mechanismId]: next,
+        },
+        worldInteractionRevision: prev.worldInteractionRevision + 1,
+        actionFeedback: next ? def.feedbackOn : (def.feedbackOff ?? def.feedbackOn),
+      };
+    });
+  },
+  gatherWorldSpot: (spotId) => {
+    const def = INTERACTIVE_GATHER_SPOTS.find((s) => s.id === spotId);
+    if (!def) return false;
+    const now = Date.now();
+    const last = get().gatherSpotTimestamps[spotId] ?? 0;
+    const remSec = Math.ceil((last + def.cooldownSec * 1000 - now) / 1000);
+    if (remSec > 0) {
+      set({
+        actionFeedback: `${def.title} blüht bald wieder nach (${remSec}s).`,
+      });
+      return false;
+    }
+
+    playHerbGatherSound();
+    set((prev) => {
+      const nextInv = { ...prev.gardenSave.inventory };
+      if (def.rewardKey.startsWith('seed:')) {
+        const speciesId = def.rewardKey.slice('seed:'.length);
+        const seedKey = getSeedInventoryKey(speciesId);
+        nextInv[seedKey] = (nextInv[seedKey] ?? 0) + 1;
+        const dewKey = getResourceInventoryKey('dewdrop');
+        nextInv[dewKey] = (nextInv[dewKey] ?? 0) + 1;
+      } else if (def.rewardKey.startsWith('resource:')) {
+        const resId = def.rewardKey.slice('resource:'.length) as ResourceId;
+        const resKey = getResourceInventoryKey(resId);
+        nextInv[resKey] = (nextInv[resKey] ?? 0) + 1;
+        const pollenKey = getResourceInventoryKey('pollen');
+        nextInv[pollenKey] = (nextInv[pollenKey] ?? 0) + 1;
+      }
+      return {
+        gatherSpotTimestamps: {
+          ...prev.gatherSpotTimestamps,
+          [spotId]: now,
+        },
+        worldInteractionRevision: prev.worldInteractionRevision + 1,
+        actionFeedback: `Gesammelt: ${def.rewardLabel}`,
+        gardenSave: {
+          ...prev.gardenSave,
+          updatedAt: now,
+          inventory: nextInv,
+        },
+        saveRevision: prev.saveRevision + 1,
+      };
+    });
+    return true;
+  },
+  pickUpWorldItem: (pickupId) => {
+    if (get().heldPaperBoatId) {
+      set({
+        actionFeedback: 'Setze zuerst das Papierboot ins Wasser, bevor du etwas anderes trägst.',
+      });
+      return;
+    }
+    const def = INTERACTIVE_PICKUPS.find((p) => p.id === pickupId);
+    if (!def) return;
+    playWoodenLatchSound(true);
+    set((prev) => ({
+      heldWorldItemId: pickupId,
+      worldInteractionRevision: prev.worldInteractionRevision + 1,
+      actionFeedback: `${def.title} aufgenommen – wähle eine Ablage oder drücke E zum Abstellen.`,
+    }));
+  },
+  placeHeldWorldItemAt: (spotId) => {
+    const heldId = get().heldWorldItemId;
+    if (!heldId) return;
+    const itemDef = INTERACTIVE_PICKUPS.find((p) => p.id === heldId);
+    const spotDef = INTERACTIVE_PLACE_SPOTS.find((s) => s.id === spotId);
+    if (!itemDef || !spotDef) return;
+    const y = resolvePropWorldY(spotDef.areaId, spotDef.x, spotDef.z, {
+      absoluteY: spotDef.absoluteY,
+      yOffset: spotDef.yOffset,
+      insideHouse: spotDef.insideHouse,
+    });
+    playWoodenLatchSound(false);
+    set((prev) => ({
+      heldWorldItemId: null,
+      placedWorldItems: {
+        ...prev.placedWorldItems,
+        [heldId]: { x: spotDef.x, y, z: spotDef.z, spotId },
+      },
+      worldInteractionRevision: prev.worldInteractionRevision + 1,
+      actionFeedback: `${itemDef.title} auf ${spotDef.title} abgestellt.`,
+    }));
+  },
+  dropHeldWorldItemAtCharacter: () => {
+    const heldId = get().heldWorldItemId;
+    if (!heldId) return;
+    const itemDef = INTERACTIVE_PICKUPS.find((p) => p.id === heldId);
+    if (!itemDef) return;
+    const x = characterMotionState.x + Math.sin(characterMotionState.yaw) * 0.55;
+    const z = characterMotionState.z + Math.cos(characterMotionState.yaw) * 0.55;
+    const y = characterMotionState.y;
+    playWoodenLatchSound(false);
+    set((prev) => ({
+      heldWorldItemId: null,
+      placedWorldItems: {
+        ...prev.placedWorldItems,
+        [heldId]: { x, y, z },
+      },
+      worldInteractionRevision: prev.worldInteractionRevision + 1,
+      actionFeedback: `${itemDef.title} behutsam abgestellt.`,
+    }));
+  },
+  pickUpPaperBoat: (boatId, options) => {
+    const state = get();
+    if (state.heldWorldItemId) {
+      set({ actionFeedback: 'Stelle zuerst den getragenen Gegenstand ab.' });
+      return false;
+    }
+    if (state.heldPaperBoatId && state.heldPaperBoatId !== boatId) {
+      set({ actionFeedback: 'Setze zuerst dein aktuelles Papierboot ins Wasser.' });
+      return false;
+    }
+    const spec = getPaperBoatSpec(boatId);
+    if (!spec) return false;
+    setPaperBoatHeldRuntime(boatId);
+    playPaperRustleSound();
+    set((prev) => ({
+      heldPaperBoatId: boatId,
+      activePaperBoatIds: prev.activePaperBoatIds.includes(boatId)
+        ? prev.activePaperBoatIds
+        : [...prev.activePaperBoatIds, boatId],
+      worldInteractionRevision: prev.worldInteractionRevision + 1,
+      actionFeedback: options?.silentFeedback
+        ? prev.actionFeedback
+        : `${spec.title} aufgenommen — klicke ins Wasser oder drücke E am Ufer zum Aussetzen.`,
+    }));
+    return true;
+  },
+  launchHeldPaperBoatAt: (x, z) => {
+    const heldId = get().heldPaperBoatId;
+    if (!heldId) return false;
+    const spec = getPaperBoatSpec(heldId);
+    if (!spec) return false;
+
+    const placement = resolveBoatWaterPlacement(x, z, heldId);
+    if (!placement) {
+      set({
+        actionFeedback:
+          'Hier ist kein geeignetes Wasser — wähle eine freie Stelle im Bach, Becken oder Quelllauf.',
+      });
+      return false;
+    }
+
+    placePaperBoatInWaterRuntime(heldId, placement.x, placement.z);
+    playWaterMechanismSound();
+    const zoneMsg =
+      placement.cur.zone === 'spring'
+        ? `${spec.title} gleitet im Quelllauf Richtung Wasserfall!`
+        : `${spec.title} gleitet sanft aufs Wasser!`;
+
+    set((prev) => ({
+      heldPaperBoatId: null,
+      worldInteractionRevision: prev.worldInteractionRevision + 1,
+      actionFeedback: zoneMsg,
+    }));
+    return true;
+  },
+  launchHeldPaperBoatNearCharacter: () => {
+    const heldId = get().heldPaperBoatId;
+    if (!heldId) return false;
+    const spec = getPaperBoatSpec(heldId);
+    if (!spec) return false;
+
+    const spot = findNearestValidWaterLaunchPoint(
+      characterMotionState.x,
+      characterMotionState.z,
+      characterMotionState.y,
+      characterMotionState.yaw,
+      heldId,
+    );
+    if (!spot) {
+      set({
+        actionFeedback:
+          'Tritt näher ans Wasser, auf die Brücke oder an den Quelllauf (oder klicke direkt aufs Wasser).',
+      });
+      return false;
+    }
+
+    placePaperBoatInWaterRuntime(heldId, spot.x, spot.z);
+    playWaterMechanismSound();
+    const zoneMsg =
+      spot.cur.zone === 'spring'
+        ? `${spec.title} gleitet im Quelllauf Richtung Wasserfall!`
+        : `${spec.title} gleitet sanft aufs Wasser!`;
+
+    set((prev) => ({
+      heldPaperBoatId: null,
+      worldInteractionRevision: prev.worldInteractionRevision + 1,
+      actionFeedback: zoneMsg,
+    }));
+    return true;
+  },
+  foldExtraPaperBoat: () => {
+    const state = get();
+    if (state.currentArea !== 'whispering-brook') return false;
+    if (state.heldWorldItemId) {
+      set({ actionFeedback: 'Stelle zuerst den getragenen Gegenstand ab.' });
+      return false;
+    }
+    if (state.heldPaperBoatId) {
+      set({ actionFeedback: 'Setze zuerst das Papierboot in deiner Hand ins Wasser.' });
+      return false;
+    }
+    const nextSpec = PAPER_BOAT_SPECS.find(
+      (b) => !state.activePaperBoatIds.includes(b.id),
+    );
+    if (!nextSpec) {
+      set({ actionFeedback: 'Alle drei Papierboote sind bereits gefaltet.' });
+      return false;
+    }
+    setPaperBoatHeldRuntime(nextSpec.id);
+    playPaperRustleSound();
+    set((prev) => ({
+      heldPaperBoatId: nextSpec.id,
+      activePaperBoatIds: [...prev.activePaperBoatIds, nextSpec.id],
+      worldInteractionRevision: prev.worldInteractionRevision + 1,
+      actionFeedback: `${nextSpec.title} gefaltet — wähle eine Wasserstelle im Bach oder an der Quelle!`,
+    }));
+    return true;
+  },
+  inspectWorldFeature: (inspectId) => {
+    const def = INTERACTIVE_INSPECTABLES.find((i) => i.id === inspectId);
+    if (!def) return;
+    if (def.opensTelescopeModal) {
+      playCrystalResonanceSound(3);
+      set({
+        telescopeModalOpen: true,
+        inspectedFeature: null,
+        journalOpen: false,
+        actionFeedback: 'Du blickst durch das Messing-Teleskop in die Tiefen des Nachthimmels.',
+      });
+      return;
+    }
+    playPaperRustleSound();
+    set((prev) => {
+      const alreadyFound = prev.discoveredSecretFeatures.includes(def.id);
+      const nextFound =
+        def.isSecret && !alreadyFound
+          ? [...prev.discoveredSecretFeatures, def.id]
+          : prev.discoveredSecretFeatures;
+      return {
+        inspectedFeature: {
+          id: def.id,
+          title: def.title,
+          subtitle: def.subtitle,
+          body: def.body,
+          loreTag: def.loreTag,
+        },
+        discoveredSecretFeatures: nextFound,
+        worldInteractionRevision: prev.worldInteractionRevision + 1,
+        actionFeedback:
+          def.isSecret && !alreadyFound
+            ? `Verborgener Ort entdeckt: ${def.title}!`
+            : def.title,
+      };
+    });
+  },
+  closeInspectedFeature: () => set({ inspectedFeature: null }),
+});

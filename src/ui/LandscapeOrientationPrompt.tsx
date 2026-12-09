@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Smartphone, RotateCw, Check, X } from 'lucide-react';
+import { Smartphone, RotateCw, X } from 'lucide-react';
 
 export function LandscapeOrientationPrompt() {
   const [isPortraitTouch, setIsPortraitTouch] = useState(false);

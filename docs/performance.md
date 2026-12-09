@@ -1,0 +1,260 @@
+# Performance: Messen, Layer-Entladung, Schatten/AA
+
+Stand: Aufgabe C (Layer-Entladung, Messbarkeit, Schatten/AA-Audit).
+Dieses Dokument beschreibt, wie reproduzierbar gemessen wird, welche
+Entscheidungen getroffen wurden und was hier **nicht** gemessen werden
+konnte. Es enthält bewusst keine FPS-Werte aus der Entwicklungsumgebung:
+Dort steht kein echtes Gerät (Desktop-GPU/Handy) zur Verfügung, und
+Software-GL-Zahlen wären für Raphaels Geräte wertlos.
+
+## 1. Perf-Overlay aktivieren
+
+- URL-Parameter: `?perf=1` an die Adresse anhängen (z. B.
+  `http://localhost:3000/?perf=1`), oder
+- Tastatur: **Shift+P** schaltet das Overlay an/aus (nicht in
+  Eingabefeldern). Auf dem Handy gibt es keine Tastatur — dort
+  `?perf=1` verwenden.
+
+Standardmäßig ist das Overlay aus; dann laufen weder Probe noch Timer,
+und der React-Profiler zeichnet nichts auf.
+
+Angezeigt werden (Aktualisierung 2×/s):
+
+| Wert | Quelle / Bedeutung |
+| --- | --- |
+| Gebiet | `currentArea` aus dem Store |
+| FPS (avg), Frame avg, Frame p95 | Ringpuffer der letzten ≤ 240 Frame-Zeiten (Delta aus `useFrame`, auf 250 ms gekappt, damit Tab-Wechsel die Werte nicht vergiften) |
+| Draw Calls, Dreiecke | `renderer.info.render` |
+| Geometrien, Texturen, Programme | `renderer.info.memory` / `renderer.info.programs` |
+
+Wichtig zur Interpretation: Die Probe (`src/perf/PerfProbe.tsx`) setzt
+`renderer.info.autoReset` aus, setzt die Zähler vor dem Render-Pass
+zurück und liest sie danach. Draw Calls und Dreiecke enthalten damit
+**alle** Pässe eines Frames: Shadow-Pass, Szenen-Render, Bloom-Mips und
+Output-Quad. Das ist zwischen Szenen/Einstellungen vergleichbar, aber
+keine reine „Szenen“-Zahl. Geometrien/Texturen/Programme sind dagegen
+Bestandszahlen des Renderers (was aktuell auf der GPU liegt) — sie sind
+der direkteste Indikator dafür, ob ein Gebietswechsel wirklich
+entlädt: Nach dem Wechsel und einigen Sekunden sollten sie auf dem
+Niveau des neuen Gebiets liegen und bei wiederholtem Hin- und
+Herwechseln nicht weiter wachsen.
+
+Buttons im Overlay:
+
+- **JSON kopieren** — kopiert einen Snapshot (Gebiet, FPS, Frame
+  avg/p95, Samples, Draw Calls, Dreiecke, Geometrien/Texturen/
+  Programme, User-Agent, DPR, Viewport) in die Zwischenablage, zum
+  Einfügen in Notizen/Issues.
+- **Reset** — leert den Frame-Ringpuffer. Vor jeder Messung drücken,
+  damit Anlauf-/Ladeframes nicht in avg/p95 landen.
+
+### React-Profiler
+
+Um Canvas und HUD liegt je eine `<Profiler>`-Komponente
+(`GardenCanvas`, `GardenHud` in `src/App.tsx`). Sie bleibt dauerhaft
+gemountet (sonst würde das Umschalten den Canvas remounten und den
+WebGL-Kontext neu erzeugen); nur die Aufzeichnung ist an den Perf-Modus
+gekoppelt. Aufgezeichnete Commits erscheinen als Zeilen im Overlay und
+als `[perf:profiler] …`-Zeilen in der Browser-Konsole.
+
+Einschränkungen:
+
+- React ruft `Profiler.onRender` nur in Development-/Profiling-Builds
+  auf. Für Profiler-Zahlen also `bun run dev` nutzen; im
+  Produktions-Build (`bun run build` + `bun run preview`) bleiben die
+  Profiler-Zeilen leer, die Frame-/Renderer-Metriken funktionieren
+  dort aber normal.
+- Der Canvas-Profiler misst den DOM-Commit von `<GardenCanvas>`, nicht
+  den R3F-Szenenbaum (eigener Reconciler-Root im Canvas). Er zeigt
+  also z. B. Kosten von Gebietswechseln auf React-Ebene, keine
+  Frame-Kosten.
+
+## 2. Messprotokoll (Desktop und Handy)
+
+Gleiches Vorgehen auf beiden Geräten, damit Zahlen vergleichbar sind:
+
+1. Frisch laden mit `?perf=1`, hohe Qualität an (Standard), keine
+   weiteren Tabs/Apps mit GPU-Last. Auf dem Handy: Gerät nicht am
+   Ladegerät-Throttling-Limit, Helligkeit fest, am besten nach
+   Neustart der Browser-App.
+2. Pro Szene: Szene betreten, **10 s warten** (Texturen/Programme
+   laden, JIT), dann **Reset** drücken, dann **30 s** möglichst
+   gleichmäßig bewegen (Kamera schwenken/laufen), dann **JSON
+   kopieren** und mit Geräte-/Einstellungsnotiz ablegen.
+3. Drei Szenen:
+   - **Erste Wiese**: Startgebiet, Blick über Teich/Haus/Bank,
+     einmal um die Wiese laufen.
+   - **Erweitertes Gebiet**: ein freigeschaltetes Gebiet mit viel
+     Szenerie (z. B. Flüsterbach oder Gewächshaus), ebenfalls
+     durchlaufen. Notieren, welches Gebiet es war — das Overlay
+     zeigt die Area-Id.
+   - **Hausinnenraum**: Gartenhaus betreten (erste Wiese), drinnen
+     umsehen/laufen. Hinweis: Der Innenraum ist Teil von
+     `GardenHouseScene` und wird aktuell auch von außen mitgerendert
+     (Dach wird nur ausgeblendet); die Zahl ist deshalb „Wiese +
+     Innenraum“, kein isolierter Innenraum-Wert.
+4. Optional pro Szene zusätzlich mit „Sparsam“ (hohe Qualität aus,
+   im Journal umschaltbar) messen — das ist der Pfad ohne Bloom.
+   Achtung AA-Hinweis in Abschnitt 4: Für einen fairen
+   Sparsam-Vergleich die Seite nach dem Umschalten neu laden.
+5. Entladungs-Check: Zwischen zwei Gebieten 5× hin- und herwechseln
+   und Geometrien/Texturen/Programme notieren. Sie dürfen nicht
+   monoton wachsen; ein einmaliger Anstieg beim ersten Betreten
+   (Lazy-Chunk + neue Programme) ist normal.
+
+Was hier **nicht** gemessen werden konnte: reale FPS/Frame-Zeiten auf
+Raphaels PC (RTX 3080 Ti) und Handy, der tatsächliche Effekt der
+AA-/Schatten-Änderungen auf Frame-Zeiten, Akku-/Thermik-Verhalten und
+ob der Bloom-Pfad auf dem Handy GPU- oder CPU-limitiert ist. Dafür
+braucht es das Protokoll oben auf den echten Geräten. Verifiziert
+wurden nur Typecheck, Produktions-Build und Bundle-Größen (Abschnitt 6).
+
+## 3. Layer-Klassifikation und Entladung
+
+Die Klassifikation steht als Kommentar in
+`src/world/GardenCanvas.tsx` über der Komponente. Kurzfassung:
+
+- **Global** (einmal gemountet, Gebietswechsel aktualisiert nur
+  Eingaben): `SceneEnvironment`, `SkyDome`, `PhotoCaptureBridge`,
+  `GardenCamera`, `GardenCharacter3D`, `AmbientSoundscapeController`
+  (einzige Sound-Instanz — Remount könnte Ambience doppeln),
+  `WeatherAtmosphere` (Partikel-/Donner-Kontinuität),
+  `GardenPetsLayer` (Ökosystem-Intervall, Breeding-Cooldown,
+  mitwandernde Pets), `MeadowWildlife` (Vogel-Audio-Throttle und
+  Fauna-Zustand sind intern gebietsbewusst), `PlantingGhostRing`,
+  `WaterSplashEffects`, `PostProcessingEffects` und
+  `FirstMeadowTerrain` — trotz des Namens das Terrain **aller**
+  Gebiete; seine Geometrie/Material pro Gebiet werden intern neu
+  erzeugt und disposed.
+- **Gebietsspezifisch**: Erste-Wiese-Set (`GardenPond` …
+  `GardenHouseScene`) bzw. `ExpandedAreasScenery` (eine Unter-Szene
+  pro erweitertem Gebiet), `OuterWorldScenery`, `AreaPortalsLayer`,
+  `TeleportWaystonesLayer`, `MemorySpotsLayer`, `GardenPlantsLayer`,
+  `GardenDecorationsLayer`, `CustomMomentsLayer`, `SurprisesLayer`,
+  `HiddenEasterEggsLayer`, `BotanicalGatherSpotsLayer`,
+  `WorldThemedDecorAndInteractions`, `WorldAmbientThemedProps`,
+  `PetHabitatsAndBowls`. Diese lagen bisher dauerhaft gemountet und
+  haben ihre Kinder nur intern nach `currentArea` gefiltert; jetzt
+  stehen sie in einem `<Fragment key={currentArea}>` und unmounten
+  beim Gebietswechsel vollständig (Hooks, `useFrame`, Intervalle,
+  Subscriptions laufen durch ihre Cleanups). Geprüft: Alle Intervalle/
+  Effekte dieser Layer haben Cleanups, und keiner besitzt Sounds —
+  Remount kann also nichts doppelt laufen lassen.
+- **Sichtweitenabhängig** (zusätzliche Eigenschaft, keine eigene
+  Mount-Logik): `SkyDome` (ferne Kuppel + Fog), `OuterWorldScenery`
+  (Szenerie-Ring an der Fog-Grenze), `WeatherAtmosphere` (Partikel um
+  den Spieler). Es gibt aktuell kein distanzbasiertes Ein-/Ausblenden
+  einzelner Layer; Three.js-Frustum-Culling greift pro Mesh.
+
+Bekannte Grenze: `GardenHouseInterior` wird innerhalb von
+`GardenHouseScene` immer mitgemountet, auch wenn man draußen steht.
+Es nur bei Betreten zu mounten wäre der nächste Entladungs-Schritt,
+braucht aber Sorgfalt bei Dach-Übergang, Foto-Wand-Texturen und
+Interaktionen von außen — deshalb hier nicht angefasst.
+
+## 4. Antialiasing vs. Bloom
+
+Ausgangslage: Canvas-`antialias` war immer an (außer Software-GL),
+während der Bloom-Composer die Szene in ein Render-Target rendert
+(Desktop `samples: 2`, Mobil `samples: 0`, Skalierung 0,72).
+
+Canvas-MSAA wirkt nur auf den Default-Framebuffer. Mit aktivem Bloom
+landet dort nur das finale Fullscreen-Quad des `OutputPass` — keine
+Geometriekanten, also kein sichtbarer Nutzen, aber ein multisampled
+Default-Buffer kostet Speicher/Bandbreite (auf Tile-GPUs im Handy
+besonders). Die eigentliche Kantenglättung kommt im Bloom-Pfad aus
+`samples: 2` des Render-Targets (Desktop); auf Mobilgeräten gab es mit
+`samples: 0` schon vorher kein MSAA auf der Szene — Canvas-AA hat dort
+nie geholfen.
+
+Entscheidung: Ist Bloom beim Start aktiv (hohe Qualität an, kein
+Software-GL), wird Canvas-AA deaktiviert. Keine sichtbare
+Verschlechterung im Bloom-Modus zu erwarten, auf keiner Plattform.
+`gl.antialias` ist aber nur zur Erstellungszeit setzbar: Wer in
+derselben Sitzung auf „Sparsam“ schaltet (Bloom aus, direkt auf den
+Canvas gerendert), rendert bis zum Reload ohne Canvas-AA. Wer in
+„Sparsam“ startet, behält AA. Das ist der bewusste Kompromiss, um
+nicht bei jedem Qualitätswechsel den WebGL-Kontext neu zu erzeugen.
+
+Nicht geändert: Mobile `samples: 0`. `samples: 2` auf dem Handy wäre
+der Weg zu echtem MSAA dort, kostet aber Bandbreite im
+HalfFloat-Target — erst nach Messung nach Abschnitt 2 entscheiden.
+
+Nebenfund, behoben: `PostProcessingEffects` registriert immer ein
+`useFrame` mit Priorität 1, was R3Fs Auto-Render deaktiviert. Bei
+deaktiviertem Bloom (Sparsam/Software-GL) wurde dadurch gar nichts
+gerendert. Der Disabled-Pfad rendert jetzt direkt
+(`gl.render(scene, camera)`).
+
+## 5. Schatten-Audit
+
+Die Shadow-Kamera deckt ±20 m ab; bei 2048² (Desktop) ist ein
+Shadow-Texel ≈ 2 cm, bei 1024² (Mobil) ≈ 4 cm. Objekte unter ~8 cm
+werfen damit Sub-Texel-Schatten, die im PCFSoft-Blur (Radius 3,2)
+untergehen — sie kosten aber je einen Draw Call im Shadow-Pass.
+
+Entfernt wurde `castShadow` nur bei eindeutig unkritischen kleinen
+Partikeln/Dekorationen: Blütenblätter aller Morphologien in
+`FlowerPlant3D` (Zentren/Glöckchen/Knospen/Blätter werfen weiter),
+Vogel-Kopf/Flügel/Schwanz in `MeadowWildlife` (Torso bleibt),
+distante instanziierte Blumen/Farne in `OuterWorldScenery` (weitgehend
+außerhalb der Shadow-Kamera), Socken-/Ärmelbündchen und Keks am
+Charakter, Windspiel-Röhrchen, Girlanden-Stifte, Wachssiegel, Tassen
+und Gebäck in Picknick-/Perimeter-Szenerie sowie eine Tasse in
+`ExpandedAreasDecorations`.
+
+Zählung (JSX-Vorkommen von `castShadow` in `src/`, per `grep`):
+**735 → 706** (−29 Stellen; Laufzeit-Instanzen sind mehr, weil viele
+Stellen in `.map()`-Schleifen stehen, z. B. 8–16 Blütenblätter pro
+Blüte). Nicht angefasst: alles, was die Silhouette trägt (Bäume, Haus,
+Charakter-Körper, Pflanzenstängel/-blätter, Möbel, Felsen, distante
+Baumkronen).
+
+## 6. Ressourcenbesitz (Geometrien/Materialien/Texturen)
+
+Regeln, wie sie im Code gelebt werden (geprüft in den angefassten
+Dateien und den zentralen Caches):
+
+- **JSX-Elemente** (`<sphereGeometry>`, `<meshStandardMaterial>` …)
+  besitzt R3F und disposed sie beim Unmount automatisch.
+- **Per `useMemo` erzeugte Objekte**, die als `geometry=`/`material=`-
+  Prop übergeben werden, besitzt die erzeugende Komponente; sie
+  disposed sie im `useEffect`-Cleanup (Muster z. B. in
+  `MeadowFoliage`, `OuterWorldScenery`, `MeadowWildlife`,
+  `FlowerPlant3D`, `GardenCharacter3D`). R3F disposed Props-Objekte
+  nicht selbst — wer das Muster bricht, leakt GPU-Speicher pro
+  Gebietswechsel, was der Entladungs-Check in Abschnitt 2 sichtbar
+  macht.
+- **Geteilte Caches mit App-Lebensdauer**, bewusst nie disposed:
+  prozedurale Texturen (`src/world/proceduralTextures.ts`,
+  `TEXTURE_CACHE`), Blüten-Geometrie-Bank
+  (`src/plants/flowerGeometries.ts`), Halo-Textur
+  (`src/world/organicGeometries.ts`). Konsumenten dürfen diese
+  Texturen/Geometrien **nicht** disposen; sie disposen nur ihre
+  eigenen Materialien, die sie referenzieren.
+- **Terrain** (`FirstMeadowTerrain`): Geometrie + Material pro Gebiet,
+  beide im Cleanup disposed; die Texturen kommen aus dem Cache.
+- **Post-Processing**: `EffectComposer.dispose()` gibt beide internen
+  Render-Targets und den Copy-Pass frei; Bloom- und Output-Pass
+  besitzen eigene Targets/Materialien. Gefunden und behoben:
+  `outputPass.dispose()` fehlte im Cleanup von
+  `PostProcessingEffects`.
+- **Szenen-Environment**: PMREM-Render-Target wird im Cleanup
+  disposed, `scene.environment` zurückgesetzt; Shadow-Map wird bei
+  Größenwechsel disposed.
+
+Offen/nicht auditiert: Dateien außerhalb des Aufgabe-C-Umfangs wurden
+nicht flächendeckend auf fehlende `dispose`-Aufrufe geprüft. Der
+Entladungs-Check (Abschnitt 2, Punkt 5) ist das praktische Netz dafür.
+
+## 7. Verifikation
+
+- `bun run typecheck` — bestanden.
+- `bun run build` — bestanden. Bundle (initiales JS):
+  vorher 2.005,69 kB (gzip 533,19 kB), nachher 2.010,28 kB
+  (gzip 534,80 kB), also +4,59 kB (+1,61 kB gzip) für Overlay/Probe/
+  Profiler-Anbindung; CSS +1,00 kB durch die Overlay-Klassen. Das
+  Perf-Overlay wird mitgebündelt (kein Lazy-Chunk), damit Shift+P
+  ohne Nachladen funktioniert.
+- Keine Laufzeit-/FPS-Messung möglich (kein echtes Gerät in der
+  Entwicklungsumgebung) — siehe Abschnitt 2.

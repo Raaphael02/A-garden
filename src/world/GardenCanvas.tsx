@@ -1,4 +1,12 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  Suspense,
+  lazy,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getGraphicsCapabilities } from '../core/graphics';
@@ -45,6 +53,8 @@ import { WorldAmbientThemedProps } from './props/WorldAmbientThemedProps';
 import { PetHabitatsAndBowls } from './props/PetHabitatsAndBowls';
 import { AmbientSoundscapeController } from './AmbientSoundscapeController';
 import { PostProcessingEffects } from './PostProcessingEffects';
+import { PerfProbe } from '../perf/PerfProbe';
+import { usePerfMode } from '../perf/perfMode';
 
 /**
  * The expanded regions are by far the largest scenery modules. Loading them
@@ -129,9 +139,9 @@ function HerbVisualOverlay({
 
     update();
     const timer = window.setInterval(update, 180);
+    const container = containerRef.current;
     return () => {
       window.clearInterval(timer);
-      const container = containerRef.current;
       if (container && activePhotoFilter === 'none') {
         container.style.filter = 'none';
       }
@@ -153,11 +163,45 @@ function HerbVisualOverlay({
   );
 }
 
+/**
+ * World-layer classification (see docs/performance.md):
+ *
+ * Global — mounted once for the whole session, area changes only update
+ * their inputs. Deliberately NOT remounted per area:
+ *   SceneEnvironment, SkyDome (sichtweitenabhängig: far dome + fog),
+ *   PhotoCaptureBridge, GardenCamera, GardenCharacter3D,
+ *   AmbientSoundscapeController (single sound instance — remounting
+ *   would risk doubled ambience), WeatherAtmosphere (particle/thunder
+ *   continuity, sichtweitenabhängig around the player),
+ *   GardenPetsLayer (ecosystem interval, breeding cooldown, pets that
+ *   follow across areas), MeadowWildlife (bird-audio throttle and fauna
+ *   state are area-aware internally), PlantingGhostRing and
+ *   WaterSplashEffects (transient interaction feedback in every area),
+ *   PostProcessingEffects, and FirstMeadowTerrain — despite the name it
+ *   is the terrain of *every* area; its per-area geometry/material are
+ *   recreated and disposed on area change inside the component.
+ *
+ * Gebietsspezifisch — content exists only for the active area. These
+ * sit in a <Fragment key={currentArea}> below so the whole layer
+ * (hooks, useFrame, intervals, subscriptions) really unmounts on area
+ * change instead of staying mounted with swapped children. Their
+ * intervals/effects all have cleanups (verified), and none of them own
+ * sounds, so remounting cannot double-run effects:
+ *   first-meadow set (GardenPond … GardenHouseScene) /
+ *   ExpandedAreasScenery (one sub-scene per expanded area),
+ *   OuterWorldScenery (also sichtweitenabhängig: distant scenery ring
+ *   at the fog boundary), AreaPortalsLayer, TeleportWaystonesLayer,
+ *   MemorySpotsLayer, GardenPlantsLayer, GardenDecorationsLayer,
+ *   CustomMomentsLayer, SurprisesLayer, HiddenEasterEggsLayer,
+ *   BotanicalGatherSpotsLayer, WorldThemedDecorAndInteractions,
+ *   WorldAmbientThemedProps, PetHabitatsAndBowls.
+ */
 export function GardenCanvas() {
   const [contextLost, setContextLost] = useState(false);
   const capabilities = useMemo(() => getGraphicsCapabilities(), []);
   const highQuality = useGameStore((state) => state.highQuality);
   const currentArea = useGameStore((state) => state.currentArea);
+  const perfEnabled = usePerfMode();
   const photoModeActive = useGameStore((state) => state.photoModeActive);
   const photoFilter = useGameStore((state) => state.photoFilter);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -175,6 +219,23 @@ export function GardenCanvas() {
   );
 
   const shadowsEnabled = capabilities.shadowsEnabled && highQuality;
+  const bloomEnabled = highQuality && !capabilities.isSoftwareGl;
+  // Canvas antialiasing only affects the default framebuffer. While
+  // Bloom is active the scene renders into the composer's render target
+  // (samples=2 on desktop, samples=0 on mobile) and the canvas only
+  // receives the final fullscreen quad, so canvas MSAA buys nothing but
+  // still costs a multisampled default buffer. It is therefore disabled
+  // when Bloom is on at startup — no visible change in that mode on
+  // either platform. gl.antialias is creation-time only: if the user
+  // later switches to low quality (Bloom off, direct-to-canvas render)
+  // in the same session, that mode runs without canvas AA until reload;
+  // starting in low quality keeps AA. See docs/performance.md.
+  const initialBloomEnabled = useMemo(
+    () =>
+      useGameStore.getState().highQuality && !capabilities.isSoftwareGl,
+    [capabilities],
+  );
+  const canvasAntialias = capabilities.antialias && !initialBloomEnabled;
   const maxDpr = highQuality ? capabilities.maxDpr : 1;
   const shadowMapSize = highQuality
     ? capabilities.shadowMapSize
@@ -201,7 +262,7 @@ export function GardenCanvas() {
         dpr={capabilities.isSoftwareGl ? 1 : [1, maxDpr]}
         camera={{ position: initialCameraPosition, fov: 44, near: 0.2, far: 240 }}
         gl={{
-          antialias: capabilities.antialias,
+          antialias: canvasAntialias,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
           toneMappingExposure: 1.05,
@@ -239,39 +300,51 @@ export function GardenCanvas() {
         <PhotoCaptureBridge />
         <GardenCamera isSoftwareGl={capabilities.isSoftwareGl} />
         <FirstMeadowTerrain hoverTargetRef={hoverTargetRef} />
-        {currentArea === 'first-meadow' ? (
-          <>
-            <GardenPond />
-            <GardenPath />
-            <GardenBench />
-            <MeadowTree />
-            <MeadowFoliage />
-            <MeadowPerimeterScenery />
-            <MeadowPicnicSpot />
-            <GardenHouseScene />
-          </>
-        ) : (
-          <Suspense fallback={null}>
-            <ExpandedAreasScenery
-              areaId={currentArea}
-              isSoftwareGl={capabilities.isSoftwareGl}
-            />
-          </Suspense>
-        )}
-        <OuterWorldScenery areaId={currentArea} />
-        <AreaPortalsLayer />
-        <TeleportWaystonesLayer />
-        <MemorySpotsLayer />
-        <GardenPlantsLayer />
-        <GardenDecorationsLayer />
-        <CustomMomentsLayer />
-        <SurprisesLayer />
-        <HiddenEasterEggsLayer />
-        <BotanicalGatherSpotsLayer />
-        <WorldThemedDecorAndInteractions areaId={currentArea} />
-        <WorldAmbientThemedProps areaId={currentArea} />
+        {/*
+          Gebietsspezifische Layer (classification above): keying the
+          fragment by currentArea unmounts the previous area's layers
+          entirely — hooks, intervals and useFrame subscriptions run
+          their cleanups — instead of keeping the layer components
+          mounted with internally filtered children.
+        */}
+        <Fragment key={`${currentArea}-scenery`}>
+          {currentArea === 'first-meadow' ? (
+            <>
+              <GardenPond />
+              <GardenPath />
+              <GardenBench />
+              <MeadowTree />
+              <MeadowFoliage />
+              <MeadowPerimeterScenery />
+              <MeadowPicnicSpot />
+              <GardenHouseScene />
+            </>
+          ) : (
+            <Suspense fallback={null}>
+              <ExpandedAreasScenery
+                areaId={currentArea}
+                isSoftwareGl={capabilities.isSoftwareGl}
+              />
+            </Suspense>
+          )}
+          <OuterWorldScenery areaId={currentArea} />
+          <AreaPortalsLayer />
+          <TeleportWaystonesLayer />
+          <MemorySpotsLayer />
+          <GardenPlantsLayer />
+          <GardenDecorationsLayer />
+          <CustomMomentsLayer />
+          <SurprisesLayer />
+          <HiddenEasterEggsLayer />
+          <BotanicalGatherSpotsLayer />
+          <WorldThemedDecorAndInteractions areaId={currentArea} />
+          <WorldAmbientThemedProps areaId={currentArea} />
+        </Fragment>
         <GardenCharacter3D />
-        <PetHabitatsAndBowls areaId={currentArea} />
+        {/* Second keyed fragment only to preserve the original render order. */}
+        <Fragment key={`${currentArea}-habitats`}>
+          <PetHabitatsAndBowls areaId={currentArea} />
+        </Fragment>
         <GardenPetsLayer />
         <MeadowWildlife />
         <WeatherAtmosphere />
@@ -279,9 +352,10 @@ export function GardenCanvas() {
         <PlantingGhostRing hoverTargetRef={hoverTargetRef} />
         <WaterSplashEffects />
         <PostProcessingEffects
-          enabled={highQuality && !capabilities.isSoftwareGl}
+          enabled={bloomEnabled}
           isMobile={capabilities.isMobile}
         />
+        {perfEnabled && <PerfProbe />}
       </Canvas>
       <HerbVisualOverlay
         containerRef={containerRef}

@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/immutability -- R3F scene component: three.js objects are created once (useMemo/refs) and mutated imperatively in useFrame. The React Compiler is not used; making this immutable would require rewriting the render loop. */
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -45,8 +46,6 @@ const _wishDir = new THREE.Vector3();
 const _collisionOut = { x: 0, z: 0 };
 const GARDEN_HOUSE_BASE_GROUND_Y =
   getFirstMeadowHeight(GARDEN_HOUSE_CENTER.x, GARDEN_HOUSE_CENTER.z) - 0.04;
-const GLADE_BRIDGE_BASE_Y =
-  getFirstMeadowHeight(FIRST_MEADOW_GLADE_BRIDGE.x, FIRST_MEADOW_GLADE_BRIDGE.z) - 0.02;
 
 function getFirstMeadowSurfaceHeight(
   x: number,
@@ -544,11 +543,7 @@ export function GardenCharacter3D() {
       state.standUpOrWakeUp();
     }
 
-    let groundY = getAreaHeight(
-      state.currentArea,
-      characterMotionState.x,
-      characterMotionState.z,
-    );
+    let groundY: number;
 
     if (characterMotionState.pose !== 'stand') {
       characterMotionState.vx = 0;
@@ -1252,7 +1247,7 @@ export function GardenCharacter3D() {
               <capsuleGeometry args={[0.044, 0.11, 8, 12]} />
             </mesh>
             {/* Cozy Cream Sock Cuff */}
-            <mesh position={[0, -0.155, 0]} material={materials.blouse} castShadow>
+            <mesh position={[0, -0.155, 0]} material={materials.blouse}>
               <cylinderGeometry args={[0.048, 0.046, 0.036, 14]} />
             </mesh>
             {/* Sculpted Rounded Garden Boot */}
@@ -1288,7 +1283,7 @@ export function GardenCharacter3D() {
             <mesh position={[0, -0.09, 0]} material={materials.legging} castShadow receiveShadow>
               <capsuleGeometry args={[0.044, 0.11, 8, 12]} />
             </mesh>
-            <mesh position={[0, -0.155, 0]} material={materials.blouse} castShadow>
+            <mesh position={[0, -0.155, 0]} material={materials.blouse}>
               <cylinderGeometry args={[0.048, 0.046, 0.036, 14]} />
             </mesh>
             <group position={[0, -0.195, 0.022]}>
@@ -1382,7 +1377,7 @@ export function GardenCharacter3D() {
                 <capsuleGeometry args={[0.034, 0.085, 8, 12]} />
               </mesh>
               {/* Soft Cream Sleeve Cuff */}
-              <mesh position={[0, -0.115, 0]} material={materials.blouse} castShadow>
+              <mesh position={[0, -0.115, 0]} material={materials.blouse}>
                 <cylinderGeometry args={[0.038, 0.041, 0.028, 12]} />
               </mesh>
               {/* Delicate Hand with Palm, Fingers & Thumb */}
@@ -1430,7 +1425,7 @@ export function GardenCharacter3D() {
               <mesh position={[0, -0.065, 0]} material={materials.knit} castShadow receiveShadow>
                 <capsuleGeometry args={[0.034, 0.085, 8, 12]} />
               </mesh>
-              <mesh position={[0, -0.115, 0]} material={materials.blouse} castShadow>
+              <mesh position={[0, -0.115, 0]} material={materials.blouse}>
                 <cylinderGeometry args={[0.038, 0.041, 0.028, 12]} />
               </mesh>
               <group position={[0, -0.148, 0.005]}>
@@ -1512,7 +1507,7 @@ export function GardenCharacter3D() {
                   rotation={[0.35, 0.2, 0]}
                   visible={false}
                 >
-                  <mesh material={materials.herbCookie} castShadow>
+                  <mesh material={materials.herbCookie}>
                     <cylinderGeometry args={[0.026, 0.026, 0.012, 12]} />
                   </mesh>
                   <mesh position={[0.008, 0.006, 0.006]} material={materials.hairDark}>

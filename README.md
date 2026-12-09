@@ -33,6 +33,13 @@ TypeScript-Prüfung ausführen:
 bun run typecheck
 ```
 
+Linting (ESLint + TypeScript) und Unit-Tests (Vitest) ausführen:
+
+```bash
+bun run lint
+bun run test
+```
+
 Produktions-Build erzeugen:
 
 ```bash

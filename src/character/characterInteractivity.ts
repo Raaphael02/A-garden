@@ -1560,6 +1560,8 @@ export function useNearbyInteractiveTarget(
 
   useEffect(() => {
     if (!enabled) {
+      // Reset stale proximity state when interaction is disabled.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setNearby(null);
       return;
     }

@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/immutability -- R3F scene component: three.js objects are created once (useMemo/refs) and mutated imperatively in useFrame. The React Compiler is not used; making this immutable would require rewriting the render loop. */
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -20,7 +21,6 @@ import {
   buildPerchesForArea,
   pickNextPerchIndex,
   type BirdPerch,
-  type BirdSpeciesId,
 } from './birdBehavior';
 import {
   POND_CENTER,
@@ -745,7 +745,7 @@ export function MeadowWildlife() {
 
       let wingFlap = 0;
       let tailBob = 0;
-      let hopY = 0;
+      let hopY: number;
 
       if (b.mode === 'perched') {
         const perch = perches[b.perchIndex];
@@ -1259,7 +1259,7 @@ export function MeadowWildlife() {
               }}
               position={[0, 0.072, 0.044]}
             >
-              <mesh castShadow>
+              <mesh>
                 <sphereGeometry args={[0.024, 12, 10]} />
                 <meshPhysicalMaterial
                   color={sp.bodyColor}
@@ -1310,7 +1310,7 @@ export function MeadowWildlife() {
               }}
               position={[0, 0.042, -0.042]}
             >
-              <mesh geometry={birdTailFanGeo} rotation={[-0.12, 0, 0]} castShadow>
+              <mesh geometry={birdTailFanGeo} rotation={[-0.12, 0, 0]}>
                 <meshPhysicalMaterial
                   color={sp.wingColor}
                   normalMap={furTex.normalMap}
@@ -1356,7 +1356,7 @@ export function MeadowWildlife() {
               }}
               position={[-0.024, 0.052, 0.005]}
             >
-              <mesh geometry={birdWingLeftGeo} castShadow>
+              <mesh geometry={birdWingLeftGeo}>
                 <meshPhysicalMaterial
                   color={sp.wingColor}
                   normalMap={furTex.normalMap}
@@ -1372,7 +1372,7 @@ export function MeadowWildlife() {
               }}
               position={[0.024, 0.052, 0.005]}
             >
-              <mesh geometry={birdWingRightGeo} castShadow>
+              <mesh geometry={birdWingRightGeo}>
                 <meshPhysicalMaterial
                   color={sp.wingColor}
                   normalMap={furTex.normalMap}

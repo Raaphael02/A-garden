@@ -91,6 +91,8 @@ export function TouchControlsOverlay() {
       characterVirtualInput.sprint = false;
       characterVirtualInput.lookDeltaX = 0;
       characterVirtualInput.lookDeltaY = 0;
+      // Reset joystick visuals when the overlay is hidden.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setKnobOffset({ x: 0, y: 0 });
       setJoystickEngaged(false);
     }

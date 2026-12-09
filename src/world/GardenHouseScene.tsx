@@ -1357,7 +1357,7 @@ export function GardenHouseScene() {
         {houseInterior.extraFairyLights && (
           <group position={[0, 0, 1.98]}>
             {[-1.25, 1.25].map((px, idx) => (
-              <mesh key={`peg-${idx}`} position={[px, 0.92, -0.02]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+              <mesh key={`peg-${idx}`} position={[px, 0.92, -0.02]} rotation={[Math.PI / 2, 0, 0]}>
                 <cylinderGeometry args={[0.016, 0.018, 0.06, 6]} />
                 <meshStandardMaterial color="#4b3222" roughness={0.8} />
               </mesh>

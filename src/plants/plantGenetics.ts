@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { gameRandom, type RandomSource } from '../core/random';
 import { getGrowthStage } from '../growth/growthEngine';
 import type {
   PlantGeneticTraits,
@@ -48,6 +49,7 @@ export function findHybridSpeciesForParents(
 export function crossbreedPlants(
   plantA: PlantInstanceRecord,
   plantB: PlantInstanceRecord,
+  rng: RandomSource = gameRandom.next,
 ): CrossbreedOutcome | null {
   const specA = getPlantSpecies(plantA.speciesId);
   const specB = getPlantSpecies(plantB.speciesId);
@@ -65,7 +67,7 @@ export function crossbreedPlants(
       (hybridSpec.defaultTraits.scaleMultiplier +
         (plantA.traits.scaleMultiplier + plantB.traits.scaleMultiplier) * 0.5) *
         0.5 +
-        (Math.random() - 0.5) * 0.04,
+        (rng() - 0.5) * 0.04,
       0.9,
       1.28,
     );
@@ -94,16 +96,16 @@ export function crossbreedPlants(
   }
 
   // Inherited trait-variation seed when crossing same species or non-recipe pairs
-  const chosenDominant = Math.random() < 0.5 ? plantA : plantB;
+  const chosenDominant = rng() < 0.5 ? plantA : plantB;
   const chosenSpec = getPlantSpecies(chosenDominant.speciesId) ?? specA;
 
   const palettePick =
     chosenSpec.petalVariants[
-      Math.floor(Math.random() * chosenSpec.petalVariants.length)
+      Math.floor(rng() * chosenSpec.petalVariants.length)
     ] ?? chosenDominant.traits.petalColor;
 
   const blendedPetal = blendHexColors(
-    blendHexColors(plantA.traits.petalColor, plantB.traits.petalColor, 0.45 + Math.random() * 0.2),
+    blendHexColors(plantA.traits.petalColor, plantB.traits.petalColor, 0.45 + rng() * 0.2),
     palettePick,
     0.35,
   );
@@ -115,14 +117,14 @@ export function crossbreedPlants(
   const avgScale =
     (plantA.traits.scaleMultiplier + plantB.traits.scaleMultiplier) * 0.5;
   const mutatedScale = THREE.MathUtils.clamp(
-    avgScale + (Math.random() - 0.42) * 0.14,
+    avgScale + (rng() - 0.42) * 0.14,
     0.86,
     1.28,
   );
 
   const avgGlow =
     (plantA.traits.glowIntensity + plantB.traits.glowIntensity) * 0.5;
-  const shimmerRoll = Math.random();
+  const shimmerRoll = rng();
   const mutatedGlow = THREE.MathUtils.clamp(
     avgGlow + (shimmerRoll > 0.55 ? 0.08 : 0.02),
     0,
@@ -160,8 +162,13 @@ export function findNearestBloomingNeighbor(
   allPlants: PlantInstanceRecord[],
   maxDistance = 2.8,
 ): PlantInstanceRecord | null {
-  let closest: PlantInstanceRecord | null = null;
-  let bestDistSq = maxDistance * maxDistance;
+  // Track same- and different-species neighbors separately: a different
+  // species within range is preferred for crossbreeding discovery, even
+  // when a same-species plant stands closer (or was listed first).
+  let closestSame: PlantInstanceRecord | null = null;
+  let closestDifferent: PlantInstanceRecord | null = null;
+  let bestSameDistSq = maxDistance * maxDistance;
+  let bestDifferentDistSq = maxDistance * maxDistance;
 
   for (const candidate of allPlants) {
     if (candidate.id === plant.id) continue;
@@ -171,16 +178,18 @@ export function findNearestBloomingNeighbor(
     const dx = candidate.position[0] - plant.position[0];
     const dz = candidate.position[2] - plant.position[2];
     const distSq = dx * dx + dz * dz;
-    if (distSq < bestDistSq) {
-      // Prefer different species if within range for exciting discovery
-      if (!closest || candidate.speciesId !== plant.speciesId) {
-        bestDistSq = distSq;
-        closest = candidate;
+    if (candidate.speciesId !== plant.speciesId) {
+      if (distSq < bestDifferentDistSq) {
+        bestDifferentDistSq = distSq;
+        closestDifferent = candidate;
       }
+    } else if (distSq < bestSameDistSq) {
+      bestSameDistSq = distSq;
+      closestSame = candidate;
     }
   }
 
-  return closest;
+  return closestDifferent ?? closestSame;
 }
 
 export function formatTraitSummary(traits: PlantGeneticTraits): string {

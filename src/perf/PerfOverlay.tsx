@@ -1,0 +1,154 @@
+import { useEffect, useState } from 'react';
+import { useGameStore } from '../state/useGameStore';
+import {
+  installPerfModeShortcut,
+  perfStats,
+  profilerStats,
+  resetPerfStats,
+  summarizeFrameTimes,
+  usePerfMode,
+} from './perfMode';
+
+interface OverlaySnapshot {
+  fps: number;
+  avgMs: number;
+  p95Ms: number;
+  sampleCount: number;
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  programs: number;
+  hasSample: boolean;
+  profilerLines: string[];
+}
+
+function takeSnapshot(): OverlaySnapshot {
+  const summary = summarizeFrameTimes(perfStats.frameTimesMs);
+  return {
+    ...summary,
+    drawCalls: perfStats.drawCalls,
+    triangles: perfStats.triangles,
+    geometries: perfStats.geometries,
+    textures: perfStats.textures,
+    programs: perfStats.programs,
+    hasSample: perfStats.updatedAt > 0,
+    profilerLines: [...profilerStats.entries()].map(
+      ([id, aggregate]) =>
+        `${id}: ${aggregate.commits} commits, avg ${(
+          aggregate.totalActualMs / Math.max(1, aggregate.commits)
+        ).toFixed(2)} ms, max ${aggregate.maxActualMs.toFixed(2)} ms`,
+    ),
+  };
+}
+
+/**
+ * DOM half of the perf overlay. Always mounted (it owns the Shift+P
+ * shortcut) but renders nothing and runs no timers while perf mode is
+ * off. While on, it polls the probe's stats bag twice a second instead
+ * of subscribing per frame, to keep measurement overhead negligible.
+ */
+export function PerfOverlay() {
+  const perfEnabled = usePerfMode();
+  const currentArea = useGameStore((state) => state.currentArea);
+  const [snapshot, setSnapshot] = useState<OverlaySnapshot>(takeSnapshot);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => installPerfModeShortcut(), []);
+
+  useEffect(() => {
+    if (!perfEnabled) return;
+    resetPerfStats();
+    // Show the first snapshot immediately instead of after one interval.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSnapshot(takeSnapshot());
+    const timer = window.setInterval(() => {
+      setSnapshot(takeSnapshot());
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [perfEnabled]);
+
+  if (!perfEnabled) return null;
+
+  const copySnapshot = async () => {
+    const payload = {
+      area: currentArea,
+      fps: Number(snapshot.fps.toFixed(1)),
+      frameAvgMs: Number(snapshot.avgMs.toFixed(2)),
+      frameP95Ms: Number(snapshot.p95Ms.toFixed(2)),
+      frameSamples: snapshot.sampleCount,
+      drawCalls: snapshot.drawCalls,
+      triangles: snapshot.triangles,
+      geometries: snapshot.geometries,
+      textures: snapshot.textures,
+      programs: snapshot.programs,
+      userAgent: navigator.userAgent,
+      devicePixelRatio: window.devicePixelRatio,
+      viewport: [window.innerWidth, window.innerHeight],
+    };
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const rows: Array<[string, string]> = snapshot.hasSample
+    ? [
+        ['Gebiet', currentArea],
+        ['FPS (avg)', snapshot.fps.toFixed(1)],
+        ['Frame avg', `${snapshot.avgMs.toFixed(2)} ms`],
+        ['Frame p95', `${snapshot.p95Ms.toFixed(2)} ms`],
+        ['Samples', String(snapshot.sampleCount)],
+        ['Draw Calls', String(snapshot.drawCalls)],
+        ['Dreiecke', snapshot.triangles.toLocaleString('de-DE')],
+        ['Geometrien', String(snapshot.geometries)],
+        ['Texturen', String(snapshot.textures)],
+        ['Programme', String(snapshot.programs)],
+      ]
+    : [['Gebiet', currentArea]];
+
+  return (
+    <div
+      className="pointer-events-none fixed left-2 top-2 z-[9999] rounded-md bg-black/70 px-3 py-2 font-mono text-[11px] leading-5 text-lime-200"
+      aria-label="Performance-Messwerte"
+    >
+      <div className="font-bold text-white">Perf (Shift+P aus)</div>
+      {rows.map(([label, value]) => (
+        <div key={label} className="flex justify-between gap-4">
+          <span className="text-lime-200/70">{label}</span>
+          <span>{value}</span>
+        </div>
+      ))}
+      {!snapshot.hasSample && <div>warte auf Frames …</div>}
+      {snapshot.profilerLines.length > 0 && (
+        <div className="mt-1 border-t border-white/20 pt-1">
+          {snapshot.profilerLines.map((line) => (
+            <div key={line}>{line}</div>
+          ))}
+        </div>
+      )}
+      <div className="pointer-events-auto mt-1 flex gap-2">
+        <button
+          type="button"
+          onClick={copySnapshot}
+          className="rounded bg-white/15 px-2 py-0.5 text-white"
+        >
+          {copied ? 'Kopiert' : 'JSON kopieren'}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            resetPerfStats();
+            setSnapshot(takeSnapshot());
+          }}
+          className="rounded bg-white/15 px-2 py-0.5 text-white"
+        >
+          Reset
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/immutability -- R3F scene component: three.js objects are created once (useMemo/refs) and mutated imperatively in useFrame. The React Compiler is not used; making this immutable would require rewriting the render loop. */
 import { useEffect, useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -15,6 +16,12 @@ interface PostProcessingEffectsProps {
 /**
  * Thresholded HDR Bloom pass for lanterns, fairy lights, stars, and crystal/diamond glow.
  * Skipped automatically on software GL or low-quality setting to keep mobile framerates smooth.
+ *
+ * Antialiasing: the scene is rendered into this composer's render
+ * target, so MSAA must come from the target's `samples` (2 on desktop,
+ * 0 on mobile), not from the canvas — canvas AA would only affect the
+ * final fullscreen quad. GardenCanvas therefore disables canvas AA
+ * when Bloom is active at startup. See docs/performance.md.
  */
 export function PostProcessingEffects({
   enabled,
@@ -57,7 +64,11 @@ export function PostProcessingEffects({
     composer.addPass(bloomPass);
     composer.addPass(outputPass);
 
-    return { composer, bloomPass, renderTarget };
+    return { composer, bloomPass, outputPass, renderTarget };
+    // `size` only seeds the initial bloom resolution; the resize effect
+    // below keeps it in sync, so recreating the composer on resize (by
+    // depending on `size`) would be wasteful.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, gl, scene, camera, isMobile]);
 
   useEffect(() => {
@@ -80,15 +91,26 @@ export function PostProcessingEffects({
   useEffect(() => {
     return () => {
       if (!composerBundle) return;
+      // composer.dispose() releases both internal render targets (the
+      // one passed in becomes renderTarget1) and its copy pass; the
+      // bloom/output passes own additional targets/materials and must
+      // be disposed separately. RenderPass owns no GPU resources.
       composerBundle.composer.dispose();
       composerBundle.bloomPass.dispose();
-      composerBundle.renderTarget.dispose();
+      composerBundle.outputPass.dispose();
     };
   }, [composerBundle]);
 
   useFrame(() => {
-    if (!composerBundle) return;
-    composerBundle.composer.render();
+    if (composerBundle) {
+      composerBundle.composer.render();
+    } else {
+      // A useFrame subscriber with priority > 0 disables R3F's
+      // automatic rendering, so the disabled-Bloom path (low quality /
+      // software GL) must render the scene itself — otherwise nothing
+      // would be drawn at all in that mode.
+      gl.render(scene, camera);
+    }
   }, 1);
 
   return null;

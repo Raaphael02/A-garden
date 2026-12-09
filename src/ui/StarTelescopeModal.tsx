@@ -109,6 +109,8 @@ export function StarTelescopeModal() {
 
   useEffect(() => {
     if (!open) return;
+    // Show the current second immediately, then tick via the interval.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setTickSec(Math.floor(performance.now() / 1000));
     const timer = window.setInterval(() => {
       setTickSec(Math.floor(performance.now() / 1000));

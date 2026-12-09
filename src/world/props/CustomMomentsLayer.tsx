@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/purity -- Cooldown visibility intentionally reads the wall clock (Date.now) on tick-driven re-renders. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -47,7 +48,7 @@ function MomentVisualModel({
             <meshStandardMaterial color="#fbf4e2" roughness={0.75} />
           </mesh>
           {/* Warm gold-crimson wax seal */}
-          <mesh position={[0, 0.02, 0.02]} castShadow>
+          <mesh position={[0, 0.02, 0.02]}>
             <cylinderGeometry args={[0.032, 0.032, 0.012, 12]} />
             <meshStandardMaterial
               color="#c85c54"

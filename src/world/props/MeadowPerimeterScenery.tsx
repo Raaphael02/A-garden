@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/immutability -- R3F scene component: three.js objects are created once (useMemo/refs) and mutated imperatively in useFrame. The React Compiler is not used; making this immutable would require rewriting the render loop. */
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -330,14 +331,6 @@ export function MeadowPerimeterScenery() {
   );
   const teaNookY = useMemo(
     () => getFirstMeadowHeight(FIRST_MEADOW_TEA_NOOK.x, FIRST_MEADOW_TEA_NOOK.z) - 0.02,
-    [],
-  );
-  const gladeBridgeY = useMemo(
-    () =>
-      getFirstMeadowHeight(
-        FIRST_MEADOW_GLADE_BRIDGE.x,
-        FIRST_MEADOW_GLADE_BRIDGE.z,
-      ) - 0.02,
     [],
   );
 
@@ -843,11 +836,11 @@ export function MeadowPerimeterScenery() {
           <sphereGeometry args={[0.095, 10, 8]} />
           <meshStandardMaterial color="#f0eadc" roughness={0.35} />
         </mesh>
-        <mesh position={[0.16, 0.75, -0.1]} castShadow>
+        <mesh position={[0.16, 0.75, -0.1]}>
           <cylinderGeometry args={[0.04, 0.032, 0.06, 8]} />
           <meshStandardMaterial color="#d9c6b0" roughness={0.42} />
         </mesh>
-        <mesh position={[-0.22, 0.75, -0.12]} castShadow>
+        <mesh position={[-0.22, 0.75, -0.12]}>
           <cylinderGeometry args={[0.04, 0.032, 0.06, 8]} />
           <meshStandardMaterial color="#d9c6b0" roughness={0.42} />
         </mesh>

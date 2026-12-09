@@ -410,10 +410,10 @@ export function sampleWhisperingBrookWaterCurrent(
   sample.nearestZ = metrics.nearestZ;
 
   // Downstream tangent vector along the main brook channel (pool -> S-bend -> west)
-  let streamTx = -1;
-  let streamTz = 0;
-  let streamSpeed = 0.34;
-  let streamTurb = 0.2;
+  let streamTx: number;
+  let streamTz: number;
+  let streamSpeed: number;
+  let streamTurb: number;
 
   if (x > WB_WEST_JUNCTION_X) {
     // Interpolate reverse tangent along WHISPERING_BROOK_OUTFLOW_SAMPLES (pool -> junction)

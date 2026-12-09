@@ -1,3 +1,8 @@
+/* eslint-disable react-hooks/immutability, react-hooks/purity -- R3F scene component: particle state is created once with cosmetic Math.random (see below) and mutated imperatively in useFrame; the React Compiler is not used. */
+// Kosmetischer Zufall: `Math.random` in dieser Datei steuert nur
+// Partikelpositionen, Blitz-/Donner-Timing und ähnliche Effekte –
+// Wettermodus und Spielmechanik bleiben deterministisch bzw. laufen
+// über den seedbaren Zufall in `core/random.ts`.
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -191,7 +196,7 @@ export function WeatherAtmosphere() {
     const elapsed = clock.getElapsedTime();
     const state = useGameStore.getState();
     const { currentArea } = state;
-    const { timeOfDay, weatherMode, resolvedWeather } =
+    const { timeOfDay, resolvedWeather } =
       getEffectiveAtmosphereModes(state, elapsed);
 
     const isRaining = isWeatherRaining(resolvedWeather);
