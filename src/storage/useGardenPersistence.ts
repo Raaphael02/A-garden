@@ -23,21 +23,14 @@ export function useGardenPersistence(): void {
   const personalContentReady = useGameStore(
     (state) => state.personalContentReady,
   );
-  const gardenSave = useGameStore((state) => state.gardenSave);
-  const personalContent = useGameStore((state) => state.personalContent);
   const saveRevision = useGameStore((state) => state.saveRevision);
   const personalContentRevision = useGameStore(
     (state) => state.personalContentRevision,
   );
   const markGardenSaved = useGameStore((state) => state.markGardenSaved);
 
-  const latestSaveRef = useRef(gardenSave);
   const lastSavedRevisionRef = useRef(0);
-  latestSaveRef.current = gardenSave;
-
-  const latestPersonalRef = useRef(personalContent);
   const lastSavedPersonalRevisionRef = useRef(0);
-  latestPersonalRef.current = personalContent;
 
   useEffect(() => {
     let cancelled = false;
@@ -72,7 +65,10 @@ export function useGardenPersistence(): void {
 
     const timer = window.setTimeout(() => {
       const targetRevision = saveRevision;
-      void saveGardenSave(latestSaveRef.current).then(() => {
+      // Read the payload only when the debounce fires. Subscribing to the
+      // complete save object would re-render this controller on every
+      // gameplay change, even though only the revision matters here.
+      void saveGardenSave(useGameStore.getState().gardenSave).then(() => {
         lastSavedRevisionRef.current = targetRevision;
         markGardenSaved();
       });
@@ -93,7 +89,9 @@ export function useGardenPersistence(): void {
 
     const timer = window.setTimeout(() => {
       const targetRevision = personalContentRevision;
-      void savePersonalContentVault(latestPersonalRef.current).then(() => {
+      void savePersonalContentVault(
+        useGameStore.getState().personalContent,
+      ).then(() => {
         lastSavedPersonalRevisionRef.current = targetRevision;
       });
     }, AUTOSAVE_DEBOUNCE_MS);

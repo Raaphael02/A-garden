@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getGraphicsCapabilities } from '../core/graphics';
@@ -32,7 +32,6 @@ import { CustomMomentsLayer } from './props/CustomMomentsLayer';
 import { MemorySpotsLayer } from './props/MemorySpotsLayer';
 import { SurprisesLayer } from './props/SurprisesLayer';
 import { WeatherAtmosphere } from './WeatherAtmosphere';
-import { ExpandedAreasScenery } from './areas/ExpandedAreasScenery';
 import { OuterWorldScenery } from './OuterWorldScenery';
 import { GardenCharacter3D } from '../character/GardenCharacter3D';
 import { GardenPetsLayer } from './GardenPetsLayer';
@@ -46,6 +45,16 @@ import { WorldAmbientThemedProps } from './props/WorldAmbientThemedProps';
 import { PetHabitatsAndBowls } from './props/PetHabitatsAndBowls';
 import { AmbientSoundscapeController } from './AmbientSoundscapeController';
 import { PostProcessingEffects } from './PostProcessingEffects';
+
+/**
+ * The expanded regions are by far the largest scenery modules. Loading them
+ * only after leaving the first meadow keeps the initial bundle focused on
+ * the area that is actually visible at startup.
+ */
+const ExpandedAreasScenery = lazy(async () => {
+  const module = await import('./areas/ExpandedAreasScenery');
+  return { default: module.ExpandedAreasScenery };
+});
 
 function PhotoCaptureBridge() {
   const { gl, scene, camera } = useThree();
@@ -242,10 +251,12 @@ export function GardenCanvas() {
             <GardenHouseScene />
           </>
         ) : (
-          <ExpandedAreasScenery
-            areaId={currentArea}
-            isSoftwareGl={capabilities.isSoftwareGl}
-          />
+          <Suspense fallback={null}>
+            <ExpandedAreasScenery
+              areaId={currentArea}
+              isSoftwareGl={capabilities.isSoftwareGl}
+            />
+          </Suspense>
         )}
         <OuterWorldScenery areaId={currentArea} />
         <AreaPortalsLayer />

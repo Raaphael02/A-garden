@@ -87,14 +87,10 @@ import {
 } from '../world/props/worldInteractionCatalog';
 import { isEasterEggDiscovered } from '../world/props/HiddenEasterEggsLayer';
 import { getPaperBoatSpec } from '../world/props/paperBoatState';
-import { GardenJournalModal } from './GardenJournalModal';
+import { LazyGardenOverlays } from './LazyGardenOverlays';
 import { MomentPreviewCard } from './MomentPreviewCard';
-import { NewGardenDialog } from './NewGardenDialog';
-import { PhotoModeOverlay } from './PhotoModeOverlay';
-import { StarTelescopeModal } from './StarTelescopeModal';
 import { SurpriseDiscoveryCard } from './SurpriseDiscoveryCard';
 import { TouchControlsOverlay } from './TouchControlsOverlay';
-import { TeleportMapModal } from './TeleportMapModal';
 import { TeleportTransitionOverlay } from './TeleportTransitionOverlay';
 import { VanessaWelcomeCard } from './VanessaWelcomeCard';
 import { LandscapeOrientationPrompt } from './LandscapeOrientationPrompt';
@@ -1966,13 +1962,9 @@ export function GardenHud() {
       </div>
 
       <TouchControlsOverlay />
-      <PhotoModeOverlay />
       <VanessaWelcomeCard />
-      <GardenJournalModal />
-      <TeleportMapModal />
-      <StarTelescopeModal />
+      <LazyGardenOverlays />
       <TeleportTransitionOverlay />
-      <NewGardenDialog />
       <LandscapeOrientationPrompt />
     </>
   );
