@@ -1,0 +1,1708 @@
+import { useEffect, useMemo, useRef } from 'react';
+import { useFrame, type ThreeEvent } from '@react-three/fiber';
+import * as THREE from 'three';
+import { playGentleSurpriseSound, playPetSound } from '../audio/gentleSounds';
+import { characterMotionState } from '../character/characterState';
+import { useGameStore } from '../state/useGameStore';
+import type {
+  CompanionPetType,
+  PetCompanionRecord,
+} from '../storage/personalContentSchema';
+import {
+  GARDEN_HOUSE_CENTER,
+  getGardenHouseWalkSurfaceHeight,
+} from './gardenHouseLayout';
+import {
+  PET_SPECIES_MAP,
+  getAreaAnimalStation,
+  getPreferredHabitatForSpecies,
+  petRuntimeRegistry,
+  resolvePetPersonality,
+  unregisterPetRuntimeState,
+  updatePetRuntimeState,
+  type PetBehaviorState,
+} from './petCatalog';
+import { getEffectiveAtmosphereModes } from './atmosphereCatalog';
+import { getAreaHeight } from './terrainMath';
+import { getProceduralTextureSet } from './proceduralTextures';
+import { resolvePetWorldCollision } from './worldCollision';
+
+const PET_FUR_NORMAL_SCALE = new THREE.Vector2(0.36, 0.36);
+const PET_SPIKE_NORMAL_SCALE = new THREE.Vector2(0.7, 0.7);
+
+export type { CompanionPetType };
+
+interface GardenPet3DProps {
+  companion: PetCompanionRecord;
+  initialPosition: [number, number, number];
+  isWild?: boolean;
+}
+
+const PET_COLLISION_OUT = { x: 0, z: 0 };
+const HOUSE_BASE_GROUND_Y = getAreaHeight(
+  'first-meadow',
+  GARDEN_HOUSE_CENTER.x,
+  GARDEN_HOUSE_CENTER.z,
+);
+
+const RABBIT_COATS = ['#f5f0e4', '#c99f74', '#bfc6cf'];
+const CAT_COATS = ['#df8c3d', '#6e727c', '#eee4d3'];
+const DOG_COATS = ['#e4ae74', '#865839', '#e5cba0'];
+const HEDGEHOG_COATS = ['#7d522d', '#65523e', '#8e6644'];
+const DUCK_BODY_COATS = ['#f6e9c8', '#fbf7ea', '#d6e0e6'];
+const DUCK_HEAD_COATS = ['#4a7b56', '#f2ead4', '#567591'];
+
+function normalizeAngleDelta(target: number, current: number): number {
+  let diff = target - current;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  return diff;
+}
+
+export function GardenPet3D({
+  companion,
+  initialPosition,
+  isWild = false,
+}: GardenPet3DProps) {
+  const groupRef = useRef<THREE.Group>(null);
+  const bodyRef = useRef<THREE.Group>(null);
+  const headRef = useRef<THREE.Group>(null);
+  const tailRef = useRef<THREE.Mesh>(null);
+  const earLeftRef = useRef<THREE.Mesh>(null);
+  const earRightRef = useRef<THREE.Mesh>(null);
+  const wingLeftRef = useRef<THREE.Mesh>(null);
+  const wingRightRef = useRef<THREE.Mesh>(null);
+
+  const interactWithPet = useGameStore((s) => s.interactWithPet);
+
+  const stateRef = useRef({
+    x: initialPosition[0],
+    z: initialPosition[2],
+    rotY: (companion.id.charCodeAt(0) % 7) * 0.9,
+    state: 'idle' as PetBehaviorState,
+    actionTimer: 2.2 + (companion.id.length % 4) * 0.8,
+    wanderAngle: (companion.id.charCodeAt(companion.id.length - 1) % 6) * 1.0,
+    animPhase: (companion.id.charCodeAt(0) % 10) * 0.7,
+    areaId: 'first-meadow' as string,
+    hunger: companion.hunger ?? 84,
+    thirst: companion.thirst ?? 86,
+    energy: companion.energy ?? 88,
+    aiLodTimer: 0,
+  });
+
+  useEffect(() => {
+    const pet = stateRef.current;
+    const currentArea = useGameStore.getState().currentArea;
+    pet.areaId = currentArea;
+    pet.x = initialPosition[0];
+    pet.z = initialPosition[2];
+    pet.hunger = companion.hunger ?? 84;
+    pet.thirst = companion.thirst ?? 86;
+    pet.energy = companion.energy ?? 88;
+
+    const y = getAreaHeight(currentArea, pet.x, pet.z);
+    updatePetRuntimeState(
+      companion.id,
+      companion.name,
+      companion.type,
+      pet.x,
+      y,
+      pet.z,
+      pet.state,
+      {
+        isWild,
+        growthStage: companion.growthStage ?? 'adult',
+        hunger: pet.hunger,
+        thirst: pet.thirst,
+        energy: pet.energy,
+      },
+    );
+
+    return () => {
+      unregisterPetRuntimeState(companion.id);
+    };
+  }, [
+    companion.id,
+    companion.name,
+    companion.type,
+    companion.growthStage,
+    initialPosition,
+    isWild,
+  ]);
+
+  const triggerHappyReaction = (mode: 'pet' | 'play') => {
+    playPetSound(companion.type, mode);
+    playGentleSurpriseSound(mode === 'play' ? 'wind-bell' : 'chime-soft');
+    stateRef.current.state = 'happy';
+    stateRef.current.actionTimer = 2.4;
+    if (isWild) {
+      useGameStore
+        .getState()
+        .setActionFeedback(
+          `${companion.name} spitzt neugierig die Öhrchen und freut sich über deine Ruhe!`,
+        );
+    } else {
+      interactWithPet(companion.id, mode);
+    }
+  };
+
+  const handlePetClick = (e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation();
+    const currentState = stateRef.current.state;
+    triggerHappyReaction(currentState === 'happy' ? 'play' : 'pet');
+  };
+
+  useFrame((state, rawDelta) => {
+    const delta = Math.min(rawDelta, 0.08);
+    const pet = stateRef.current;
+    const t = state.clock.elapsedTime;
+    const group = groupRef.current;
+    const body = bodyRef.current;
+    if (!group || !body) return;
+
+    const store = useGameStore.getState();
+    const species = PET_SPECIES_MAP[companion.type];
+    const personality = resolvePetPersonality(companion);
+    const station = getAreaAnimalStation(store.currentArea);
+    const habitat = getPreferredHabitatForSpecies(store.currentArea, companion.type);
+    const bowlLevels = store.gardenSave.areaBowlLevels?.[store.currentArea] ?? {
+      food: 0.9,
+      water: 0.9,
+      updatedAt: 0,
+    };
+    const { timeOfDay } = getEffectiveAtmosphereModes(store, t);
+    const isNight = timeOfDay === 'night';
+
+    // Reposition cleanly if the player switched garden areas
+    if (pet.areaId !== store.currentArea) {
+      pet.areaId = store.currentArea;
+      pet.x = initialPosition[0];
+      pet.z = initialPosition[2];
+    }
+
+    const runtimeEntry = petRuntimeRegistry.get(companion.id);
+    if (runtimeEntry?.pendingAction) {
+      const action = runtimeEntry.pendingAction;
+      runtimeEntry.pendingAction = null;
+      if (action === 'feed') {
+        pet.hunger = Math.min(100, pet.hunger + 34);
+        pet.thirst = Math.min(100, pet.thirst + 24);
+        pet.state = 'eat';
+        pet.actionTimer = 3.0;
+      } else {
+        triggerHappyReaction(action);
+      }
+    }
+
+    const forcedPose =
+      store.photoModeActive && store.photoPetPose !== 'auto'
+        ? store.photoPetPose
+        : null;
+
+    const distToPlayer = Math.hypot(
+      characterMotionState.x - pet.x,
+      characterMotionState.z - pet.z,
+    );
+
+    // Update living needs smoothly
+    if (pet.state === 'eat') {
+      pet.hunger = Math.min(100, pet.hunger + delta * 15);
+    } else if (pet.state === 'drink') {
+      pet.thirst = Math.min(100, pet.thirst + delta * 18);
+    } else if (pet.state === 'sleep') {
+      pet.energy = Math.min(100, pet.energy + delta * 8.5);
+    } else {
+      pet.hunger = Math.max(8, pet.hunger - delta * 0.42);
+      pet.thirst = Math.max(8, pet.thirst - delta * 0.48);
+      pet.energy = Math.max(
+        10,
+        pet.energy - delta * (pet.state === 'walk' || pet.state === 'play' ? 0.52 : 0.14),
+      );
+    }
+
+    // Distance-based AI decision LOD for animals far from player
+    pet.aiLodTimer -= delta;
+    const canRunDecision = distToPlayer < 14.5 || pet.aiLodTimer <= 0;
+    if (pet.aiLodTimer <= 0) {
+      pet.aiLodTimer = 0.25;
+    }
+
+    let speed = 0;
+
+    if (forcedPose) {
+      pet.state = forcedPose;
+      const camAngle = Math.atan2(
+        state.camera.position.x - pet.x,
+        state.camera.position.z - pet.z,
+      );
+      pet.rotY +=
+        normalizeAngleDelta(camAngle, pet.rotY) * Math.min(1, delta * 5);
+    } else if (
+      runtimeEntry &&
+      runtimeEntry.callTargetX !== null &&
+      runtimeEntry.callTargetZ !== null
+    ) {
+      const dx = runtimeEntry.callTargetX - pet.x;
+      const dz = runtimeEntry.callTargetZ - pet.z;
+      const distToCall = Math.hypot(dx, dz);
+      if (distToCall < 0.45) {
+        runtimeEntry.callTargetX = null;
+        runtimeEntry.callTargetZ = null;
+        pet.state = 'happy';
+        pet.actionTimer = 2.0;
+      } else {
+        pet.state = 'walk';
+        pet.wanderAngle = Math.atan2(dx, dz);
+        speed = species.baseSpeed * personality.speedMultiplier * 1.38;
+      }
+    } else if (
+      isWild &&
+      distToPlayer < 2.35 &&
+      characterMotionState.horizontalSpeed > 1.75
+    ) {
+      // Wild animal retreats shyly toward its shelter when Vanessa sprints right up
+      pet.state = 'walk';
+      pet.wanderAngle = Math.atan2(habitat.x - pet.x, habitat.z - pet.z);
+      speed = species.baseSpeed * 1.32;
+      pet.actionTimer = 2.2;
+    } else {
+      pet.actionTimer -= delta;
+
+      // Active bowl/shelter arrival transitions
+      const distToWater = Math.hypot(
+        station.waterBowl[0] - pet.x,
+        station.waterBowl[1] - pet.z,
+      );
+      const distToFood = Math.hypot(
+        station.foodBowl[0] - pet.x,
+        station.foodBowl[1] - pet.z,
+      );
+      const distToHabitat = Math.hypot(habitat.x - pet.x, habitat.z - pet.z);
+
+      const seeksWater =
+        pet.thirst < 58 &&
+        bowlLevels.water > 0.08 &&
+        pet.state !== 'sleep' &&
+        pet.state !== 'happy';
+      const seeksFood =
+        !seeksWater &&
+        pet.hunger < 60 &&
+        bowlLevels.food > 0.08 &&
+        pet.state !== 'sleep' &&
+        pet.state !== 'happy';
+      const seeksSleep =
+        !seeksWater &&
+        !seeksFood &&
+        (pet.energy < 34 || (isNight && (isWild || pet.energy < 76))) &&
+        pet.state !== 'happy';
+
+      if (seeksWater && pet.state !== 'drink') {
+        if (distToWater <= 0.46) {
+          pet.state = 'drink';
+          pet.actionTimer = 3.4;
+          pet.rotY +=
+            normalizeAngleDelta(
+              Math.atan2(station.waterBowl[0] - pet.x, station.waterBowl[1] - pet.z),
+              pet.rotY,
+            ) * Math.min(1, delta * 8);
+          if (!isWild) {
+            store.consumeAreaBowl(store.currentArea, 'water', 0.06);
+          }
+        } else {
+          pet.state = 'walk';
+          pet.wanderAngle = Math.atan2(
+            station.waterBowl[0] - pet.x,
+            station.waterBowl[1] - pet.z,
+          );
+          speed = species.baseSpeed * personality.speedMultiplier * 1.12;
+        }
+      } else if (seeksFood && pet.state !== 'eat') {
+        if (distToFood <= 0.46) {
+          pet.state = 'eat';
+          pet.actionTimer = 3.6;
+          pet.rotY +=
+            normalizeAngleDelta(
+              Math.atan2(station.foodBowl[0] - pet.x, station.foodBowl[1] - pet.z),
+              pet.rotY,
+            ) * Math.min(1, delta * 8);
+          if (!isWild) {
+            store.consumeAreaBowl(store.currentArea, 'food', 0.06);
+          }
+        } else {
+          pet.state = 'walk';
+          pet.wanderAngle = Math.atan2(
+            station.foodBowl[0] - pet.x,
+            station.foodBowl[1] - pet.z,
+          );
+          speed = species.baseSpeed * personality.speedMultiplier * 1.08;
+        }
+      } else if (seeksSleep && pet.state !== 'sleep') {
+        if (distToHabitat <= 0.65) {
+          pet.state = 'sleep';
+          pet.actionTimer = 7.5 + Math.random() * 5.0;
+        } else {
+          pet.state = 'walk';
+          pet.wanderAngle = Math.atan2(habitat.x - pet.x, habitat.z - pet.z);
+          speed = species.baseSpeed * personality.speedMultiplier * 0.92;
+        }
+      } else if (canRunDecision && pet.actionTimer <= 0) {
+        const r = Math.random();
+        const { walk, idle, sit } = personality.weights;
+        if (r < walk * 0.72) {
+          pet.state = 'walk';
+          pet.actionTimer = 2.8 + Math.random() * 4.0;
+          if (
+            store.currentArea === 'first-meadow' &&
+            species.preferredSpot &&
+            Math.random() < 0.42
+          ) {
+            pet.wanderAngle = Math.atan2(
+              species.preferredSpot.x - pet.x,
+              species.preferredSpot.z - pet.z,
+            );
+          } else {
+            pet.wanderAngle = Math.random() * Math.PI * 2;
+          }
+        } else if (r < walk) {
+          pet.state = 'forage';
+          pet.actionTimer = 2.6 + Math.random() * 2.8;
+        } else if (r < walk + idle * 0.6) {
+          pet.state = 'idle';
+          pet.actionTimer = 2.0 + Math.random() * 3.0;
+        } else if (r < walk + idle) {
+          pet.state = 'groom';
+          pet.actionTimer = 2.4 + Math.random() * 2.4;
+        } else if (r < walk + idle + sit) {
+          pet.state = 'sit';
+          pet.actionTimer = 3.5 + Math.random() * 4.5;
+        } else {
+          pet.state = 'sleep';
+          pet.actionTimer = 5.0 + Math.random() * 6.0;
+        }
+      }
+
+      // Juvenile offspring closely follows a parent if present
+      const parentId = companion.parentIds?.[0];
+      const parentRt = parentId ? petRuntimeRegistry.get(parentId) : undefined;
+      if (
+        companion.growthStage === 'juvenile' &&
+        parentRt &&
+        pet.state !== 'eat' &&
+        pet.state !== 'drink' &&
+        pet.state !== 'sleep'
+      ) {
+        const dp = Math.hypot(parentRt.x - pet.x, parentRt.z - pet.z);
+        if (dp > 1.85) {
+          pet.state = 'walk';
+          pet.wanderAngle = Math.atan2(parentRt.x - pet.x, parentRt.z - pet.z);
+          speed = species.baseSpeed * 1.24;
+        }
+      } else if (
+        !isWild &&
+        pet.state !== 'happy' &&
+        pet.state !== 'sleep' &&
+        pet.state !== 'eat' &&
+        pet.state !== 'drink' &&
+        distToPlayer > personality.followDistance
+      ) {
+        pet.state = 'walk';
+        pet.wanderAngle = Math.atan2(
+          characterMotionState.x - pet.x,
+          characterMotionState.z - pet.z,
+        );
+        speed = species.baseSpeed * personality.speedMultiplier * 1.18;
+      } else if (pet.state === 'walk' && speed === 0) {
+        speed = species.baseSpeed * personality.speedMultiplier;
+        pet.wanderAngle += (Math.random() - 0.5) * delta * 1.15;
+      }
+    }
+
+    if (speed > 0 && !forcedPose) {
+      const nextX = pet.x + Math.sin(pet.wanderAngle) * speed * delta;
+      const nextZ = pet.z + Math.cos(pet.wanderAngle) * speed * delta;
+
+      resolvePetWorldCollision(
+        store.currentArea,
+        nextX,
+        nextZ,
+        species.colliderRadius,
+        species.allowShallowPondRim,
+        store.gardenSave.decorations,
+        PET_COLLISION_OUT,
+        store.gardenHouseDoorOpen,
+      );
+
+      const movedDist = Math.hypot(
+        PET_COLLISION_OUT.x - pet.x,
+        PET_COLLISION_OUT.z - pet.z,
+      );
+      if (movedDist < speed * delta * 0.28) {
+        pet.wanderAngle += Math.PI * 0.68;
+      }
+
+      pet.x = PET_COLLISION_OUT.x;
+      pet.z = PET_COLLISION_OUT.z;
+
+      pet.rotY +=
+        normalizeAngleDelta(pet.wanderAngle, pet.rotY) * Math.min(1, delta * 5.5);
+    }
+
+    const baseTerrainY = getAreaHeight(store.currentArea, pet.x, pet.z);
+    const groundY =
+      store.currentArea === 'first-meadow'
+        ? getGardenHouseWalkSurfaceHeight(
+            pet.x,
+            pet.z,
+            baseTerrainY,
+            HOUSE_BASE_GROUND_Y,
+          )
+        : baseTerrainY;
+
+    const growthStage = companion.growthStage ?? 'adult';
+    const stageScale =
+      growthStage === 'juvenile' ? 0.62 : growthStage === 'adolescent' ? 0.81 : 1.0;
+
+    group.position.set(pet.x, groundY, pet.z);
+    group.rotation.y = pet.rotY;
+    group.scale.setScalar(stageScale);
+
+    updatePetRuntimeState(
+      companion.id,
+      companion.name,
+      companion.type,
+      pet.x,
+      groundY,
+      pet.z,
+      pet.state,
+      {
+        isWild,
+        growthStage,
+        hunger: pet.hunger,
+        thirst: pet.thirst,
+        energy: pet.energy,
+      },
+    );
+
+    pet.animPhase += delta * (speed > 0 ? 11.5 : 3.2);
+
+    let scaleX = 1.0;
+    let scaleY = 1.0;
+    let scaleZ = 1.0;
+
+    const hopSin = Math.sin(pet.animPhase);
+    const isHopAir = hopSin > 0;
+    const hopHeight = Math.max(0, hopSin);
+
+    const bounce =
+      speed > 0
+        ? companion.type === 'rabbit'
+          ? hopHeight * 0.15
+          : Math.abs(hopSin) * (companion.type === 'duck' ? 0.045 : 0.065)
+        : 0;
+
+    if (pet.state === 'sleep') {
+      const sleepBreath = Math.sin(t * 2.1) * 0.032;
+      body.position.y = -0.04 + sleepBreath * 0.01;
+      body.rotation.x = THREE.MathUtils.damp(body.rotation.x, 0, 5, delta);
+      body.rotation.z = THREE.MathUtils.damp(body.rotation.z, 0.16, 5, delta);
+      scaleY = 0.92 + sleepBreath;
+      scaleX = 1.05 - sleepBreath * 0.5;
+      scaleZ = 1.05 - sleepBreath * 0.5;
+    } else if (pet.state === 'sit') {
+      const sitBreath = Math.sin(t * 2.6) * 0.018;
+      body.position.y = -0.025;
+      body.rotation.x = THREE.MathUtils.damp(body.rotation.x, -0.16, 6, delta);
+      body.rotation.z = THREE.MathUtils.damp(body.rotation.z, 0, 5, delta);
+      scaleY = 0.95 + sitBreath;
+      scaleX = 1.03 - sitBreath * 0.5;
+      scaleZ = 1.03 - sitBreath * 0.5;
+    } else if (pet.state === 'eat' || pet.state === 'drink') {
+      body.position.y = -0.015;
+      body.rotation.x = THREE.MathUtils.damp(body.rotation.x, 0.22, 6, delta);
+      body.rotation.z = THREE.MathUtils.damp(body.rotation.z, 0, 6, delta);
+    } else if (pet.state === 'forage') {
+      body.position.y = 0;
+      body.rotation.x = THREE.MathUtils.damp(body.rotation.x, 0.14, 6, delta);
+      body.rotation.z = Math.sin(t * 5.2) * 0.04;
+    } else if (pet.state === 'happy' || pet.state === 'play') {
+      const happyJump = Math.abs(Math.sin(t * 13.5));
+      body.position.y = happyJump * 0.16;
+      body.rotation.x = THREE.MathUtils.damp(body.rotation.x, -0.08, 6, delta);
+      body.rotation.z = Math.sin(t * 7.5) * 0.08;
+      if (happyJump > 0.45) {
+        scaleY = 1.14;
+        scaleX = 0.93;
+        scaleZ = 0.93;
+      } else {
+        scaleY = 0.88;
+        scaleX = 1.08;
+        scaleZ = 1.08;
+      }
+    } else {
+      body.position.y = bounce;
+      if (speed > 0) {
+        if (companion.type === 'rabbit') {
+          if (isHopAir) {
+            scaleY = 1.0 + hopHeight * 0.18;
+            scaleX = 1.0 - hopHeight * 0.09;
+            scaleZ = 1.0 - hopHeight * 0.09;
+            body.rotation.x = -hopHeight * 0.12;
+          } else {
+            const landingImpact = Math.abs(hopSin);
+            scaleY = 1.0 - landingImpact * 0.14;
+            scaleX = 1.0 + landingImpact * 0.07;
+            scaleZ = 1.0 + landingImpact * 0.07;
+            body.rotation.x = landingImpact * 0.08;
+          }
+        } else if (companion.type === 'duck') {
+          body.rotation.z = THREE.MathUtils.damp(
+            body.rotation.z,
+            Math.sin(pet.animPhase) * 0.15,
+            7,
+            delta,
+          );
+          body.rotation.x = -0.04 + Math.cos(pet.animPhase) * 0.06;
+        } else {
+          body.rotation.x = THREE.MathUtils.damp(body.rotation.x, 0, 5, delta);
+          body.rotation.z = THREE.MathUtils.damp(
+            body.rotation.z,
+            Math.sin(pet.animPhase) * 0.04,
+            6,
+            delta,
+          );
+        }
+      } else {
+        const idleBreath = Math.sin(t * 2.8) * 0.015;
+        scaleY = 1.0 + idleBreath;
+        scaleX = 1.0 - idleBreath * 0.5;
+        scaleZ = 1.0 - idleBreath * 0.5;
+        body.rotation.x = THREE.MathUtils.damp(body.rotation.x, 0, 5, delta);
+        body.rotation.z = THREE.MathUtils.damp(body.rotation.z, 0, 5, delta);
+      }
+    }
+
+    body.scale.x = THREE.MathUtils.damp(body.scale.x, scaleX, 14, delta);
+    body.scale.y = THREE.MathUtils.damp(body.scale.y, scaleY, 14, delta);
+    body.scale.z = THREE.MathUtils.damp(body.scale.z, scaleZ, 14, delta);
+
+    if (tailRef.current) {
+      const wagSpeed =
+        pet.state === 'happy' || pet.state === 'eat' ? 18 : speed > 0 ? 10 : 3;
+      const wagAmp =
+        pet.state === 'happy' || pet.state === 'eat'
+          ? 0.42
+          : pet.state === 'sleep'
+            ? 0.03
+            : 0.16;
+      tailRef.current.rotation.y = Math.sin(t * wagSpeed + pet.animPhase) * wagAmp;
+    }
+    if (earLeftRef.current && earRightRef.current) {
+      const earTwitch =
+        pet.state === 'sleep'
+          ? 0.25
+          : Math.sin(t * 4.2 + pet.animPhase * 0.3) * 0.07;
+      earLeftRef.current.rotation.x = -0.1 + earTwitch;
+      earRightRef.current.rotation.x = -0.1 - earTwitch * 0.7;
+    }
+    if (wingLeftRef.current && wingRightRef.current) {
+      const flap =
+        pet.state === 'happy'
+          ? Math.abs(Math.sin(t * 16)) * 0.45
+          : speed > 0
+            ? Math.sin(pet.animPhase) * 0.08
+            : 0;
+      wingLeftRef.current.rotation.z = -0.18 - flap;
+      wingRightRef.current.rotation.z = 0.18 + flap;
+    }
+
+    if (headRef.current) {
+      const headScale = growthStage === 'juvenile' ? 1.15 : 1.0;
+      headRef.current.scale.setScalar(headScale);
+      const dxP = characterMotionState.x - pet.x;
+      const dzP = characterMotionState.z - pet.z;
+      const distP = Math.hypot(dxP, dzP);
+      let targetHeadYaw = 0;
+      let targetHeadPitch = 0;
+      let targetHeadRoll = 0;
+
+      if (pet.state === 'sleep') {
+        targetHeadPitch = 0.24;
+        targetHeadYaw = 0.22;
+      } else if (pet.state === 'eat') {
+        targetHeadPitch = 0.44 + Math.sin(t * 10.5) * 0.12;
+        targetHeadYaw = Math.sin(t * 5.2) * 0.14;
+      } else if (pet.state === 'drink') {
+        targetHeadPitch = 0.48 + Math.sin(t * 6.5) * 0.16;
+        targetHeadYaw = 0;
+      } else if (pet.state === 'forage') {
+        targetHeadPitch = 0.32 + Math.sin(t * 8.2) * 0.08;
+        targetHeadYaw = Math.sin(t * 3.4) * 0.42;
+      } else if (pet.state === 'groom') {
+        targetHeadPitch = 0.18;
+        targetHeadYaw = 0.55;
+        targetHeadRoll = Math.sin(t * 7.2) * 0.18;
+      } else if (pet.state === 'happy' || pet.state === 'play') {
+        targetHeadPitch = -0.16 + Math.sin(t * 9) * 0.1;
+        targetHeadRoll = Math.sin(t * 6.5) * 0.14;
+      } else if (distP < 3.4 && speed < 0.05) {
+        const toPlayerYaw = Math.atan2(dxP, dzP);
+        targetHeadYaw = THREE.MathUtils.clamp(
+          normalizeAngleDelta(toPlayerYaw, pet.rotY),
+          -0.65,
+          0.65,
+        );
+        targetHeadPitch = -0.14;
+        targetHeadRoll = Math.sin(t * 1.4 + pet.animPhase * 0.2) * 0.09;
+      } else if (speed === 0) {
+        targetHeadYaw = Math.sin(t * 0.9 + pet.animPhase * 0.25) * 0.22;
+        targetHeadPitch = Math.sin(t * 1.5 + pet.animPhase * 0.4) * 0.06;
+      }
+
+      headRef.current.rotation.y = THREE.MathUtils.damp(
+        headRef.current.rotation.y,
+        targetHeadYaw,
+        6,
+        delta,
+      );
+      headRef.current.rotation.x = THREE.MathUtils.damp(
+        headRef.current.rotation.x,
+        targetHeadPitch,
+        6,
+        delta,
+      );
+      headRef.current.rotation.z = THREE.MathUtils.damp(
+        headRef.current.rotation.z,
+        targetHeadRoll,
+        6,
+        delta,
+      );
+    }
+  });
+
+  const coatVariant = companion.coatVariant ?? 0;
+
+  return (
+    <group ref={groupRef} position={initialPosition} onClick={handlePetClick}>
+      <mesh visible={false}>
+        <sphereGeometry args={[0.52, 8, 8]} />
+        <meshBasicMaterial />
+      </mesh>
+
+      <group ref={bodyRef}>
+        {companion.type === 'rabbit' && (
+          <RabbitMesh
+            headRef={headRef}
+            earLeftRef={earLeftRef}
+            earRightRef={earRightRef}
+            coatColor={RABBIT_COATS[coatVariant % RABBIT_COATS.length]}
+          />
+        )}
+        {companion.type === 'cat' && (
+          <CatMesh
+            headRef={headRef}
+            tailRef={tailRef}
+            coatColor={CAT_COATS[coatVariant % CAT_COATS.length]}
+          />
+        )}
+        {companion.type === 'dog' && (
+          <DogMesh
+            headRef={headRef}
+            tailRef={tailRef}
+            coatColor={DOG_COATS[coatVariant % DOG_COATS.length]}
+          />
+        )}
+        {companion.type === 'hedgehog' && (
+          <HedgehogMesh
+            headRef={headRef}
+            coatColor={HEDGEHOG_COATS[coatVariant % HEDGEHOG_COATS.length]}
+          />
+        )}
+        {companion.type === 'duck' && (
+          <DuckMesh
+            headRef={headRef}
+            wingLeftRef={wingLeftRef}
+            wingRightRef={wingRightRef}
+            bodyColor={DUCK_BODY_COATS[coatVariant % DUCK_BODY_COATS.length]}
+            headColor={DUCK_HEAD_COATS[coatVariant % DUCK_HEAD_COATS.length]}
+          />
+        )}
+      </group>
+    </group>
+  );
+}
+
+function createRabbitBodyGeometry(): THREE.BufferGeometry {
+  const pts = [
+    new THREE.Vector2(0.0, -0.175),
+    new THREE.Vector2(0.095, -0.155),
+    new THREE.Vector2(0.145, -0.09),
+    new THREE.Vector2(0.15, -0.01),
+    new THREE.Vector2(0.125, 0.08),
+    new THREE.Vector2(0.095, 0.14),
+    new THREE.Vector2(0.0, 0.165),
+  ];
+  const g = new THREE.LatheGeometry(pts, 18);
+  g.scale(0.95, 1.0, 0.88);
+  g.rotateX(Math.PI * 0.42);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createRabbitEarGeometry(): THREE.BufferGeometry {
+  // Pivot at base y = 0, extending upward to y = 0.21
+  const pts = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.018, 0.025),
+    new THREE.Vector2(0.032, 0.095),
+    new THREE.Vector2(0.028, 0.165),
+    new THREE.Vector2(0.014, 0.205),
+    new THREE.Vector2(0.0, 0.218),
+  ];
+  const g = new THREE.LatheGeometry(pts, 14);
+  g.scale(1.0, 1.0, 0.48);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createRabbitTailGeometry(): THREE.BufferGeometry {
+  const g = new THREE.IcosahedronGeometry(0.052, 2);
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const n = 1 + 0.12 * Math.sin(x * 45 + y * 38) * Math.cos(z * 42);
+    pos.setXYZ(i, x * n, y * n, z * n);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createCatBodyGeometry(): THREE.BufferGeometry {
+  const pts = [
+    new THREE.Vector2(0.0, -0.195),
+    new THREE.Vector2(0.075, -0.175),
+    new THREE.Vector2(0.118, -0.11),
+    new THREE.Vector2(0.105, -0.01),
+    new THREE.Vector2(0.114, 0.095),
+    new THREE.Vector2(0.096, 0.16),
+    new THREE.Vector2(0.0, 0.185),
+  ];
+  const g = new THREE.LatheGeometry(pts, 18);
+  g.scale(0.92, 1.0, 0.96);
+  g.rotateX(Math.PI / 2);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createCatEarGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.038, 0);
+  shape.quadraticCurveTo(-0.032, 0.052, 0, 0.094);
+  shape.quadraticCurveTo(0.032, 0.052, 0.038, 0);
+  shape.closePath();
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.018,
+    bevelEnabled: true,
+    bevelThickness: 0.006,
+    bevelSize: 0.006,
+    bevelSegments: 2,
+  });
+  g.translate(0, 0, -0.009);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createCatTailGeometry(): THREE.BufferGeometry {
+  // Pivot at base (0, 0, 0), curving gracefully up & back
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, 0.06, -0.08),
+    new THREE.Vector3(0, 0.16, -0.13),
+    new THREE.Vector3(0, 0.26, -0.11),
+    new THREE.Vector3(0, 0.31, -0.16),
+  ]);
+  const g = new THREE.TubeGeometry(curve, 18, 1, 10, false);
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i <= 18; i++) {
+    const t = i / 18;
+    const c = curve.getPointAt(t);
+    const r = THREE.MathUtils.lerp(0.025, 0.014, t);
+    for (let j = 0; j < 11; j++) {
+      const idx = i * 11 + j;
+      pos.setXYZ(
+        idx,
+        c.x + (pos.getX(idx) - c.x) * r,
+        c.y + (pos.getY(idx) - c.y) * r,
+        c.z + (pos.getZ(idx) - c.z) * r,
+      );
+    }
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createDogBodyGeometry(): THREE.BufferGeometry {
+  const pts = [
+    new THREE.Vector2(0.0, -0.225),
+    new THREE.Vector2(0.095, -0.205),
+    new THREE.Vector2(0.142, -0.12),
+    new THREE.Vector2(0.134, -0.01),
+    new THREE.Vector2(0.148, 0.105),
+    new THREE.Vector2(0.125, 0.18),
+    new THREE.Vector2(0.0, 0.215),
+  ];
+  const g = new THREE.LatheGeometry(pts, 18);
+  g.scale(0.94, 1.0, 0.98);
+  g.rotateX(Math.PI / 2);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createDogEarGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0.012);
+  shape.bezierCurveTo(0.032, 0.012, 0.044, -0.028, 0.038, -0.095);
+  shape.bezierCurveTo(0.032, -0.135, 0.008, -0.145, -0.008, -0.13);
+  shape.bezierCurveTo(-0.026, -0.108, -0.028, -0.032, 0, 0.012);
+  shape.closePath();
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.018,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.007,
+    bevelSegments: 2,
+  });
+  g.rotateY(Math.PI / 2);
+  g.translate(-0.009, 0, 0);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createDogTailGeometry(): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, 0.055, -0.065),
+    new THREE.Vector3(0, 0.135, -0.115),
+    new THREE.Vector3(0, 0.205, -0.125),
+  ]);
+  const g = new THREE.TubeGeometry(curve, 14, 1, 10, false);
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i <= 14; i++) {
+    const t = i / 14;
+    const c = curve.getPointAt(t);
+    const r = THREE.MathUtils.lerp(0.03, 0.016, t);
+    for (let j = 0; j < 11; j++) {
+      const idx = i * 11 + j;
+      pos.setXYZ(
+        idx,
+        c.x + (pos.getX(idx) - c.x) * r,
+        c.y + (pos.getY(idx) - c.y) * r,
+        c.z + (pos.getZ(idx) - c.z) * r,
+      );
+    }
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createHedgehogMantleGeometry(): THREE.BufferGeometry {
+  const g = new THREE.IcosahedronGeometry(0.155, 3);
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    // Subtle organic quill tuft displacement over upper back
+    const quillMask = y > -0.02 ? 1 : 0.25;
+    const n =
+      1 +
+      quillMask *
+        (0.065 * Math.sin(x * 62 + z * 58) + 0.045 * Math.cos(y * 74 - x * 46));
+    const yScale = y < 0 ? 0.56 : 0.92;
+    pos.setXYZ(i, x * n * 0.98, y * yScale * n, z * n * 1.14);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createHedgehogHeadGeometry(): THREE.BufferGeometry {
+  const pts = [
+    new THREE.Vector2(0.0, -0.055),
+    new THREE.Vector2(0.088, -0.04),
+    new THREE.Vector2(0.082, 0.005),
+    new THREE.Vector2(0.056, 0.055),
+    new THREE.Vector2(0.024, 0.095),
+    new THREE.Vector2(0.0, 0.11),
+  ];
+  const g = new THREE.LatheGeometry(pts, 16);
+  g.scale(0.95, 1.0, 0.88);
+  g.rotateX(Math.PI / 2 + 0.08);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createDuckBodyGeometry(): THREE.BufferGeometry {
+  // Streamlined waterfowl breast -> rounded belly -> upturned tail cone along +Z
+  const pts = [
+    new THREE.Vector2(0.0, -0.21),
+    new THREE.Vector2(0.032, -0.175),
+    new THREE.Vector2(0.088, -0.12),
+    new THREE.Vector2(0.132, -0.035),
+    new THREE.Vector2(0.13, 0.055),
+    new THREE.Vector2(0.098, 0.125),
+    new THREE.Vector2(0.052, 0.165),
+    new THREE.Vector2(0.0, 0.178),
+  ];
+  const g = new THREE.LatheGeometry(pts, 18);
+  g.scale(0.92, 1.0, 0.82);
+  g.rotateX(Math.PI / 2 - 0.12);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createDuckWingGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0.03);
+  shape.bezierCurveTo(-0.04, 0.045, -0.13, 0.03, -0.175, -0.015);
+  shape.bezierCurveTo(-0.145, -0.048, -0.055, -0.062, 0, -0.045);
+  shape.closePath();
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.022,
+    bevelEnabled: true,
+    bevelThickness: 0.01,
+    bevelSize: 0.008,
+    bevelSegments: 3,
+  });
+  g.rotateY(Math.PI / 2);
+  g.translate(-0.011, 0, 0);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createDuckBillGeometry(): THREE.BufferGeometry {
+  const pts = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.034, 0.008),
+    new THREE.Vector2(0.03, 0.042),
+    new THREE.Vector2(0.024, 0.072),
+    new THREE.Vector2(0.0, 0.086),
+  ];
+  const g = new THREE.LatheGeometry(pts, 14);
+  g.scale(1.08, 1.0, 0.42);
+  g.rotateX(Math.PI / 2);
+  g.computeVertexNormals();
+  return g;
+}
+
+interface PetGeometryBank {
+  rabbitBody: THREE.BufferGeometry;
+  rabbitEar: THREE.BufferGeometry;
+  rabbitTail: THREE.BufferGeometry;
+  catBody: THREE.BufferGeometry;
+  catEar: THREE.BufferGeometry;
+  catTail: THREE.BufferGeometry;
+  dogBody: THREE.BufferGeometry;
+  dogEar: THREE.BufferGeometry;
+  dogTail: THREE.BufferGeometry;
+  hedgehogMantle: THREE.BufferGeometry;
+  hedgehogHead: THREE.BufferGeometry;
+  duckBody: THREE.BufferGeometry;
+  duckWing: THREE.BufferGeometry;
+  duckBill: THREE.BufferGeometry;
+}
+
+let cachedPetGeometryBank: PetGeometryBank | null = null;
+function getPetGeometryBank(): PetGeometryBank {
+  if (cachedPetGeometryBank) return cachedPetGeometryBank;
+  cachedPetGeometryBank = {
+    rabbitBody: createRabbitBodyGeometry(),
+    rabbitEar: createRabbitEarGeometry(),
+    rabbitTail: createRabbitTailGeometry(),
+    catBody: createCatBodyGeometry(),
+    catEar: createCatEarGeometry(),
+    catTail: createCatTailGeometry(),
+    dogBody: createDogBodyGeometry(),
+    dogEar: createDogEarGeometry(),
+    dogTail: createDogTailGeometry(),
+    hedgehogMantle: createHedgehogMantleGeometry(),
+    hedgehogHead: createHedgehogHeadGeometry(),
+    duckBody: createDuckBodyGeometry(),
+    duckWing: createDuckWingGeometry(),
+    duckBill: createDuckBillGeometry(),
+  };
+  return cachedPetGeometryBank;
+}
+
+function PetEyes({
+  y,
+  z,
+  spacing = 0.05,
+  irisColor = '#3f2e22',
+}: {
+  y: number;
+  z: number;
+  spacing?: number;
+  irisColor?: string;
+}) {
+  return (
+    <>
+      {[-spacing, spacing].map((x, idx) => (
+        <group key={idx} position={[x, y, z]}>
+          {/* Iris rim */}
+          <mesh scale={[1, 1, 0.85]}>
+            <sphereGeometry args={[0.019, 12, 10]} />
+            <meshPhysicalMaterial
+              color={irisColor}
+              roughness={0.22}
+              clearcoat={0.7}
+              clearcoatRoughness={0.14}
+            />
+          </mesh>
+          {/* Dark glossy pupil */}
+          <mesh position={[0, 0, 0.0055]}>
+            <sphereGeometry args={[0.0135, 10, 10]} />
+            <meshPhysicalMaterial
+              color="#14100d"
+              roughness={0.08}
+              clearcoat={1.0}
+              clearcoatRoughness={0.06}
+            />
+          </mesh>
+          {/* Crisp specular catchlight */}
+          <mesh position={[0.0045, 0.0055, 0.0165]}>
+            <sphereGeometry args={[0.0045, 8, 8]} />
+            <meshBasicMaterial color="#ffffff" />
+          </mesh>
+        </group>
+      ))}
+    </>
+  );
+}
+
+function RabbitMesh({
+  headRef,
+  earLeftRef,
+  earRightRef,
+  coatColor = '#f5f0e4',
+}: {
+  headRef: React.RefObject<THREE.Group | null>;
+  earLeftRef: React.RefObject<THREE.Mesh | null>;
+  earRightRef: React.RefObject<THREE.Mesh | null>;
+  coatColor?: string;
+}) {
+  const furTex = useMemo(() => getProceduralTextureSet('fur', 2, 2), []);
+  const bank = useMemo(() => getPetGeometryBank(), []);
+
+  return (
+    <group>
+      {/* Sculpted hare-to-shoulder rabbit body */}
+      <mesh geometry={bank.rabbitBody} position={[0, 0.155, -0.01]} castShadow>
+        <meshPhysicalMaterial
+          color={coatColor}
+          normalMap={furTex.normalMap}
+          normalScale={PET_FUR_NORMAL_SCALE}
+          roughnessMap={furTex.roughnessMap}
+          roughness={0.86}
+          sheen={0.42}
+          sheenRoughness={0.78}
+        />
+      </mesh>
+
+      {/* Soft cream belly patch */}
+      <mesh position={[0, 0.11, 0.04]} scale={[0.75, 0.82, 0.85]}>
+        <sphereGeometry args={[0.11, 12, 10]} />
+        <meshPhysicalMaterial color="#fcf8f0" roughness={0.9} sheen={0.4} />
+      </mesh>
+
+      {/* Folded muscular hind thighs & long hind feet */}
+      {[-1, 1].map((side) => (
+        <group key={side}>
+          <mesh position={[side * 0.095, 0.095, -0.065]} scale={[0.62, 0.88, 1.1]} castShadow>
+            <sphereGeometry args={[0.075, 12, 10]} />
+            <meshPhysicalMaterial
+              color={coatColor}
+              normalMap={furTex.normalMap}
+              normalScale={PET_FUR_NORMAL_SCALE}
+              roughness={0.86}
+              sheen={0.36}
+            />
+          </mesh>
+          <mesh position={[side * 0.09, 0.024, -0.015]} scale={[0.55, 0.36, 1.35]} castShadow>
+            <sphereGeometry args={[0.056, 10, 8]} />
+            <meshPhysicalMaterial color="#f8f3e8" roughness={0.88} sheen={0.35} />
+          </mesh>
+          {/* Petite front paws */}
+          <mesh position={[side * 0.056, 0.038, 0.13]} scale={[0.72, 0.52, 1.05]} castShadow>
+            <sphereGeometry args={[0.036, 10, 8]} />
+            <meshPhysicalMaterial color="#faf6ee" roughness={0.86} sheen={0.35} />
+          </mesh>
+        </group>
+      ))}
+
+      <group ref={headRef} position={[0, 0.315, 0.12]}>
+        {/* Sculpted rabbit cranium & full cheeks */}
+        <mesh scale={[1.02, 0.94, 1.1]} castShadow>
+          <sphereGeometry args={[0.114, 16, 14]} />
+          <meshPhysicalMaterial
+            color={coatColor}
+            normalMap={furTex.normalMap}
+            normalScale={PET_FUR_NORMAL_SCALE}
+            roughnessMap={furTex.roughnessMap}
+            roughness={0.86}
+            sheen={0.42}
+            sheenRoughness={0.78}
+          />
+        </mesh>
+        <mesh position={[-0.044, -0.025, 0.068]} scale={[1.05, 0.85, 0.9]}>
+          <sphereGeometry args={[0.048, 10, 8]} />
+          <meshPhysicalMaterial color="#faf6ee" roughness={0.88} sheen={0.35} />
+        </mesh>
+        <mesh position={[0.044, -0.025, 0.068]} scale={[1.05, 0.85, 0.9]}>
+          <sphereGeometry args={[0.048, 10, 8]} />
+          <meshPhysicalMaterial color="#faf6ee" roughness={0.88} sheen={0.35} />
+        </mesh>
+        <PetEyes y={0.022} z={0.098} spacing={0.052} irisColor="#4d3228" />
+        <mesh position={[0, -0.006, 0.122]} scale={[1.15, 0.82, 0.8]}>
+          <sphereGeometry args={[0.015, 10, 8]} />
+          <meshPhysicalMaterial color="#e69da6" roughness={0.35} clearcoat={0.35} />
+        </mesh>
+
+        {/* Sculpted pinched ears with soft pink inner shell */}
+        <mesh
+          ref={earLeftRef}
+          geometry={bank.rabbitEar}
+          position={[-0.044, 0.075, -0.032]}
+          rotation={[-0.1, 0.12, 0.12]}
+          castShadow
+        >
+          <meshPhysicalMaterial
+            color={coatColor}
+            normalMap={furTex.normalMap}
+            normalScale={PET_FUR_NORMAL_SCALE}
+            roughness={0.85}
+            sheen={0.36}
+          />
+        </mesh>
+        <mesh
+          geometry={bank.rabbitEar}
+          position={[-0.044, 0.085, -0.024]}
+          rotation={[-0.1, 0.12, 0.12]}
+          scale={[0.58, 0.82, 0.3]}
+        >
+          <meshStandardMaterial color="#f0bcc2" roughness={0.78} />
+        </mesh>
+        <mesh
+          ref={earRightRef}
+          geometry={bank.rabbitEar}
+          position={[0.044, 0.075, -0.032]}
+          rotation={[-0.1, -0.12, -0.12]}
+          castShadow
+        >
+          <meshPhysicalMaterial
+            color={coatColor}
+            normalMap={furTex.normalMap}
+            normalScale={PET_FUR_NORMAL_SCALE}
+            roughness={0.85}
+            sheen={0.36}
+          />
+        </mesh>
+        <mesh
+          geometry={bank.rabbitEar}
+          position={[0.044, 0.085, -0.024]}
+          rotation={[-0.1, -0.12, -0.12]}
+          scale={[0.58, 0.82, 0.3]}
+        >
+          <meshStandardMaterial color="#f0bcc2" roughness={0.78} />
+        </mesh>
+      </group>
+
+      {/* Fluffy pom-pom tail */}
+      <mesh geometry={bank.rabbitTail} position={[0, 0.145, -0.185]} castShadow>
+        <meshPhysicalMaterial
+          color="#ffffff"
+          normalMap={furTex.normalMap}
+          normalScale={PET_FUR_NORMAL_SCALE}
+          roughness={0.92}
+          sheen={0.45}
+        />
+      </mesh>
+    </group>
+  );
+}
+
+function CatMesh({
+  headRef,
+  tailRef,
+  coatColor = '#df8c3d',
+}: {
+  headRef: React.RefObject<THREE.Group | null>;
+  tailRef: React.RefObject<THREE.Mesh | null>;
+  coatColor?: string;
+}) {
+  const furTex = useMemo(() => getProceduralTextureSet('fur', 2, 2), []);
+  const bank = useMemo(() => getPetGeometryBank(), []);
+
+  return (
+    <group>
+      {/* Sinuous sculpted feline torso */}
+      <mesh geometry={bank.catBody} position={[0, 0.165, 0]} castShadow>
+        <meshPhysicalMaterial
+          color={coatColor}
+          map={furTex.map}
+          normalMap={furTex.normalMap}
+          normalScale={PET_FUR_NORMAL_SCALE}
+          roughnessMap={furTex.roughnessMap}
+          roughness={0.76}
+          sheen={0.4}
+          sheenRoughness={0.72}
+        />
+      </mesh>
+
+      {/* Cream bib chest */}
+      <mesh position={[0, 0.155, 0.125]} scale={[0.78, 0.85, 0.72]}>
+        <sphereGeometry args={[0.09, 12, 10]} />
+        <meshPhysicalMaterial color="#f9ebd2" roughness={0.82} sheen={0.38} />
+      </mesh>
+
+      {/* Four slender feline legs & rounded paws */}
+      {[
+        [-0.068, 0.075, 0.105],
+        [0.068, 0.075, 0.105],
+        [-0.074, 0.075, -0.11],
+        [0.074, 0.075, -0.11],
+      ].map(([x, y, z], idx) => (
+        <group key={idx} position={[x, y, z]}>
+          <mesh castShadow>
+            <capsuleGeometry args={[0.029, 0.082, 8, 10]} />
+            <meshPhysicalMaterial
+              color={coatColor}
+              normalMap={furTex.normalMap}
+              normalScale={PET_FUR_NORMAL_SCALE}
+              roughness={0.78}
+              sheen={0.34}
+            />
+          </mesh>
+          <mesh position={[0, -0.056, 0.014]} scale={[0.92, 0.58, 1.25]} castShadow>
+            <sphereGeometry args={[0.032, 10, 8]} />
+            <meshPhysicalMaterial color="#f9ebd2" roughness={0.82} sheen={0.35} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Collar & tiny brass bell */}
+      <mesh position={[0, 0.21, 0.128]} rotation={[Math.PI / 2.2, 0, 0]}>
+        <torusGeometry args={[0.102, 0.015, 8, 18]} />
+        <meshStandardMaterial color="#b94d3b" roughness={0.46} />
+      </mesh>
+      <mesh position={[0, 0.175, 0.228]}>
+        <sphereGeometry args={[0.018, 10, 8]} />
+        <meshStandardMaterial color="#e6ba55" roughness={0.24} metalness={0.82} />
+      </mesh>
+
+      <group ref={headRef} position={[0, 0.295, 0.155]}>
+        <mesh scale={[1.06, 0.94, 0.98]} castShadow>
+          <sphereGeometry args={[0.108, 16, 14]} />
+          <meshPhysicalMaterial
+            color={coatColor}
+            map={furTex.map}
+            normalMap={furTex.normalMap}
+            normalScale={PET_FUR_NORMAL_SCALE}
+            roughnessMap={furTex.roughnessMap}
+            roughness={0.76}
+            sheen={0.4}
+          />
+        </mesh>
+        {/* Cream whisker pads */}
+        <mesh position={[-0.028, -0.025, 0.088]} scale={[1.05, 0.85, 0.85]}>
+          <sphereGeometry args={[0.034, 10, 8]} />
+          <meshPhysicalMaterial color="#faeed7" roughness={0.82} sheen={0.35} />
+        </mesh>
+        <mesh position={[0.028, -0.025, 0.088]} scale={[1.05, 0.85, 0.85]}>
+          <sphereGeometry args={[0.034, 10, 8]} />
+          <meshPhysicalMaterial color="#faeed7" roughness={0.82} sheen={0.35} />
+        </mesh>
+        <PetEyes y={0.018} z={0.088} spacing={0.044} irisColor="#5c8a47" />
+        <mesh position={[0, -0.01, 0.11]} scale={[1.1, 0.8, 0.7]}>
+          <sphereGeometry args={[0.014, 10, 8]} />
+          <meshPhysicalMaterial color="#e09498" roughness={0.36} clearcoat={0.4} />
+        </mesh>
+        {/* Sculpted beveled feline ears */}
+        <mesh
+          geometry={bank.catEar}
+          position={[-0.062, 0.072, -0.015]}
+          rotation={[0.08, -0.22, 0.26]}
+          castShadow
+        >
+          <meshPhysicalMaterial
+            color={coatColor}
+            normalMap={furTex.normalMap}
+            normalScale={PET_FUR_NORMAL_SCALE}
+            roughness={0.78}
+            sheen={0.32}
+          />
+        </mesh>
+        <mesh
+          geometry={bank.catEar}
+          position={[-0.061, 0.075, -0.006]}
+          rotation={[0.08, -0.22, 0.26]}
+          scale={[0.56, 0.65, 0.45]}
+        >
+          <meshStandardMaterial color="#f2b6ba" roughness={0.75} />
+        </mesh>
+        <mesh
+          geometry={bank.catEar}
+          position={[0.062, 0.072, -0.015]}
+          rotation={[0.08, 0.22, -0.26]}
+          castShadow
+        >
+          <meshPhysicalMaterial
+            color={coatColor}
+            normalMap={furTex.normalMap}
+            normalScale={PET_FUR_NORMAL_SCALE}
+            roughness={0.78}
+            sheen={0.32}
+          />
+        </mesh>
+        <mesh
+          geometry={bank.catEar}
+          position={[0.061, 0.075, -0.006]}
+          rotation={[0.08, 0.22, -0.26]}
+          scale={[0.56, 0.65, 0.45]}
+        >
+          <meshStandardMaterial color="#f2b6ba" roughness={0.75} />
+        </mesh>
+      </group>
+
+      {/* Graceful sinuous S-curve tail */}
+      <mesh ref={tailRef} geometry={bank.catTail} position={[0, 0.175, -0.175]} castShadow>
+        <meshPhysicalMaterial
+          color={coatColor}
+          normalMap={furTex.normalMap}
+          normalScale={PET_FUR_NORMAL_SCALE}
+          roughness={0.78}
+          sheen={0.34}
+        />
+      </mesh>
+    </group>
+  );
+}
+
+function DogMesh({
+  headRef,
+  tailRef,
+  coatColor = '#e4ae74',
+}: {
+  headRef: React.RefObject<THREE.Group | null>;
+  tailRef: React.RefObject<THREE.Mesh | null>;
+  coatColor?: string;
+}) {
+  const furTex = useMemo(() => getProceduralTextureSet('fur', 2, 2), []);
+  const bank = useMemo(() => getPetGeometryBank(), []);
+
+  return (
+    <group>
+      {/* Contoured retriever body */}
+      <mesh geometry={bank.dogBody} position={[0, 0.19, 0]} castShadow>
+        <meshPhysicalMaterial
+          color={coatColor}
+          map={furTex.map}
+          normalMap={furTex.normalMap}
+          normalScale={PET_FUR_NORMAL_SCALE}
+          roughnessMap={furTex.roughnessMap}
+          roughness={0.82}
+          sheen={0.38}
+          sheenRoughness={0.76}
+        />
+      </mesh>
+
+      {/* Four sturdy articulated legs & paws */}
+      {[
+        [-0.082, 0.085, 0.125],
+        [0.082, 0.085, 0.125],
+        [-0.086, 0.085, -0.13],
+        [0.086, 0.085, -0.13],
+      ].map(([x, y, z], idx) => (
+        <group key={idx} position={[x, y, z]}>
+          <mesh castShadow>
+            <capsuleGeometry args={[0.036, 0.09, 8, 10]} />
+            <meshPhysicalMaterial
+              color={coatColor}
+              normalMap={furTex.normalMap}
+              normalScale={PET_FUR_NORMAL_SCALE}
+              roughness={0.84}
+              sheen={0.34}
+            />
+          </mesh>
+          <mesh position={[0, -0.062, 0.016]} scale={[0.95, 0.6, 1.3]} castShadow>
+            <sphereGeometry args={[0.038, 10, 8]} />
+            <meshPhysicalMaterial color="#f1d4ad" roughness={0.86} sheen={0.32} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Green collar & gold tag */}
+      <mesh position={[0, 0.245, 0.145]} rotation={[Math.PI / 2.2, 0, 0]}>
+        <torusGeometry args={[0.128, 0.017, 8, 18]} />
+        <meshStandardMaterial color="#3c6d4d" roughness={0.48} />
+      </mesh>
+      <mesh position={[0, 0.195, 0.262]}>
+        <cylinderGeometry args={[0.017, 0.017, 0.008, 12]} />
+        <meshStandardMaterial color="#e4b756" roughness={0.26} metalness={0.84} />
+      </mesh>
+
+      <group ref={headRef} position={[0, 0.335, 0.17]}>
+        <mesh scale={[1.02, 0.96, 1.04]} castShadow>
+          <sphereGeometry args={[0.126, 16, 14]} />
+          <meshPhysicalMaterial
+            color={coatColor}
+            map={furTex.map}
+            normalMap={furTex.normalMap}
+            normalScale={PET_FUR_NORMAL_SCALE}
+            roughnessMap={furTex.roughnessMap}
+            roughness={0.82}
+            sheen={0.38}
+          />
+        </mesh>
+        {/* Broad tapered muzzle */}
+        <mesh position={[0, -0.032, 0.105]} scale={[1.02, 0.82, 1.15]} castShadow>
+          <sphereGeometry args={[0.062, 12, 10]} />
+          <meshPhysicalMaterial
+            color="#f5e2c4"
+            normalMap={furTex.normalMap}
+            normalScale={PET_FUR_NORMAL_SCALE}
+            roughness={0.85}
+            sheen={0.32}
+          />
+        </mesh>
+        <PetEyes y={0.028} z={0.106} spacing={0.052} irisColor="#4c311e" />
+        {/* Moist black nose */}
+        <mesh position={[0, -0.008, 0.165]} scale={[1.22, 0.86, 0.9]}>
+          <sphereGeometry args={[0.021, 10, 8]} />
+          <meshPhysicalMaterial color="#231c18" roughness={0.18} clearcoat={0.75} />
+        </mesh>
+        {/* Sculpted rounded drooping retriever ears */}
+        <mesh
+          geometry={bank.dogEar}
+          position={[-0.106, 0.042, 0.015]}
+          rotation={[0.12, -0.15, -0.28]}
+          castShadow
+        >
+          <meshPhysicalMaterial
+            color={coatColor}
+            normalMap={furTex.normalMap}
+            normalScale={PET_FUR_NORMAL_SCALE}
+            roughness={0.85}
+            sheen={0.34}
+          />
+        </mesh>
+        <mesh
+          geometry={bank.dogEar}
+          position={[0.106, 0.042, 0.015]}
+          rotation={[0.12, 0.15, 0.28]}
+          castShadow
+        >
+          <meshPhysicalMaterial
+            color={coatColor}
+            normalMap={furTex.normalMap}
+            normalScale={PET_FUR_NORMAL_SCALE}
+            roughness={0.85}
+            sheen={0.34}
+          />
+        </mesh>
+      </group>
+
+      {/* Curved wagging tail */}
+      <mesh ref={tailRef} geometry={bank.dogTail} position={[0, 0.22, -0.21]} castShadow>
+        <meshPhysicalMaterial
+          color={coatColor}
+          normalMap={furTex.normalMap}
+          normalScale={PET_FUR_NORMAL_SCALE}
+          roughness={0.82}
+          sheen={0.34}
+        />
+      </mesh>
+    </group>
+  );
+}
+
+function HedgehogMesh({
+  headRef,
+  coatColor = '#7d522d',
+}: {
+  headRef: React.RefObject<THREE.Group | null>;
+  coatColor?: string;
+}) {
+  const furTex = useMemo(() => getProceduralTextureSet('fur', 2, 2), []);
+  const bank = useMemo(() => getPetGeometryBank(), []);
+
+  return (
+    <group>
+      {/* Bristled organic quill mantle */}
+      <mesh geometry={bank.hedgehogMantle} position={[0, 0.12, -0.025]} castShadow>
+        <meshStandardMaterial
+          color={coatColor}
+          map={furTex.map}
+          normalMap={furTex.normalMap}
+          normalScale={PET_SPIKE_NORMAL_SCALE}
+          roughnessMap={furTex.roughnessMap}
+          roughness={0.94}
+        />
+      </mesh>
+      {/* Cream underbelly & 4 tiny paws */}
+      <mesh position={[0, 0.055, -0.01]} scale={[0.92, 0.45, 1.08]}>
+        <sphereGeometry args={[0.115, 12, 10]} />
+        <meshPhysicalMaterial color="#e5cfaf" roughness={0.86} sheen={0.32} />
+      </mesh>
+      {[
+        [-0.068, 0.022, 0.07],
+        [0.068, 0.022, 0.07],
+        [-0.072, 0.022, -0.08],
+        [0.072, 0.022, -0.08],
+      ].map(([x, y, z], idx) => (
+        <mesh key={idx} position={[x, y, z]} scale={[0.85, 0.6, 1.2]} castShadow>
+          <sphereGeometry args={[0.026, 8, 8]} />
+          <meshStandardMaterial color="#cbb08d" roughness={0.88} />
+        </mesh>
+      ))}
+      <group ref={headRef} position={[0, 0.105, 0.105]}>
+        <mesh geometry={bank.hedgehogHead} castShadow>
+          <meshPhysicalMaterial
+            color="#dbc09c"
+            normalMap={furTex.normalMap}
+            normalScale={PET_FUR_NORMAL_SCALE}
+            roughness={0.82}
+            sheen={0.32}
+          />
+        </mesh>
+        {/* Tiny rounded ears */}
+        <mesh position={[-0.068, 0.052, -0.018]} scale={[0.75, 1.0, 0.45]}>
+          <sphereGeometry args={[0.024, 8, 8]} />
+          <meshStandardMaterial color="#c9a882" roughness={0.84} />
+        </mesh>
+        <mesh position={[0.068, 0.052, -0.018]} scale={[0.75, 1.0, 0.45]}>
+          <sphereGeometry args={[0.024, 8, 8]} />
+          <meshStandardMaterial color="#c9a882" roughness={0.84} />
+        </mesh>
+        <PetEyes y={0.026} z={0.058} spacing={0.04} irisColor="#231814" />
+        <mesh position={[0, -0.008, 0.108]}>
+          <sphereGeometry args={[0.017, 10, 8]} />
+          <meshPhysicalMaterial color="#231b17" roughness={0.2} clearcoat={0.65} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
+function DuckMesh({
+  headRef,
+  wingLeftRef,
+  wingRightRef,
+  bodyColor = '#f6e9c8',
+  headColor = '#4a7b56',
+}: {
+  headRef: React.RefObject<THREE.Group | null>;
+  wingLeftRef: React.RefObject<THREE.Mesh | null>;
+  wingRightRef: React.RefObject<THREE.Mesh | null>;
+  bodyColor?: string;
+  headColor?: string;
+}) {
+  const furTex = useMemo(() => getProceduralTextureSet('fur', 2, 2), []);
+  const bank = useMemo(() => getPetGeometryBank(), []);
+
+  return (
+    <group>
+      {/* Sculpted teardrop waterfowl body */}
+      <mesh geometry={bank.duckBody} position={[0, 0.145, 0]} castShadow>
+        <meshPhysicalMaterial
+          color={bodyColor}
+          normalMap={furTex.normalMap}
+          normalScale={PET_FUR_NORMAL_SCALE}
+          roughnessMap={furTex.roughnessMap}
+          roughness={0.72}
+          sheen={0.36}
+        />
+      </mesh>
+      {/* Orange legs & webbed feet */}
+      {[-0.048, 0.048].map((x, idx) => (
+        <group key={idx} position={[x, 0, 0.01]}>
+          <mesh position={[0, 0.036, 0]}>
+            <cylinderGeometry args={[0.012, 0.01, 0.065, 8]} />
+            <meshStandardMaterial color="#e07d2b" roughness={0.55} />
+          </mesh>
+          <mesh position={[0, 0.006, 0.024]} scale={[1.1, 0.25, 1.35]}>
+            <cylinderGeometry args={[0.022, 0.032, 0.025, 6]} />
+            <meshStandardMaterial color="#e07d2b" roughness={0.55} />
+          </mesh>
+        </group>
+      ))}
+      {/* Layered curved wing coverts */}
+      <mesh
+        ref={wingLeftRef}
+        geometry={bank.duckWing}
+        position={[-0.118, 0.155, 0.015]}
+        rotation={[0.05, 0.08, -0.18]}
+        castShadow
+      >
+        <meshPhysicalMaterial
+          color={bodyColor}
+          normalMap={furTex.normalMap}
+          normalScale={PET_FUR_NORMAL_SCALE}
+          roughness={0.74}
+          sheen={0.32}
+        />
+      </mesh>
+      <mesh
+        ref={wingRightRef}
+        geometry={bank.duckWing}
+        position={[0.118, 0.155, 0.015]}
+        rotation={[0.05, -0.08, 0.18]}
+        castShadow
+      >
+        <meshPhysicalMaterial
+          color={bodyColor}
+          normalMap={furTex.normalMap}
+          normalScale={PET_FUR_NORMAL_SCALE}
+          roughness={0.74}
+          sheen={0.32}
+        />
+      </mesh>
+      <group ref={headRef} position={[0, 0.285, 0.112]}>
+        {/* White neck collar ring */}
+        <mesh position={[0, -0.065, -0.015]} rotation={[0.15, 0, 0]}>
+          <torusGeometry args={[0.058, 0.014, 8, 16]} />
+          <meshPhysicalMaterial color="#faf6eb" roughness={0.75} sheen={0.35} />
+        </mesh>
+        {/* Neck column */}
+        <mesh position={[0, -0.038, -0.012]}>
+          <capsuleGeometry args={[0.048, 0.055, 8, 12]} />
+          <meshPhysicalMaterial
+            color={headColor}
+            normalMap={furTex.normalMap}
+            normalScale={PET_FUR_NORMAL_SCALE}
+            roughness={0.58}
+            sheen={0.35}
+            iridescence={0.32}
+          />
+        </mesh>
+        {/* Iridescent mallard head */}
+        <mesh scale={[0.96, 0.94, 1.06]} castShadow>
+          <sphereGeometry args={[0.086, 14, 12]} />
+          <meshPhysicalMaterial
+            color={headColor}
+            normalMap={furTex.normalMap}
+            normalScale={PET_FUR_NORMAL_SCALE}
+            roughness={0.56}
+            sheen={0.36}
+            iridescence={0.36}
+          />
+        </mesh>
+        <PetEyes y={0.02} z={0.068} spacing={0.04} irisColor="#231a15" />
+        {/* Sculpted smooth curved duck bill */}
+        <mesh geometry={bank.duckBill} position={[0, -0.014, 0.068]} castShadow>
+          <meshPhysicalMaterial color="#e89432" roughness={0.38} clearcoat={0.32} />
+        </mesh>
+      </group>
+    </group>
+  );
+}

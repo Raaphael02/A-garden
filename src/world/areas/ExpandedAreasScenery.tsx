@@ -1,0 +1,2236 @@
+import { useEffect, useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
+import * as THREE from 'three';
+import type { AreaId } from '../../storage/saveSchema';
+import { useGameStore } from '../../state/useGameStore';
+import { characterMotionState } from '../../character/characterState';
+import {
+  createAtmosphereFrameState,
+  getEffectiveAtmosphereModes,
+  resolveAtmosphereFrame,
+} from '../atmosphereCatalog';
+import {
+  getAreaHeight,
+  SECRET_GROVE_SPRING_CENTER,
+  TREEHOUSE_CORNER_POST_OFFSET,
+  TREEHOUSE_DECK_HEIGHT,
+  TREEHOUSE_OAK_POS,
+  TREEHOUSE_STAIR_Z_BOTTOM,
+  TREEHOUSE_STAIR_Z_TOP,
+} from '../terrainMath';
+import { ExpandedAreasDecorations } from './ExpandedAreasDecorations';
+import { StarGardenAtmosphere } from './StarGardenAtmosphere';
+import { ZoneStreamingSection } from './ZoneStreamingSection';
+import {
+  SunlitGladeScenery,
+  WhisperingBrookScenery,
+} from './NewWorldRegionsScenery';
+import { getProceduralTextureSet } from '../proceduralTextures';
+import {
+  createBrilliantCrystalGeometry,
+  createLavenderClusterGeometry,
+  createOrganicBoulderGeometry,
+  createOrganicFernGeometry,
+  createOrganicFoliageLobeGeometry,
+  createOrganicPebbleGeometry,
+  createOrganicShrubGeometry,
+  createSculptedTreeCrownGeometry,
+  createSculptedTreeTrunkGeometry,
+  getSoftGlowHaloTexture,
+} from '../organicGeometries';
+
+const SHARED_BARK_N = new THREE.Vector2(0.88, 0.88);
+const SHARED_STONE_N = new THREE.Vector2(0.75, 0.75);
+const SHARED_WOOD_N = new THREE.Vector2(0.45, 0.45);
+const SHARED_FOLIAGE_N = new THREE.Vector2(0.48, 0.48);
+const SHARED_TEXTILE_N = new THREE.Vector2(0.35, 0.35);
+const SHARED_MOSS_N = new THREE.Vector2(0.65, 0.65);
+const SHARED_WATER_N = new THREE.Vector2(0.42, 0.42);
+
+function seededRand(seedStart: number) {
+  let seed = seedStart;
+  return () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+}
+
+function MemoryForestScenery() {
+  const fernMeshRef = useRef<THREE.InstancedMesh>(null);
+
+  const treeSpecs = useMemo(() => {
+    const rand = seededRand(4021);
+    const items: Array<{
+      x: number;
+      y: number;
+      z: number;
+      scale: number;
+      rotY: number;
+      hueShift: number;
+    }> = [];
+    for (let i = 0; i < 28; i++) {
+      const angle = (i / 28) * Math.PI * 2 + (rand() - 0.5) * 0.22;
+      const radius = i < 12 ? 12.6 + rand() * 5.2 : 24.5 + rand() * 8.5;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      const y = getAreaHeight('memory-forest', x, z) - 0.12;
+      items.push({
+        x,
+        y,
+        z,
+        scale: 0.94 + rand() * 0.56,
+        rotY: rand() * Math.PI * 2,
+        hueShift: rand(),
+      });
+    }
+    return items;
+  }, []);
+
+  const boulders = useMemo(() => {
+    const coords: Array<[number, number, number]> = [
+      [-6.5, -5.2, 0.85],
+      [6.8, -4.6, 0.92],
+      [-7.4, 3.8, 0.78],
+      [5.9, 6.2, 0.72],
+      [0.4, -7.8, 0.95],
+    ];
+    return coords.map(([x, z, scale]) => ({
+      x,
+      z,
+      y: getAreaHeight('memory-forest', x, z) - 0.08,
+      scale,
+    }));
+  }, []);
+
+  const steppingStones = useMemo(() => {
+    const pts: Array<[number, number, number]> = [
+      [0.1, 7.6, 0.1],
+      [-0.3, 6.1, -0.2],
+      [0.2, 4.7, 0.18],
+      [-0.2, 3.3, -0.1],
+      [0.15, 1.9, 0.22],
+    ];
+    return pts.map(([x, z, rot]) => ({
+      x,
+      z,
+      y: getAreaHeight('memory-forest', x, z) + 0.015,
+      rot,
+    }));
+  }, []);
+
+  const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
+  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
+  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
+  const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
+
+  const fernGeo = useMemo(() => createOrganicFernGeometry(), []);
+  const treeTrunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(11), []);
+  const treeCrownGeoA = useMemo(() => createSculptedTreeCrownGeometry(3, 1.05), []);
+  const treeCrownGeoB = useMemo(() => createSculptedTreeCrownGeometry(9, 1.0), []);
+  const boulderGeo = useMemo(() => createOrganicBoulderGeometry(4, 0.56), []);
+  const mossCapGeo = useMemo(() => createOrganicPebbleGeometry(7, 0.34), []);
+  const stepStoneGeo = useMemo(() => createOrganicPebbleGeometry(2, 0.45), []);
+
+  const fernMat = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: '#ffffff',
+        vertexColors: true,
+        normalMap: foliageTex.normalMap,
+        normalScale: SHARED_FOLIAGE_N,
+        roughnessMap: foliageTex.roughnessMap,
+        roughness: 0.78,
+        metalness: 0.0,
+        sheen: 0.2,
+        side: THREE.DoubleSide,
+      }),
+    [foliageTex],
+  );
+
+  useEffect(() => {
+    const mesh = fernMeshRef.current;
+    if (!mesh) return;
+    const rand = seededRand(8119);
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    const base = new THREE.Color('#669458');
+    const warm = new THREE.Color('#8bb86d');
+
+    for (let i = 0; i < 28; i++) {
+      const angle = rand() * Math.PI * 2;
+      const r = 10.8 + rand() * 5.8;
+      const x = Math.cos(angle) * r;
+      const z = Math.sin(angle) * r;
+      const y = getAreaHeight('memory-forest', x, z) - 0.02;
+      const s = 0.8 + rand() * 0.75;
+      dummy.position.set(x, y, z);
+      dummy.rotation.set(0, rand() * Math.PI * 2, (rand() - 0.5) * 0.12);
+      dummy.scale.set(s * 1.15, s * 0.95, s * 1.15);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      color.copy(base).lerp(warm, rand() * 0.85);
+      mesh.setColorAt(i, color);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+
+    return () => {
+      fernGeo.dispose();
+      fernMat.dispose();
+      treeTrunkGeo.dispose();
+      treeCrownGeoA.dispose();
+      treeCrownGeoB.dispose();
+      boulderGeo.dispose();
+      mossCapGeo.dispose();
+      stepStoneGeo.dispose();
+    };
+  }, [
+    fernGeo,
+    fernMat,
+    treeTrunkGeo,
+    treeCrownGeoA,
+    treeCrownGeoB,
+    boulderGeo,
+    mossCapGeo,
+    stepStoneGeo,
+  ]);
+
+  return (
+    <group>
+      {/* Sculpted Woodland Trees (inner + streamed outer horizon) */}
+      {treeSpecs.map((tree, idx) => {
+        const treeEl = (
+          <group
+            key={`forest-tree-${idx}`}
+            position={[tree.x, tree.y, tree.z]}
+            rotation={[0, tree.rotY, 0]}
+            scale={tree.scale}
+          >
+            <mesh geometry={treeTrunkGeo} castShadow receiveShadow>
+              <meshStandardMaterial
+                color="#7c6652"
+                map={barkTex.map}
+                normalMap={barkTex.normalMap}
+                normalScale={SHARED_BARK_N}
+                roughnessMap={barkTex.roughnessMap}
+                roughness={0.92}
+              />
+            </mesh>
+            <mesh
+              geometry={idx % 2 === 0 ? treeCrownGeoA : treeCrownGeoB}
+              castShadow
+              receiveShadow
+            >
+              <meshPhysicalMaterial
+                color={tree.hueShift > 0.5 ? '#5e8f54' : '#6c9c5e'}
+                vertexColors
+                map={foliageTex.map}
+                normalMap={foliageTex.normalMap}
+                normalScale={SHARED_FOLIAGE_N}
+                roughnessMap={foliageTex.roughnessMap}
+                roughness={0.82}
+                sheen={0.3}
+                sheenColor="#b4dc94"
+              />
+            </mesh>
+          </group>
+        );
+        if (Math.hypot(tree.x, tree.z) > 22) {
+          return (
+            <ZoneStreamingSection
+              key={`forest-stream-${idx}`}
+              centerX={tree.x}
+              centerZ={tree.z}
+              loadRadius={30}
+            >
+              {treeEl}
+            </ZoneStreamingSection>
+          );
+        }
+        return treeEl;
+      })}
+
+      {/* Weathered Mossy Sandstone Boulders */}
+      {boulders.map((b, idx) => (
+        <group
+          key={`forest-rock-${idx}`}
+          position={[b.x, b.y, b.z]}
+          rotation={[0, idx * 1.1, 0]}
+          scale={b.scale}
+        >
+          <mesh position={[0, 0.24, 0]} geometry={boulderGeo} castShadow receiveShadow>
+            <meshStandardMaterial
+              color="#949a8e"
+              map={stoneTex.map}
+              normalMap={stoneTex.normalMap}
+              normalScale={SHARED_STONE_N}
+              roughnessMap={stoneTex.roughnessMap}
+              roughness={0.9}
+            />
+          </mesh>
+          <mesh
+            position={[0.08, 0.42, 0.04]}
+            geometry={mossCapGeo}
+            scale={[1.1, 0.45, 0.95]}
+            receiveShadow
+          >
+            <meshStandardMaterial
+              color="#669156"
+              map={mossTex.map}
+              normalMap={mossTex.normalMap}
+              normalScale={SHARED_MOSS_N}
+              roughnessMap={mossTex.roughnessMap}
+              roughness={0.93}
+            />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Sculpted Forest Clearing Stepping Stones */}
+      {steppingStones.map((stone, idx) => (
+        <mesh
+          key={`forest-step-${idx}`}
+          geometry={stepStoneGeo}
+          position={[stone.x, stone.y, stone.z]}
+          rotation={[0, stone.rot, 0]}
+          scale={[1.1, 0.25, 0.95]}
+          receiveShadow
+        >
+          <meshStandardMaterial
+            color="#a8a49a"
+            map={stoneTex.map}
+            normalMap={stoneTex.normalMap}
+            normalScale={SHARED_STONE_N}
+            roughnessMap={stoneTex.roughnessMap}
+            roughness={0.9}
+          />
+        </mesh>
+      ))}
+
+      {/* Instanced Organic Woodland Ferns */}
+      <instancedMesh
+        ref={fernMeshRef}
+        args={[fernGeo, fernMat, 28]}
+        castShadow
+        receiveShadow
+      />
+    </group>
+  );
+}
+
+function EveningFieldScenery() {
+  const lavenderMeshRef = useRef<THREE.InstancedMesh>(null);
+  const lanternLightARef = useRef<THREE.PointLight>(null);
+  const lanternLightBRef = useRef<THREE.PointLight>(null);
+  const lanternGlassARef = useRef<THREE.MeshStandardMaterial>(null);
+  const lanternGlassBRef = useRef<THREE.MeshStandardMaterial>(null);
+  const atmosphereState = useMemo(() => createAtmosphereFrameState(), []);
+
+  const pergolaLeftY = useMemo(() => getAreaHeight('evening-field', -1.8, -3.8), []);
+  const pergolaRightY = useMemo(() => getAreaHeight('evening-field', 1.8, -3.8), []);
+  const pergolaBaseY = Math.min(pergolaLeftY, pergolaRightY) - 0.04;
+
+  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
+  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
+  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
+
+  const lavenderGeo = useMemo(() => createLavenderClusterGeometry(), []);
+  const vineFoliageGeo = useMemo(() => createOrganicFoliageLobeGeometry(4, 1, 2), []);
+
+  const lavenderMat = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: '#a38ed1',
+        normalMap: foliageTex.normalMap,
+        normalScale: SHARED_FOLIAGE_N,
+        roughnessMap: foliageTex.roughnessMap,
+        roughness: 0.72,
+        sheen: 0.35,
+        sheenColor: '#e4d8ff',
+      }),
+    [foliageTex],
+  );
+
+  useEffect(() => {
+    const mesh = lavenderMeshRef.current;
+    if (!mesh) return;
+    const rand = seededRand(6123);
+    const dummy = new THREE.Object3D();
+    const c = new THREE.Color();
+    const violet = new THREE.Color('#a692d6');
+    const plum = new THREE.Color('#836db3');
+
+    for (let i = 0; i < 64; i++) {
+      const angle = rand() * Math.PI * 2;
+      const r = 10.5 + rand() * 14.5;
+      const x = Math.cos(angle) * r;
+      const z = Math.sin(angle) * r;
+      const y = getAreaHeight('evening-field', x, z) - 0.02;
+      const scale = 0.8 + rand() * 0.65;
+      dummy.position.set(x, y, z);
+      dummy.rotation.set((rand() - 0.5) * 0.14, rand() * Math.PI, (rand() - 0.5) * 0.14);
+      dummy.scale.set(scale, scale * (0.9 + rand() * 0.35), scale);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      c.copy(violet).lerp(plum, rand());
+      mesh.setColorAt(i, c);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+
+    return () => {
+      lavenderGeo.dispose();
+      lavenderMat.dispose();
+      vineFoliageGeo.dispose();
+    };
+  }, [lavenderGeo, lavenderMat, vineFoliageGeo]);
+
+  useFrame(({ clock }) => {
+    const elapsed = clock.getElapsedTime();
+    const { timeOfDay, weatherMode } = getEffectiveAtmosphereModes(
+      useGameStore.getState(),
+      elapsed,
+    );
+    resolveAtmosphereFrame(timeOfDay, weatherMode, elapsed, atmosphereState);
+    const glow = Math.max(0.2, atmosphereState.lanternGlowFactor);
+
+    if (lanternLightARef.current) lanternLightARef.current.intensity = 0.85 * glow;
+    if (lanternLightBRef.current) lanternLightBRef.current.intensity = 0.85 * glow;
+    if (lanternGlassARef.current) lanternGlassARef.current.emissiveIntensity = 1.75 * glow;
+    if (lanternGlassBRef.current) lanternGlassBRef.current.emissiveIntensity = 1.75 * glow;
+  });
+
+  return (
+    <group>
+      {/* Romantic Wooden Pergola Archway (posts align with placementValidation at ±1.8, -3.8) */}
+      <group position={[0, pergolaBaseY, -3.8]}>
+        {/* Left timber column + stone plinth */}
+        <mesh position={[-1.8, 0.12, 0]} castShadow receiveShadow>
+          <boxGeometry args={[0.38, 0.24, 0.38]} />
+          <meshStandardMaterial
+            color="#b4ac9c"
+            map={stoneTex.map}
+            normalMap={stoneTex.normalMap}
+            normalScale={SHARED_STONE_N}
+            roughness={0.9}
+          />
+        </mesh>
+        <mesh position={[-1.8, 1.35, 0]} castShadow receiveShadow>
+          <boxGeometry args={[0.2, 2.4, 0.2]} />
+          <meshStandardMaterial
+            color="#886448"
+            map={woodTex.map}
+            normalMap={woodTex.normalMap}
+            normalScale={SHARED_WOOD_N}
+            roughness={0.85}
+          />
+        </mesh>
+
+        {/* Right timber column + stone plinth */}
+        <mesh position={[1.8, 0.12, 0]} castShadow receiveShadow>
+          <boxGeometry args={[0.38, 0.24, 0.38]} />
+          <meshStandardMaterial
+            color="#b4ac9c"
+            map={stoneTex.map}
+            normalMap={stoneTex.normalMap}
+            normalScale={SHARED_STONE_N}
+            roughness={0.9}
+          />
+        </mesh>
+        <mesh position={[1.8, 1.35, 0]} castShadow receiveShadow>
+          <boxGeometry args={[0.2, 2.4, 0.2]} />
+          <meshStandardMaterial
+            color="#886448"
+            map={woodTex.map}
+            normalMap={woodTex.normalMap}
+            normalScale={SHARED_WOOD_N}
+            roughness={0.85}
+          />
+        </mesh>
+
+        {/* Overhead lintel & sculpted rafters */}
+        <mesh position={[0, 2.52, 0]} castShadow>
+          <boxGeometry args={[4.25, 0.18, 0.26]} />
+          <meshStandardMaterial
+            color="#7a593f"
+            map={woodTex.map}
+            normalMap={woodTex.normalMap}
+            normalScale={SHARED_WOOD_N}
+            roughness={0.84}
+          />
+        </mesh>
+        {[-1.4, -0.7, 0, 0.7, 1.4].map((rx, idx) => (
+          <mesh key={`rafter-${idx}`} position={[rx, 2.66, 0]} castShadow>
+            <boxGeometry args={[0.1, 0.1, 0.92]} />
+            <meshStandardMaterial
+              color="#8b674b"
+              map={woodTex.map}
+              normalMap={woodTex.normalMap}
+              normalScale={SHARED_WOOD_N}
+              roughness={0.85}
+            />
+          </mesh>
+        ))}
+
+        {/* Forged iron eyehooks on pergola column front faces below lintel */}
+        {[-1.72, 1.72].map((hx, idx) => (
+          <mesh key={`pergola-hook-${idx}`} position={[hx, 2.34, 0.11]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.032, 0.009, 6, 12]} />
+            <meshStandardMaterial color="#34373a" roughness={0.4} metalness={0.82} />
+          </mesh>
+        ))}
+
+        {/* Climbing Organic Blossom & Ivy Clusters along arch */}
+        {[
+          [-1.72, 1.85, 0.12, '#648f55', 0.24],
+          [-1.55, 2.38, 0.08, '#eab2bd', 0.16],
+          [1.72, 1.92, -0.1, '#648f55', 0.22],
+          [1.55, 2.42, 0.1, '#eab2bd', 0.16],
+          [-0.45, 2.62, 0.14, '#709a5f', 0.22],
+          [0.52, 2.64, -0.12, '#f2c2cc', 0.17],
+        ].map(([cx, cy, cz, col, r], idx) => (
+          <mesh
+            key={`vine-${idx}`}
+            geometry={vineFoliageGeo}
+            position={[cx as number, cy as number, cz as number]}
+            scale={r as number}
+            rotation={[0, idx * 0.9, 0]}
+          >
+            <meshPhysicalMaterial
+              color={col as string}
+              vertexColors
+              normalMap={foliageTex.normalMap}
+              normalScale={SHARED_FOLIAGE_N}
+              roughness={0.8}
+              sheen={0.28}
+            />
+          </mesh>
+        ))}
+
+        {/* Two Hanging Pergola Lanterns */}
+        {[-1.15, 1.15].map((lx, idx) => (
+          <group key={`pergola-lantern-${idx}`} position={[lx, 2.24, 0]}>
+            <mesh position={[0, 0.16, 0]}>
+              <cylinderGeometry args={[0.015, 0.015, 0.3, 6]} />
+              <meshStandardMaterial color="#3d3732" metalness={0.7} roughness={0.35} />
+            </mesh>
+            <mesh position={[0, -0.02, 0]}>
+              <cylinderGeometry args={[0.1, 0.08, 0.18, 6]} />
+              <meshStandardMaterial
+                ref={idx === 0 ? lanternGlassARef : lanternGlassBRef}
+                color="#fff3ce"
+                emissive="#ffca72"
+                emissiveIntensity={0.8}
+                roughness={0.25}
+              />
+            </mesh>
+            <mesh position={[0, 0.09, 0]}>
+              <coneGeometry args={[0.13, 0.09, 6]} />
+              <meshStandardMaterial color="#3d3732" metalness={0.65} roughness={0.4} />
+            </mesh>
+            <pointLight
+              ref={idx === 0 ? lanternLightARef : lanternLightBRef}
+              position={[0, -0.05, 0.1]}
+              color="#ffd28a"
+              intensity={0.5}
+              distance={5.5}
+              decay={2}
+            />
+          </group>
+        ))}
+      </group>
+
+      {/* Instanced Lavender Tufts along the Expanded Hills */}
+      <instancedMesh
+        ref={lavenderMeshRef}
+        args={[lavenderGeo, lavenderMat, 64]}
+        castShadow
+        receiveShadow
+      />
+    </group>
+  );
+}
+
+function StarGardenScenery() {
+  const pebbleMeshRef = useRef<THREE.InstancedMesh>(null);
+  const waterMatRef = useRef<THREE.MeshPhysicalMaterial>(null);
+  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
+  const waterTex = useMemo(() => getProceduralTextureSet('water-normal', 2, 2), []);
+  const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
+  const starCrystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.16, 0.38), []);
+
+  const arches = useMemo(() => {
+    return [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5].map((angle) => {
+      const r = 10.8;
+      const x = Math.cos(angle) * r;
+      const z = Math.sin(angle) * r;
+      return {
+        x,
+        z,
+        y: getAreaHeight('star-garden', x, z) - 0.05,
+        rotY: -angle + Math.PI / 2,
+      };
+    });
+  }, []);
+
+  const pebbleGeo = useMemo(() => createOrganicPebbleGeometry(5, 0.16), []);
+  const pebbleMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#99a8b2',
+        map: stoneTex.map,
+        normalMap: stoneTex.normalMap,
+        normalScale: SHARED_STONE_N,
+        roughnessMap: stoneTex.roughnessMap,
+        roughness: 0.76,
+        metalness: 0.08,
+      }),
+    [stoneTex],
+  );
+
+  useEffect(() => {
+    const mesh = pebbleMeshRef.current;
+    if (!mesh) return;
+    const rand = seededRand(9031);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < 24; i++) {
+      const angle = (i / 24) * Math.PI * 2 + (rand() - 0.5) * 0.12;
+      const radius = 2.28 + rand() * 0.32;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      const y = getAreaHeight('star-garden', x, z) + 0.02;
+      const sx = 0.75 + rand() * 0.65;
+      dummy.position.set(x, y, z);
+      dummy.rotation.set(rand() * 0.25, rand() * Math.PI, rand() * 0.25);
+      dummy.scale.set(sx, 0.65 + rand() * 0.3, sx * 0.9);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+
+    return () => {
+      pebbleGeo.dispose();
+      pebbleMat.dispose();
+      starCrystalGeo.dispose();
+    };
+  }, [pebbleGeo, pebbleMat, starCrystalGeo]);
+
+  useFrame(({ clock }) => {
+    const t = clock.getElapsedTime();
+    waterTex.normalMap.offset.x = (t * 0.015) % 1;
+    waterTex.normalMap.offset.y = (t * 0.011) % 1;
+    if (waterMatRef.current) {
+      waterMatRef.current.emissiveIntensity = 0.24 + Math.sin(t * 1.4) * 0.06;
+    }
+  });
+
+  return (
+    <group>
+      {/* Circular Sandstone Reflection Basin Rim */}
+      <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+        <ringGeometry args={[2.05, 2.38, 48]} />
+        <meshStandardMaterial
+          color="#c0c8cc"
+          map={stoneTex.map}
+          normalMap={stoneTex.normalMap}
+          normalScale={SHARED_STONE_N}
+          roughness={0.85}
+        />
+      </mesh>
+      <mesh position={[0, -0.06, 0]} castShadow receiveShadow>
+        <torusGeometry args={[2.16, 0.13, 14, 48]} />
+        <meshStandardMaterial
+          color="#aeb8be"
+          map={stoneTex.map}
+          normalMap={stoneTex.normalMap}
+          normalScale={SHARED_STONE_N}
+          roughness={0.82}
+        />
+      </mesh>
+
+      {/* Luminous Moon Mirror Water Disc with Animated Ripples */}
+      <mesh position={[0, -0.075, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+        <circleGeometry args={[2.12, 48]} />
+        <meshPhysicalMaterial
+          ref={waterMatRef}
+          color="#264359"
+          emissive="#5888b5"
+          emissiveIntensity={0.24}
+          normalMap={waterTex.normalMap}
+          normalScale={SHARED_WATER_N}
+          roughness={0.05}
+          metalness={0.32}
+          clearcoat={1.0}
+          clearcoatRoughness={0.04}
+          ior={1.333}
+          reflectivity={0.95}
+        />
+      </mesh>
+
+      {/* Four Cardinal Carved Star Stone Pillars with Faceted Star Crystals */}
+      {arches.map((a, idx) => (
+        <group
+          key={`star-pillar-${idx}`}
+          position={[a.x, a.y, a.z]}
+          rotation={[0, a.rotY, 0]}
+        >
+          <mesh position={[0, 0.16, 0]} castShadow receiveShadow>
+            <boxGeometry args={[0.92, 0.32, 0.56]} />
+            <meshStandardMaterial
+              color="#a4aeb4"
+              map={stoneTex.map}
+              normalMap={stoneTex.normalMap}
+              normalScale={SHARED_STONE_N}
+              roughness={0.88}
+            />
+          </mesh>
+          <mesh position={[0, 1.05, 0]} castShadow receiveShadow>
+            <boxGeometry args={[0.56, 1.5, 0.34]} />
+            <meshStandardMaterial
+              color="#bac4ca"
+              map={stoneTex.map}
+              normalMap={stoneTex.normalMap}
+              normalScale={SHARED_STONE_N}
+              roughness={0.82}
+            />
+          </mesh>
+          {/* Faceted brilliant star crystal crest + soft halo */}
+          <mesh position={[0, 2.02, 0]} geometry={starCrystalGeo}>
+            <meshPhysicalMaterial
+              color="#eef6ff"
+              emissive="#9ed0ff"
+              emissiveIntensity={1.25}
+              roughness={0.08}
+              metalness={0.1}
+              clearcoat={1.0}
+              iridescence={0.65}
+            />
+          </mesh>
+          <sprite position={[0, 2.04, 0]} scale={[1.05, 1.05, 1]}>
+            <spriteMaterial
+              map={haloTex}
+              color="#9fd0ff"
+              transparent
+              opacity={0.48}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+            />
+          </sprite>
+        </group>
+      ))}
+
+      {/* Instanced Slate Rim Pebbles */}
+      <instancedMesh
+        ref={pebbleMeshRef}
+        args={[pebbleGeo, pebbleMat, 24]}
+        castShadow
+        receiveShadow
+      />
+
+      {/* Dreamy Moon, Shooting Stars, Mist, Bioluminescent Flora, Moon Bench & Ambient Music */}
+      <StarGardenAtmosphere />
+    </group>
+  );
+}
+
+function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
+  const pillarCount = 8;
+  const radius = 8.25;
+  const warmLightRef = useRef<THREE.PointLight>(null);
+  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 4, 1), []);
+  const plasterTex = useMemo(() => getProceduralTextureSet('plaster', 1, 1), []);
+  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
+
+  const pillars = useMemo(() => {
+    return Array.from({ length: pillarCount }, (_, idx) => {
+      const angle = (idx / pillarCount) * Math.PI * 2 + Math.PI / 8;
+      return {
+        angle,
+        x: Math.cos(angle) * radius,
+        z: Math.sin(angle) * radius,
+        isEntranceGap: idx === 1 || idx === 2,
+      };
+    });
+  }, []);
+
+  const potShrubGeo = useMemo(() => createOrganicShrubGeometry(9), []);
+  useEffect(() => {
+    return () => {
+      potShrubGeo.dispose();
+    };
+  }, [potShrubGeo]);
+
+  useFrame(({ clock }) => {
+    if (warmLightRef.current) {
+      warmLightRef.current.intensity =
+        0.75 + Math.sin(clock.getElapsedTime() * 1.2) * 0.08;
+    }
+  });
+
+  return (
+    <group>
+      {/* Low octagonal sandstone plinth base with open south entrance gap */}
+      <mesh position={[0, 0.16, 0]} receiveShadow castShadow>
+        <cylinderGeometry
+          args={[
+            radius + 0.12,
+            radius + 0.2,
+            0.42,
+            8,
+            1,
+            true,
+            (5 * Math.PI) / 8,
+            (7 * Math.PI) / 4,
+          ]}
+        />
+        <meshStandardMaterial
+          color="#b5aa98"
+          map={stoneTex.map}
+          normalMap={stoneTex.normalMap}
+          normalScale={SHARED_STONE_N}
+          roughnessMap={stoneTex.roughnessMap}
+          roughness={0.9}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+
+      {/* South Entrance Doorway Threshold Flagstone Ramp */}
+      <group position={[0, 0.08, radius]}>
+        <mesh receiveShadow castShadow>
+          <boxGeometry args={[3.2, 0.14, 1.85]} />
+          <meshStandardMaterial
+            color="#a89d8c"
+            map={stoneTex.map}
+            normalMap={stoneTex.normalMap}
+            normalScale={SHARED_STONE_N}
+            roughness={0.88}
+          />
+        </mesh>
+        {/* Entrance Portal Arched Lintel Frame over the path */}
+        <mesh position={[0, 2.85, 0]}>
+          <boxGeometry args={[3.15, 0.12, 0.14]} />
+          <meshStandardMaterial color="#2c3e37" roughness={0.4} metalness={0.65} />
+        </mesh>
+        {/* Open Decorative Wrought-Iron French Doors */}
+        {[-1.35, 1.35].map((dx, dIdx) => (
+          <group
+            key={`door-${dIdx}`}
+            position={[dx, 1.35, 0]}
+            rotation={[0, dIdx === 0 ? 1.25 : -1.25, 0]}
+          >
+            {/* Door Frame */}
+            <mesh castShadow>
+              <boxGeometry args={[1.2, 2.5, 0.05]} />
+              <meshStandardMaterial color="#2d3d36" roughness={0.42} metalness={0.6} />
+            </mesh>
+            {/* Glass Panes */}
+            <mesh position={[0, 0, 0]}>
+              <planeGeometry args={[1.05, 2.35]} />
+              <meshPhysicalMaterial
+                color="#e5f5ef"
+                transparent
+                opacity={0.35}
+                roughness={0.08}
+                clearcoat={1.0}
+                side={THREE.DoubleSide}
+              />
+            </mesh>
+          </group>
+        ))}
+      </group>
+
+      {/* Wrought-iron upright columns */}
+      {pillars.map((p, idx) => (
+        <mesh
+          key={`gh-pillar-${idx}`}
+          position={[p.x, 1.85, p.z]}
+          castShadow
+        >
+          <cylinderGeometry args={[0.075, 0.095, 3.6, 10]} />
+          <meshStandardMaterial
+            color="#364a42"
+            roughness={0.42}
+            metalness={0.62}
+          />
+        </mesh>
+      ))}
+
+      {/* Upper horizontal cornice ring */}
+      <mesh position={[0, 3.65, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+        <torusGeometry args={[radius, 0.085, 8, 8]} />
+        <meshStandardMaterial color="#364a42" roughness={0.42} metalness={0.62} />
+      </mesh>
+
+      {/* Radial arched roof ribs converging to brass finial */}
+      {pillars.map((p, idx) => (
+        <mesh
+          key={`gh-rib-${idx}`}
+          position={[p.x * 0.5, 4.72, p.z * 0.5]}
+          rotation={[0, -p.angle, 0.27]}
+        >
+          <boxGeometry args={[radius + 0.25, 0.075, 0.075]} />
+          <meshStandardMaterial color="#364a42" roughness={0.45} metalness={0.6} />
+        </mesh>
+      ))}
+
+      {/* Translucent Botanical Glass Wall Cylinder with South Entrance Opening */}
+      <mesh position={[0, 1.98, 0]} renderOrder={4}>
+        <cylinderGeometry
+          args={[
+            radius - 0.04,
+            radius - 0.04,
+            3.25,
+            8,
+            1,
+            true,
+            (5 * Math.PI) / 8,
+            (7 * Math.PI) / 4,
+          ]}
+        />
+        <meshPhysicalMaterial
+          color="#dff2ea"
+          transparent
+          opacity={isSoftwareGl ? 0.22 : 0.16}
+          roughness={0.08}
+          metalness={0.05}
+          depthWrite={false}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+
+      <mesh position={[0, 3.65, 0]} scale={[1, 0.29, 1]} renderOrder={5}>
+        <sphereGeometry args={[radius - 0.02, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.5]} />
+        <meshPhysicalMaterial
+          color="#e5f6ef"
+          transparent
+          opacity={isSoftwareGl ? 0.26 : 0.2}
+          roughness={0.08}
+          metalness={0.05}
+          depthWrite={false}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+
+      {/* Cupola Crown Finial & Warm Hanging Conservatory Lamp */}
+      <mesh position={[0, 6.02, 0]} castShadow>
+        <cylinderGeometry args={[0.18, 0.55, 0.36, 12]} />
+        <meshStandardMaterial color="#364a42" roughness={0.4} metalness={0.65} />
+      </mesh>
+      <mesh position={[0, 6.32, 0]}>
+        <sphereGeometry args={[0.12, 14, 10]} />
+        <meshStandardMaterial color="#d2ab67" roughness={0.28} metalness={0.78} />
+      </mesh>
+
+      <mesh position={[0, 4.95, 0]}>
+        <cylinderGeometry args={[0.015, 0.015, 1.8, 6]} />
+        <meshStandardMaterial color="#364a42" roughness={0.45} metalness={0.6} />
+      </mesh>
+      <mesh position={[0, 3.98, 0]}>
+        <sphereGeometry args={[0.2, 16, 12]} />
+        <meshStandardMaterial
+          color="#fff4d4"
+          emissive="#ffd68a"
+          emissiveIntensity={1.45}
+          roughness={0.2}
+        />
+      </mesh>
+      <pointLight
+        ref={warmLightRef}
+        position={[0, 3.85, 0]}
+        color="#ffe2ae"
+        intensity={0.75}
+        distance={14}
+        decay={1.8}
+      />
+
+      {/* Perimeter Potted Terracotta Planters inside Glasshouse */}
+      {[
+        [-5.9, -4.1],
+        [5.9, -4.1],
+        [-5.8, 4.2],
+        [5.8, 4.2],
+      ].map(([px, pz], idx) => (
+        <group
+          key={`gh-pot-${idx}`}
+          position={[px, getAreaHeight('greenhouse', px, pz), pz]}
+        >
+          <mesh position={[0, 0.24, 0]} castShadow receiveShadow>
+            <cylinderGeometry args={[0.34, 0.24, 0.48, 16]} />
+            <meshStandardMaterial
+              color="#c27c5b"
+              map={plasterTex.map}
+              normalMap={plasterTex.normalMap}
+              normalScale={SHARED_TEXTILE_N}
+              roughness={0.84}
+            />
+          </mesh>
+          <mesh position={[0, 0.42, 0]} geometry={potShrubGeo} scale={0.58} castShadow>
+            <meshPhysicalMaterial
+              color="#5f9656"
+              vertexColors
+              map={foliageTex.map}
+              normalMap={foliageTex.normalMap}
+              normalScale={SHARED_FOLIAGE_N}
+              roughness={0.82}
+              sheen={0.25}
+            />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+}
+
+const _beamUp = new THREE.Vector3(0, 1, 0);
+const _beamDir = new THREE.Vector3();
+const _beamQuat = new THREE.Quaternion();
+
+function computeBeamBetween(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+): {
+  position: [number, number, number];
+  quaternion: [number, number, number, number];
+  length: number;
+} {
+  _beamDir.set(bx - ax, by - ay, bz - az);
+  const length = _beamDir.length();
+  if (length > 0.0001) {
+    _beamDir.divideScalar(length);
+    _beamQuat.setFromUnitVectors(_beamUp, _beamDir);
+  } else {
+    _beamQuat.identity();
+  }
+  return {
+    position: [(ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5],
+    quaternion: [_beamQuat.x, _beamQuat.y, _beamQuat.z, _beamQuat.w],
+    length,
+  };
+}
+
+function TreehouseScenery() {
+  const shutterOpen = useGameStore((s) => Boolean(s.openedWorldObjects['open-th-shutter']));
+  const floorboardOpen = useGameStore((s) => Boolean(s.openedWorldObjects['open-th-floorboard']));
+  const lanternARef = useRef<THREE.MeshStandardMaterial>(null);
+  const lanternBRef = useRef<THREE.MeshStandardMaterial>(null);
+  const lightRef = useRef<THREE.PointLight>(null);
+  const leftShutterRef = useRef<THREE.Group>(null);
+  const rightShutterRef = useRef<THREE.Group>(null);
+  const floorLidRef = useRef<THREE.Group>(null);
+  const atmosphereState = useMemo(() => createAtmosphereFrameState(), []);
+  const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
+  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
+  const woodTex = useMemo(() => getProceduralTextureSet('wood', 2, 2), []);
+  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
+  const textileTex = useMemo(() => getProceduralTextureSet('plaster', 2, 2), []);
+
+  const oakGroundY = getAreaHeight(
+    'treehouse',
+    TREEHOUSE_OAK_POS.x,
+    TREEHOUSE_OAK_POS.z,
+  );
+  const deckY = TREEHOUSE_DECK_HEIGHT;
+  const stairFootTerrainY = getAreaHeight('treehouse', 0.15, TREEHOUSE_STAIR_Z_BOTTOM);
+  const stairBottomStepY = stairFootTerrainY + 0.18;
+  const stairTopStepY = deckY - 0.04;
+
+  const oakLobeGeos = useMemo(
+    () => [
+      createOrganicFoliageLobeGeometry(1, 2.65, 3),
+      createOrganicFoliageLobeGeometry(2, 2.2, 3),
+      createOrganicFoliageLobeGeometry(3, 2.0, 3),
+      createOrganicFoliageLobeGeometry(4, 2.05, 3),
+      createOrganicFoliageLobeGeometry(5, 1.72, 3),
+    ],
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      oakLobeGeos.forEach((g) => g.dispose());
+    };
+  }, [oakLobeGeos]);
+
+  const plankAngles = useMemo(
+    () => [-3.1, -2.5, -1.9, -1.3, -0.7, -0.1, 0.5, 1.1, 1.7, 2.3, 2.9],
+    [],
+  );
+
+  // Structural piling knee braces, oak cradle struts, exact stair stringers/rails, and post-to-post balustrade chords
+  const {
+    pilingBraces,
+    oakCradleBraces,
+    stairStringers,
+    stairHandrails,
+    balustradePosts,
+    balustradeSpans,
+  } = useMemo(() => {
+    const pilingAngs = [-2.8, -1.9, -0.9, 0.9, 1.9, 2.8];
+    const braces = pilingAngs.flatMap((ang) => {
+      const px = Math.cos(ang) * 3.35;
+      const pz = Math.sin(ang) * 3.35;
+      const outer = computeBeamBetween(
+        px,
+        deckY - 1.05,
+        pz,
+        Math.cos(ang) * 3.85,
+        deckY - 0.12,
+        Math.sin(ang) * 3.85,
+      );
+      const inner = computeBeamBetween(
+        px,
+        deckY - 1.15,
+        pz,
+        Math.cos(ang) * 1.95,
+        deckY - 0.12,
+        Math.sin(ang) * 1.95,
+      );
+      return [outer, inner];
+    });
+
+    const oakOriginX = TREEHOUSE_OAK_POS.x + 0.42;
+    const oakOriginY = oakGroundY + 1.02;
+    const oakOriginZ = TREEHOUSE_OAK_POS.z + 0.52;
+    const cradle = [
+      computeBeamBetween(oakOriginX, oakOriginY, oakOriginZ, -1.75, deckY - 0.12, -2.95),
+      computeBeamBetween(oakOriginX, oakOriginY, oakOriginZ, -2.95, deckY - 0.12, -1.75),
+      computeBeamBetween(oakOriginX, oakOriginY + 0.28, oakOriginZ, -2.15, deckY - 0.12, -2.15),
+    ];
+
+    const stringers = [-0.88, 0.88].map((sx) =>
+      computeBeamBetween(
+        sx,
+        stairBottomStepY - 0.14,
+        TREEHOUSE_STAIR_Z_BOTTOM,
+        sx,
+        stairTopStepY - 0.14,
+        TREEHOUSE_STAIR_Z_TOP,
+      ),
+    );
+    const handrails = [-0.88, 0.88].map((sx) =>
+      computeBeamBetween(
+        sx,
+        stairBottomStepY + 0.84,
+        TREEHOUSE_STAIR_Z_BOTTOM,
+        sx,
+        stairTopStepY + 0.84,
+        TREEHOUSE_STAIR_Z_TOP,
+      ),
+    );
+
+    // 14 evenly spaced ring balustrade posts sweeping from east gate post around to west gate post (no gap mismatch)
+    const gateRightX = 0.15 + 0.88;
+    const gateLeftX = 0.15 - 0.88;
+    const gateRightZ = Math.sqrt(Math.max(1, 3.88 * 3.88 - gateRightX * gateRightX));
+    const gateLeftZ = Math.sqrt(Math.max(1, 3.88 * 3.88 - gateLeftX * gateLeftX));
+    const startAng = Math.atan2(gateLeftZ, gateLeftX);
+    const endAng = Math.atan2(gateRightZ, gateRightX);
+    // Walk counter-clockwise around the perimeter from gateRight -> north -> gateLeft
+    const sweepCount = 13;
+    const posts: Array<{ x: number; z: number }> = [];
+    for (let i = 0; i <= sweepCount; i++) {
+      const t = i / sweepCount;
+      // From gateRight (smaller positive angle ~1.30) through 0 -> -PI -> gateLeft (~1.84) => delta is -(2*PI - (startAng - endAng))
+      const totalArc = Math.PI * 2 - (startAng - endAng);
+      const ang = endAng - t * totalArc;
+      posts.push({ x: Math.cos(ang) * 3.88, z: Math.sin(ang) * 3.88 });
+    }
+    const spans = [];
+    for (let i = 0; i < posts.length - 1; i++) {
+      const a = posts[i];
+      const b = posts[i + 1];
+      spans.push({
+        top: computeBeamBetween(a.x, 0.86, a.z, b.x, 0.86, b.z),
+        mid: computeBeamBetween(a.x, 0.43, a.z, b.x, 0.43, b.z),
+      });
+    }
+
+    return {
+      pilingBraces: braces,
+      oakCradleBraces: cradle,
+      stairStringers: stringers,
+      stairHandrails: handrails,
+      balustradePosts: posts,
+      balustradeSpans: spans,
+    };
+  }, [deckY, oakGroundY, stairBottomStepY, stairTopStepY]);
+
+  useFrame(({ clock }, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.08);
+    const elapsed = clock.getElapsedTime();
+    const { timeOfDay, weatherMode } = getEffectiveAtmosphereModes(
+      useGameStore.getState(),
+      elapsed,
+    );
+    resolveAtmosphereFrame(timeOfDay, weatherMode, elapsed, atmosphereState);
+    const glow = Math.max(0.32, atmosphereState.lanternGlowFactor);
+    if (lanternARef.current) lanternARef.current.emissiveIntensity = 1.65 * glow;
+    if (lanternBRef.current) lanternBRef.current.emissiveIntensity = 1.65 * glow;
+    if (lightRef.current) lightRef.current.intensity = 1.15 * glow;
+
+    const shutterTarget = shutterOpen ? 1.38 : 0;
+    if (leftShutterRef.current) {
+      leftShutterRef.current.rotation.y = THREE.MathUtils.damp(
+        leftShutterRef.current.rotation.y,
+        -shutterTarget,
+        7,
+        dt,
+      );
+    }
+    if (rightShutterRef.current) {
+      rightShutterRef.current.rotation.y = THREE.MathUtils.damp(
+        rightShutterRef.current.rotation.y,
+        shutterTarget,
+        7,
+        dt,
+      );
+    }
+    if (floorLidRef.current) {
+      floorLidRef.current.rotation.x = THREE.MathUtils.damp(
+        floorLidRef.current.rotation.x,
+        floorboardOpen ? -1.15 : 0,
+        7,
+        dt,
+      );
+    }
+  });
+
+  return (
+    <group>
+      {/* Towering Ancient Treehouse Oak at north-west edge of deck */}
+      <group position={[TREEHOUSE_OAK_POS.x, oakGroundY - 0.1, TREEHOUSE_OAK_POS.z]}>
+        {[0, 1.3, 2.6, 4.1, 5.2].map((ang, idx) => (
+          <mesh
+            key={`oak-root-${idx}`}
+            position={[Math.cos(ang) * 0.9, 0.25, Math.sin(ang) * 0.9]}
+            rotation={[0.28 * Math.sin(ang), 0, -0.28 * Math.cos(ang)]}
+            castShadow
+            receiveShadow
+          >
+            <cylinderGeometry args={[0.24, 0.44, 1.15, 10]} />
+            <meshStandardMaterial
+              color="#79573f"
+              map={barkTex.map}
+              normalMap={barkTex.normalMap}
+              normalScale={SHARED_BARK_N}
+              roughness={0.92}
+            />
+          </mesh>
+        ))}
+
+        <mesh position={[0, 2.8, 0]} castShadow receiveShadow>
+          <cylinderGeometry args={[0.78, 1.04, 5.8, 14]} />
+          <meshStandardMaterial
+            color="#7e5c43"
+            map={barkTex.map}
+            normalMap={barkTex.normalMap}
+            normalScale={SHARED_BARK_N}
+            roughnessMap={barkTex.roughnessMap}
+            roughness={0.91}
+          />
+        </mesh>
+
+        {/* Sweeping branches overarching & cradling the timber deck */}
+        <mesh position={[1.45, 4.2, 1.35]} rotation={[0.52, -0.5, -0.78]} castShadow>
+          <cylinderGeometry args={[0.24, 0.42, 4.0, 10]} />
+          <meshStandardMaterial
+            color="#7a5840"
+            map={barkTex.map}
+            normalMap={barkTex.normalMap}
+            normalScale={SHARED_BARK_N}
+            roughness={0.9}
+          />
+        </mesh>
+        <mesh position={[-1.3, 4.5, 0.7]} rotation={[0.2, 0.3, 0.72]} castShadow>
+          <cylinderGeometry args={[0.2, 0.36, 3.2, 10]} />
+          <meshStandardMaterial
+            color="#7a5840"
+            map={barkTex.map}
+            normalMap={barkTex.normalMap}
+            normalScale={SHARED_BARK_N}
+            roughness={0.9}
+          />
+        </mesh>
+
+        {[
+          [0.1, 6.2, 0.0, '#6b984e'],
+          [2.1, 5.6, 2.0, '#7da857'],
+          [-1.8, 5.7, 1.1, '#628b47'],
+          [0.7, 6.9, -0.8, '#8ab45e'],
+          [3.1, 5.3, 3.2, '#84ac58'],
+        ].map(([cx, cy, cz, col], idx) => (
+          <mesh
+            key={`oak-leaf-${idx}`}
+            geometry={oakLobeGeos[idx]}
+            position={[cx as number, cy as number, cz as number]}
+            scale={[1.15, 0.85, 1.12]}
+            castShadow
+            receiveShadow
+          >
+            <meshPhysicalMaterial
+              color={col as string}
+              vertexColors
+              map={foliageTex.map}
+              normalMap={foliageTex.normalMap}
+              normalScale={SHARED_FOLIAGE_N}
+              roughnessMap={foliageTex.roughnessMap}
+              roughness={0.82}
+              sheen={0.3}
+              sheenColor="#cbe89b"
+            />
+          </mesh>
+        ))}
+      </group>
+
+      {/* Structural Ground Support Pilings, Exact Vector Knee-Braces & Oak Cradle Struts */}
+      <group position={[0, 0, 0]}>
+        {[-2.8, -1.9, -0.9, 0.9, 1.9, 2.8].map((ang, pIdx) => {
+          const px = Math.cos(ang) * 3.35;
+          const pz = Math.sin(ang) * 3.35;
+          const pGroundY = getAreaHeight('treehouse', px, pz) - 0.18;
+          const pilingH = deckY - pGroundY;
+          return (
+            <group key={`th-piling-${pIdx}`} position={[px, pGroundY, pz]}>
+              <mesh position={[0, 0.16, 0]} castShadow receiveShadow>
+                <cylinderGeometry args={[0.22, 0.28, 0.34, 10]} />
+                <meshStandardMaterial
+                  color="#6b6f75"
+                  map={stoneTex.map}
+                  normalMap={stoneTex.normalMap}
+                  normalScale={SHARED_STONE_N}
+                  roughness={0.9}
+                />
+              </mesh>
+              <mesh position={[0, pilingH / 2, 0]} castShadow receiveShadow>
+                <cylinderGeometry args={[0.13, 0.15, pilingH, 10]} />
+                <meshStandardMaterial
+                  color="#523824"
+                  map={woodTex.map}
+                  normalMap={woodTex.normalMap}
+                  normalScale={SHARED_WOOD_N}
+                  roughness={0.88}
+                />
+              </mesh>
+              <mesh position={[0, pilingH - 0.05, 0]}>
+                <cylinderGeometry args={[0.16, 0.16, 0.08, 10]} />
+                <meshStandardMaterial color="#2d3034" roughness={0.4} metalness={0.8} />
+              </mesh>
+            </group>
+          );
+        })}
+
+        {pilingBraces.map((b, bIdx) => (
+          <mesh
+            key={`th-piling-brace-${bIdx}`}
+            position={b.position}
+            quaternion={b.quaternion}
+            castShadow
+          >
+            <boxGeometry args={[0.12, b.length, 0.12]} />
+            <meshStandardMaterial
+              color="#5d402b"
+              map={woodTex.map}
+              normalMap={woodTex.normalMap}
+              normalScale={SHARED_WOOD_N}
+              roughness={0.88}
+            />
+          </mesh>
+        ))}
+
+        {oakCradleBraces.map((b, bIdx) => (
+          <mesh
+            key={`th-oak-cradle-${bIdx}`}
+            position={b.position}
+            quaternion={b.quaternion}
+            castShadow
+          >
+            <boxGeometry args={[0.16, b.length, 0.16]} />
+            <meshStandardMaterial
+              color="#563b27"
+              map={woodTex.map}
+              normalMap={woodTex.normalMap}
+              normalScale={SHARED_WOOD_N}
+              roughness={0.88}
+            />
+          </mesh>
+        ))}
+
+        {/* Under-deck Structural Cross Joists & Ring Beam */}
+        {[0, Math.PI / 3, (Math.PI * 2) / 3].map((ang, jIdx) => (
+          <mesh
+            key={`deck-joist-${jIdx}`}
+            position={[0, deckY - 0.14, 0]}
+            rotation={[0, ang, 0]}
+            castShadow
+          >
+            <boxGeometry args={[7.5, 0.12, 0.14]} />
+            <meshStandardMaterial color="#553a25" map={woodTex.map} roughness={0.88} />
+          </mesh>
+        ))}
+        <mesh position={[0, deckY - 0.12, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+          <torusGeometry args={[3.85, 0.095, 8, 24]} />
+          <meshStandardMaterial color="#553a25" map={woodTex.map} roughness={0.88} />
+        </mesh>
+      </group>
+
+      {/* Full 10-Step South Staircase with Vector-Aligned Stringers, Handrails, & Grounded Stone Base */}
+      <group position={[0.15, 0, 0]}>
+        {Array.from({ length: 10 }, (_, sIdx) => {
+          const t = sIdx / 9;
+          const sz = THREE.MathUtils.lerp(TREEHOUSE_STAIR_Z_BOTTOM, TREEHOUSE_STAIR_Z_TOP, t);
+          const sy = THREE.MathUtils.lerp(stairBottomStepY, stairTopStepY, t);
+          return (
+            <group key={`stair-step-${sIdx}`} position={[0, sy, sz]}>
+              <mesh position={[0, -0.055, 0]} receiveShadow castShadow>
+                <boxGeometry args={[1.72, 0.11, 0.48]} />
+                <meshStandardMaterial
+                  color={sIdx % 2 === 0 ? '#9b7049' : '#8d643e'}
+                  map={woodTex.map}
+                  normalMap={woodTex.normalMap}
+                  normalScale={SHARED_WOOD_N}
+                  roughness={0.86}
+                />
+              </mesh>
+              {(sIdx === 0 || sIdx === 3 || sIdx === 6 || sIdx === 9) &&
+                [-0.88, 0.88].map((bx, bIdx) => (
+                  <mesh key={`baluster-${bIdx}`} position={[bx, 0.42, 0]} castShadow>
+                    <boxGeometry args={[0.075, 0.9, 0.075]} />
+                    <meshStandardMaterial color="#68472f" map={woodTex.map} roughness={0.86} />
+                  </mesh>
+                ))}
+            </group>
+          );
+        })}
+
+        {stairStringers.map((st, sIdx) => (
+          <mesh
+            key={`stair-stringer-${sIdx}`}
+            position={st.position}
+            quaternion={st.quaternion}
+            castShadow
+          >
+            <boxGeometry args={[0.11, st.length + 0.18, 0.18]} />
+            <meshStandardMaterial color="#553a25" map={woodTex.map} roughness={0.88} />
+          </mesh>
+        ))}
+
+        {stairHandrails.map((hr, sIdx) => (
+          <mesh
+            key={`stair-handrail-${sIdx}`}
+            position={hr.position}
+            quaternion={hr.quaternion}
+            castShadow
+          >
+            <boxGeometry args={[0.085, hr.length + 0.14, 0.08]} />
+            <meshStandardMaterial color="#7a5437" map={woodTex.map} roughness={0.82} />
+          </mesh>
+        ))}
+
+        {/* Stone Footing Sleeper Sunk Cleanly into Forest Floor at Foot of Stairs */}
+        <mesh position={[0, stairFootTerrainY + 0.02, TREEHOUSE_STAIR_Z_BOTTOM + 0.12]} castShadow receiveShadow>
+          <boxGeometry args={[2.08, 0.28, 0.56]} />
+          <meshStandardMaterial
+            color="#7a7872"
+            map={stoneTex.map}
+            normalMap={stoneTex.normalMap}
+            normalScale={SHARED_STONE_N}
+            roughness={0.9}
+          />
+        </mesh>
+      </group>
+
+      {/* Cozy Timber Treehouse Deck Floor centered on plateau */}
+      <group position={[0, deckY, 0]}>
+        <mesh position={[0, -0.08, 0]} receiveShadow castShadow>
+          <cylinderGeometry args={[3.95, 4.1, 0.18, 24]} />
+          <meshStandardMaterial
+            color="#946c48"
+            map={woodTex.map}
+            normalMap={woodTex.normalMap}
+            normalScale={SHARED_WOOD_N}
+            roughness={0.88}
+          />
+        </mesh>
+        {plankAngles.map((pz, idx) => (
+          <mesh key={`deck-plank-${idx}`} position={[0, 0.015, pz]} receiveShadow>
+            <boxGeometry args={[6.3 - Math.abs(pz) * 0.48, 0.03, 0.46]} />
+            <meshStandardMaterial
+              color={idx % 2 === 0 ? '#b6895d' : '#a97d52'}
+              map={woodTex.map}
+              normalMap={woodTex.normalMap}
+              normalScale={SHARED_WOOD_N}
+              roughness={0.86}
+            />
+          </mesh>
+        ))}
+
+        {/* Continuous Chord Balustrade Rails Meeting Stair Entrance Posts */}
+        {balustradePosts.map((p, idx) => (
+          <mesh key={`balustrade-post-${idx}`} position={[p.x, 0.44, p.z]} castShadow>
+            <boxGeometry args={[0.09, 0.88, 0.09]} />
+            <meshStandardMaterial color="#6a492f" map={woodTex.map} roughness={0.86} />
+          </mesh>
+        ))}
+        {balustradeSpans.map((span, idx) => (
+          <group key={`balustrade-span-${idx}`}>
+            <mesh position={span.top.position} quaternion={span.top.quaternion} castShadow>
+              <boxGeometry args={[0.075, span.top.length, 0.07]} />
+              <meshStandardMaterial color="#7f5838" map={woodTex.map} roughness={0.84} />
+            </mesh>
+            <mesh position={span.mid.position} quaternion={span.mid.quaternion}>
+              <boxGeometry args={[0.05, span.mid.length, 0.05]} />
+              <meshStandardMaterial color="#6a482e" map={woodTex.map} roughness={0.88} />
+            </mesh>
+          </group>
+        ))}
+
+        {/* Warm Woven Circular Rug in center */}
+        <mesh position={[-0.25, 0.035, 0.25]} receiveShadow>
+          <cylinderGeometry args={[1.65, 1.65, 0.02, 24]} />
+          <meshPhysicalMaterial
+            color="#ebd5b8"
+            map={textileTex.map}
+            normalMap={textileTex.normalMap}
+            normalScale={SHARED_TEXTILE_N}
+            roughness={0.94}
+            sheen={0.32}
+          />
+        </mesh>
+        <mesh position={[-0.25, 0.04, 0.25]} receiveShadow>
+          <cylinderGeometry args={[1.18, 1.18, 0.02, 24]} />
+          <meshPhysicalMaterial
+            color="#d09572"
+            map={textileTex.map}
+            normalMap={textileTex.normalMap}
+            normalScale={SHARED_TEXTILE_N}
+            roughness={0.94}
+            sheen={0.32}
+          />
+        </mesh>
+
+        {/* Four Corner Timber Posts Seated Inside Deck Bounds (±2.68) + Overhead Tie-Beams */}
+        {[
+          [-TREEHOUSE_CORNER_POST_OFFSET, TREEHOUSE_CORNER_POST_OFFSET],
+          [TREEHOUSE_CORNER_POST_OFFSET, TREEHOUSE_CORNER_POST_OFFSET],
+          [-TREEHOUSE_CORNER_POST_OFFSET, -TREEHOUSE_CORNER_POST_OFFSET],
+          [TREEHOUSE_CORNER_POST_OFFSET, -TREEHOUSE_CORNER_POST_OFFSET],
+        ].map(([px, pz], idx) => (
+          <group key={`deck-post-${idx}`} position={[px, 0, pz]}>
+            <mesh position={[0, 1.15, 0]} castShadow receiveShadow>
+              <boxGeometry args={[0.2, 2.3, 0.2]} />
+              <meshStandardMaterial
+                color="#825e40"
+                map={woodTex.map}
+                normalMap={woodTex.normalMap}
+                normalScale={SHARED_WOOD_N}
+                roughness={0.88}
+              />
+            </mesh>
+            <mesh position={[0, 2.32, 0]} castShadow>
+              <boxGeometry args={[0.3, 0.1, 0.3]} />
+              <meshStandardMaterial
+                color="#6d4c33"
+                map={woodTex.map}
+                normalMap={woodTex.normalMap}
+                normalScale={SHARED_WOOD_N}
+                roughness={0.88}
+              />
+            </mesh>
+            {(idx === 0 || idx === 3) && (
+              <mesh position={[idx === 0 ? 0.24 : -0.24, 1.92, 0]}>
+                <cylinderGeometry args={[0.085, 0.065, 0.18, 6]} />
+                <meshStandardMaterial
+                  ref={idx === 0 ? lanternARef : lanternBRef}
+                  color="#fff3d2"
+                  emissive="#ffca6d"
+                  emissiveIntensity={1.2}
+                  roughness={0.25}
+                />
+              </mesh>
+            )}
+          </group>
+        ))}
+
+        {/* Overhead Pergola Tie-Beams Connecting Deck Posts & Supporting Fairy Lights/Planters */}
+        <mesh position={[0, 2.22, TREEHOUSE_CORNER_POST_OFFSET]} castShadow>
+          <boxGeometry args={[TREEHOUSE_CORNER_POST_OFFSET * 2 + 0.18, 0.11, 0.12]} />
+          <meshStandardMaterial color="#735035" map={woodTex.map} roughness={0.86} />
+        </mesh>
+        <mesh position={[TREEHOUSE_CORNER_POST_OFFSET, 2.22, 0]} castShadow>
+          <boxGeometry args={[0.12, 0.11, TREEHOUSE_CORNER_POST_OFFSET * 2 + 0.18]} />
+          <meshStandardMaterial color="#735035" map={woodTex.map} roughness={0.86} />
+        </mesh>
+        <mesh position={[-TREEHOUSE_CORNER_POST_OFFSET, 2.22, 1.06]} castShadow>
+          <boxGeometry args={[0.12, 0.11, 3.25]} />
+          <meshStandardMaterial color="#735035" map={woodTex.map} roughness={0.86} />
+        </mesh>
+        {/* Front Cabin Porch Beam Post anchoring west fairy light string */}
+        <group position={[-TREEHOUSE_CORNER_POST_OFFSET, 0, -0.55]}>
+          <mesh position={[0, 1.15, 0]} castShadow receiveShadow>
+            <boxGeometry args={[0.18, 2.3, 0.18]} />
+            <meshStandardMaterial color="#7c573a" map={woodTex.map} roughness={0.88} />
+          </mesh>
+          <mesh position={[0, 2.32, 0]} castShadow>
+            <boxGeometry args={[0.26, 0.09, 0.26]} />
+            <meshStandardMaterial color="#67462d" map={woodTex.map} roughness={0.88} />
+          </mesh>
+        </group>
+
+        {/* North-West Timber Cabin Nook with Post-Supported Roof, Pierced Window & Hinged Shutters */}
+        <group position={[-1.75, 0, -1.75]}>
+          {/* 4 Structural Cabin Corner Posts bearing the slanted Cedar Roof */}
+          {[
+            [-1.08, -0.92, 2.52],
+            [1.08, -0.92, 2.52],
+            [-1.08, 0.92, 2.12],
+            [1.08, 0.92, 2.12],
+          ].map(([cx, cz, ch], idx) => (
+            <mesh key={`cabin-post-${idx}`} position={[cx, ch * 0.5, cz]} castShadow>
+              <boxGeometry args={[0.14, ch, 0.14]} />
+              <meshStandardMaterial color="#6a482f" map={woodTex.map} roughness={0.86} />
+            </mesh>
+          ))}
+          {/* Slanted Cedar Shake Roof Canopy Resting Directly on Cabin Posts */}
+          <mesh position={[0, 2.35, 0]} rotation={[0.22, 0, 0]} castShadow>
+            <boxGeometry args={[2.52, 0.09, 2.28]} />
+            <meshStandardMaterial color="#5c3f2b" map={woodTex.map} roughness={0.86} />
+          </mesh>
+          {/* Back North Timber Wall */}
+          <mesh position={[0, 1.18, -0.92]} castShadow>
+            <boxGeometry args={[2.16, 2.32, 0.08]} />
+            <meshStandardMaterial color="#7b563b" map={woodTex.map} roughness={0.85} />
+          </mesh>
+          {/* Framed West Window Wall with Real Open Cutout & Hinged Double Shutters */}
+          <group position={[-1.08, 0, 0]}>
+            {/* Lower Sill Wall & Upper Header Lintel */}
+            <mesh position={[0, 0.44, 0]} castShadow>
+              <boxGeometry args={[0.09, 0.88, 1.84]} />
+              <meshStandardMaterial color="#78543a" map={woodTex.map} roughness={0.86} />
+            </mesh>
+            <mesh position={[0, 1.94, 0]} castShadow>
+              <boxGeometry args={[0.09, 0.56, 1.84]} />
+              <meshStandardMaterial color="#78543a" map={woodTex.map} roughness={0.86} />
+            </mesh>
+            {/* Left & Right Window Jamb Walls leaving clear center 0.78m window cutout */}
+            <mesh position={[0, 1.27, -0.66]} castShadow>
+              <boxGeometry args={[0.09, 0.78, 0.52]} />
+              <meshStandardMaterial color="#78543a" map={woodTex.map} roughness={0.86} />
+            </mesh>
+            <mesh position={[0, 1.27, 0.66]} castShadow>
+              <boxGeometry args={[0.09, 0.78, 0.52]} />
+              <meshStandardMaterial color="#78543a" map={woodTex.map} roughness={0.86} />
+            </mesh>
+            {/* Window Trim Frame & Sill */}
+            <mesh position={[-0.03, 0.89, 0]} castShadow>
+              <boxGeometry args={[0.16, 0.05, 0.88]} />
+              <meshStandardMaterial color="#5e3e28" map={woodTex.map} roughness={0.84} />
+            </mesh>
+            {/* Interactive Hinged Left & Right Wooden Shutters */}
+            <group
+              position={[0.05, 1.27, 0]}
+              onClick={(e) => {
+                if (e.delta > 6) return;
+                e.stopPropagation();
+                if (characterMotionState.y < TREEHOUSE_DECK_HEIGHT - 0.85) {
+                  useGameStore
+                    .getState()
+                    .setActionFeedback('Gehe die Holztreppe hinauf, um die Fensterläden zu öffnen.');
+                  return;
+                }
+                useGameStore.getState().toggleOpenedWorldObject('open-th-shutter');
+              }}
+              onPointerOver={(e) => {
+                e.stopPropagation();
+                document.body.style.cursor = 'pointer';
+              }}
+              onPointerOut={() => {
+                document.body.style.cursor = 'auto';
+              }}
+            >
+              <group ref={leftShutterRef} position={[0, 0, -0.39]}>
+                <mesh position={[0, 0, 0.19]} castShadow>
+                  <boxGeometry args={[0.045, 0.74, 0.37]} />
+                  <meshStandardMaterial color="#62422a" map={woodTex.map} roughness={0.84} />
+                </mesh>
+              </group>
+              <group ref={rightShutterRef} position={[0, 0, 0.39]}>
+                <mesh position={[0, 0, -0.19]} castShadow>
+                  <boxGeometry args={[0.045, 0.74, 0.37]} />
+                  <meshStandardMaterial color="#62422a" map={woodTex.map} roughness={0.84} />
+                </mesh>
+              </group>
+            </group>
+          </group>
+
+          {/* Hanging Wooden Bookshelf Mounted Cleanly onto Back Wall */}
+          <group position={[0.15, 1.38, -0.8]}>
+            <mesh castShadow>
+              <boxGeometry args={[0.98, 0.05, 0.24]} />
+              <meshStandardMaterial color="#6a482f" map={woodTex.map} roughness={0.82} />
+            </mesh>
+            {['#8c3b3b', '#3b688c', '#46754b', '#b38234'].map((bCol, bIdx) => (
+              <mesh key={`th-book-${bIdx}`} position={[-0.3 + bIdx * 0.15, 0.12, 0]} castShadow>
+                <boxGeometry args={[0.09, 0.22, 0.2]} />
+                <meshStandardMaterial color={bCol} roughness={0.7} />
+              </mesh>
+            ))}
+          </group>
+        </group>
+
+        {/* Grounded Post-Supported Cozy Woven Reading Hammock inside SW Deck Nook */}
+        <group
+          position={[-1.75, 0, 0.75]}
+          onClick={(e) => {
+            if (e.delta > 6) return;
+            e.stopPropagation();
+            if (characterMotionState.y < TREEHOUSE_DECK_HEIGHT - 0.85) {
+              useGameStore
+                .getState()
+                .setActionFeedback('Gehe die Holztreppe hinauf, um die Hängematte zu nutzen.');
+              return;
+            }
+            useGameStore.getState().sitOnTarget({
+              label: 'die Lesehängematte',
+              seatX: -1.75,
+              seatY: deckY + 0.54,
+              seatZ: 0.75,
+              seatYaw: 0.35,
+              returnX: -0.75,
+              returnZ: 0.85,
+            });
+          }}
+          onPointerOver={(e) => {
+            e.stopPropagation();
+            document.body.style.cursor = 'pointer';
+          }}
+          onPointerOut={() => {
+            document.body.style.cursor = 'auto';
+          }}
+        >
+          {/* Two Sturdy Timber Hammock Posts Anchored to Deck Planks with Base Shoes */}
+          {[-0.85, 0.85].map((hz, idx) => (
+            <group key={`hammock-post-${idx}`} position={[0, 0, hz]}>
+              <mesh position={[0, 0.04, 0]} castShadow>
+                <boxGeometry args={[0.22, 0.08, 0.22]} />
+                <meshStandardMaterial color="#35383c" roughness={0.5} metalness={0.7} />
+              </mesh>
+              <mesh position={[0, 0.58, 0]} castShadow receiveShadow>
+                <cylinderGeometry args={[0.065, 0.08, 1.16, 10]} />
+                <meshStandardMaterial color="#67462e" map={woodTex.map} roughness={0.86} />
+              </mesh>
+              <mesh position={[0, 1.06, hz < 0 ? 0.07 : -0.07]} rotation={[Math.PI / 2, 0, 0]}>
+                <torusGeometry args={[0.04, 0.011, 6, 12]} />
+                <meshStandardMaterial color="#2f3236" roughness={0.4} metalness={0.82} />
+              </mesh>
+            </group>
+          ))}
+          {/* Diagonal Taut Suspension Ropes connecting Iron Eyehooks to Hammock Spreader Bars */}
+          {[-1, 1].map((dir, rIdx) => {
+            const rope = computeBeamBetween(0, 1.04, dir * 0.79, 0, 0.66, dir * 0.52);
+            return (
+              <mesh key={`hammock-rope-${rIdx}`} position={rope.position} quaternion={rope.quaternion}>
+                <cylinderGeometry args={[0.014, 0.014, rope.length, 6]} />
+                <meshStandardMaterial color="#b39a74" roughness={0.92} />
+              </mesh>
+            );
+          })}
+          {/* Wooden Spreader Bars */}
+          {[-0.52, 0.52].map((sz, bIdx) => (
+            <mesh key={`spreader-${bIdx}`} position={[0, 0.66, sz]} rotation={[0, 0, Math.PI / 2]} castShadow>
+              <cylinderGeometry args={[0.025, 0.025, 0.64, 8]} />
+              <meshStandardMaterial color="#7b5538" map={woodTex.map} roughness={0.84} />
+            </mesh>
+          ))}
+          {/* Curved Woven Hammock Sling */}
+          <mesh position={[0, 0.56, 0]} rotation={[Math.PI / 2, 0, Math.PI / 2]} castShadow>
+            <cylinderGeometry args={[0.31, 0.31, 1.04, 12, 1, false, 0, Math.PI]} />
+            <meshPhysicalMaterial
+              color="#d8c5aa"
+              map={textileTex.map}
+              normalScale={SHARED_TEXTILE_N}
+              roughness={0.92}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+          {/* Hammock Pillow */}
+          <mesh position={[0, 0.44, -0.32]} rotation={[0.32, 0, 0]} castShadow>
+            <boxGeometry args={[0.3, 0.11, 0.22]} />
+            <meshPhysicalMaterial color="#c27d6d" roughness={0.9} />
+          </mesh>
+        </group>
+
+        {/* Secret Loose Floorboard Compartment on the Deck */}
+        <group
+          position={[-0.65, 0.02, -1.45]}
+          onClick={(e) => {
+            if (e.delta > 6) return;
+            e.stopPropagation();
+            if (characterMotionState.y < TREEHOUSE_DECK_HEIGHT - 0.85) {
+              useGameStore
+                .getState()
+                .setActionFeedback('Gehe die Holztreppe hinauf, um das Baumhaus zu betreten.');
+              return;
+            }
+            useGameStore.getState().toggleOpenedWorldObject('open-th-floorboard');
+          }}
+          onPointerOver={(e) => {
+            e.stopPropagation();
+            document.body.style.cursor = 'pointer';
+          }}
+          onPointerOut={() => {
+            document.body.style.cursor = 'auto';
+          }}
+        >
+          <group ref={floorLidRef} position={[0, 0.01, -0.21]}>
+            <mesh position={[0, 0, 0.21]} castShadow receiveShadow>
+              <boxGeometry args={[0.62, 0.035, 0.44]} />
+              <meshStandardMaterial color="#88603e" map={woodTex.map} roughness={0.82} />
+            </mesh>
+          </group>
+          <mesh position={[0, -0.05, 0]} castShadow>
+            <boxGeometry args={[0.38, 0.11, 0.26]} />
+            <meshStandardMaterial color="#cda85c" roughness={0.3} metalness={0.82} />
+          </mesh>
+        </group>
+
+        {/* Low Reading Cushions & Cozy Tea Table (with Strict Elevation Guard) */}
+        {[
+          [-0.45, 0.72, '#d6827c', 0.3],
+          [-0.65, -0.25, '#7ba388', -0.4],
+          [0.25, 1.15, '#e2b96f', 0.8],
+        ].map(([cx, cz, col, rot], idx) => (
+          <mesh
+            key={`deck-cushion-${idx}`}
+            position={[cx as number, 0.09, cz as number]}
+            rotation={[0, rot as number, 0]}
+            castShadow
+            receiveShadow
+            onClick={(e) => {
+              if (e.delta > 6) return;
+              e.stopPropagation();
+              if (characterMotionState.y < TREEHOUSE_DECK_HEIGHT - 0.85) {
+                useGameStore
+                  .getState()
+                  .setActionFeedback('Gehe die Holztreppe hinauf, um das Baumhaus zu betreten.');
+                return;
+              }
+              useGameStore.getState().sitOnTarget({
+                label: 'das Baumhaus-Kissen',
+                seatX: cx as number,
+                seatY: deckY + 0.05,
+                seatZ: cz as number,
+                seatYaw: (rot as number) + 0.4,
+                returnX: (cx as number) * 0.35,
+                returnZ: (cz as number) * 0.35,
+              });
+            }}
+            onPointerOver={(e) => {
+              e.stopPropagation();
+              document.body.style.cursor = 'pointer';
+            }}
+            onPointerOut={() => {
+              document.body.style.cursor = 'auto';
+            }}
+          >
+            <cylinderGeometry args={[0.31, 0.33, 0.13, 18]} />
+            <meshPhysicalMaterial
+              color={col as string}
+              map={textileTex.map}
+              normalMap={textileTex.normalMap}
+              normalScale={SHARED_TEXTILE_N}
+              roughness={0.9}
+              sheen={0.44}
+            />
+          </mesh>
+        ))}
+
+        {/* Low Cedar Tea Table with Teapot */}
+        <group
+          position={[1.45, 0, -0.65]}
+          onClick={(e) => {
+            if (e.delta > 6) return;
+            e.stopPropagation();
+            if (characterMotionState.y < TREEHOUSE_DECK_HEIGHT - 0.85) {
+              useGameStore
+                .getState()
+                .setActionFeedback('Gehe die Holztreppe hinauf, um das Baumhaus zu betreten.');
+              return;
+            }
+            useGameStore.getState().setActionFeedback('Vom Teetisch im Baumhaus hast du einen weiten Blick über die Wiesen.');
+          }}
+          onPointerOver={(e) => {
+            e.stopPropagation();
+            document.body.style.cursor = 'pointer';
+          }}
+          onPointerOut={() => {
+            document.body.style.cursor = 'auto';
+          }}
+        >
+          <mesh position={[0, 0.28, 0]} castShadow receiveShadow>
+            <cylinderGeometry args={[0.48, 0.44, 0.08, 16]} />
+            <meshStandardMaterial
+              color="#876143"
+              map={woodTex.map}
+              normalMap={woodTex.normalMap}
+              normalScale={SHARED_WOOD_N}
+              roughness={0.82}
+            />
+          </mesh>
+          <mesh position={[0, 0.14, 0]} castShadow>
+            <cylinderGeometry args={[0.14, 0.22, 0.26, 10]} />
+            <meshStandardMaterial
+              color="#755237"
+              map={woodTex.map}
+              normalMap={woodTex.normalMap}
+              normalScale={SHARED_WOOD_N}
+              roughness={0.86}
+            />
+          </mesh>
+          <mesh position={[0.06, 0.4, 0.04]} castShadow>
+            <sphereGeometry args={[0.11, 10, 8]} />
+            <meshPhysicalMaterial color="#f1ede3" roughness={0.28} clearcoat={0.55} />
+          </mesh>
+          <mesh position={[-0.14, 0.38, -0.06]}>
+            <cylinderGeometry args={[0.045, 0.04, 0.09, 8]} />
+            <meshStandardMaterial color="#fff1c7" emissive="#ffd17a" emissiveIntensity={1.2} />
+          </mesh>
+        </group>
+
+        <pointLight
+          ref={lightRef}
+          position={[0.4, 2.2, 0.2]}
+          color="#ffdca0"
+          intensity={1.1}
+          distance={13}
+          decay={1.8}
+        />
+      </group>
+    </group>
+  );
+}
+
+function SecretGroveScenery() {
+  const springWaterRef = useRef<THREE.MeshPhysicalMaterial>(null);
+  const shrineCrystalRef = useRef<THREE.MeshPhysicalMaterial>(null);
+  const fireflyMeshRef = useRef<THREE.InstancedMesh>(null);
+  const shrineLightRef = useRef<THREE.PointLight>(null);
+  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
+  const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
+  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
+  const waterTex = useMemo(() => getProceduralTextureSet('water-normal', 2, 2), []);
+  const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
+
+  const springStoneGeo = useMemo(() => createOrganicPebbleGeometry(8, 0.3), []);
+  const shrineCrystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.24, 0.56), []);
+  const groveTrunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(17), []);
+  const groveCrownGeo = useMemo(() => createSculptedTreeCrownGeometry(19, 1.0), []);
+
+  const springGroundY = getAreaHeight(
+    'secret-grove',
+    SECRET_GROVE_SPRING_CENTER.x,
+    SECRET_GROVE_SPRING_CENTER.z,
+  );
+  const shrineY = getAreaHeight('secret-grove', -3.2, -3.6);
+
+  const blossomTrees = useMemo(() => {
+    const coords: Array<[number, number, string, number]> = [
+      [-7.2, -6.4, '#f3b9cb', 0.96],
+      [7.4, -6.2, '#f0aecd', 1.02],
+      [7.2, 5.8, '#e9b7d0', 0.9],
+      [-11.8, -8.8, '#8ab782', 1.08],
+      [11.6, 8.8, '#7ca979', 1.05],
+      [-0.6, -12.6, '#f2bed0', 1.04],
+    ];
+    return coords.map(([x, z, canopyColor, scale], idx) => ({
+      x,
+      z,
+      y: getAreaHeight('secret-grove', x, z) - 0.08,
+      canopyColor,
+      scale,
+      rotY: idx * 1.15,
+    }));
+  }, []);
+
+  const springStones = useMemo(() => {
+    return Array.from({ length: 14 }, (_, idx) => {
+      const ang = (idx / 14) * Math.PI * 2;
+      const r = 1.72 + (idx % 2) * 0.14;
+      const x = SECRET_GROVE_SPRING_CENTER.x + Math.cos(ang) * r;
+      const z = SECRET_GROVE_SPRING_CENTER.z + Math.sin(ang) * r;
+      return {
+        x,
+        z,
+        y: getAreaHeight('secret-grove', x, z) + 0.04,
+        scale: 0.72 + (idx % 3) * 0.24,
+        rotY: ang,
+      };
+    });
+  }, []);
+
+  const fireflyGeo = useMemo(() => new THREE.SphereGeometry(0.055, 8, 6), []);
+  const fireflyMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#ffefad',
+        transparent: true,
+        opacity: 0.92,
+      }),
+    [],
+  );
+  const fireflySeeds = useMemo(() => {
+    const rand = seededRand(8102);
+    return Array.from({ length: 22 }, () => ({
+      baseX: (rand() - 0.5) * 18,
+      baseY: 0.7 + rand() * 1.9,
+      baseZ: (rand() - 0.5) * 18,
+      phase: rand() * Math.PI * 2,
+      speed: 0.6 + rand() * 0.7,
+    }));
+  }, []);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+
+  useEffect(() => {
+    return () => {
+      fireflyGeo.dispose();
+      fireflyMat.dispose();
+      springStoneGeo.dispose();
+      shrineCrystalGeo.dispose();
+      groveTrunkGeo.dispose();
+      groveCrownGeo.dispose();
+    };
+  }, [
+    fireflyGeo,
+    fireflyMat,
+    springStoneGeo,
+    shrineCrystalGeo,
+    groveTrunkGeo,
+    groveCrownGeo,
+  ]);
+
+  useFrame(({ clock }) => {
+    const t = clock.getElapsedTime();
+    waterTex.normalMap.offset.x = (t * 0.018) % 1;
+    waterTex.normalMap.offset.y = -(t * 0.014) % 1;
+    if (springWaterRef.current) {
+      springWaterRef.current.emissiveIntensity = 0.25 + Math.sin(t * 1.5) * 0.07;
+    }
+    if (shrineCrystalRef.current) {
+      shrineCrystalRef.current.emissiveIntensity = 1.05 + Math.sin(t * 2.1) * 0.24;
+    }
+    if (shrineLightRef.current) {
+      shrineLightRef.current.intensity = 1.05 + Math.sin(t * 1.8) * 0.18;
+    }
+    const mesh = fireflyMeshRef.current;
+    if (mesh) {
+      for (let i = 0; i < fireflySeeds.length; i++) {
+        const f = fireflySeeds[i];
+        const x = f.baseX + Math.sin(t * f.speed + f.phase) * 0.45;
+        const z = f.baseZ + Math.cos(t * f.speed * 0.9 + f.phase) * 0.45;
+        const y =
+          getAreaHeight('secret-grove', x, z) +
+          f.baseY +
+          Math.sin(t * 1.6 + f.phase) * 0.25;
+        const pulse = 0.65 + Math.sin(t * 3.1 + f.phase) * 0.35;
+        dummy.position.set(x, y, z);
+        dummy.scale.setScalar(pulse);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  });
+
+  return (
+    <group>
+      {/* Crystal Spring Water Disc & Organic Mossy Stone Ring */}
+      <mesh
+        position={[
+          SECRET_GROVE_SPRING_CENTER.x,
+          Math.max(springGroundY + 0.16, -0.14),
+          SECRET_GROVE_SPRING_CENTER.z,
+        ]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        receiveShadow
+      >
+        <circleGeometry args={[1.66, 40]} />
+        <meshPhysicalMaterial
+          ref={springWaterRef}
+          color="#4c9792"
+          emissive="#7bd4ca"
+          emissiveIntensity={0.25}
+          normalMap={waterTex.normalMap}
+          normalScale={SHARED_WATER_N}
+          roughness={0.05}
+          metalness={0.22}
+          clearcoat={1.0}
+          clearcoatRoughness={0.05}
+          ior={1.333}
+        />
+      </mesh>
+      {springStones.map((s, idx) => (
+        <mesh
+          key={`spring-stone-${idx}`}
+          geometry={springStoneGeo}
+          position={[s.x, s.y, s.z]}
+          rotation={[0, s.rotY, 0]}
+          scale={[s.scale * 1.1, s.scale * 0.62, s.scale * 0.92]}
+          castShadow
+          receiveShadow
+        >
+          <meshStandardMaterial
+            color="#8e9f96"
+            map={stoneTex.map}
+            normalMap={stoneTex.normalMap}
+            normalScale={SHARED_STONE_N}
+            roughnessMap={stoneTex.roughnessMap}
+            roughness={0.86}
+          />
+        </mesh>
+      ))}
+
+      {/* Carved Ancient Moonstone Shrine with Brilliant Faceted Crystal */}
+      <group position={[-3.2, shrineY, -3.6]} rotation={[0, 0.48, 0]}>
+        <mesh position={[0, 0.16, 0]} castShadow receiveShadow>
+          <cylinderGeometry args={[0.72, 0.86, 0.32, 12]} />
+          <meshStandardMaterial
+            color="#9ba8a1"
+            map={stoneTex.map}
+            normalMap={stoneTex.normalMap}
+            normalScale={SHARED_STONE_N}
+            roughness={0.88}
+          />
+        </mesh>
+        <mesh position={[-0.38, 1.02, 0]} castShadow receiveShadow>
+          <boxGeometry args={[0.26, 1.5, 0.26]} />
+          <meshStandardMaterial
+            color="#aab7ab"
+            map={stoneTex.map}
+            normalMap={stoneTex.normalMap}
+            normalScale={SHARED_STONE_N}
+            roughness={0.85}
+          />
+        </mesh>
+        <mesh position={[0.38, 1.02, 0]} castShadow receiveShadow>
+          <boxGeometry args={[0.26, 1.5, 0.26]} />
+          <meshStandardMaterial
+            color="#aab7ab"
+            map={stoneTex.map}
+            normalMap={stoneTex.normalMap}
+            normalScale={SHARED_STONE_N}
+            roughness={0.85}
+          />
+        </mesh>
+        <mesh position={[0, 1.82, 0]} castShadow receiveShadow>
+          <boxGeometry args={[1.22, 0.22, 0.34]} />
+          <meshStandardMaterial
+            color="#98a59b"
+            map={stoneTex.map}
+            normalMap={stoneTex.normalMap}
+            normalScale={SHARED_STONE_N}
+            roughness={0.86}
+          />
+        </mesh>
+        <mesh position={[0, 1.12, 0]} geometry={shrineCrystalGeo}>
+          <meshPhysicalMaterial
+            ref={shrineCrystalRef}
+            color="#e7fbf6"
+            emissive="#8be8d5"
+            emissiveIntensity={1.1}
+            roughness={0.08}
+            metalness={0.08}
+            clearcoat={1.0}
+            iridescence={0.7}
+          />
+        </mesh>
+        <sprite position={[0, 1.12, 0]} scale={[1.35, 1.35, 1]}>
+          <spriteMaterial
+            map={haloTex}
+            color="#9bf2e2"
+            transparent
+            opacity={0.5}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+          />
+        </sprite>
+        <pointLight
+          ref={shrineLightRef}
+          position={[0, 1.25, 0.4]}
+          color="#b9f5e6"
+          intensity={1.05}
+          distance={9}
+          decay={1.8}
+        />
+      </group>
+
+      {/* Sculpted Cherry Blossom & Willow Perimeter Trees */}
+      {blossomTrees.map((tree, idx) => (
+        <group
+          key={`grove-tree-${idx}`}
+          position={[tree.x, tree.y, tree.z]}
+          rotation={[0, tree.rotY, 0]}
+          scale={tree.scale}
+        >
+          <mesh geometry={groveTrunkGeo} castShadow receiveShadow>
+            <meshStandardMaterial
+              color="#7a5e4e"
+              map={barkTex.map}
+              normalMap={barkTex.normalMap}
+              normalScale={SHARED_BARK_N}
+              roughnessMap={barkTex.roughnessMap}
+              roughness={0.9}
+            />
+          </mesh>
+          <mesh geometry={groveCrownGeo} castShadow receiveShadow>
+            <meshPhysicalMaterial
+              color={tree.canopyColor}
+              vertexColors
+              map={foliageTex.map}
+              normalMap={foliageTex.normalMap}
+              normalScale={SHARED_FOLIAGE_N}
+              roughness={0.78}
+              sheen={0.34}
+              sheenColor="#ffe4ee"
+            />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Gentle Golden Fireflies */}
+      <instancedMesh
+        ref={fireflyMeshRef}
+        args={[fireflyGeo, fireflyMat, fireflySeeds.length]}
+      />
+    </group>
+  );
+}
+
+export function ExpandedAreasScenery({
+  areaId,
+  isSoftwareGl,
+}: {
+  areaId: AreaId;
+  isSoftwareGl: boolean;
+}) {
+  if (areaId === 'first-meadow') return null;
+
+  return (
+    <group>
+      {areaId === 'memory-forest' && <MemoryForestScenery />}
+      {areaId === 'evening-field' && <EveningFieldScenery />}
+      {areaId === 'star-garden' && <StarGardenScenery />}
+      {areaId === 'greenhouse' && <GreenhouseScenery isSoftwareGl={isSoftwareGl} />}
+      {areaId === 'treehouse' && <TreehouseScenery />}
+      {areaId === 'secret-grove' && <SecretGroveScenery />}
+      {areaId === 'sunlit-glade' && <SunlitGladeScenery />}
+      {areaId === 'whispering-brook' && <WhisperingBrookScenery />}
+      <ExpandedAreasDecorations areaId={areaId} />
+    </group>
+  );
+}

@@ -1,0 +1,751 @@
+import * as THREE from 'three';
+
+export type ProceduralSurfaceKind =
+  | 'wood'
+  | 'shingle'
+  | 'stone'
+  | 'bark'
+  | 'plaster'
+  | 'foliage'
+  | 'fur'
+  | 'meadow'
+  | 'moss'
+  | 'water-normal';
+
+export interface ProceduralTextureSet {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+}
+
+const TEXTURE_CACHE = new Map<string, ProceduralTextureSet>();
+
+function createPrng(seed: number) {
+  let state = seed >>> 0 || 1337;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+/**
+ * Tileable periodic multi-octave noise in [0, 1].
+ */
+function createTileableField(
+  size: number,
+  seed: number,
+  baseFreq = 4,
+  octaves = 4,
+): Float32Array {
+  const rand = createPrng(seed);
+  const modes: Array<{ fx: number; fy: number; phase: number; amp: number }> = [];
+  for (let oct = 0; oct < octaves; oct++) {
+    const freq = baseFreq * Math.pow(2, oct);
+    const amp = 1 / Math.pow(1.82, oct);
+    for (let k = 0; k < 3; k++) {
+      const fx = Math.max(1, Math.round((rand() * 0.8 + 0.2) * freq));
+      const fy = Math.max(1, Math.round((rand() * 0.8 + 0.2) * freq));
+      modes.push({
+        fx: rand() > 0.5 ? fx : -fx,
+        fy: rand() > 0.5 ? fy : -fy,
+        phase: rand() * Math.PI * 2,
+        amp,
+      });
+    }
+  }
+
+  const field = new Float32Array(size * size);
+  let minVal = Infinity;
+  let maxVal = -Infinity;
+
+  for (let y = 0; y < size; y++) {
+    const v = (y / size) * Math.PI * 2;
+    for (let x = 0; x < size; x++) {
+      const u = (x / size) * Math.PI * 2;
+      let sum = 0;
+      for (let m = 0; m < modes.length; m++) {
+        const mode = modes[m];
+        sum += Math.sin(u * mode.fx + v * mode.fy + mode.phase) * mode.amp;
+      }
+      field[y * size + x] = sum;
+      if (sum < minVal) minVal = sum;
+      if (sum > maxVal) maxVal = sum;
+    }
+  }
+
+  const span = Math.max(1e-5, maxVal - minVal);
+  for (let i = 0; i < field.length; i++) {
+    field[i] = (field[i] - minVal) / span;
+  }
+  return field;
+}
+
+function buildNormalTextureFromHeight(
+  height: Float32Array,
+  size: number,
+  strength: number,
+  repeatX: number,
+  repeatY: number,
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const img = ctx.createImageData(size, size);
+    const d = img.data;
+    const sample = (x: number, y: number) => {
+      const wx = ((x % size) + size) % size;
+      const wy = ((y % size) + size) % size;
+      return height[wy * size + wx];
+    };
+
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const tl = sample(x - 1, y - 1);
+        const t = sample(x, y - 1);
+        const tr = sample(x + 1, y - 1);
+        const l = sample(x - 1, y);
+        const r = sample(x + 1, y);
+        const bl = sample(x - 1, y + 1);
+        const b = sample(x, y + 1);
+        const br = sample(x + 1, y + 1);
+
+        const dX = tr + 2 * r + br - (tl + 2 * l + bl);
+        const dY = bl + 2 * b + br - (tl + 2 * t + tr);
+
+        let nx = -dX * strength;
+        let ny = -dY * strength;
+        let nz = 1.0;
+        const len = Math.hypot(nx, ny, nz) || 1;
+        nx /= len;
+        ny /= len;
+        nz /= len;
+
+        const idx = (y * size + x) * 4;
+        d[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+        d[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+        d[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+        d[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildGrayTexture(
+  values: Float32Array,
+  size: number,
+  minOut: number,
+  maxOut: number,
+  repeatX: number,
+  repeatY: number,
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const img = ctx.createImageData(size, size);
+    const d = img.data;
+    for (let i = 0; i < size * size; i++) {
+      const v = Math.round(
+        THREE.MathUtils.clamp(
+          THREE.MathUtils.lerp(minOut, maxOut, values[i]),
+          0,
+          1,
+        ) * 255,
+      );
+      const idx = i * 4;
+      d[idx] = v;
+      d[idx + 1] = v;
+      d[idx + 2] = v;
+      d[idx + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildAlbedoTexture(
+  rField: Float32Array,
+  gField: Float32Array,
+  bField: Float32Array,
+  size: number,
+  repeatX: number,
+  repeatY: number,
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const img = ctx.createImageData(size, size);
+    const d = img.data;
+    for (let i = 0; i < size * size; i++) {
+      const idx = i * 4;
+      d[idx] = Math.round(THREE.MathUtils.clamp(rField[i], 0, 1) * 255);
+      d[idx + 1] = Math.round(THREE.MathUtils.clamp(gField[i], 0, 1) * 255);
+      d[idx + 2] = Math.round(THREE.MathUtils.clamp(bField[i], 0, 1) * 255);
+      d[idx + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function generateSurfaceBuffers(kind: ProceduralSurfaceKind): {
+  size: number;
+  height: Float32Array;
+  rough: Float32Array;
+  r: Float32Array;
+  g: Float32Array;
+  b: Float32Array;
+  normalStrength: number;
+  roughMin: number;
+  roughMax: number;
+} {
+  const size =
+    kind === 'meadow' || kind === 'stone' || kind === 'bark'
+      ? 384
+      : kind === 'plaster'
+        ? 192
+        : 256;
+  const len = size * size;
+  const height = new Float32Array(len);
+  const rough = new Float32Array(len);
+  const r = new Float32Array(len);
+  const g = new Float32Array(len);
+  const b = new Float32Array(len);
+
+  if (kind === 'wood') {
+    const baseNoise = createTileableField(size, 101, 4, 4);
+    const fineNoise = createTileableField(size, 203, 16, 4);
+    const knotNoise = createTileableField(size, 251, 3, 3);
+    const planks = 5;
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      const plankIdx = Math.floor(v * planks);
+      const plankLocal = (v * planks) % 1;
+      const seam = Math.min(plankLocal, 1 - plankLocal);
+      const seamDip = seam < 0.042 ? (1 - seam / 0.042) * 0.78 : 0;
+      const plankTint = 0.92 + ((plankIdx * 37) % 11) * 0.015;
+
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const i = y * size + x;
+        const grainWave = Math.sin(
+          (v * 28 +
+            baseNoise[i] * 2.6 +
+            knotNoise[i] * 1.1 +
+            Math.sin(u * Math.PI * 2 + plankIdx) * 0.35) *
+            Math.PI,
+        );
+        const grain = grainWave * 0.5 + 0.5;
+        const h = THREE.MathUtils.clamp(
+          0.6 * grain + 0.28 * fineNoise[i] + 0.12 * baseNoise[i] - seamDip,
+          0,
+          1,
+        );
+        const tone = plankTint * (0.82 + h * 0.26) * (1 - seamDip * 0.5);
+        height[i] = h;
+        rough[i] = 1 - h * 0.45;
+        r[i] = tone;
+        g[i] = tone * 0.96;
+        b[i] = tone * 0.91;
+      }
+    }
+    return {
+      size,
+      height,
+      rough,
+      r,
+      g,
+      b,
+      normalStrength: 2.0,
+      roughMin: 0.66,
+      roughMax: 0.96,
+    };
+  }
+
+  if (kind === 'shingle') {
+    const noise = createTileableField(size, 307, 6, 4);
+    const rows = 6;
+    const cols = 4;
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      const row = Math.floor(v * rows);
+      const rowLocal = (v * rows) % 1;
+      const rowShadow = rowLocal < 0.1 ? (1 - rowLocal / 0.1) * 0.65 : 0;
+      const stagger = (row % 2) * 0.5;
+
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const i = y * size + x;
+        const colPos = (u * cols + stagger) % 1;
+        const colIdx = Math.floor(u * cols + stagger);
+        const colSeam = Math.min(colPos, 1 - colPos);
+        const colDip = colSeam < 0.04 ? (1 - colSeam / 0.04) * 0.55 : 0;
+        const shingleHash = ((row * 17 + colIdx * 31) % 9) * 0.022;
+        const bevel = Math.min(1, rowLocal * 1.15);
+        const h = THREE.MathUtils.clamp(
+          0.52 * bevel + 0.35 * noise[i] - rowShadow - colDip,
+          0,
+          1,
+        );
+        const shade = (0.8 + h * 0.26 + shingleHash) * (1 - rowShadow * 0.45);
+        height[i] = h;
+        rough[i] = 0.85 - h * 0.25;
+        r[i] = shade;
+        g[i] = shade * 0.97;
+        b[i] = shade * 0.94;
+      }
+    }
+    return {
+      size,
+      height,
+      rough,
+      r,
+      g,
+      b,
+      normalStrength: 2.35,
+      roughMin: 0.66,
+      roughMax: 0.95,
+    };
+  }
+
+  if (kind === 'stone') {
+    const macro = createTileableField(size, 419, 5, 4);
+    const micro = createTileableField(size, 521, 20, 4);
+    const lichen = createTileableField(size, 631, 7, 3);
+    const rand = createPrng(613);
+    const cellCount = 18;
+    const pts: Array<{ x: number; y: number; tint: number }> = [];
+    for (let k = 0; k < cellCount; k++) {
+      pts.push({ x: rand(), y: rand(), tint: 0.84 + rand() * 0.24 });
+    }
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        let d1 = 9;
+        let d2 = 9;
+        let bestTint = 1;
+        for (let k = 0; k < cellCount; k++) {
+          const p = pts[k];
+          let dx = Math.abs(u - p.x);
+          let dy = Math.abs(v - p.y);
+          if (dx > 0.5) dx = 1 - dx;
+          if (dy > 0.5) dy = 1 - dy;
+          const dist = Math.hypot(dx, dy);
+          if (dist < d1) {
+            d2 = d1;
+            d1 = dist;
+            bestTint = p.tint;
+          } else if (dist < d2) {
+            d2 = dist;
+          }
+        }
+        const i = y * size + x;
+        const edgeDist = d2 - d1;
+        const fracture = THREE.MathUtils.smoothstep(edgeDist, 0.005, 0.036);
+        const mineral = macro[i] * 0.45 + micro[i] * 0.55;
+        const h = THREE.MathUtils.clamp(
+          fracture * (0.48 + 0.3 * macro[i] + 0.22 * micro[i]),
+          0,
+          1,
+        );
+        const mossPatch = lichen[i] > 0.72 ? (lichen[i] - 0.72) * 1.4 : 0;
+        const shade =
+          THREE.MathUtils.lerp(0.7, bestTint, fracture) * (0.82 + mineral * 0.22);
+        height[i] = h;
+        rough[i] = THREE.MathUtils.lerp(0.96, 0.64, fracture * (0.65 + micro[i] * 0.35));
+        r[i] = shade * (1 - mossPatch * 0.16);
+        g[i] = shade * (1 + mossPatch * 0.08);
+        b[i] = shade * (0.95 - mossPatch * 0.18);
+      }
+    }
+    return {
+      size,
+      height,
+      rough,
+      r,
+      g,
+      b,
+      normalStrength: 2.35,
+      roughMin: 0.7,
+      roughMax: 0.98,
+    };
+  }
+
+  if (kind === 'bark') {
+    const warp = createTileableField(size, 709, 5, 4);
+    const fine = createTileableField(size, 811, 22, 4);
+    const lichen = createTileableField(size, 887, 9, 3);
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const i = y * size + x;
+        const primaryRidge =
+          Math.sin((u * 14 + warp[i] * 1.65 + Math.sin(v * Math.PI * 4) * 0.22) * Math.PI * 2) *
+            0.5 +
+          0.5;
+        const secondaryFurrow =
+          Math.sin((u * 32 + fine[i] * 1.2 + v * 3.0) * Math.PI * 2) * 0.5 + 0.5;
+        const h = THREE.MathUtils.clamp(
+          primaryRidge * 0.52 + secondaryFurrow * 0.2 + fine[i] * 0.2 + warp[i] * 0.08,
+          0,
+          1,
+        );
+        const mossSpot = lichen[i] > 0.73 ? (lichen[i] - 0.73) * 1.45 : 0;
+        height[i] = h;
+        rough[i] = 1 - h * 0.24;
+        r[i] = (0.72 + h * 0.32) * (1 - mossSpot * 0.25);
+        g[i] = (0.7 + h * 0.32) * (1 + mossSpot * 0.14);
+        b[i] = (0.66 + h * 0.3) * (1 - mossSpot * 0.28);
+      }
+    }
+    return {
+      size,
+      height,
+      rough,
+      r,
+      g,
+      b,
+      normalStrength: 2.8,
+      roughMin: 0.78,
+      roughMax: 0.98,
+    };
+  }
+
+  if (kind === 'plaster') {
+    const macro = createTileableField(size, 919, 4, 4);
+    const fine = createTileableField(size, 977, 16, 4);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const i = y * size + x;
+        const weave =
+          ((Math.sin((x / size) * Math.PI * 48) + Math.sin((y / size) * Math.PI * 48)) * 0.25 +
+            0.5) *
+          0.32;
+        const h = THREE.MathUtils.clamp(macro[i] * 0.45 + fine[i] * 0.35 + weave, 0, 1);
+        const shade = 0.9 + h * 0.14;
+        height[i] = h;
+        rough[i] = 0.8 + (1 - h) * 0.2;
+        r[i] = shade;
+        g[i] = shade * 0.99;
+        b[i] = shade * 0.97;
+      }
+    }
+    return {
+      size,
+      height,
+      rough,
+      r,
+      g,
+      b,
+      normalStrength: 1.0,
+      roughMin: 0.78,
+      roughMax: 0.96,
+    };
+  }
+
+  if (kind === 'foliage') {
+    const macro = createTileableField(size, 1103, 6, 4);
+    const fine = createTileableField(size, 1217, 20, 4);
+    const rand = createPrng(1249);
+    const leafSpots: Array<{ x: number; y: number; r: number; tone: number }> = [];
+    for (let k = 0; k < 56; k++) {
+      leafSpots.push({
+        x: rand(),
+        y: rand(),
+        r: 0.055 + rand() * 0.055,
+        tone: 0.82 + rand() * 0.28,
+      });
+    }
+
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const i = y * size + x;
+        let leafRelief = 0;
+        let leafTone = 0.92;
+        for (let k = 0; k < leafSpots.length; k++) {
+          const s = leafSpots[k];
+          let dx = Math.abs(u - s.x);
+          let dy = Math.abs(v - s.y);
+          if (dx > 0.5) dx = 1 - dx;
+          if (dy > 0.5) dy = 1 - dy;
+          const dist = Math.hypot(dx, dy);
+          if (dist < s.r) {
+            const w = 1 - dist / s.r;
+            if (w > leafRelief) {
+              leafRelief = w;
+              leafTone = s.tone;
+            }
+          }
+        }
+        const h = THREE.MathUtils.clamp(
+          0.35 * macro[i] + 0.25 * fine[i] + 0.4 * leafRelief,
+          0,
+          1,
+        );
+        const shade = THREE.MathUtils.lerp(0.8, leafTone, 0.65) * (0.88 + h * 0.2);
+        height[i] = h;
+        rough[i] = 0.62 + (1 - h) * 0.28;
+        r[i] = shade * 0.97;
+        g[i] = shade;
+        b[i] = shade * 0.93;
+      }
+    }
+    return {
+      size,
+      height,
+      rough,
+      r,
+      g,
+      b,
+      normalStrength: 1.75,
+      roughMin: 0.6,
+      roughMax: 0.9,
+    };
+  }
+
+  if (kind === 'fur') {
+    const macro = createTileableField(size, 1301, 6, 4);
+    const fine = createTileableField(size, 1409, 24, 4);
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const i = y * size + x;
+        const strandA =
+          Math.sin((u * 42 + macro[i] * 2.4) * Math.PI * 2 + v * Math.PI * 6) * 0.5 +
+          0.5;
+        const strandB =
+          Math.sin((u * 78 - fine[i] * 1.8) * Math.PI * 2 + v * Math.PI * 10) * 0.5 +
+          0.5;
+        const h = THREE.MathUtils.clamp(
+          strandA * 0.42 + strandB * 0.26 + fine[i] * 0.2 + macro[i] * 0.12,
+          0,
+          1,
+        );
+        const shade = 0.89 + h * 0.15;
+        height[i] = h;
+        rough[i] = 0.68 + (1 - h) * 0.24;
+        r[i] = shade;
+        g[i] = shade;
+        b[i] = shade;
+      }
+    }
+    return {
+      size,
+      height,
+      rough,
+      r,
+      g,
+      b,
+      normalStrength: 1.25,
+      roughMin: 0.68,
+      roughMax: 0.92,
+    };
+  }
+
+  if (kind === 'moss') {
+    const macro = createTileableField(size, 1709, 6, 4);
+    const fine = createTileableField(size, 1811, 24, 4);
+    const tufts = createTileableField(size, 1907, 14, 3);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const i = y * size + x;
+        const h = THREE.MathUtils.clamp(
+          macro[i] * 0.38 + tufts[i] * 0.36 + fine[i] * 0.26,
+          0,
+          1,
+        );
+        const shade = 0.78 + h * 0.28;
+        height[i] = h;
+        rough[i] = 0.88 + (1 - h) * 0.12;
+        r[i] = shade * 0.88;
+        g[i] = shade * 1.03;
+        b[i] = shade * 0.82;
+      }
+    }
+    return {
+      size,
+      height,
+      rough,
+      r,
+      g,
+      b,
+      normalStrength: 2.1,
+      roughMin: 0.84,
+      roughMax: 0.99,
+    };
+  }
+
+  if (kind === 'water-normal') {
+    const waveA = createTileableField(size, 2111, 4, 4);
+    const waveB = createTileableField(size, 2221, 9, 4);
+    const ripples = createTileableField(size, 2333, 18, 3);
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const i = y * size + x;
+        const swell =
+          Math.sin((u * 3 + v * 2 + waveA[i] * 0.8) * Math.PI * 2) * 0.5 + 0.5;
+        const h = THREE.MathUtils.clamp(
+          swell * 0.35 + waveA[i] * 0.28 + waveB[i] * 0.22 + ripples[i] * 0.15,
+          0,
+          1,
+        );
+        height[i] = h;
+        rough[i] = 0.08;
+        r[i] = 0.92;
+        g[i] = 0.96;
+        b[i] = 1.0;
+      }
+    }
+    return {
+      size,
+      height,
+      rough,
+      r,
+      g,
+      b,
+      normalStrength: 1.15,
+      roughMin: 0.05,
+      roughMax: 0.14,
+    };
+  }
+
+  // 'meadow' lush natural turf micro-relief with grass blades, clover & subtle soil flecks
+  const macro = createTileableField(size, 1511, 5, 4);
+  const fine = createTileableField(size, 1607, 22, 4);
+  const clover = createTileableField(size, 1669, 11, 3);
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const i = y * size + x;
+      const bladeA =
+        Math.sin((u * 28 + v * 16 + fine[i] * 2.8) * Math.PI * 2) * 0.5 + 0.5;
+      const bladeB =
+        Math.sin((u * 14 - v * 32 + macro[i] * 2.2) * Math.PI * 2) * 0.5 + 0.5;
+      const h = THREE.MathUtils.clamp(
+        macro[i] * 0.35 + fine[i] * 0.3 + bladeA * 0.2 + bladeB * 0.15,
+        0,
+        1,
+      );
+      const soilSpot = macro[i] < 0.22 ? (0.22 - macro[i]) * 1.1 : 0;
+      const cloverSpot = clover[i] > 0.72 ? (clover[i] - 0.72) * 0.8 : 0;
+      const shade = 0.86 + h * 0.18;
+      height[i] = h;
+      rough[i] = 0.82 + (1 - h) * 0.16;
+      r[i] = shade * (0.97 + soilSpot * 0.1 - cloverSpot * 0.08);
+      g[i] = shade * (1.01 - soilSpot * 0.1 + cloverSpot * 0.06);
+      b[i] = shade * (0.93 - soilSpot * 0.08 - cloverSpot * 0.04);
+    }
+  }
+  return {
+    size,
+    height,
+    rough,
+    r,
+    g,
+    b,
+    normalStrength: 1.7,
+    roughMin: 0.82,
+    roughMax: 0.98,
+  };
+}
+
+export function getProceduralTextureSet(
+  kind: ProceduralSurfaceKind,
+  repeatX = 1,
+  repeatY = 1,
+): ProceduralTextureSet {
+  const key = `${kind}:${repeatX}x${repeatY}`;
+  const existing = TEXTURE_CACHE.get(key);
+  if (existing) {
+    return existing;
+  }
+
+  const baseKey = `${kind}:1x1`;
+  let baseSet = TEXTURE_CACHE.get(baseKey);
+  if (!baseSet) {
+    const buf = generateSurfaceBuffers(kind);
+    baseSet = {
+      map: buildAlbedoTexture(buf.r, buf.g, buf.b, buf.size, 1, 1),
+      normalMap: buildNormalTextureFromHeight(
+        buf.height,
+        buf.size,
+        buf.normalStrength,
+        1,
+        1,
+      ),
+      roughnessMap: buildGrayTexture(
+        buf.rough,
+        buf.size,
+        buf.roughMin,
+        buf.roughMax,
+        1,
+        1,
+      ),
+    };
+    TEXTURE_CACHE.set(baseKey, baseSet);
+  }
+
+  if (repeatX === 1 && repeatY === 1) {
+    return baseSet;
+  }
+
+  const cloneWithRepeat = (
+    src: THREE.CanvasTexture,
+    isColor: boolean,
+  ): THREE.CanvasTexture => {
+    const tex = src.clone();
+    tex.image = src.image;
+    tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  const repeated: ProceduralTextureSet = {
+    map: cloneWithRepeat(baseSet.map, true),
+    normalMap: cloneWithRepeat(baseSet.normalMap, false),
+    roughnessMap: cloneWithRepeat(baseSet.roughnessMap, false),
+  };
+  TEXTURE_CACHE.set(key, repeated);
+  return repeated;
+}

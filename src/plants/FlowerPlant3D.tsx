@@ -1,0 +1,932 @@
+import { useEffect, useMemo, useRef } from 'react';
+import { useFrame, type ThreeEvent } from '@react-three/fiber';
+import * as THREE from 'three';
+import { getGrowthStage, getPlantMoistureRatio } from '../growth/growthEngine';
+import { useGameStore } from '../state/useGameStore';
+import type { PlantInstanceRecord } from '../storage/saveSchema';
+import { getFlowerGeometryBank } from './flowerGeometries';
+import { getPlantSpecies, type PlantMorphology } from './plantCatalog';
+import { getProceduralTextureSet } from '../world/proceduralTextures';
+
+const LEAF_NORMAL_SCALE = new THREE.Vector2(0.32, 0.32);
+const PETAL_NORMAL_SCALE = new THREE.Vector2(0.16, 0.16);
+const SOIL_NORMAL_SCALE = new THREE.Vector2(0.55, 0.55);
+
+interface FlowerPlant3DProps {
+  plant: PlantInstanceRecord;
+}
+
+const DAISY_PETAL_ANGLES = Array.from({ length: 14 }, (_, i) => (i / 14) * Math.PI * 2);
+const TULIP_OUTER_ANGLES = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3];
+const TULIP_INNER_ANGLES = [
+  Math.PI / 3,
+  Math.PI,
+  (Math.PI * 5) / 3,
+];
+const FORGET_CLUSTER_OFFSETS: Array<[number, number, number, number]> = [
+  [0, 0.03, 0, 1.0],
+  [-0.045, 0.01, 0.035, 0.85],
+  [0.048, 0.012, 0.025, 0.9],
+  [0.01, 0.008, -0.048, 0.82],
+];
+const FORGET_PETALS = [0, 1, 2, 3, 4].map((i) => (i / 5) * Math.PI * 2);
+const PEONY_OUTER_ANGLES = Array.from({ length: 8 }, (_, i) => (i / 8) * Math.PI * 2);
+const PEONY_MID_ANGLES = Array.from(
+  { length: 6 },
+  (_, i) => (i / 6) * Math.PI * 2 + 0.28,
+);
+const PEONY_INNER_ANGLES = Array.from(
+  { length: 4 },
+  (_, i) => (i / 4) * Math.PI * 2 + 0.55,
+);
+const STARLILY_OUTER_ANGLES = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3];
+const STARLILY_INNER_ANGLES = [Math.PI / 3, Math.PI, (Math.PI * 5) / 3];
+const HERBAL_FINGER_SPECS: Array<[number, number]> = [
+  [0, 1.0],
+  [0.42, 0.88],
+  [-0.42, 0.88],
+  [0.84, 0.68],
+  [-0.84, 0.68],
+  [1.22, 0.45],
+  [-1.22, 0.45],
+];
+const HERBAL_TIER_ANGLES = [0, 2.09, 4.19];
+
+function HerbalLeafFan({
+  color,
+  scale = 1,
+  tilt = 0.22,
+}: {
+  color: string;
+  scale?: number;
+  tilt?: number;
+}) {
+  const bank = useMemo(() => getFlowerGeometryBank(), []);
+  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
+  const leafMaterial = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color,
+        normalMap: foliageTex.normalMap,
+        normalScale: LEAF_NORMAL_SCALE,
+        roughnessMap: foliageTex.roughnessMap,
+        roughness: 0.68,
+        side: THREE.DoubleSide,
+      }),
+    [color, foliageTex],
+  );
+
+  useEffect(() => {
+    return () => {
+      leafMaterial.dispose();
+    };
+  }, [leafMaterial]);
+
+  return (
+    <group scale={scale} rotation={[tilt, 0, 0]}>
+      {HERBAL_FINGER_SPECS.map(([ang, lenScale], idx) => (
+        <mesh
+          key={idx}
+          geometry={bank.herbalLeaflet}
+          material={leafMaterial}
+          rotation={[0, ang, 0]}
+          scale={[lenScale * 0.9, lenScale, lenScale]}
+          castShadow
+          receiveShadow
+        />
+      ))}
+    </group>
+  );
+}
+
+function BlossomHead({
+  morphology,
+  petalColor,
+  secondaryColor,
+  glowIntensity,
+  openAmount,
+}: {
+  morphology: PlantMorphology;
+  petalColor: string;
+  secondaryColor: string;
+  glowIntensity: number;
+  openAmount: number;
+}) {
+  const bank = useMemo(() => getFlowerGeometryBank(), []);
+  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
+
+  const sharedMats = useMemo(() => {
+    const daisyPetalMat = new THREE.MeshPhysicalMaterial({
+      color: petalColor,
+      normalMap: foliageTex.normalMap,
+      normalScale: PETAL_NORMAL_SCALE,
+      roughness: 0.46,
+      sheen: 0.35,
+      sheenRoughness: 0.72,
+      emissive: petalColor,
+      emissiveIntensity: glowIntensity,
+    });
+    const tulipOuterMat = new THREE.MeshPhysicalMaterial({
+      color: petalColor,
+      normalMap: foliageTex.normalMap,
+      normalScale: PETAL_NORMAL_SCALE,
+      roughness: 0.4,
+      metalness: 0.02,
+      sheen: 0.38,
+      sheenRoughness: 0.7,
+      emissive: petalColor,
+      emissiveIntensity: glowIntensity,
+    });
+    const tulipInnerMat = new THREE.MeshPhysicalMaterial({
+      color: secondaryColor,
+      normalMap: foliageTex.normalMap,
+      normalScale: PETAL_NORMAL_SCALE,
+      roughness: 0.38,
+      sheen: 0.35,
+      emissive: secondaryColor,
+      emissiveIntensity: glowIntensity * 0.8,
+    });
+    const simplePetalMat = new THREE.MeshStandardMaterial({
+      color: petalColor,
+      roughness: 0.44,
+      emissive: petalColor,
+      emissiveIntensity: glowIntensity,
+    });
+    const simpleSecondaryMat = new THREE.MeshStandardMaterial({
+      color: secondaryColor,
+      roughness: 0.42,
+      emissive: secondaryColor,
+      emissiveIntensity: glowIntensity * 0.95,
+    });
+    const herbalBudMat = new THREE.MeshStandardMaterial({
+      color: petalColor,
+      normalMap: foliageTex.normalMap,
+      normalScale: LEAF_NORMAL_SCALE,
+      roughnessMap: foliageTex.roughnessMap,
+      roughness: 0.62,
+      emissive: petalColor,
+      emissiveIntensity: Math.max(0.05, glowIntensity * 0.85),
+    });
+    return {
+      daisyPetalMat,
+      tulipOuterMat,
+      tulipInnerMat,
+      simplePetalMat,
+      simpleSecondaryMat,
+      herbalBudMat,
+    };
+  }, [foliageTex, glowIntensity, petalColor, secondaryColor]);
+
+  useEffect(() => {
+    return () => {
+      Object.values(sharedMats).forEach((m) => m.dispose());
+    };
+  }, [sharedMats]);
+
+  if (morphology === 'daisy') {
+    const petalScale = THREE.MathUtils.lerp(0.25, 1.0, openAmount);
+    const petalTilt = THREE.MathUtils.lerp(0.85, 0.1, openAmount);
+    return (
+      <group>
+        <mesh geometry={bank.daisyCenter} castShadow>
+          <meshStandardMaterial
+            color={secondaryColor}
+            normalMap={foliageTex.normalMap}
+            normalScale={LEAF_NORMAL_SCALE}
+            roughness={0.64}
+          />
+        </mesh>
+        {DAISY_PETAL_ANGLES.map((angle, idx) => (
+          <group
+            key={idx}
+            rotation={[0, angle, 0]}
+            scale={[petalScale, petalScale, petalScale]}
+          >
+            <mesh
+              geometry={bank.daisyPetal}
+              material={sharedMats.daisyPetalMat}
+              position={[0, idx % 2 === 0 ? 0.002 : -0.004, 0.03]}
+              rotation={[-petalTilt, 0, 0]}
+              castShadow
+            />
+          </group>
+        ))}
+      </group>
+    );
+  }
+
+  if (morphology === 'tulip') {
+    const outerSpread = THREE.MathUtils.lerp(0.18, 0.42, openAmount);
+    const innerSpread = THREE.MathUtils.lerp(0.06, 0.24, openAmount);
+    return (
+      <group>
+        {TULIP_OUTER_ANGLES.map((angle, idx) => (
+          <group key={`outer-${idx}`} rotation={[0, angle, 0]}>
+            <mesh
+              geometry={bank.tulipPetal}
+              material={sharedMats.tulipOuterMat}
+              position={[0, 0, 0.025]}
+              rotation={[outerSpread, 0, 0]}
+              castShadow
+            />
+          </group>
+        ))}
+        {TULIP_INNER_ANGLES.map((angle, idx) => (
+          <group key={`inner-${idx}`} rotation={[0, angle, 0]}>
+            <mesh
+              geometry={bank.tulipPetal}
+              material={sharedMats.tulipInnerMat}
+              position={[0, 0.008, 0.018]}
+              rotation={[innerSpread, 0, 0]}
+              scale={[0.92, 0.94, 0.92]}
+              castShadow
+            />
+          </group>
+        ))}
+      </group>
+    );
+  }
+
+  if (morphology === 'cluster') {
+    const bloomScale = THREE.MathUtils.lerp(0.35, 1.0, openAmount);
+    return (
+      <group scale={bloomScale}>
+        {FORGET_CLUSTER_OFFSETS.map(([ox, oy, oz, s], cIdx) => (
+          <group key={cIdx} position={[ox, oy, oz]} scale={s} rotation={[0.12 * cIdx, cIdx * 0.9, 0]}>
+            <mesh material={sharedMats.simpleSecondaryMat}>
+              <sphereGeometry args={[0.012, 8, 6]} />
+            </mesh>
+            {FORGET_PETALS.map((angle, pIdx) => (
+              <mesh
+                key={pIdx}
+                geometry={bank.forgetPetal}
+                material={sharedMats.simplePetalMat}
+                position={[Math.sin(angle) * 0.008, 0, Math.cos(angle) * 0.008]}
+                rotation={[-0.18, angle, 0]}
+                castShadow
+              />
+            ))}
+          </group>
+        ))}
+      </group>
+    );
+  }
+
+  if (morphology === 'bell') {
+    const bellScale = THREE.MathUtils.lerp(0.45, 1.0, openAmount);
+    const bells: Array<[number, number, number, number, number]> = [
+      [0.015, -0.025, 0, 0.14, 1.0],
+      [-0.028, 0.012, 0.032, -0.22, 0.82],
+      [-0.042, 0.04, -0.026, 0.25, 0.68],
+    ];
+    return (
+      <group scale={bellScale}>
+        {bells.map(([bx, by, bz, tiltZ, s], idx) => (
+          <group key={idx} position={[bx, by, bz]} rotation={[0.12, idx * 1.1, tiltZ]} scale={s}>
+            <mesh geometry={bank.bellCup} castShadow>
+              <meshStandardMaterial
+                color={petalColor}
+                roughness={0.38}
+                side={THREE.DoubleSide}
+                emissive={petalColor}
+                emissiveIntensity={glowIntensity}
+              />
+            </mesh>
+            <mesh position={[0, -0.036, 0]}>
+              <sphereGeometry args={[0.014, 8, 6]} />
+              <meshStandardMaterial
+                color={secondaryColor}
+                roughness={0.35}
+                emissive={secondaryColor}
+                emissiveIntensity={glowIntensity * 0.9}
+              />
+            </mesh>
+          </group>
+        ))}
+      </group>
+    );
+  }
+
+  if (morphology === 'starlily') {
+    const outerSpread = THREE.MathUtils.lerp(0.55, 0.08, openAmount);
+    const innerSpread = THREE.MathUtils.lerp(0.75, 0.24, openAmount);
+    return (
+      <group>
+        <mesh position={[0, 0.018, 0]}>
+          <sphereGeometry args={[0.022, 10, 8]} />
+          <meshStandardMaterial
+            color={secondaryColor}
+            roughness={0.34}
+            emissive={secondaryColor}
+            emissiveIntensity={Math.max(0.15, glowIntensity * 1.1)}
+          />
+        </mesh>
+        {STARLILY_OUTER_ANGLES.map((angle, idx) => (
+          <group key={`slo-${idx}`} rotation={[0, angle, 0]}>
+            <mesh
+              geometry={bank.starLilyPetal}
+              material={sharedMats.simplePetalMat}
+              position={[0, 0.004, 0.016]}
+              rotation={[-outerSpread, 0, 0]}
+              castShadow
+            />
+          </group>
+        ))}
+        {STARLILY_INNER_ANGLES.map((angle, idx) => (
+          <group key={`sli-${idx}`} rotation={[0, angle, 0]}>
+            <mesh
+              geometry={bank.starLilyPetal}
+              material={sharedMats.simpleSecondaryMat}
+              position={[0, 0.012, 0.012]}
+              rotation={[-innerSpread, 0, 0]}
+              scale={[0.86, 0.9, 0.86]}
+              castShadow
+            />
+          </group>
+        ))}
+      </group>
+    );
+  }
+
+  if (morphology === 'herbal') {
+    const colaScale = THREE.MathUtils.lerp(0.45, 1.0, openAmount);
+    return (
+      <group scale={colaScale}>
+        {/* Main resinous central cola */}
+        <mesh
+          geometry={bank.herbalBud}
+          material={sharedMats.herbalBudMat}
+          position={[0, 0.025, 0]}
+          castShadow
+        />
+        {/* Upper crown bud */}
+        <mesh
+          geometry={bank.herbalBud}
+          material={sharedMats.herbalBudMat}
+          position={[0, 0.088, 0]}
+          scale={[0.72, 0.78, 0.72]}
+          castShadow
+        />
+        {/* Surrounding lateral flower buds & pistils */}
+        {HERBAL_TIER_ANGLES.map((angle, idx) => (
+          <group key={idx} rotation={[0, angle, 0]}>
+            <mesh
+              geometry={bank.herbalBud}
+              material={sharedMats.herbalBudMat}
+              position={[0.036, -0.008 + idx * 0.014, 0]}
+              rotation={[0, 0, -0.32]}
+              scale={[0.62, 0.68, 0.62]}
+              castShadow
+            />
+            <mesh
+              material={sharedMats.simpleSecondaryMat}
+              position={[0.048, 0.045 + idx * 0.01, 0.012]}
+              rotation={[0.25, angle, -0.4]}
+            >
+              <cylinderGeometry args={[0.002, 0.004, 0.028, 5]} />
+            </mesh>
+          </group>
+        ))}
+        {/* Sugar leaf collar beneath the cola */}
+        {HERBAL_TIER_ANGLES.map((angle, idx) => (
+          <group key={`sugar-${idx}`} rotation={[0, angle + 0.5, 0]} position={[0, -0.025, 0]}>
+            <HerbalLeafFan color={secondaryColor} scale={0.52} tilt={0.35} />
+          </group>
+        ))}
+      </group>
+    );
+  }
+
+  // Peony multi-layered rosette
+  const outerTilt = THREE.MathUtils.lerp(0.35, 0.92, openAmount);
+  const midTilt = THREE.MathUtils.lerp(0.18, 0.56, openAmount);
+  const innerTilt = THREE.MathUtils.lerp(0.05, 0.26, openAmount);
+  return (
+    <group>
+      {PEONY_OUTER_ANGLES.map((angle, idx) => (
+        <group key={`po-${idx}`} rotation={[0, angle, 0]}>
+          <mesh
+            geometry={bank.peonyPetal}
+            material={sharedMats.simplePetalMat}
+            position={[0, 0, 0.022]}
+            rotation={[outerTilt, 0, 0]}
+            castShadow
+          />
+        </group>
+      ))}
+      {PEONY_MID_ANGLES.map((angle, idx) => (
+        <group key={`pm-${idx}`} rotation={[0, angle, 0]}>
+          <mesh
+            geometry={bank.peonyPetal}
+            material={sharedMats.simpleSecondaryMat}
+            position={[0, 0.01, 0.015]}
+            rotation={[midTilt, 0, 0]}
+            scale={[0.84, 0.88, 0.84]}
+            castShadow
+          />
+        </group>
+      ))}
+      {PEONY_INNER_ANGLES.map((angle, idx) => (
+        <group key={`pi-${idx}`} rotation={[0, angle, 0]}>
+          <mesh
+            geometry={bank.peonyPetal}
+            material={sharedMats.simplePetalMat}
+            position={[0, 0.018, 0.01]}
+            rotation={[innerTilt, 0, 0]}
+            scale={[0.66, 0.72, 0.66]}
+            castShadow
+          />
+        </group>
+      ))}
+    </group>
+  );
+}
+
+export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
+  const bank = useMemo(() => getFlowerGeometryBank(), []);
+  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
+  const soilTex = useMemo(() => getProceduralTextureSet('meadow', 1, 1), []);
+  const species = getPlantSpecies(plant.speciesId);
+  const selectedPlantId = useGameStore((state) => state.selectedPlantId);
+  const breedingSourcePlantId = useGameStore(
+    (state) => state.breedingSourcePlantId,
+  );
+  const activeTool = useGameStore((state) => state.activeTool);
+  const selectPlant = useGameStore((state) => state.selectPlant);
+  const waterPlant = useGameStore((state) => state.waterPlant);
+  const completeCrossbreed = useGameStore((state) => state.completeCrossbreed);
+  const cancelCrossbreed = useGameStore((state) => state.cancelCrossbreed);
+  const setActionFeedback = useGameStore((state) => state.setActionFeedback);
+  const focusCameraOnPoint = useGameStore((state) => state.focusCameraOnPoint);
+
+  const swayGroupRef = useRef<THREE.Group>(null);
+  const stemGroupRef = useRef<THREE.Group>(null);
+  const smoothScaleRef = useRef(0.35);
+
+  const isSelected = selectedPlantId === plant.id;
+  const isBreedingSource = breedingSourcePlantId === plant.id;
+  const moistureRatio = getPlantMoistureRatio(plant);
+  const stage = getGrowthStage(plant.growthProgress);
+  const progress = plant.growthProgress;
+  const isEligiblePartner =
+    breedingSourcePlantId !== null &&
+    breedingSourcePlantId !== plant.id &&
+    stage === 'bloom';
+
+  useEffect(() => {
+    return () => {
+      document.body.style.cursor = 'auto';
+    };
+  }, []);
+
+  const windPhase = plant.position[0] * 0.85 + plant.position[2] * 0.65;
+
+  // Compute smooth normalized growth metrics across stages
+  const sproutFactor = THREE.MathUtils.smoothstep(progress, 0.08, 0.52);
+  const stemHeightScale = THREE.MathUtils.lerp(0.28, 1.0, THREE.MathUtils.smoothstep(progress, 0.16, 0.9));
+  const budFactor = THREE.MathUtils.smoothstep(progress, 0.48, 0.86);
+  const bloomFactor = THREE.MathUtils.smoothstep(progress, 0.82, 1.0);
+
+  const magicHaloRef = useRef<THREE.Group>(null);
+  const blossomGroupRef = useRef<THREE.Group>(null);
+  const detailBloomRef = useRef<THREE.Group>(null);
+  const lodBloomRef = useRef<THREE.Group>(null);
+  const isLodHiddenRef = useRef(false);
+  const isBell = species?.morphology === 'bell';
+  const isHerbal = species?.morphology === 'herbal';
+  const isTall =
+    species?.morphology === 'tulip' ||
+    species?.morphology === 'peony' ||
+    species?.morphology === 'starlily' ||
+    isHerbal;
+  const stemGeometry = isBell
+    ? bank.bellStem
+    : isTall
+      ? bank.tallStem
+      : bank.mainStem;
+  const stemTipPosition: [number, number, number] = isBell
+    ? [0.115, 0.45, 0]
+    : isTall
+      ? [0.013, 0.5, 0]
+      : [0.017, 0.42, 0];
+
+  useFrame(({ camera, clock }, rawDelta) => {
+    const delta = Math.min(rawDelta, 0.1);
+    const t = clock.getElapsedTime();
+
+    const dx = camera.position.x - plant.position[0];
+    const dz = camera.position.z - plant.position[2];
+    const distSq = dx * dx + dz * dz;
+
+    if (detailBloomRef.current && lodBloomRef.current) {
+      if (!isLodHiddenRef.current && distSq > 210.25) {
+        isLodHiddenRef.current = true;
+        detailBloomRef.current.visible = false;
+        lodBloomRef.current.visible = true;
+      } else if (isLodHiddenRef.current && distSq <= 182.25) {
+        isLodHiddenRef.current = false;
+        detailBloomRef.current.visible = true;
+        lodBloomRef.current.visible = false;
+      }
+    }
+
+    if (stemGroupRef.current) {
+      const targetScale =
+        (plant.traits.scaleMultiplier || 1) * (isSelected ? 1.07 : 1.0);
+      smoothScaleRef.current = THREE.MathUtils.damp(
+        smoothScaleRef.current,
+        targetScale,
+        7,
+        delta,
+      );
+      stemGroupRef.current.scale.setScalar(smoothScaleRef.current);
+    }
+
+    if (distSq > 361) {
+      return;
+    }
+
+    if (swayGroupRef.current) {
+      // Multi-harmonic natural wind with gusts and gentle torsion
+      const gust =
+        Math.sin(t * 0.38 + windPhase * 0.4) * 0.35 +
+        Math.cos(t * 0.88 + windPhase * 0.7) * 0.2;
+      const totalAmp =
+        (0.046 + Math.max(0, gust) * 0.038) * stemHeightScale;
+      swayGroupRef.current.rotation.z =
+        Math.sin(t * 1.38 + windPhase) * totalAmp;
+      swayGroupRef.current.rotation.x =
+        Math.cos(t * 1.05 + windPhase * 0.7) * (totalAmp * 0.72);
+      swayGroupRef.current.rotation.y =
+        Math.sin(t * 0.65 + windPhase) * (totalAmp * 0.22);
+    }
+
+    if (blossomGroupRef.current && !isLodHiddenRef.current) {
+      // Natural flexible stem tip lag: flower blossom sways with delayed elasticity
+      const headLag = 0.042 * bloomFactor;
+      blossomGroupRef.current.rotation.z =
+        Math.sin(t * 1.55 + windPhase + 0.32) * headLag;
+      blossomGroupRef.current.rotation.x =
+        Math.cos(t * 1.18 + windPhase + 0.42) * (headLag * 0.85);
+    }
+
+    if (magicHaloRef.current && !isLodHiddenRef.current) {
+      magicHaloRef.current.rotation.y = t * 0.8 + windPhase;
+      magicHaloRef.current.position.y = Math.sin(t * 1.9 + windPhase) * 0.018;
+    }
+  });
+
+  if (!species) return null;
+
+  const petalColor = plant.traits.petalColor || species.defaultTraits.petalColor;
+  const secondaryColor =
+    plant.traits.secondaryColor ||
+    species.defaultTraits.secondaryColor ||
+    '#f6d46b';
+  const glowIntensity = plant.traits.glowIntensity ?? 0;
+
+  const handleClick = (event: ThreeEvent<MouseEvent>) => {
+    if (event.delta > 6) return;
+    event.stopPropagation();
+
+    if (breedingSourcePlantId) {
+      if (breedingSourcePlantId === plant.id) {
+        cancelCrossbreed();
+        return;
+      }
+      if (stage !== 'bloom') {
+        setActionFeedback(
+          'Diese Blume blüht noch nicht – tippe eine offene Blüte an',
+        );
+        return;
+      }
+      completeCrossbreed(plant.id);
+      return;
+    }
+
+    if (activeTool === 'water') {
+      waterPlant(plant.id);
+      return;
+    }
+
+    selectPlant(plant.id);
+    if (activeTool === 'explore') {
+      focusCameraOnPoint(
+        [plant.position[0], plant.position[1] + 0.35, plant.position[2]],
+        [1.9, 1.35, 2.3],
+      );
+    }
+  };
+
+  return (
+    <group
+      position={plant.position}
+      rotation={[0, plant.rotationY, 0]}
+      onClick={handleClick}
+      onPointerOver={(e) => {
+        e.stopPropagation();
+        document.body.style.cursor = 'pointer';
+      }}
+      onPointerOut={() => {
+        document.body.style.cursor = 'auto';
+      }}
+    >
+      {/* Subtle selection / breeding partner ring on ground */}
+      {(isSelected || isBreedingSource || isEligiblePartner) && (
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.018, 0]}>
+          <ringGeometry args={[0.21, 0.255, 28]} />
+          <meshStandardMaterial
+            color={
+              isBreedingSource
+                ? '#f4b8ce'
+                : isEligiblePartner
+                  ? '#bfe8bf'
+                  : '#f5e6a8'
+            }
+            emissive={
+              isBreedingSource
+                ? '#f4b8ce'
+                : isEligiblePartner
+                  ? '#bfe8bf'
+                  : '#f5e6a8'
+            }
+            emissiveIntensity={isEligiblePartner ? 0.45 : 0.35}
+            roughness={0.5}
+          />
+        </mesh>
+      )}
+
+      {/* Soil Mound (gradually darkens and gains sheen with moisture level) */}
+      <mesh geometry={bank.soilMound} receiveShadow castShadow>
+        <meshStandardMaterial
+          color={
+            moistureRatio > 0.88
+              ? '#36291e'
+              : moistureRatio > 0.5
+                ? '#4c3b2c'
+                : moistureRatio > 0.22
+                  ? '#645240'
+                  : '#7f6c56'
+          }
+          normalMap={soilTex.normalMap}
+          normalScale={SOIL_NORMAL_SCALE}
+          roughness={THREE.MathUtils.lerp(0.95, 0.48, moistureRatio)}
+          metalness={0.0}
+        />
+      </mesh>
+
+      {/* Wet glistening soil sheen when freshly watered */}
+      {moistureRatio > 0.35 && (
+        <mesh position={[0, 0.021, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.045, 0.145, 16]} />
+          <meshBasicMaterial
+            color="#a8cfc2"
+            transparent
+            opacity={Math.min(0.24, moistureRatio * 0.28)}
+            depthWrite={false}
+          />
+        </mesh>
+      )}
+
+      <group ref={stemGroupRef}>
+        <group ref={swayGroupRef}>
+          {/* Stage 1: Seed Pod & Emerging Tip */}
+          {stage === 'seed' && (
+            <group position={[0, 0.032, 0]}>
+              <mesh position={[0, 0.012, 0]} scale={[1.1, 0.8, 0.9]} castShadow>
+                <sphereGeometry args={[0.022, 8, 6]} />
+                <meshStandardMaterial color="#8c6745" roughness={0.88} />
+              </mesh>
+              <mesh
+                geometry={bank.sproutShoot}
+                position={[0, 0.005, 0]}
+                scale={0.45 + progress * 3.5}
+                castShadow
+              >
+                <meshStandardMaterial color="#8ec267" roughness={0.68} />
+              </mesh>
+            </group>
+          )}
+
+          {/* Stage 2+: Curved Stem + Unfurling Leaves */}
+          {stage !== 'seed' && (
+            <group scale={[1, stemHeightScale, 1]}>
+              <mesh geometry={stemGeometry} castShadow receiveShadow>
+                <meshStandardMaterial
+                  color="#588c46"
+                  normalMap={foliageTex.normalMap}
+                  normalScale={LEAF_NORMAL_SCALE}
+                  roughness={0.72}
+                />
+              </mesh>
+
+              {isHerbal ? (
+                <>
+                  {/* Lower palmate fan leaf tier */}
+                  {HERBAL_TIER_ANGLES.map((ang, idx) => (
+                    <group
+                      key={`hf-low-${idx}`}
+                      position={[0, 0.12 + idx * 0.015, 0]}
+                      rotation={[0, ang, 0]}
+                    >
+                      <HerbalLeafFan
+                        color={species.id === 'lavender-haze' ? '#4f7a53' : '#538f48'}
+                        scale={0.62 + sproutFactor * 0.48}
+                        tilt={0.28}
+                      />
+                    </group>
+                  ))}
+                  {/* Upper lush palmate fan leaf tier */}
+                  {sproutFactor > 0.35 &&
+                    HERBAL_TIER_ANGLES.map((ang, idx) => (
+                      <group
+                        key={`hf-mid-${idx}`}
+                        position={[0.008, 0.29 + idx * 0.018, 0]}
+                        rotation={[0, ang + 0.95, 0]}
+                      >
+                        <HerbalLeafFan
+                          color={species.id === 'golden-resin-herb' ? '#67a86b' : '#619d54'}
+                          scale={0.5 + sproutFactor * 0.45}
+                          tilt={0.2}
+                        />
+                      </group>
+                    ))}
+                </>
+              ) : (
+                <>
+                  {/* Basal Leaves */}
+                  <mesh
+                    geometry={bank.leafBroad}
+                    position={[0, 0.06, 0]}
+                    rotation={[0.25, 0.35, 0]}
+                    scale={0.55 + sproutFactor * 0.45}
+                    castShadow
+                    receiveShadow
+                  >
+                    <meshStandardMaterial
+                      color="#5f944b"
+                      normalMap={foliageTex.normalMap}
+                      normalScale={LEAF_NORMAL_SCALE}
+                      roughnessMap={foliageTex.roughnessMap}
+                      roughness={0.72}
+                      side={THREE.DoubleSide}
+                    />
+                  </mesh>
+                  <mesh
+                    geometry={bank.leafBroad}
+                    position={[0, 0.07, 0]}
+                    rotation={[0.25, Math.PI + 0.55, 0]}
+                    scale={0.5 + sproutFactor * 0.45}
+                    castShadow
+                    receiveShadow
+                  >
+                    <meshStandardMaterial
+                      color="#679e51"
+                      normalMap={foliageTex.normalMap}
+                      normalScale={LEAF_NORMAL_SCALE}
+                      roughnessMap={foliageTex.roughnessMap}
+                      roughness={0.72}
+                      side={THREE.DoubleSide}
+                    />
+                  </mesh>
+
+                  {/* Mid-stem tender leaf */}
+                  {sproutFactor > 0.4 && (
+                    <mesh
+                      geometry={bank.leafSmall}
+                      position={[0.01, 0.21, 0]}
+                      rotation={[0.3, -1.2, 0]}
+                      scale={sproutFactor}
+                      castShadow
+                    >
+                      <meshStandardMaterial
+                        color="#70a757"
+                        normalMap={foliageTex.normalMap}
+                        normalScale={LEAF_NORMAL_SCALE}
+                        roughness={0.7}
+                        side={THREE.DoubleSide}
+                      />
+                    </mesh>
+                  )}
+                </>
+              )}
+
+              {/* Fresh morning dewdrop when sufficiently moist */}
+              {moistureRatio >= 0.35 && (
+                <mesh
+                  geometry={bank.dewdrop}
+                  position={[0.02, 0.14, 0.06]}
+                >
+                  <meshPhysicalMaterial
+                    color="#dff5ff"
+                    roughness={0.05}
+                    clearcoat={1}
+                    transparent
+                    opacity={0.85}
+                  />
+                </mesh>
+              )}
+            </group>
+          )}
+
+          {/* Stage 3: Closed/Swelling Flower Bud */}
+          {stage === 'bud' && (
+            <group
+              position={[
+                stemTipPosition[0] * 1,
+                stemTipPosition[1] * stemHeightScale,
+                stemTipPosition[2],
+              ]}
+              scale={0.55 + budFactor * 0.45}
+            >
+              <mesh geometry={bank.budCap} castShadow>
+                <meshStandardMaterial color={petalColor} roughness={0.48} />
+              </mesh>
+              {[0, 2.1, 4.2].map((a, idx) => (
+                <mesh
+                  key={idx}
+                  geometry={bank.leafSmall}
+                  rotation={[-0.45, a, 0]}
+                  scale={[0.45, 0.42, 0.45]}
+                >
+                  <meshStandardMaterial color="#578843" roughness={0.75} side={THREE.DoubleSide} />
+                </mesh>
+              ))}
+            </group>
+          )}
+
+          {/* Stage 4: Full Radiant Blossom (with distance LOD crown) */}
+          {stage === 'bloom' && (
+            <group
+              ref={blossomGroupRef}
+              position={[
+                stemTipPosition[0],
+                stemTipPosition[1] * stemHeightScale,
+                stemTipPosition[2],
+              ]}
+            >
+              <group ref={detailBloomRef}>
+                <BlossomHead
+                  morphology={species.morphology}
+                  petalColor={petalColor}
+                  secondaryColor={secondaryColor}
+                  glowIntensity={glowIntensity}
+                  openAmount={bloomFactor}
+                />
+                {glowIntensity >= 0.1 && (
+                  <mesh position={[0, 0.03, 0]}>
+                    <sphereGeometry args={[0.135, 12, 10]} />
+                    <meshBasicMaterial
+                      color={petalColor}
+                      transparent
+                      opacity={Math.min(0.22, glowIntensity * 0.65 * bloomFactor)}
+                      depthWrite={false}
+                    />
+                  </mesh>
+                )}
+                {(species.isMagical || glowIntensity >= 0.22) && (
+                  <group ref={magicHaloRef}>
+                    {[0, 2.1, 4.2].map((angle, mIdx) => (
+                      <mesh
+                        key={mIdx}
+                        geometry={bank.crystalMote}
+                        position={[
+                          Math.cos(angle) * 0.14,
+                          0.04 + mIdx * 0.03,
+                          Math.sin(angle) * 0.14,
+                        ]}
+                        scale={0.85 * bloomFactor}
+                      >
+                        <meshStandardMaterial
+                          color={secondaryColor}
+                          emissive={petalColor}
+                          emissiveIntensity={1.25}
+                          roughness={0.2}
+                        />
+                      </mesh>
+                    ))}
+                  </group>
+                )}
+              </group>
+              <group ref={lodBloomRef} visible={false}>
+                <mesh scale={[1.15, 0.72, 1.15]}>
+                  <icosahedronGeometry args={[0.075, 0]} />
+                  <meshStandardMaterial
+                    color={petalColor}
+                    roughness={0.5}
+                    emissive={petalColor}
+                    emissiveIntensity={glowIntensity * 0.85}
+                  />
+                </mesh>
+                <mesh position={[0, 0.025, 0]}>
+                  <icosahedronGeometry args={[0.032, 0]} />
+                  <meshStandardMaterial color={secondaryColor} roughness={0.5} />
+                </mesh>
+              </group>
+            </group>
+          )}
+        </group>
+      </group>
+    </group>
+  );
+}

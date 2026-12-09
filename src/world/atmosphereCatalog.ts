@@ -1,0 +1,613 @@
+import * as THREE from 'three';
+import type { AreaId } from '../storage/saveSchema';
+
+export type TimeOfDayMode = 'auto' | 'morning' | 'day' | 'golden' | 'night';
+export type WeatherMode =
+  | 'auto'
+  | 'clear'
+  | 'cloudy'
+  | 'foggy'
+  | 'light-rain'
+  | 'rain'
+  | 'heavy-rain'
+  | 'thunderstorm';
+
+export const TIME_OF_DAY_OPTIONS: Array<{
+  id: TimeOfDayMode;
+  label: string;
+}> = [
+  { id: 'auto', label: 'Zyklus' },
+  { id: 'morning', label: 'Morgen' },
+  { id: 'day', label: 'Tag' },
+  { id: 'golden', label: 'Abendlicht' },
+  { id: 'night', label: 'Nacht' },
+];
+
+export const WEATHER_OPTIONS: Array<{
+  id: WeatherMode;
+  label: string;
+  shortLabel: string;
+  description: string;
+  iconType: 'sparkles' | 'sun' | 'cloud' | 'cloud-fog' | 'cloud-drizzle' | 'cloud-rain' | 'cloud-lightning';
+}> = [
+  {
+    id: 'auto',
+    label: 'Dynamischer Wechsel',
+    shortLabel: 'Zyklus',
+    description: 'Natürlicher Wechsel zwischen Sonne, Wolken, Schauern und Dunst',
+    iconType: 'sparkles',
+  },
+  {
+    id: 'clear',
+    label: 'Klarer Sonnenschein',
+    shortLabel: 'Sonne',
+    description: 'Goldenes Licht, klarer Himmel und tanzende Schmetterlinge',
+    iconType: 'sun',
+  },
+  {
+    id: 'cloudy',
+    label: 'Märchenhafte Bewölkung',
+    shortLabel: 'Bewölkt',
+    description: 'Sanfte Wolkenbänke und weich gedämpftes Licht',
+    iconType: 'cloud',
+  },
+  {
+    id: 'foggy',
+    label: 'Morgendlicher Nebel',
+    shortLabel: 'Nebel',
+    description: 'Verträumter Bodennebel und perlende Lichtstimmung',
+    iconType: 'cloud-fog',
+  },
+  {
+    id: 'light-rain',
+    label: 'Leichter Nieselregen',
+    shortLabel: 'Nieselregen',
+    description: 'Feiner Sprühregen mit Sonnenstrahlen und Regenbogen-Potenzial',
+    iconType: 'cloud-drizzle',
+  },
+  {
+    id: 'rain',
+    label: 'Sanfter Sommerregen',
+    shortLabel: 'Regen',
+    description: 'Gleichmäßiger Regenschauer mit Wassertropfen und Teichkräuseln',
+    iconType: 'cloud-rain',
+  },
+  {
+    id: 'heavy-rain',
+    label: 'Starker Schauer',
+    shortLabel: 'Starkregen',
+    description: 'Kräftiger Regen mit dichten Tropfen und feuchtem Wind',
+    iconType: 'cloud-rain',
+  },
+  {
+    id: 'thunderstorm',
+    label: 'Sommergewitter',
+    shortLabel: 'Gewitter',
+    description: 'Dunkler Himmel, plötzliche Blitze und fernes Donnergrollen',
+    iconType: 'cloud-lightning',
+  },
+];
+
+export function isWeatherRaining(weather: WeatherMode): boolean {
+  return (
+    weather === 'light-rain' ||
+    weather === 'rain' ||
+    weather === 'heavy-rain' ||
+    weather === 'thunderstorm'
+  );
+}
+
+export function getRainDropMultiplier(weather: WeatherMode): number {
+  switch (weather) {
+    case 'light-rain':
+      return 0.38;
+    case 'rain':
+      return 0.72;
+    case 'heavy-rain':
+      return 1.0;
+    case 'thunderstorm':
+      return 1.25;
+    default:
+      return 0;
+  }
+}
+
+export function getWeatherFogDistances(weather: WeatherMode): { near: number; far: number } {
+  switch (weather) {
+    case 'foggy':
+      return { near: 6, far: 40 };
+    case 'thunderstorm':
+      return { near: 14, far: 54 };
+    case 'heavy-rain':
+      return { near: 18, far: 60 };
+    case 'rain':
+      return { near: 24, far: 72 };
+    case 'light-rain':
+      return { near: 28, far: 78 };
+    case 'cloudy':
+      return { near: 30, far: 82 };
+    case 'clear':
+    default:
+      return { near: 34, far: 92 };
+  }
+}
+
+interface TimePresetPalette {
+  zenith: THREE.Color;
+  midSky: THREE.Color;
+  horizon: THREE.Color;
+  groundHaze: THREE.Color;
+  sunDir: THREE.Vector3;
+  sunColor: THREE.Color;
+  sunGlow: THREE.Color;
+  sunIntensity: number;
+  hemiSky: THREE.Color;
+  hemiGround: THREE.Color;
+  hemiIntensity: number;
+  rimColor: THREE.Color;
+  rimIntensity: number;
+  envIntensity: number;
+  starIntensity: number;
+  fireflyFactor: number;
+  butterflyFactor: number;
+  lanternGlowFactor: number;
+}
+
+const PRESETS: Record<Exclude<TimeOfDayMode, 'auto'>, TimePresetPalette> = {
+  morning: {
+    zenith: new THREE.Color('#8ec1e2'),
+    midSky: new THREE.Color('#c2e0ec'),
+    horizon: new THREE.Color('#dcebe6'),
+    groundHaze: new THREE.Color('#cfe0d6'),
+    sunDir: new THREE.Vector3(14, 17, 12).normalize(),
+    sunColor: new THREE.Color('#fff1d6'),
+    sunGlow: new THREE.Color('#fff5dc'),
+    sunIntensity: 1.58,
+    hemiSky: new THREE.Color('#dff0ff'),
+    hemiGround: new THREE.Color('#7b8c6b'),
+    hemiIntensity: 0.85,
+    rimColor: new THREE.Color('#cde7f5'),
+    rimIntensity: 0.4,
+    envIntensity: 0.52,
+    starIntensity: 0.0,
+    fireflyFactor: 0.1,
+    butterflyFactor: 0.9,
+    lanternGlowFactor: 0.35,
+  },
+  day: {
+    zenith: new THREE.Color('#6ca8de'),
+    midSky: new THREE.Color('#aad6ed'),
+    horizon: new THREE.Color('#d7eae7'),
+    groundHaze: new THREE.Color('#cadcd0'),
+    sunDir: new THREE.Vector3(8, 25, 11).normalize(),
+    sunColor: new THREE.Color('#fff8eb'),
+    sunGlow: new THREE.Color('#fffbe8'),
+    sunIntensity: 1.78,
+    hemiSky: new THREE.Color('#e6f4ff'),
+    hemiGround: new THREE.Color('#7f946c'),
+    hemiIntensity: 0.92,
+    rimColor: new THREE.Color('#d4ebfa'),
+    rimIntensity: 0.42,
+    envIntensity: 0.58,
+    starIntensity: 0.0,
+    fireflyFactor: 0.0,
+    butterflyFactor: 1.0,
+    lanternGlowFactor: 0.2,
+  },
+  golden: {
+    zenith: new THREE.Color('#6c7cb2'),
+    midSky: new THREE.Color('#e6a87d'),
+    horizon: new THREE.Color('#f7d2ae'),
+    groundHaze: new THREE.Color('#d9bea6'),
+    sunDir: new THREE.Vector3(-18, 6.5, 12).normalize(),
+    sunColor: new THREE.Color('#ffc17d'),
+    sunGlow: new THREE.Color('#ffe0ab'),
+    sunIntensity: 1.38,
+    hemiSky: new THREE.Color('#f6cda8'),
+    hemiGround: new THREE.Color('#676850'),
+    hemiIntensity: 0.78,
+    rimColor: new THREE.Color('#b6bfe8'),
+    rimIntensity: 0.35,
+    envIntensity: 0.45,
+    starIntensity: 0.25,
+    fireflyFactor: 0.82,
+    butterflyFactor: 0.65,
+    lanternGlowFactor: 0.92,
+  },
+  night: {
+    zenith: new THREE.Color('#142038'),
+    midSky: new THREE.Color('#223654'),
+    horizon: new THREE.Color('#2d435e'),
+    groundHaze: new THREE.Color('#1e2c38'),
+    sunDir: new THREE.Vector3(-12, 18, -11).normalize(),
+    sunColor: new THREE.Color('#a6c5f5'),
+    sunGlow: new THREE.Color('#d9e8ff'),
+    sunIntensity: 0.56,
+    hemiSky: new THREE.Color('#53739e'),
+    hemiGround: new THREE.Color('#25332b'),
+    hemiIntensity: 0.68,
+    rimColor: new THREE.Color('#688dc4'),
+    rimIntensity: 0.36,
+    envIntensity: 0.26,
+    starIntensity: 1.0,
+    fireflyFactor: 1.0,
+    butterflyFactor: 0.0,
+    lanternGlowFactor: 1.35,
+  },
+};
+
+const RAIN_ZENITH = new THREE.Color('#7c94a3');
+const RAIN_MID = new THREE.Color('#9db4bc');
+const RAIN_HORIZON = new THREE.Color('#b7cac8');
+const RAIN_HAZE = new THREE.Color('#a7bab6');
+const RAIN_HEMI_SKY = new THREE.Color('#bed0d8');
+const RAIN_NIGHT_HORIZON = new THREE.Color('#243445');
+
+const CLOUDY_ZENITH = new THREE.Color('#7894a8');
+const CLOUDY_MID = new THREE.Color('#a8bfcc');
+const CLOUDY_HORIZON = new THREE.Color('#c6d5db');
+const CLOUDY_HAZE = new THREE.Color('#b4c4cc');
+const CLOUDY_HEMI_SKY = new THREE.Color('#b8cad6');
+
+const FOGGY_ZENITH = new THREE.Color('#8fa4ad');
+const FOGGY_MID = new THREE.Color('#b8cad1');
+const FOGGY_HORIZON = new THREE.Color('#dce6e8');
+const FOGGY_HAZE = new THREE.Color('#d2dedf');
+const FOGGY_HEMI_SKY = new THREE.Color('#cedde2');
+
+const THUNDER_ZENITH = new THREE.Color('#384152');
+const THUNDER_MID = new THREE.Color('#4c5666');
+const THUNDER_HORIZON = new THREE.Color('#687382');
+const THUNDER_HAZE = new THREE.Color('#586270');
+const THUNDER_HEMI_SKY = new THREE.Color('#5e6978');
+
+const CYCLE_DURATION_SEC = 200;
+const CYCLE_STOPS: Array<{
+  at: number;
+  key: Exclude<TimeOfDayMode, 'auto'>;
+}> = [
+  { at: 0.0, key: 'morning' },
+  { at: 0.26, key: 'day' },
+  { at: 0.55, key: 'golden' },
+  { at: 0.78, key: 'night' },
+  { at: 1.0, key: 'morning' },
+];
+
+export interface AtmosphereFrameState {
+  zenithColor: THREE.Color;
+  midSkyColor: THREE.Color;
+  horizonColor: THREE.Color;
+  groundHazeColor: THREE.Color;
+  sunDirection: THREE.Vector3;
+  sunPosition: THREE.Vector3;
+  sunColor: THREE.Color;
+  sunGlowColor: THREE.Color;
+  sunIntensity: number;
+  hemiSkyColor: THREE.Color;
+  hemiGroundColor: THREE.Color;
+  hemiIntensity: number;
+  rimColor: THREE.Color;
+  rimIntensity: number;
+  envIntensity: number;
+  starIntensity: number;
+  fireflyFactor: number;
+  butterflyFactor: number;
+  lanternGlowFactor: number;
+  cloudFactor: number;
+  fogFactor: number;
+  rainFactor: number;
+  rainbowFactor: number;
+  lightningFlash: number;
+}
+
+export function createAtmosphereFrameState(): AtmosphereFrameState {
+  const m = PRESETS.morning;
+  return {
+    zenithColor: m.zenith.clone(),
+    midSkyColor: m.midSky.clone(),
+    horizonColor: m.horizon.clone(),
+    groundHazeColor: m.groundHaze.clone(),
+    sunDirection: m.sunDir.clone(),
+    sunPosition: m.sunDir.clone().multiplyScalar(28),
+    sunColor: m.sunColor.clone(),
+    sunGlowColor: m.sunGlow.clone(),
+    sunIntensity: m.sunIntensity,
+    hemiSkyColor: m.hemiSky.clone(),
+    hemiGroundColor: m.hemiGround.clone(),
+    hemiIntensity: m.hemiIntensity,
+    rimColor: m.rimColor.clone(),
+    rimIntensity: m.rimIntensity,
+    envIntensity: m.envIntensity,
+    starIntensity: m.starIntensity,
+    fireflyFactor: m.fireflyFactor,
+    butterflyFactor: m.butterflyFactor,
+    lanternGlowFactor: m.lanternGlowFactor,
+    cloudFactor: 0,
+    fogFactor: 0,
+    rainFactor: 0,
+    rainbowFactor: 0,
+    lightningFlash: 0,
+  };
+}
+
+function getCycleSegment(phase: number): {
+  a: TimePresetPalette;
+  b: TimePresetPalette;
+  t: number;
+} {
+  for (let i = 0; i < CYCLE_STOPS.length - 1; i++) {
+    const start = CYCLE_STOPS[i];
+    const end = CYCLE_STOPS[i + 1];
+    if (phase >= start.at && phase <= end.at) {
+      const span = end.at - start.at;
+      const rawT = span > 0 ? (phase - start.at) / span : 0;
+      const smoothT = rawT * rawT * (3 - 2 * rawT);
+      return {
+        a: PRESETS[start.key],
+        b: PRESETS[end.key],
+        t: smoothT,
+      };
+    }
+  }
+  return { a: PRESETS.morning, b: PRESETS.morning, t: 0 };
+}
+
+let lastEffectiveCyclePhase: Exclude<TimeOfDayMode, 'auto'> = 'morning';
+
+export function getEffectiveTimeOfDay(
+  timeMode: TimeOfDayMode,
+): Exclude<TimeOfDayMode, 'auto'> {
+  return timeMode === 'auto' ? lastEffectiveCyclePhase : timeMode;
+}
+
+export function getEffectiveWeatherMode(
+  mode: WeatherMode,
+  elapsedSec: number = 0,
+): Exclude<WeatherMode, 'auto'> {
+  if (mode !== 'auto') return mode;
+  // 240 seconds full natural weather loop
+  const phase = ((elapsedSec % 240) + 240) % 240;
+  if (phase < 75) return 'clear';
+  if (phase < 120) return 'cloudy';
+  if (phase < 155) return 'light-rain'; // soft sun shower with rainbow
+  if (phase < 190) return 'rain';
+  if (phase < 215) return 'foggy';
+  return 'clear';
+}
+
+export function getEffectiveAtmosphereModes(
+  state: {
+    timeOfDay: TimeOfDayMode;
+    weatherMode: WeatherMode;
+    photoModeActive?: boolean;
+    photoTimeOverride?: TimeOfDayMode | null;
+    photoWeatherOverride?: WeatherMode | null;
+  },
+  elapsedSec: number = 0,
+): {
+  timeOfDay: TimeOfDayMode;
+  weatherMode: WeatherMode;
+  resolvedWeather: Exclude<WeatherMode, 'auto'>;
+} {
+  const activeTime = state.photoModeActive
+    ? state.photoTimeOverride ?? state.timeOfDay
+    : state.timeOfDay;
+  const activeWeather = state.photoModeActive
+    ? state.photoWeatherOverride ?? state.weatherMode
+    : state.weatherMode;
+  const resolved = getEffectiveWeatherMode(activeWeather, elapsedSec);
+  return {
+    timeOfDay: activeTime,
+    weatherMode: activeWeather,
+    resolvedWeather: resolved,
+  };
+}
+
+export function resolveAtmosphereFrame(
+  timeMode: TimeOfDayMode,
+  weatherMode: WeatherMode,
+  elapsedSec: number,
+  out: AtmosphereFrameState,
+  areaId?: AreaId,
+): void {
+  const resolvedWeather = getEffectiveWeatherMode(weatherMode, elapsedSec);
+
+  if (timeMode === 'auto') {
+    const phase =
+      ((elapsedSec % CYCLE_DURATION_SEC) + CYCLE_DURATION_SEC) %
+      CYCLE_DURATION_SEC /
+      CYCLE_DURATION_SEC;
+    if (phase < 0.22) {
+      lastEffectiveCyclePhase = 'morning';
+    } else if (phase < 0.5) {
+      lastEffectiveCyclePhase = 'day';
+    } else if (phase < 0.76) {
+      lastEffectiveCyclePhase = 'golden';
+    } else if (phase < 0.96) {
+      lastEffectiveCyclePhase = 'night';
+    } else {
+      lastEffectiveCyclePhase = 'morning';
+    }
+    const { a, b, t } = getCycleSegment(phase);
+
+    out.zenithColor.copy(a.zenith).lerp(b.zenith, t);
+    out.midSkyColor.copy(a.midSky).lerp(b.midSky, t);
+    out.horizonColor.copy(a.horizon).lerp(b.horizon, t);
+    out.groundHazeColor.copy(a.groundHaze).lerp(b.groundHaze, t);
+    out.sunDirection.copy(a.sunDir).lerp(b.sunDir, t).normalize();
+    out.sunColor.copy(a.sunColor).lerp(b.sunColor, t);
+    out.sunGlowColor.copy(a.sunGlow).lerp(b.sunGlow, t);
+    out.sunIntensity = THREE.MathUtils.lerp(a.sunIntensity, b.sunIntensity, t);
+    out.hemiSkyColor.copy(a.hemiSky).lerp(b.hemiSky, t);
+    out.hemiGroundColor.copy(a.hemiGround).lerp(b.hemiGround, t);
+    out.hemiIntensity = THREE.MathUtils.lerp(a.hemiIntensity, b.hemiIntensity, t);
+    out.rimColor.copy(a.rimColor).lerp(b.rimColor, t);
+    out.rimIntensity = THREE.MathUtils.lerp(a.rimIntensity, b.rimIntensity, t);
+    out.envIntensity = THREE.MathUtils.lerp(a.envIntensity, b.envIntensity, t);
+    out.starIntensity = THREE.MathUtils.lerp(a.starIntensity, b.starIntensity, t);
+    out.fireflyFactor = THREE.MathUtils.lerp(a.fireflyFactor, b.fireflyFactor, t);
+    out.butterflyFactor = THREE.MathUtils.lerp(a.butterflyFactor, b.butterflyFactor, t);
+    out.lanternGlowFactor = THREE.MathUtils.lerp(a.lanternGlowFactor, b.lanternGlowFactor, t);
+  } else {
+    lastEffectiveCyclePhase = timeMode;
+    const p = PRESETS[timeMode];
+    out.zenithColor.copy(p.zenith);
+    out.midSkyColor.copy(p.midSky);
+    out.horizonColor.copy(p.horizon);
+    out.groundHazeColor.copy(p.groundHaze);
+    out.sunDirection.copy(p.sunDir);
+    out.sunColor.copy(p.sunColor);
+    out.sunGlowColor.copy(p.sunGlow);
+    out.sunIntensity = p.sunIntensity;
+    out.hemiSkyColor.copy(p.hemiSky);
+    out.hemiGroundColor.copy(p.hemiGround);
+    out.hemiIntensity = p.hemiIntensity;
+    out.rimColor.copy(p.rimColor);
+    out.rimIntensity = p.rimIntensity;
+    out.envIntensity = p.envIntensity;
+    out.starIntensity = p.starIntensity;
+    out.fireflyFactor = p.fireflyFactor;
+    out.butterflyFactor = p.butterflyFactor;
+    out.lanternGlowFactor = p.lanternGlowFactor;
+  }
+
+  // Reset transient weather factors
+  out.cloudFactor = 0;
+  out.fogFactor = 0;
+  out.rainFactor = 0;
+  out.rainbowFactor = 0;
+
+  const nightWeight = THREE.MathUtils.clamp(out.starIntensity, 0, 1);
+
+  if (resolvedWeather === 'cloudy') {
+    out.zenithColor.lerp(CLOUDY_ZENITH, 0.62 * (1 - nightWeight * 0.5));
+    out.midSkyColor.lerp(CLOUDY_MID, 0.65 * (1 - nightWeight * 0.5));
+    out.horizonColor.lerp(CLOUDY_HORIZON, 0.65);
+    out.groundHazeColor.lerp(CLOUDY_HAZE, 0.55);
+    out.hemiSkyColor.lerp(CLOUDY_HEMI_SKY, 0.52);
+    out.sunIntensity *= 0.72;
+    out.envIntensity *= 0.88;
+    out.starIntensity *= 0.18;
+    out.butterflyFactor *= 0.45;
+    out.cloudFactor = 0.82;
+  } else if (resolvedWeather === 'foggy') {
+    out.zenithColor.lerp(FOGGY_ZENITH, 0.78 * (1 - nightWeight * 0.5));
+    out.midSkyColor.lerp(FOGGY_MID, 0.82 * (1 - nightWeight * 0.5));
+    out.horizonColor.lerp(FOGGY_HORIZON, 0.88);
+    out.groundHazeColor.lerp(FOGGY_HAZE, 0.88);
+    out.hemiSkyColor.lerp(FOGGY_HEMI_SKY, 0.75);
+    out.sunIntensity *= 0.52;
+    out.envIntensity *= 0.78;
+    out.starIntensity *= 0.05;
+    out.butterflyFactor *= 0.22;
+    out.fogFactor = 1.0;
+    out.cloudFactor = 0.42;
+  } else if (resolvedWeather === 'light-rain') {
+    // Gentle sun shower: radiant sunlight + fine raindrops => rainbow conditions!
+    out.zenithColor.lerp(RAIN_ZENITH, 0.38 * (1 - nightWeight * 0.6));
+    out.midSkyColor.lerp(RAIN_MID, 0.42 * (1 - nightWeight * 0.6));
+    out.horizonColor.lerp(RAIN_HORIZON, 0.48);
+    out.groundHazeColor.lerp(RAIN_HAZE, 0.4);
+    out.hemiSkyColor.lerp(RAIN_HEMI_SKY, 0.38);
+    out.sunIntensity *= 0.86;
+    out.envIntensity *= 0.9;
+    out.butterflyFactor *= 0.25;
+    out.rainFactor = 0.38;
+    out.fogFactor = 0.2;
+    out.cloudFactor = 0.35;
+    // Rainbow is vibrant when daylight/sun is present
+    out.rainbowFactor = out.sunIntensity > 0.4 && nightWeight < 0.65 ? 1.0 : 0.0;
+  } else if (resolvedWeather === 'rain') {
+    out.zenithColor.lerp(RAIN_ZENITH, 0.58 * (1 - nightWeight * 0.6));
+    out.midSkyColor.lerp(RAIN_MID, 0.62 * (1 - nightWeight * 0.6));
+    out.horizonColor.lerp(
+      nightWeight > 0.5 ? RAIN_NIGHT_HORIZON : RAIN_HORIZON,
+      0.65,
+    );
+    out.groundHazeColor.lerp(RAIN_HAZE, 0.55 * (1 - nightWeight * 0.7));
+    out.hemiSkyColor.lerp(RAIN_HEMI_SKY, 0.48 * (1 - nightWeight * 0.6));
+    out.sunIntensity *= 0.6;
+    out.envIntensity *= 0.82;
+    out.starIntensity *= 0.12;
+    out.butterflyFactor *= 0.08;
+    out.fireflyFactor *= 0.25;
+    out.rainFactor = 0.72;
+    out.cloudFactor = 0.65;
+    out.fogFactor = 0.35;
+    out.rainbowFactor = out.sunIntensity > 0.65 && nightWeight < 0.4 ? 0.65 : 0.0;
+  } else if (resolvedWeather === 'heavy-rain') {
+    out.zenithColor.lerp(RAIN_ZENITH, 0.78 * (1 - nightWeight * 0.6));
+    out.midSkyColor.lerp(RAIN_MID, 0.8 * (1 - nightWeight * 0.6));
+    out.horizonColor.lerp(
+      nightWeight > 0.5 ? RAIN_NIGHT_HORIZON : RAIN_HORIZON,
+      0.82,
+    );
+    out.groundHazeColor.lerp(RAIN_HAZE, 0.72);
+    out.hemiSkyColor.lerp(RAIN_HEMI_SKY, 0.65);
+    out.sunIntensity *= 0.35;
+    out.envIntensity *= 0.7;
+    out.starIntensity *= 0.02;
+    out.butterflyFactor = 0;
+    out.fireflyFactor *= 0.1;
+    out.rainFactor = 1.0;
+    out.cloudFactor = 0.88;
+    out.fogFactor = 0.55;
+    out.rainbowFactor = 0.0;
+  } else if (resolvedWeather === 'thunderstorm') {
+    out.zenithColor.lerp(THUNDER_ZENITH, 0.88 * (1 - nightWeight * 0.5));
+    out.midSkyColor.lerp(THUNDER_MID, 0.9 * (1 - nightWeight * 0.5));
+    out.horizonColor.lerp(THUNDER_HORIZON, 0.92);
+    out.groundHazeColor.lerp(THUNDER_HAZE, 0.82);
+    out.hemiSkyColor.lerp(THUNDER_HEMI_SKY, 0.82);
+    out.sunIntensity *= 0.22;
+    out.envIntensity *= 0.62;
+    out.starIntensity = 0;
+    out.butterflyFactor = 0;
+    out.fireflyFactor *= 0.05;
+    out.rainFactor = 1.25;
+    out.cloudFactor = 0.96;
+    out.fogFactor = 0.68;
+    out.rainbowFactor = 0.0;
+  }
+
+  // Star Garden dreamy nocturnal moonlit sanctuary infusion
+  if (areaId === 'star-garden') {
+    const nightPreset = PRESETS.night;
+    const starMoodBlend = out.starIntensity > 0.7 ? 0.55 : 0.84;
+    out.zenithColor.lerp(new THREE.Color('#0c1529'), starMoodBlend);
+    out.midSkyColor.lerp(new THREE.Color('#192b4c'), starMoodBlend);
+    out.horizonColor.lerp(new THREE.Color('#253b5a'), starMoodBlend * 0.94);
+    out.groundHazeColor.lerp(nightPreset.groundHaze, starMoodBlend * 0.92);
+    out.hemiSkyColor.lerp(new THREE.Color('#5f83bd'), starMoodBlend * 0.82);
+    out.hemiGroundColor.lerp(new THREE.Color('#233238'), starMoodBlend * 0.8);
+    out.sunColor.lerp(new THREE.Color('#c2dcff'), starMoodBlend * 0.85);
+    out.sunGlowColor.lerp(new THREE.Color('#e4f0ff'), starMoodBlend * 0.9);
+    out.rimColor.lerp(new THREE.Color('#86aef0'), 0.72);
+    out.sunIntensity = THREE.MathUtils.lerp(out.sunIntensity, 0.74, starMoodBlend * 0.7);
+    out.hemiIntensity = THREE.MathUtils.lerp(out.hemiIntensity, 0.68, starMoodBlend * 0.65);
+    out.rimIntensity = Math.max(out.rimIntensity, 0.52);
+    out.envIntensity = THREE.MathUtils.lerp(out.envIntensity, 0.3, starMoodBlend * 0.65);
+    out.starIntensity = Math.max(
+      out.starIntensity,
+      resolvedWeather === 'thunderstorm' ? 0.2 : 0.94,
+    );
+    out.fireflyFactor = Math.max(
+      out.fireflyFactor,
+      resolvedWeather === 'heavy-rain' || resolvedWeather === 'thunderstorm' ? 0.28 : 1.0,
+    );
+    out.lanternGlowFactor = Math.max(out.lanternGlowFactor, 1.42);
+  }
+
+  // Momentary lightning flash boost during thunderstorm
+  if (out.lightningFlash > 0.01) {
+    const flashCol = new THREE.Color('#eaf4ff');
+    out.horizonColor.lerp(flashCol, out.lightningFlash * 0.85);
+    out.midSkyColor.lerp(flashCol, out.lightningFlash * 0.88);
+    out.zenithColor.lerp(flashCol, out.lightningFlash * 0.92);
+    out.hemiSkyColor.lerp(flashCol, out.lightningFlash * 0.9);
+    out.sunIntensity += out.lightningFlash * 2.8;
+    out.hemiIntensity += out.lightningFlash * 1.6;
+  }
+
+  out.sunPosition.copy(out.sunDirection).multiplyScalar(28);
+}

@@ -1,0 +1,865 @@
+import * as THREE from 'three';
+import { getCharacterMaxRadius } from '../character/characterState';
+import { getDecorationDefinition } from '../editor/decorationCatalog';
+import type { AreaId, DecorationRecord } from '../storage/saveSchema';
+import {
+  getAreaHeight,
+  getFirstMeadowHeight,
+  getNormalizedPondDistance,
+  getWhisperingBrookChannelMetrics,
+  POND_CENTER,
+  SECRET_GROVE_SPRING_CENTER,
+  SUNLIT_GLADE_OVERLOOK_CENTER,
+  TREEHOUSE_CORNER_POST_OFFSET,
+  TREEHOUSE_DECK_HEIGHT,
+  TREEHOUSE_OAK_POS,
+  WHISPERING_BROOK_BRIDGE_CENTER,
+  WHISPERING_BROOK_BRIDGE_HALF_LEN,
+  WHISPERING_BROOK_BRIDGE_HALF_W,
+  WHISPERING_BROOK_WATERFALL_POOL,
+} from './terrainMath';
+import {
+  GARDEN_HOUSE_ATTIC_CAMERA_BOXES,
+  GARDEN_HOUSE_ATTIC_HALF_D,
+  GARDEN_HOUSE_ATTIC_HALF_W,
+  GARDEN_HOUSE_ATTIC_OBBS,
+  GARDEN_HOUSE_CENTER,
+  GARDEN_HOUSE_DOOR_OBB,
+  GARDEN_HOUSE_FURNITURE_OBBS,
+  GARDEN_HOUSE_GROUND_CAMERA_BOXES,
+  GARDEN_HOUSE_HALF_D,
+  GARDEN_HOUSE_HALF_W,
+  GARDEN_HOUSE_INTERIOR_HALF_D,
+  GARDEN_HOUSE_INTERIOR_HALF_W,
+  GARDEN_HOUSE_WALL_OBBS,
+  getGardenHouseCameraFloorRange,
+  isInsideGardenHouse,
+  isOnGardenHousePorchOrInside,
+  type HouseCameraBoxCollider,
+} from './gardenHouseLayout';
+import {
+  FIRST_MEADOW_GLADE_BRIDGE,
+  FIRST_MEADOW_STATIC_COLLIDERS,
+  MEADOW_HERO_TREE_POS,
+} from './props/firstMeadowPropLayout';
+import { getExpandedAreaDynamicColliders } from './areas/expandedAreaPropLayout';
+import { getOuterWorldColliders } from './OuterWorldScenery';
+import { useGameStore } from '../state/useGameStore';
+import {
+  INTERACTIVE_GATHER_SPOTS,
+  INTERACTIVE_INSPECTABLES,
+  INTERACTIVE_LIGHTS,
+  INTERACTIVE_MECHANISMS,
+  INTERACTIVE_OPENABLES,
+} from './props/worldInteractionCatalog';
+
+export const CHARACTER_COLLIDER_RADIUS = 0.28;
+
+export interface CircleCollider {
+  x: number;
+  z: number;
+  radius: number;
+  height?: number;
+  minActorY?: number;
+}
+
+interface OrientedBoxCollider {
+  x: number;
+  z: number;
+  halfWidth: number;
+  halfDepth: number;
+  rotY: number;
+}
+
+const FIRST_MEADOW_CIRCLES: CircleCollider[] = [
+  // Hero tree trunk & flared root base (MeadowTree.tsx)
+  { x: MEADOW_HERO_TREE_POS.x, z: MEADOW_HERO_TREE_POS.z, radius: 0.44, height: 3.6 },
+  ...FIRST_MEADOW_STATIC_COLLIDERS,
+];
+
+const FIRST_MEADOW_BENCH_OBB: OrientedBoxCollider = {
+  // GardenBench.tsx exact placement & rotation
+  x: -3.85,
+  z: -3.35,
+  halfWidth: 0.84,
+  halfDepth: 0.4,
+  rotY: 0.64,
+};
+
+const GLADE_BRIDGE_COS = Math.cos(FIRST_MEADOW_GLADE_BRIDGE.rotY);
+const GLADE_BRIDGE_SIN = Math.sin(FIRST_MEADOW_GLADE_BRIDGE.rotY);
+const FIRST_MEADOW_GLADE_BRIDGE_RAIL_OBBS: OrientedBoxCollider[] = [
+  {
+    x: FIRST_MEADOW_GLADE_BRIDGE.x + -0.68 * GLADE_BRIDGE_SIN,
+    z: FIRST_MEADOW_GLADE_BRIDGE.z + -0.68 * GLADE_BRIDGE_COS,
+    halfWidth: 1.42,
+    halfDepth: 0.08,
+    rotY: FIRST_MEADOW_GLADE_BRIDGE.rotY,
+  },
+  {
+    x: FIRST_MEADOW_GLADE_BRIDGE.x + 0.68 * GLADE_BRIDGE_SIN,
+    z: FIRST_MEADOW_GLADE_BRIDGE.z + 0.68 * GLADE_BRIDGE_COS,
+    halfWidth: 1.42,
+    halfDepth: 0.08,
+    rotY: FIRST_MEADOW_GLADE_BRIDGE.rotY,
+  },
+];
+
+const MEMORY_FOREST_BOULDERS: CircleCollider[] = [
+  { x: -6.5, z: -5.2, radius: 0.58 * 0.85, height: 0.8 },
+  { x: 6.8, z: -4.6, radius: 0.58 * 0.92, height: 0.85 },
+  { x: -7.4, z: 3.8, radius: 0.58 * 0.78, height: 0.75 },
+  { x: 5.9, z: 6.2, radius: 0.58 * 0.72, height: 0.7 },
+  { x: 0.4, z: -7.8, radius: 0.58 * 0.95, height: 0.9 },
+];
+
+const EVENING_FIELD_PERGOLA_POSTS: CircleCollider[] = [
+  { x: -1.8, z: -3.8, radius: 0.3, height: 2.6 },
+  { x: 1.8, z: -3.8, radius: 0.3, height: 2.6 },
+];
+
+const STAR_GARDEN_CIRCLES: CircleCollider[] = [
+  // Center reflection basin stone rim (torus at 2.16 + 0.13)
+  { x: 0, z: 0, radius: 2.28, height: 0.25 },
+  // Four cardinal stone pillars at radius 10.8
+  { x: 10.8, z: 0, radius: 0.55, height: 2.1 },
+  { x: 0, z: 10.8, radius: 0.55, height: 2.1 },
+  { x: -10.8, z: 0, radius: 0.55, height: 2.1 },
+  { x: 0, z: -10.8, radius: 0.55, height: 2.1 },
+  // Four diagonal moon-flora & star lantern corners
+  { x: -6.9, z: -6.9, radius: 0.6, height: 1.5 },
+  { x: 6.9, z: -6.9, radius: 0.6, height: 1.5 },
+  { x: -6.9, z: 6.9, radius: 0.6, height: 1.5 },
+  { x: 6.9, z: 6.9, radius: 0.6, height: 1.5 },
+];
+
+const STAR_GARDEN_BENCH_OBB: OrientedBoxCollider = {
+  x: -3.3,
+  z: -2.5,
+  halfWidth: 0.82,
+  halfDepth: 0.34,
+  rotY: Math.atan2(3.3, 2.5),
+};
+
+const GREENHOUSE_PILLARS: CircleCollider[] = Array.from({ length: 8 }, (_, idx) => {
+  const angle = (idx / 8) * Math.PI * 2 + Math.PI / 8;
+  return {
+    x: Math.cos(angle) * 8.25,
+    z: Math.sin(angle) * 8.25,
+    radius: 0.18,
+    height: 3.7,
+  };
+});
+
+const GREENHOUSE_PLANTERS: CircleCollider[] = [
+  { x: -5.9, z: -4.1, radius: 0.42, height: 0.9 },
+  { x: 5.9, z: -4.1, radius: 0.42, height: 0.9 },
+  { x: -5.8, z: 4.2, radius: 0.42, height: 0.9 },
+  { x: 5.8, z: 4.2, radius: 0.42, height: 0.9 },
+  { x: 0, z: -5.8, radius: 0.72, height: 0.95 },
+  ...GREENHOUSE_PILLARS,
+];
+
+const TREEHOUSE_PILINGS: CircleCollider[] = [-2.8, -1.9, -0.9, 0.9, 1.9, 2.8].map((ang) => ({
+  x: Math.cos(ang) * 3.35,
+  z: Math.sin(ang) * 3.35,
+  radius: 0.24,
+  height: TREEHOUSE_DECK_HEIGHT,
+}));
+
+const TREEHOUSE_CIRCLES: CircleCollider[] = [
+  // Grand Ancient Oak trunk
+  { x: TREEHOUSE_OAK_POS.x, z: TREEHOUSE_OAK_POS.z, radius: 1.02, height: 5.5 },
+  // Ground support pilings underneath the raised deck
+  ...TREEHOUSE_PILINGS,
+  // Corner timber deck posts on top of deck (±2.68 inside 3.95m deck)
+  { x: -TREEHOUSE_CORNER_POST_OFFSET, z: TREEHOUSE_CORNER_POST_OFFSET, radius: 0.22, height: 2.3, minActorY: 1.35 },
+  { x: TREEHOUSE_CORNER_POST_OFFSET, z: TREEHOUSE_CORNER_POST_OFFSET, radius: 0.22, height: 2.3, minActorY: 1.35 },
+  { x: -TREEHOUSE_CORNER_POST_OFFSET, z: -TREEHOUSE_CORNER_POST_OFFSET, radius: 0.22, height: 2.3, minActorY: 1.35 },
+  { x: TREEHOUSE_CORNER_POST_OFFSET, z: -TREEHOUSE_CORNER_POST_OFFSET, radius: 0.22, height: 2.3, minActorY: 1.35 },
+  // Hammock stand posts & cabin front post on deck
+  { x: -2.68, z: -0.55, radius: 0.18, height: 2.1, minActorY: 1.35 },
+  { x: -1.75, z: -0.1, radius: 0.16, height: 1.4, minActorY: 1.35 },
+  { x: -1.75, z: 1.6, radius: 0.16, height: 1.4, minActorY: 1.35 },
+  // Low tea table at center-right of deck
+  { x: 1.45, z: -0.65, radius: 0.52, height: 0.5, minActorY: 1.35 },
+];
+
+const SECRET_GROVE_CIRCLES: CircleCollider[] = [
+  // Crystal spring basin rim
+  {
+    x: SECRET_GROVE_SPRING_CENTER.x,
+    z: SECRET_GROVE_SPRING_CENTER.z,
+    radius: 1.78,
+    height: 0.32,
+  },
+  // Carved Moonstone Shrine monolith
+  { x: -3.2, z: -3.6, radius: 0.72, height: 2.35 },
+  // Perimeter cherry-blossom & willow trunks
+  { x: -7.2, z: -6.4, radius: 0.48, height: 4.0 },
+  { x: 7.4, z: -6.2, radius: 0.48, height: 4.0 },
+  { x: 7.2, z: 5.8, radius: 0.48, height: 4.0 },
+  { x: -11.8, z: -8.8, radius: 0.48, height: 4.0 },
+  { x: 11.6, z: 8.8, radius: 0.48, height: 4.0 },
+  { x: -0.6, z: -12.6, radius: 0.48, height: 4.0 },
+];
+
+const SUNLIT_GLADE_CIRCLES: CircleCollider[] = [
+  // Birch grove clusters
+  { x: -8.6, z: -5.4, radius: 0.42, height: 4.2 },
+  { x: -12.4, z: 3.8, radius: 0.44, height: 4.4 },
+  { x: -5.4, z: 11.8, radius: 0.4, height: 4.0 },
+  { x: 6.2, z: 10.6, radius: 0.45, height: 4.5 },
+  { x: 5.8, z: -12.4, radius: 0.42, height: 4.2 },
+  { x: -15.8, z: -11.2, radius: 0.46, height: 4.5 },
+  { x: 18.2, z: 7.4, radius: 0.44, height: 4.4 },
+  // Overlook deck corner timber posts
+  { x: SUNLIT_GLADE_OVERLOOK_CENTER.x - 1.9, z: SUNLIT_GLADE_OVERLOOK_CENTER.z - 1.9, radius: 0.22, height: 1.5 },
+  { x: SUNLIT_GLADE_OVERLOOK_CENTER.x + 1.9, z: SUNLIT_GLADE_OVERLOOK_CENTER.z - 1.9, radius: 0.22, height: 1.5 },
+  { x: SUNLIT_GLADE_OVERLOOK_CENTER.x - 1.9, z: SUNLIT_GLADE_OVERLOOK_CENTER.z + 1.9, radius: 0.22, height: 1.5 },
+  { x: SUNLIT_GLADE_OVERLOOK_CENTER.x + 1.9, z: SUNLIT_GLADE_OVERLOOK_CENTER.z + 1.9, radius: 0.22, height: 1.5 },
+];
+
+const WHISPERING_BROOK_CIRCLES: CircleCollider[] = [
+  // Waterfall pool & cliff rock face + spring ridge boulders
+  {
+    x: WHISPERING_BROOK_WATERFALL_POOL.x,
+    z: WHISPERING_BROOK_WATERFALL_POOL.z,
+    radius: 2.85,
+    height: 0.45,
+  },
+  { x: 17.4, z: -16.8, radius: 2.4, height: 3.8 },
+  { x: 20.1, z: -19.7, radius: 2.3, height: 4.0 },
+  { x: 22.8, z: -22.4, radius: 2.6, height: 4.6 },
+  // Mossy valley boulders & trees
+  { x: -9.5, z: -7.8, radius: 0.52, height: 3.8 },
+  { x: -12.6, z: 7.2, radius: 0.46, height: 4.2 },
+  { x: 9.4, z: 7.6, radius: 0.48, height: 4.1 },
+  { x: -4.8, z: -13.5, radius: 0.48, height: 4.2 },
+  { x: 5.4, z: 14.2, radius: 0.46, height: 4.0 },
+  { x: -16.2, z: -1.4, radius: 0.5, height: 4.2 },
+];
+
+const WHISPERING_BROOK_RAIL_OBBS: OrientedBoxCollider[] = [
+  {
+    x: WHISPERING_BROOK_BRIDGE_CENTER.x,
+    z: WHISPERING_BROOK_BRIDGE_CENTER.z - WHISPERING_BROOK_BRIDGE_HALF_W,
+    halfWidth: WHISPERING_BROOK_BRIDGE_HALF_LEN,
+    halfDepth: 0.1,
+    rotY: 0,
+  },
+  {
+    x: WHISPERING_BROOK_BRIDGE_CENTER.x,
+    z: WHISPERING_BROOK_BRIDGE_CENTER.z + WHISPERING_BROOK_BRIDGE_HALF_W,
+    halfWidth: WHISPERING_BROOK_BRIDGE_HALF_LEN,
+    halfDepth: 0.1,
+    rotY: 0,
+  },
+];
+
+function pushOutFromCircle(
+  x: number,
+  z: number,
+  cx: number,
+  cz: number,
+  minDistance: number,
+): [number, number] {
+  const dx = x - cx;
+  const dz = z - cz;
+  const distSq = dx * dx + dz * dz;
+  if (distSq >= minDistance * minDistance) {
+    return [x, z];
+  }
+  const dist = Math.sqrt(distSq);
+  if (dist < 0.0001) {
+    return [cx, cz + minDistance];
+  }
+  const push = minDistance / dist;
+  return [cx + dx * push, cz + dz * push];
+}
+
+function pushOutFromObb(
+  x: number,
+  z: number,
+  box: OrientedBoxCollider,
+  radius: number,
+): [number, number] {
+  const cos = Math.cos(box.rotY);
+  const sin = Math.sin(box.rotY);
+  const relX = x - box.x;
+  const relZ = z - box.z;
+
+  // Transform point into box local space
+  const localX = relX * cos - relZ * sin;
+  const localZ = relX * sin + relZ * cos;
+
+  const clampedX = THREE.MathUtils.clamp(localX, -box.halfWidth, box.halfWidth);
+  const clampedZ = THREE.MathUtils.clamp(localZ, -box.halfDepth, box.halfDepth);
+
+  let pushLocalX = localX - clampedX;
+  let pushLocalZ = localZ - clampedZ;
+  const distSq = pushLocalX * pushLocalX + pushLocalZ * pushLocalZ;
+
+  if (distSq >= radius * radius) {
+    return [x, z];
+  }
+
+  let resolvedLocalX = localX;
+  let resolvedLocalZ = localZ;
+
+  if (distSq < 0.000001) {
+    // Center of circle is inside OBB: push out along shallowest axis
+    const overlapX = box.halfWidth - Math.abs(localX);
+    const overlapZ = box.halfDepth - Math.abs(localZ);
+    if (overlapX < overlapZ) {
+      resolvedLocalX = (localX >= 0 ? 1 : -1) * (box.halfWidth + radius);
+    } else {
+      resolvedLocalZ = (localZ >= 0 ? 1 : -1) * (box.halfDepth + radius);
+    }
+  } else {
+    const dist = Math.sqrt(distSq);
+    pushLocalX = (pushLocalX / dist) * radius;
+    pushLocalZ = (pushLocalZ / dist) * radius;
+    resolvedLocalX = clampedX + pushLocalX;
+    resolvedLocalZ = clampedZ + pushLocalZ;
+  }
+
+  // Transform back to world space
+  return [
+    box.x + resolvedLocalX * cos + resolvedLocalZ * sin,
+    box.z - resolvedLocalX * sin + resolvedLocalZ * cos,
+  ];
+}
+
+const GARDEN_HOUSE_APOTHECARY_OBB: OrientedBoxCollider = {
+  x: GARDEN_HOUSE_CENTER.x + 1.82,
+  z: GARDEN_HOUSE_CENTER.z + 0.24,
+  halfWidth: 0.32,
+  halfDepth: 0.14,
+  rotY: 0,
+};
+
+function getInteractiveAreaCircles(areaId: AreaId): CircleCollider[] {
+  const circles: CircleCollider[] = [];
+  for (const l of INTERACTIVE_LIGHTS) {
+    if (l.areaId === areaId && !l.insideHouse) {
+      circles.push({ x: l.x, z: l.z, radius: 0.22, height: 1.45 });
+    }
+  }
+  for (const m of INTERACTIVE_MECHANISMS) {
+    if (m.areaId === areaId && m.colliderRadius) {
+      circles.push({
+        x: m.x,
+        z: m.z,
+        radius: m.colliderRadius,
+        height: 1.1,
+        minActorY: m.absoluteY !== undefined ? m.absoluteY - 0.85 : undefined,
+      });
+    }
+  }
+  for (const i of INTERACTIVE_INSPECTABLES) {
+    if (i.areaId === areaId && !i.insideHouse && i.colliderRadius) {
+      circles.push({
+        x: i.x,
+        z: i.z,
+        radius: i.colliderRadius,
+        height: 1.25,
+        minActorY: i.absoluteY !== undefined ? i.absoluteY - 0.85 : undefined,
+      });
+    }
+  }
+  for (const o of INTERACTIVE_OPENABLES) {
+    if (o.areaId === areaId && !o.insideHouse && !o.closedCollider) {
+      circles.push({
+        x: o.x,
+        z: o.z,
+        radius: 0.38,
+        height: 0.85,
+        minActorY: o.absoluteY !== undefined ? o.absoluteY - 0.85 : undefined,
+      });
+    }
+  }
+  for (const g of INTERACTIVE_GATHER_SPOTS) {
+    if (g.areaId === areaId) {
+      circles.push({ x: g.x, z: g.z, radius: 0.36, height: 0.4 });
+    }
+  }
+  return circles;
+}
+
+function getStaticAreaCircles(areaId: AreaId): CircleCollider[] {
+  const interactive = getInteractiveAreaCircles(areaId);
+  const outer = getOuterWorldColliders(areaId);
+  switch (areaId) {
+    case 'first-meadow':
+      return [...FIRST_MEADOW_CIRCLES, ...outer, ...interactive];
+    case 'memory-forest':
+      return [...MEMORY_FOREST_BOULDERS, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive];
+    case 'evening-field':
+      return [...EVENING_FIELD_PERGOLA_POSTS, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive];
+    case 'star-garden':
+      return [...STAR_GARDEN_CIRCLES, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive];
+    case 'greenhouse':
+      return [...GREENHOUSE_PLANTERS, ...outer, ...interactive];
+    case 'treehouse':
+      return [...TREEHOUSE_CIRCLES, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive];
+    case 'secret-grove':
+      return [...SECRET_GROVE_CIRCLES, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive];
+    case 'sunlit-glade':
+      return [...SUNLIT_GLADE_CIRCLES, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive];
+    case 'whispering-brook':
+      return [...WHISPERING_BROOK_CIRCLES, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive];
+  }
+}
+
+function resolveActorWorldCollision(
+  areaId: AreaId,
+  rawX: number,
+  rawZ: number,
+  actorRadius: number,
+  maxRadius: number,
+  minPondNorm: number,
+  decorations: DecorationRecord[],
+  outPos: { x: number; z: number },
+  gardenHouseDoorOpen = false,
+  gardenHouseFloor: 'ground' | 'attic' = 'ground',
+  actorY?: number,
+): void {
+  let x = rawX;
+  let z = rawZ;
+
+  // Attic loft containment & furniture collision when player is upstairs
+  if (areaId === 'first-meadow' && gardenHouseFloor === 'attic') {
+    const minX = GARDEN_HOUSE_CENTER.x - (GARDEN_HOUSE_ATTIC_HALF_W - actorRadius);
+    const maxX = GARDEN_HOUSE_CENTER.x + (GARDEN_HOUSE_ATTIC_HALF_W - actorRadius);
+    const minZ = GARDEN_HOUSE_CENTER.z - (GARDEN_HOUSE_ATTIC_HALF_D - actorRadius);
+    const maxZ = GARDEN_HOUSE_CENTER.z + (GARDEN_HOUSE_ATTIC_HALF_D - actorRadius);
+    for (let pass = 0; pass < 2; pass++) {
+      for (let a = 0; a < GARDEN_HOUSE_ATTIC_OBBS.length; a++) {
+        [x, z] = pushOutFromObb(x, z, GARDEN_HOUSE_ATTIC_OBBS[a], actorRadius);
+      }
+      x = THREE.MathUtils.clamp(x, minX, maxX);
+      z = THREE.MathUtils.clamp(z, minZ, maxZ);
+    }
+    outPos.x = x;
+    outPos.z = z;
+    return;
+  }
+
+  const staticCircles = getStaticAreaCircles(areaId);
+
+  // Two passes stabilize corners between adjacent props and boundaries
+  for (let pass = 0; pass < 2; pass++) {
+    if (areaId === 'first-meadow') {
+      // Pond basin shoreline push-out
+      const pondNorm = getNormalizedPondDistance(x, z);
+      if (pondNorm < minPondNorm) {
+        const dx = x - POND_CENTER.x;
+        const dz = z - POND_CENTER.z;
+        if (pondNorm < 0.001) {
+          x = POND_CENTER.x - 3.6;
+          z = POND_CENTER.z;
+        } else {
+          const scale = minPondNorm / pondNorm;
+          x = POND_CENTER.x + dx * scale;
+          z = POND_CENTER.z + dz * scale;
+        }
+      }
+
+      // Bench & Glade Bridge curb oriented box colliders
+      [x, z] = pushOutFromObb(x, z, FIRST_MEADOW_BENCH_OBB, actorRadius);
+      for (let r = 0; r < FIRST_MEADOW_GLADE_BRIDGE_RAIL_OBBS.length; r++) {
+        [x, z] = pushOutFromObb(
+          x,
+          z,
+          FIRST_MEADOW_GLADE_BRIDGE_RAIL_OBBS[r],
+          actorRadius,
+        );
+      }
+
+      // Garden house perimeter walls, closed door, and interior furniture colliders
+      for (let w = 0; w < GARDEN_HOUSE_WALL_OBBS.length; w++) {
+        [x, z] = pushOutFromObb(x, z, GARDEN_HOUSE_WALL_OBBS[w], actorRadius);
+      }
+      if (!gardenHouseDoorOpen) {
+        [x, z] = pushOutFromObb(x, z, GARDEN_HOUSE_DOOR_OBB, actorRadius);
+      }
+      for (let f = 0; f < GARDEN_HOUSE_FURNITURE_OBBS.length; f++) {
+        [x, z] = pushOutFromObb(
+          x,
+          z,
+          GARDEN_HOUSE_FURNITURE_OBBS[f],
+          actorRadius,
+        );
+      }
+      [x, z] = pushOutFromObb(x, z, GARDEN_HOUSE_APOTHECARY_OBB, actorRadius);
+    } else if (areaId === 'star-garden') {
+      [x, z] = pushOutFromObb(x, z, STAR_GARDEN_BENCH_OBB, actorRadius);
+    } else if (areaId === 'whispering-brook') {
+      const onBridgeSpan =
+        Math.abs(x - WHISPERING_BROOK_BRIDGE_CENTER.x) <=
+          WHISPERING_BROOK_BRIDGE_HALF_LEN + 0.15 &&
+        Math.abs(z - WHISPERING_BROOK_BRIDGE_CENTER.z) <=
+          WHISPERING_BROOK_BRIDGE_HALF_W + 0.25;
+
+      if (onBridgeSpan) {
+        for (let r = 0; r < WHISPERING_BROOK_RAIL_OBBS.length; r++) {
+          [x, z] = pushOutFromObb(x, z, WHISPERING_BROOK_RAIL_OBBS[r], actorRadius);
+        }
+      } else {
+        const metrics = getWhisperingBrookChannelMetrics(x, z);
+        const minBankDist = 1.25 + actorRadius;
+        if (metrics.distFromCenter < minBankDist) {
+          if (metrics.distFromCenter > 1e-4) {
+            const scale = minBankDist / metrics.distFromCenter;
+            x = metrics.nearestX + (x - metrics.nearestX) * scale;
+            z = metrics.nearestZ + (z - metrics.nearestZ) * scale;
+          } else {
+            z = metrics.nearestZ + minBankDist;
+          }
+        }
+      }
+    } else if (areaId === 'treehouse') {
+      const isElevated = (actorY ?? 0) >= 1.35;
+      if (isElevated) {
+        // On elevated 2.25m deck or staircase ramp
+        const distFromCenter = Math.hypot(x, z);
+        const inStairOpening = z >= 3.55 && Math.abs(x - 0.15) <= 0.95;
+        if (z < 3.75) {
+          // On circular deck (bound by perimeter railing except stair opening)
+          if (distFromCenter > 3.88 && !inStairOpening) {
+            const ratio = 3.88 / distFromCenter;
+            x *= ratio;
+            z *= ratio;
+          }
+        } else if (z >= 3.75 && z <= 8.35) {
+          // On staircase ramp: constrain within side handrails
+          x = THREE.MathUtils.clamp(x, 0.15 - 0.88, 0.15 + 0.88);
+        }
+      }
+    }
+
+    // Closed gates block passage until opened
+    const openedWorldObjects = useGameStore.getState().openedWorldObjects;
+    for (let g = 0; g < INTERACTIVE_OPENABLES.length; g++) {
+      const gate = INTERACTIVE_OPENABLES[g];
+      if (gate.areaId !== areaId || !gate.closedCollider) continue;
+      if (openedWorldObjects[gate.id]) continue;
+      [x, z] = pushOutFromObb(
+        x,
+        z,
+        {
+          x: gate.x,
+          z: gate.z,
+          halfWidth: gate.closedCollider.halfWidth,
+          halfDepth: gate.closedCollider.halfDepth,
+          rotY: gate.closedCollider.rotY,
+        },
+        actorRadius,
+      );
+    }
+
+    for (let i = 0; i < staticCircles.length; i++) {
+      const c = staticCircles[i];
+      if (c.minActorY !== undefined && (actorY ?? 0) < c.minActorY) continue;
+      [x, z] = pushOutFromCircle(x, z, c.x, c.z, c.radius + actorRadius);
+    }
+
+    for (let i = 0; i < decorations.length; i++) {
+      const deco = decorations[i];
+      if (deco.areaId !== areaId) continue;
+      const def = getDecorationDefinition(deco.itemId);
+      if (def?.walkable) continue;
+      const propRadius = (def?.footprintRadius ?? 0.45) * 0.72;
+      [x, z] = pushOutFromCircle(
+        x,
+        z,
+        deco.position[0],
+        deco.position[2],
+        propRadius + actorRadius,
+      );
+    }
+
+    // Clamp softly to walkable perimeter (skip inside cottage where walls bound the room)
+    const insideHouse =
+      areaId === 'first-meadow' && isOnGardenHousePorchOrInside(x, z);
+    if (!insideHouse) {
+      const distFromCenter = Math.hypot(x, z);
+      if (distFromCenter > maxRadius) {
+        const ratio = maxRadius / distFromCenter;
+        x *= ratio;
+        z *= ratio;
+      }
+    }
+  }
+
+  outPos.x = x;
+  outPos.z = z;
+}
+
+export function resolveCharacterWorldCollision(
+  areaId: AreaId,
+  rawX: number,
+  rawZ: number,
+  decorations: DecorationRecord[],
+  outPos: { x: number; z: number },
+  gardenHouseDoorOpen = false,
+  gardenHouseFloor: 'ground' | 'attic' = 'ground',
+  actorY?: number,
+): void {
+  resolveActorWorldCollision(
+    areaId,
+    rawX,
+    rawZ,
+    CHARACTER_COLLIDER_RADIUS,
+    getCharacterMaxRadius(areaId),
+    1.04,
+    decorations,
+    outPos,
+    gardenHouseDoorOpen,
+    gardenHouseFloor,
+    actorY,
+  );
+}
+
+export function resolvePetWorldCollision(
+  areaId: AreaId,
+  rawX: number,
+  rawZ: number,
+  petRadius: number,
+  allowShallowPondRim: boolean,
+  decorations: DecorationRecord[],
+  outPos: { x: number; z: number },
+  gardenHouseDoorOpen = false,
+): void {
+  const maxRadius = Math.max(7.2, getCharacterMaxRadius(areaId) - 0.35);
+  const minPondNorm = allowShallowPondRim ? 0.62 : 1.04;
+  resolveActorWorldCollision(
+    areaId,
+    rawX,
+    rawZ,
+    petRadius,
+    maxRadius,
+    minPondNorm,
+    decorations,
+    outPos,
+    gardenHouseDoorOpen,
+  );
+}
+
+const OBSTRUCTION_SAMPLE_STEPS = 12;
+const INDOOR_OBSTRUCTION_SAMPLE_STEPS = 28;
+
+function pointInsideCameraBox(
+  wx: number,
+  wy: number,
+  wz: number,
+  box: HouseCameraBoxCollider,
+  baseGroundY: number,
+  pad = 0.16,
+): boolean {
+  const minY = baseGroundY + box.minLocalY - pad * 0.5;
+  const maxY = baseGroundY + box.maxLocalY + pad * 0.5;
+  if (wy < minY || wy > maxY) return false;
+
+  const cos = Math.cos(box.rotY);
+  const sin = Math.sin(box.rotY);
+  const relX = wx - box.x;
+  const relZ = wz - box.z;
+  const localX = relX * cos - relZ * sin;
+  const localZ = relX * sin + relZ * cos;
+
+  const extra = box.padding ?? pad;
+  return (
+    Math.abs(localX) <= box.halfWidth + extra &&
+    Math.abs(localZ) <= box.halfDepth + extra
+  );
+}
+
+/**
+ * Computes the maximum safe normalized fraction [0..1] along the segment from
+ * `target` (character anchor) to `desiredCam` so solid terrain ridges, tree trunks,
+ * interior walls/furniture, roofs, or conservatory glass do not sit between camera and character.
+ */
+export function resolveCameraObstructionFraction(
+  areaId: AreaId,
+  target: THREE.Vector3,
+  desiredCam: THREE.Vector3,
+  gardenHouseFloor: 'ground' | 'attic' = 'ground',
+): number {
+  const totalDist = target.distanceTo(desiredCam);
+  if (totalDist < 0.05) return 1;
+
+  const targetInsideHouse =
+    areaId === 'first-meadow' && isInsideGardenHouse(target.x, target.z, 0.06);
+  const minSafeDist = targetInsideHouse ? 0.72 : 1.75;
+  const minSafeFraction = Math.min(0.95, minSafeDist / totalDist);
+  const steps =
+    targetInsideHouse || areaId === 'greenhouse'
+      ? INDOOR_OBSTRUCTION_SAMPLE_STEPS
+      : OBSTRUCTION_SAMPLE_STEPS;
+
+  const houseGroundY = targetInsideHouse
+    ? getFirstMeadowHeight(GARDEN_HOUSE_CENTER.x, GARDEN_HOUSE_CENTER.z) - 0.04
+    : 0;
+  const indoorBoxes =
+    gardenHouseFloor === 'attic'
+      ? GARDEN_HOUSE_ATTIC_CAMERA_BOXES
+      : GARDEN_HOUSE_GROUND_CAMERA_BOXES;
+
+  const staticCircles = getStaticAreaCircles(areaId);
+  let bestFraction = 1.0;
+
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    if (t <= minSafeFraction) continue;
+
+    const sx = THREE.MathUtils.lerp(target.x, desiredCam.x, t);
+    const sy = THREE.MathUtils.lerp(target.y, desiredCam.y, t);
+    const sz = THREE.MathUtils.lerp(target.z, desiredCam.z, t);
+
+    // A. Inside Garden House: enforce perimeter walls, floor/ceiling/sloped-roof bounds, partitions & furniture
+    if (targetInsideHouse) {
+      const lx = sx - GARDEN_HOUSE_CENTER.x;
+      const lz = sz - GARDEN_HOUSE_CENTER.z;
+      const wallLimitX =
+        gardenHouseFloor === 'attic'
+          ? 1.48
+          : GARDEN_HOUSE_INTERIOR_HALF_W - 0.18;
+      const wallLimitZ = GARDEN_HOUSE_INTERIOR_HALF_D - 0.18;
+
+      if (Math.abs(lx) > wallLimitX || Math.abs(lz) > wallLimitZ) {
+        bestFraction = Math.min(bestFraction, Math.max(minSafeFraction, t - 0.045));
+        continue;
+      }
+
+      const { minY, maxY } = getGardenHouseCameraFloorRange(
+        sx,
+        houseGroundY,
+        gardenHouseFloor,
+      );
+      if (sy < minY || sy > maxY) {
+        bestFraction = Math.min(bestFraction, Math.max(minSafeFraction, t - 0.045));
+        continue;
+      }
+
+      let hitBox = false;
+      for (let b = 0; b < indoorBoxes.length; b++) {
+        if (pointInsideCameraBox(sx, sy, sz, indoorBoxes[b], houseGroundY, 0.14)) {
+          hitBox = true;
+          break;
+        }
+      }
+      if (hitBox) {
+        bestFraction = Math.min(bestFraction, Math.max(minSafeFraction, t - 0.045));
+        continue;
+      }
+      continue;
+    }
+
+    // 1. Terrain crest check
+    const terrainY = getAreaHeight(areaId, sx, sz);
+    if (sy < terrainY + 0.42) {
+      bestFraction = Math.min(bestFraction, Math.max(minSafeFraction, t - 0.08));
+      continue;
+    }
+
+    // 2. Greenhouse octagonal glass wall & curved glass dome roof
+    if (areaId === 'greenhouse') {
+      const radial = Math.hypot(sx, sz);
+      const domeRoofY =
+        3.56 + 0.29 * Math.sqrt(Math.max(0, 8.2 * 8.2 - radial * radial));
+      if (radial > 7.72 || sy > domeRoofY - 0.22) {
+        bestFraction = Math.min(bestFraction, Math.max(minSafeFraction, t - 0.055));
+        continue;
+      }
+    }
+
+    // 2b. Garden house exterior volume on First Meadow
+    if (areaId === 'first-meadow') {
+      if (
+        Math.abs(sx - GARDEN_HOUSE_CENTER.x) < GARDEN_HOUSE_HALF_W + 0.22 &&
+        Math.abs(sz - GARDEN_HOUSE_CENTER.z) < GARDEN_HOUSE_HALF_D + 0.14 &&
+        sy < terrainY + 4.7
+      ) {
+        bestFraction = Math.min(bestFraction, Math.max(minSafeFraction, t - 0.1));
+        continue;
+      }
+    }
+
+    // 3. Tall static trunks / pillars / stones
+    for (let cIdx = 0; cIdx < staticCircles.length; cIdx++) {
+      const c = staticCircles[cIdx];
+      const maxH = c.height ?? 1.2;
+      if (maxH < 1.1) continue;
+      const baseTerrain = getAreaHeight(areaId, c.x, c.z);
+      if (sy > baseTerrain + maxH) continue;
+
+      const d = Math.hypot(sx - c.x, sz - c.z);
+      if (d < c.radius + 0.28) {
+        bestFraction = Math.min(bestFraction, Math.max(minSafeFraction, t - 0.09));
+        break;
+      }
+    }
+  }
+
+  return THREE.MathUtils.clamp(bestFraction, minSafeFraction, 1.0);
+}
+
+const _probeCam = new THREE.Vector3();
+
+/**
+ * Picks a comfortable, unobstructed indoor camera position inside the Garden House
+ * that avoids partition walls, furniture, and sloped eaves when entering or changing floors.
+ */
+export function findBestIndoorGardenHouseCameraPose(
+  target: THREE.Vector3,
+  characterYaw: number,
+  baseGroundY: number,
+  floorLevel: 'ground' | 'attic',
+  outPos: THREE.Vector3,
+): void {
+  const desiredDist = floorLevel === 'attic' ? 1.72 : 2.15;
+  const baseHeightOffset = floorLevel === 'attic' ? 0.44 : 0.62;
+  const yawOffsets = [0, 0.55, -0.55, 1.1, -1.1, Math.PI * 0.5, -Math.PI * 0.5];
+
+  let bestScore = -1;
+  outPos.set(
+    GARDEN_HOUSE_CENTER.x + (floorLevel === 'attic' ? 0.1 : -0.35),
+    target.y + baseHeightOffset,
+    GARDEN_HOUSE_CENTER.z + 1.45,
+  );
+
+  for (let i = 0; i < yawOffsets.length; i++) {
+    const angle = characterYaw + yawOffsets[i];
+    _probeCam.set(
+      target.x - Math.sin(angle) * desiredDist,
+      target.y + baseHeightOffset,
+      target.z - Math.cos(angle) * desiredDist,
+    );
+    const { minY, maxY } = getGardenHouseCameraFloorRange(
+      _probeCam.x,
+      baseGroundY,
+      floorLevel,
+    );
+    _probeCam.y = THREE.MathUtils.clamp(_probeCam.y, minY, maxY);
+
+    const frac = resolveCameraObstructionFraction(
+      'first-meadow',
+      target,
+      _probeCam,
+      floorLevel,
+    );
+    const unobstructedDist = target.distanceTo(_probeCam) * frac;
+    const ridgeBias =
+      floorLevel === 'attic'
+        ? Math.abs(_probeCam.x - GARDEN_HOUSE_CENTER.x) * 0.34
+        : 0;
+    // Slightly prefer angles closer to behind the character & central roof ridge if clearance is sufficient
+    const score = unobstructedDist - Math.abs(yawOffsets[i]) * 0.22 - ridgeBias;
+    if (score > bestScore) {
+      bestScore = score;
+      outPos.lerpVectors(target, _probeCam, frac);
+    }
+  }
+}
