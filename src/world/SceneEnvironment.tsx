@@ -6,6 +6,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { getHerbEffectStrength, useGameStore } from '../state/useGameStore';
 import {
   createAtmosphereFrameState,
+  getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
   getWeatherFogDistances,
   resolveAtmosphereFrame,
@@ -67,19 +68,19 @@ export function SceneEnvironment({
     light.shadow.needsUpdate = true;
   }, [shadowMapSize, shadowsEnabled]);
 
-  useFrame(({ clock }, rawDelta) => {
+  useFrame((_, rawDelta) => {
     const delta = Math.min(rawDelta, 0.1);
     const blend = Math.min(1, delta * 2.2);
-    const elapsed = clock.getElapsedTime();
+    const elapsed = getAtmosphereElapsedSec();
     const storeState = useGameStore.getState();
-    const { timeOfDay, weatherMode, resolvedWeather } =
+    const { rawTimeOfDay, rawWeatherMode, resolvedWeather } =
       getEffectiveAtmosphereModes(storeState, elapsed);
 
     targetRef.lightningFlash = weatherRuntimeState.lightningFlash;
 
     resolveAtmosphereFrame(
-      timeOfDay,
-      weatherMode,
+      rawTimeOfDay,
+      rawWeatherMode,
       elapsed,
       targetRef,
       storeState.currentArea,

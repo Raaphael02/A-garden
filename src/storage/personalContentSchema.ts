@@ -122,6 +122,9 @@ export type CompanionPersonalityKey =
 
 export type PetGrowthStage = 'juvenile' | 'adolescent' | 'adult';
 
+/** Obergrenze der Begleiter – gilt für Einladen, Nachwuchs und Import. */
+export const MAX_PET_COMPANIONS = 6;
+
 export interface PetCompanionRecord {
   id: string;
   type: CompanionPetType;
@@ -137,6 +140,26 @@ export interface PetCompanionRecord {
   growthStage?: PetGrowthStage;
   parentIds?: [string, string];
   coatVariant?: number;
+  /** Fester Partner (Paarbindung), symmetrisch auf beiden Tieren. */
+  partnerId?: string;
+  /** Zeitpunkt des letzten erfolgreichen Nachwuchses (Cooldown). */
+  lastBredAt?: number;
+  /** Geburtsort (bei den Eltern / im Nest) für den ersten Spawn. */
+  spawnHint?: { areaId: AreaId; x: number; z: number };
+}
+
+/** Entenei im Nest, bis das Küken schlüpft. */
+export interface PetEggRecord {
+  id: string;
+  type: 'duck';
+  parentIds: [string, string];
+  areaId: AreaId;
+  nestId?: string;
+  x: number;
+  z: number;
+  laidAt: number;
+  hatchAt: number;
+  homeAreaId: AreaId | 'all';
 }
 
 export interface PersonalContentVault {
@@ -148,6 +171,7 @@ export interface PersonalContentVault {
   surprises: SurpriseRecord[];
   keepsakePhotos: PersonalPhotoAsset[];
   petCompanions?: PetCompanionRecord[];
+  petEggs?: PetEggRecord[];
 }
 
 export function createStarterMomoCompanion(
@@ -433,11 +457,122 @@ function normalizePetCompanions(raw: unknown): PetCompanionRecord[] {
       mood: clampPetStat(p.mood, 90),
       growthStage,
       parentIds,
+      partnerId:
+        typeof p.partnerId === 'string' && p.partnerId.trim()
+          ? p.partnerId
+          : undefined,
+      lastBredAt:
+        typeof p.lastBredAt === 'number' &&
+        Number.isFinite(p.lastBredAt) &&
+        p.lastBredAt > 0
+          ? p.lastBredAt
+          : undefined,
+      spawnHint:
+        p.spawnHint &&
+        typeof p.spawnHint === 'object' &&
+        typeof p.spawnHint.areaId === 'string' &&
+        typeof p.spawnHint.x === 'number' &&
+        Number.isFinite(p.spawnHint.x) &&
+        typeof p.spawnHint.z === 'number' &&
+        Number.isFinite(p.spawnHint.z)
+          ? { areaId: p.spawnHint.areaId, x: p.spawnHint.x, z: p.spawnHint.z }
+          : undefined,
       coatVariant:
         typeof p.coatVariant === 'number' && Number.isFinite(p.coatVariant)
           ? Math.max(0, Math.min(2, Math.round(p.coatVariant)))
           : 0,
     });
+  }
+  // Cap vor der Referenzbereinigung, damit keine Eltern außerhalb der
+  // Obergrenze als verwaiste parentIds zurückbleiben.
+  return sanitizePetCompanionReferences(
+    sanitizePetCompanionReferences(valid).slice(0, MAX_PET_COMPANIONS),
+  );
+}
+
+/**
+ * Räumt Referenzen zwischen Begleitern auf: doppelte IDs (erste gewinnt),
+ * verwaiste/selbstbezügliche `parentIds` (z. B. nach dem Löschen eines
+ * Elternteils) und einseitige oder widersprüchliche `partnerId`s.
+ * Eltern bleiben nur erhalten, wenn beide noch existieren.
+ */
+export function sanitizePetCompanionReferences(
+  pets: readonly PetCompanionRecord[],
+): PetCompanionRecord[] {
+  const seen = new Set<string>();
+  const deduped = pets.filter((pet) => {
+    if (seen.has(pet.id)) return false;
+    seen.add(pet.id);
+    return true;
+  });
+  const ids = new Set(deduped.map((p) => p.id));
+  // Partnerbindung symmetrisch machen; bei Konflikten gewinnt der erste Anspruch.
+  const partnerOf = new Map<string, string>();
+  for (const pet of deduped) {
+    const partnerId = pet.partnerId;
+    if (!partnerId || partnerId === pet.id || !ids.has(partnerId)) continue;
+    if (partnerOf.has(pet.id) || partnerOf.has(partnerId)) continue;
+    partnerOf.set(pet.id, partnerId);
+    partnerOf.set(partnerId, pet.id);
+  }
+  return deduped.map((pet) => {
+    const parentIds =
+      pet.parentIds &&
+      pet.parentIds[0] !== pet.parentIds[1] &&
+      pet.parentIds[0] !== pet.id &&
+      pet.parentIds[1] !== pet.id &&
+      ids.has(pet.parentIds[0]) &&
+      ids.has(pet.parentIds[1])
+        ? pet.parentIds
+        : undefined;
+    const partnerId = partnerOf.get(pet.id);
+    if (parentIds === pet.parentIds && partnerId === pet.partnerId) return pet;
+    return { ...pet, parentIds, partnerId };
+  });
+}
+
+function normalizePetEggs(raw: unknown): PetEggRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: PetEggRecord[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const e = item as Partial<PetEggRecord>;
+    if (typeof e.id !== 'string' || !e.id.trim() || seen.has(e.id)) continue;
+    if (
+      !Array.isArray(e.parentIds) ||
+      e.parentIds.length !== 2 ||
+      typeof e.parentIds[0] !== 'string' ||
+      typeof e.parentIds[1] !== 'string' ||
+      e.parentIds[0] === e.parentIds[1]
+    ) {
+      continue;
+    }
+    if (
+      typeof e.x !== 'number' || !Number.isFinite(e.x) ||
+      typeof e.z !== 'number' || !Number.isFinite(e.z) ||
+      typeof e.laidAt !== 'number' || !Number.isFinite(e.laidAt) ||
+      typeof e.hatchAt !== 'number' || !Number.isFinite(e.hatchAt)
+    ) {
+      continue;
+    }
+    seen.add(e.id);
+    valid.push({
+      id: e.id,
+      type: 'duck',
+      parentIds: [e.parentIds[0], e.parentIds[1]],
+      areaId: typeof e.areaId === 'string' ? e.areaId : 'first-meadow',
+      nestId: typeof e.nestId === 'string' ? e.nestId : undefined,
+      x: e.x,
+      z: e.z,
+      laidAt: e.laidAt,
+      hatchAt: Math.max(e.hatchAt, e.laidAt),
+      homeAreaId:
+        e.homeAreaId === 'all' || typeof e.homeAreaId === 'string'
+          ? e.homeAreaId
+          : 'all',
+    });
+    if (valid.length >= 3) break;
   }
   return valid;
 }
@@ -467,5 +602,6 @@ export function normalizePersonalContentVault(raw: unknown): PersonalContentVaul
     surprises: normalizeSurprises(candidate.surprises),
     keepsakePhotos: normalizePhotos(candidate.keepsakePhotos),
     petCompanions: normalizedPets,
+    petEggs: normalizePetEggs(candidate.petEggs),
   };
 }

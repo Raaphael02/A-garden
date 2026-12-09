@@ -319,6 +319,15 @@ export const WILD_AREA_RESIDENTS: Record<AreaId, WildAreaResidentSeed[]> = {
       spawn: [-6.4, 0, 4.9],
     },
     {
+      id: 'wild-fm-clover-mate',
+      name: 'Kleeblatt (Wildkaninchen)',
+      type: 'rabbit',
+      coatVariant: 2,
+      growthStage: 'adult',
+      personalityId: 'cozy',
+      spawn: [-5.7, 0, 5.6],
+    },
+    {
       id: 'wild-fm-puddle',
       name: 'Teichente',
       type: 'duck',
@@ -377,6 +386,15 @@ export const WILD_AREA_RESIDENTS: Record<AreaId, WildAreaResidentSeed[]> = {
       growthStage: 'adult',
       personalityId: 'water-lover',
       spawn: [-2.1, 0, -2.2],
+    },
+    {
+      id: 'wild-wb-drake',
+      name: 'Bach-Erpel',
+      type: 'duck',
+      coatVariant: 2,
+      growthStage: 'adult',
+      personalityId: 'water-lover',
+      spawn: [-1.4, 0, -2.0],
     },
     {
       id: 'wild-wb-bunny',
@@ -691,6 +709,9 @@ export interface PetRuntimeState {
   z: number;
   behaviorState: PetBehaviorState;
   pendingAction: 'pet' | 'play' | 'feed' | null;
+  /** Elternfürsorge: Jungtier wird gefüttert/beruhigt. */
+  pendingCare?: boolean;
+  parentIds?: [string, string];
   callTargetX: number | null;
   callTargetZ: number | null;
 }
@@ -711,6 +732,7 @@ export function updatePetRuntimeState(
     hunger?: number;
     thirst?: number;
     energy?: number;
+    parentIds?: [string, string];
   },
 ): PetRuntimeState {
   let entry = petRuntimeRegistry.get(id);
@@ -729,6 +751,7 @@ export function updatePetRuntimeState(
       z,
       behaviorState,
       pendingAction: null,
+      parentIds: extra?.parentIds,
       callTargetX: null,
       callTargetZ: null,
     };
@@ -746,6 +769,7 @@ export function updatePetRuntimeState(
       if (extra.hunger !== undefined) entry.hunger = extra.hunger;
       if (extra.thirst !== undefined) entry.thirst = extra.thirst;
       if (extra.energy !== undefined) entry.energy = extra.energy;
+      if (extra.parentIds !== undefined) entry.parentIds = extra.parentIds;
     }
   }
   return entry;
@@ -776,4 +800,11 @@ export function requestAllPetsCallToPlayer(playerX: number, playerZ: number): nu
     idx++;
   });
   return idx;
+}
+
+
+/** Elternteil füttert/beruhigt sein Jungtier (sichtbare Fürsorge). */
+export function requestPetCare(id: string): void {
+  const entry = petRuntimeRegistry.get(id);
+  if (entry) entry.pendingCare = true;
 }

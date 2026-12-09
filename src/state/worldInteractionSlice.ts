@@ -23,15 +23,37 @@ import {
 import {
   PAPER_BOAT_SPECS,
   findNearestValidWaterLaunchPoint,
+  getPaperBoatRuntime,
   getPaperBoatSpec,
+  isWithinPaperBoatReach,
   placePaperBoatInWaterRuntime,
   resolveBoatWaterPlacement,
   setPaperBoatHeldRuntime,
+  snapshotPaperBoatRuntimes,
 } from '../world/props/paperBoatState';
 import type {
   GameState,
   GameStateSlice,
 } from './gameStateTypes';
+
+/**
+ * Save patch persisting fleet position/state/count after a boat action.
+ * Runtimes must already reflect the action when this is called.
+ */
+function paperBoatSavePatch(
+  prev: GameState,
+  activePaperBoatIds: string[],
+  heldPaperBoatId: string | null,
+): Pick<GameState, 'gardenSave' | 'saveRevision'> {
+  return {
+    gardenSave: {
+      ...prev.gardenSave,
+      updatedAt: Date.now(),
+      paperBoats: snapshotPaperBoatRuntimes(activePaperBoatIds, heldPaperBoatId),
+    },
+    saveRevision: prev.saveRevision + 1,
+  };
+}
 
 /** Weltinteraktionen: Lichter, Mechanismen, Sammeln, Tragen und Papierboote. */
 export const createWorldInteractionSlice: GameStateSlice<
@@ -59,6 +81,7 @@ export const createWorldInteractionSlice: GameStateSlice<
   | 'launchHeldPaperBoatAt'
   | 'launchHeldPaperBoatNearCharacter'
   | 'foldExtraPaperBoat'
+  | 'syncPaperBoatPositionsToSave'
   | 'inspectWorldFeature'
   | 'closeInspectedFeature'
   >
@@ -271,17 +294,38 @@ export const createWorldInteractionSlice: GameStateSlice<
     }
     const spec = getPaperBoatSpec(boatId);
     if (!spec) return false;
+    const rt = getPaperBoatRuntime(boatId);
+    if (!state.activePaperBoatIds.includes(boatId) || !rt || rt.location !== 'water') {
+      return false;
+    }
+    // Same reach for E key and click: no grabbing boats across the valley
+    // or from the other side of the cliff.
+    if (
+      state.currentArea !== 'whispering-brook' ||
+      !isWithinPaperBoatReach(
+        characterMotionState.x,
+        characterMotionState.y,
+        characterMotionState.z,
+        rt.x,
+        rt.y,
+        rt.z,
+      )
+    ) {
+      set({
+        actionFeedback:
+          'Das Papierboot ist zu weit entfernt — tritt näher ans Ufer oder auf die Brücke.',
+      });
+      return false;
+    }
     setPaperBoatHeldRuntime(boatId);
     playPaperRustleSound();
     set((prev) => ({
       heldPaperBoatId: boatId,
-      activePaperBoatIds: prev.activePaperBoatIds.includes(boatId)
-        ? prev.activePaperBoatIds
-        : [...prev.activePaperBoatIds, boatId],
       worldInteractionRevision: prev.worldInteractionRevision + 1,
       actionFeedback: options?.silentFeedback
         ? prev.actionFeedback
-        : `${spec.title} aufgenommen — klicke ins Wasser oder drücke E am Ufer zum Aussetzen.`,
+        : `${spec.title} aufgenommen — klicke ins Wasser in Reichweite oder drücke E am Ufer zum Aussetzen.`,
+      ...paperBoatSavePatch(prev, prev.activePaperBoatIds, boatId),
     }));
     return true;
   },
@@ -299,6 +343,25 @@ export const createWorldInteractionSlice: GameStateSlice<
       });
       return false;
     }
+    // Same reach as the E key: clicking distant water must not teleport
+    // the boat (e.g. into the spring channel from the valley floor).
+    if (
+      get().currentArea !== 'whispering-brook' ||
+      !isWithinPaperBoatReach(
+        characterMotionState.x,
+        characterMotionState.y,
+        characterMotionState.z,
+        placement.x,
+        placement.cur.waterY,
+        placement.z,
+      )
+    ) {
+      set({
+        actionFeedback:
+          'Diese Wasserstelle ist zu weit entfernt — tritt näher ans Ufer, auf die Brücke oder an den Quelllauf.',
+      });
+      return false;
+    }
 
     placePaperBoatInWaterRuntime(heldId, placement.x, placement.z);
     playWaterMechanismSound();
@@ -311,6 +374,7 @@ export const createWorldInteractionSlice: GameStateSlice<
       heldPaperBoatId: null,
       worldInteractionRevision: prev.worldInteractionRevision + 1,
       actionFeedback: zoneMsg,
+      ...paperBoatSavePatch(prev, prev.activePaperBoatIds, null),
     }));
     return true;
   },
@@ -330,7 +394,7 @@ export const createWorldInteractionSlice: GameStateSlice<
     if (!spot) {
       set({
         actionFeedback:
-          'Tritt näher ans Wasser, auf die Brücke oder an den Quelllauf (oder klicke direkt aufs Wasser).',
+          'Tritt näher ans Wasser, auf die Brücke oder ans Ufer des Quelllaufs (über den Felsrücken erreichbar).',
       });
       return false;
     }
@@ -346,6 +410,7 @@ export const createWorldInteractionSlice: GameStateSlice<
       heldPaperBoatId: null,
       worldInteractionRevision: prev.worldInteractionRevision + 1,
       actionFeedback: zoneMsg,
+      ...paperBoatSavePatch(prev, prev.activePaperBoatIds, null),
     }));
     return true;
   },
@@ -369,13 +434,38 @@ export const createWorldInteractionSlice: GameStateSlice<
     }
     setPaperBoatHeldRuntime(nextSpec.id);
     playPaperRustleSound();
-    set((prev) => ({
-      heldPaperBoatId: nextSpec.id,
-      activePaperBoatIds: [...prev.activePaperBoatIds, nextSpec.id],
-      worldInteractionRevision: prev.worldInteractionRevision + 1,
-      actionFeedback: `${nextSpec.title} gefaltet — wähle eine Wasserstelle im Bach oder an der Quelle!`,
-    }));
+    set((prev) => {
+      const activePaperBoatIds = [...prev.activePaperBoatIds, nextSpec.id];
+      return {
+        heldPaperBoatId: nextSpec.id,
+        activePaperBoatIds,
+        worldInteractionRevision: prev.worldInteractionRevision + 1,
+        actionFeedback: `${nextSpec.title} gefaltet — wähle eine Wasserstelle in Reichweite im Bach oder an der Quelle!`,
+        ...paperBoatSavePatch(prev, activePaperBoatIds, nextSpec.id),
+      };
+    });
     return true;
+  },
+  syncPaperBoatPositionsToSave: () => {
+    const state = get();
+    const snapshot = snapshotPaperBoatRuntimes(
+      state.activePaperBoatIds,
+      state.heldPaperBoatId,
+    );
+    const saved = state.gardenSave.paperBoats ?? [];
+    const changed =
+      saved.length !== snapshot.length ||
+      snapshot.some((record, idx) => {
+        const prevRecord = saved[idx];
+        return (
+          !prevRecord ||
+          prevRecord.id !== record.id ||
+          prevRecord.location !== record.location ||
+          Math.hypot(prevRecord.x - record.x, prevRecord.z - record.z) > 0.35
+        );
+      });
+    if (!changed) return;
+    set((prev) => paperBoatSavePatch(prev, prev.activePaperBoatIds, prev.heldPaperBoatId));
   },
   inspectWorldFeature: (inspectId) => {
     const def = INTERACTIVE_INSPECTABLES.find((i) => i.id === inspectId);
@@ -397,6 +487,7 @@ export const createWorldInteractionSlice: GameStateSlice<
         def.isSecret && !alreadyFound
           ? [...prev.discoveredSecretFeatures, def.id]
           : prev.discoveredSecretFeatures;
+      const secretChanged = nextFound !== prev.discoveredSecretFeatures;
       return {
         inspectedFeature: {
           id: def.id,
@@ -406,6 +497,18 @@ export const createWorldInteractionSlice: GameStateSlice<
           loreTag: def.loreTag,
         },
         discoveredSecretFeatures: nextFound,
+        // Geheimnisse leben im Spielstand (und damit im Backup),
+        // der Store-Wert ist nur der reaktive Spiegel.
+        ...(secretChanged
+          ? {
+              gardenSave: {
+                ...prev.gardenSave,
+                discoveredSecretFeatureIds: nextFound,
+                updatedAt: Date.now(),
+              },
+              saveRevision: prev.saveRevision + 1,
+            }
+          : {}),
         worldInteractionRevision: prev.worldInteractionRevision + 1,
         actionFeedback:
           def.isSecret && !alreadyFound

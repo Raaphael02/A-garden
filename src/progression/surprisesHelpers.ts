@@ -9,6 +9,7 @@ import type {
 import type { AreaId, GardenSaveData } from '../storage/saveSchema';
 import { GARDEN_AREAS_MAP } from '../world/areasCatalog';
 import {
+  getAtmosphereElapsedSec,
   getEffectiveTimeOfDay,
   getEffectiveWeatherMode,
   isWeatherRaining,
@@ -270,15 +271,24 @@ export function isSurpriseConditionMet(
       return gardenSave.stats.plantedCount >= 1;
     }
     case 'watch-sunset': {
-      return getEffectiveTimeOfDay(timeOfDay) === 'golden';
+      return (
+        getEffectiveTimeOfDay(timeOfDay, getAtmosphereElapsedSec(now)) ===
+        'golden'
+      );
     }
     case 'time-of-day': {
       const targetTime = surprise.targetTimeOfDay ?? 'golden';
-      return getEffectiveTimeOfDay(timeOfDay) === targetTime;
+      return (
+        getEffectiveTimeOfDay(timeOfDay, getAtmosphereElapsedSec(now)) ===
+        targetTime
+      );
     }
     case 'rainy-day': {
       return isWeatherRaining(
-        getEffectiveWeatherMode(ctx.weatherMode ?? 'clear', Date.now() / 1000),
+        getEffectiveWeatherMode(
+          ctx.weatherMode ?? 'clear',
+          getAtmosphereElapsedSec(now),
+        ),
       );
     }
     case 'workbench-craft': {

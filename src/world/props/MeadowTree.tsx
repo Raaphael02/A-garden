@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { getProceduralTextureSet } from '../proceduralTextures';
 import { getFirstMeadowHeight } from '../terrainMath';
 import { useGameStore } from '../../state/useGameStore';
+import { getAtmosphereElapsedSec } from '../atmosphereCatalog';
+import { resolveWindForStoreState } from '../windSystem';
 import { MEADOW_HERO_TREE_POS } from './firstMeadowPropLayout';
 
 function createTaperedBranchGeometry(
@@ -224,7 +226,14 @@ export function MeadowTree() {
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
-    const gust = 1 + Math.sin(t * 0.35) * 0.28 + Math.cos(t * 0.72) * 0.14;
+    const wind = resolveWindForStoreState(
+      useGameStore.getState(),
+      getAtmosphereElapsedSec(),
+    );
+    const gust =
+      (1 + Math.sin(t * 0.35) * 0.28 + Math.cos(t * 0.72) * 0.14) *
+      wind.swayMultiplier *
+      0.85;
     if (canopyGroupRef.current) {
       canopyGroupRef.current.rotation.z = Math.sin(t * 0.55) * 0.018 * gust;
       canopyGroupRef.current.rotation.x = Math.cos(t * 0.42) * 0.013 * gust;

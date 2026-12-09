@@ -223,7 +223,7 @@ export interface OuterLandmarkSetup {
   pavilion: { x: number; z: number; rotY: number; roof: string };
 }
 
-export function getOuterLandmarkSetup(areaId: AreaId): OuterLandmarkSetup {
+function getOuterLandmarkSetup(areaId: AreaId): OuterLandmarkSetup {
   switch (areaId) {
     case 'first-meadow':
       return {
@@ -292,7 +292,7 @@ interface OuterWorldPlacements {
 
 const outerPlacementCache = new Map<AreaId, OuterWorldPlacements>();
 
-export function getOuterWorldPlacements(areaId: AreaId): OuterWorldPlacements {
+function getOuterWorldPlacements(areaId: AreaId): OuterWorldPlacements {
   const cached = outerPlacementCache.get(areaId);
   if (cached) return cached;
 

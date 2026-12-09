@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { playGentleSurpriseSound } from '../../audio/gentleSounds';
-import { characterMotionState } from '../../character/characterState';
 import { useGameStore } from '../../state/useGameStore';
 import type { AreaId } from '../../storage/saveSchema';
 import { getAreaHeight } from '../terrainMath';
@@ -31,7 +30,6 @@ export interface HiddenEasterEggSpec {
   kind: 'gnome' | 'clover' | 'owl' | 'wishjar' | 'heart-lantern' | 'fox' | 'crystal' | 'boat';
 }
 
-const EASTER_EGG_STORAGE_KEY = 'a-garden-for-you:easter-eggs-v1';
 
 const dynamicEggPositions = new Map<string, { x: number; z: number }>();
 
@@ -134,46 +132,37 @@ export const HIDDEN_EASTER_EGGS: HiddenEasterEggSpec[] = [
   },
 ];
 
-function loadFoundEasterEggIds(): string[] {
-  try {
-    const raw = window.localStorage.getItem(EASTER_EGG_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((v): v is string => typeof v === 'string')
-      : [];
-  } catch {
-    return [];
-  }
-}
-
 export function isEasterEggDiscovered(id: string): boolean {
-  return loadFoundEasterEggIds().includes(id);
+  return (
+    useGameStore.getState().gardenSave.discoveredEasterEggIds?.includes(id) ??
+    false
+  );
 }
 
 export function discoverEasterEgg(
   egg: HiddenEasterEggSpec,
   suffix = '',
 ): void {
-  const existing = loadFoundEasterEggIds();
+  const state = useGameStore.getState();
+  const existing = state.gardenSave.discoveredEasterEggIds ?? [];
   const isNew = !existing.includes(egg.id);
   if (isNew) {
-    try {
-      window.localStorage.setItem(
-        EASTER_EGG_STORAGE_KEY,
-        JSON.stringify([...existing, egg.id]),
-      );
-    } catch {
-      // Ignore quota errors cleanly
-    }
+    // Im Spielstand speichern (Backup inklusive) statt im alten
+    // separaten localStorage-Key; Migration siehe saveSlice.
+    state.updateGardenSave((prev) => ({
+      ...prev,
+      discoveredEasterEggIds: [
+        ...(prev.discoveredEasterEggIds ?? []),
+        egg.id,
+      ],
+      updatedAt: Date.now(),
+    }));
   }
   playGentleSurpriseSound();
   const count = isNew ? existing.length + 1 : existing.length;
-  useGameStore
-    .getState()
-    .setActionFeedback(
-      `${egg.discoveryMessage} (${count}/${HIDDEN_EASTER_EGGS.length})${suffix}`,
-    );
+  state.setActionFeedback(
+    `${egg.discoveryMessage} (${count}/${HIDDEN_EASTER_EGGS.length})${suffix}`,
+  );
 }
 
 function EasterEggMesh({
@@ -439,6 +428,7 @@ function PaperBoatsFleetLayer({
   const floatRefs = useRef<Record<string, THREE.Group | null>>({});
   const glowRefs = useRef<Record<string, THREE.Mesh | null>>({});
   const runtimesScratchRef = useRef<PaperBoatRuntime[]>([]);
+  const lastBoatSaveSyncRef = useRef(-10);
 
   useEffect(() => {
     for (let i = 0; i < activePaperBoatIds.length; i++) {
@@ -477,6 +467,12 @@ function PaperBoatsFleetLayer({
     }
 
     stepPaperBoatSimulationFrame(list, elapsed, delta);
+
+    // Persist drifted boat positions throttled (only writes on movement).
+    if (elapsed - lastBoatSaveSyncRef.current > 8) {
+      lastBoatSaveSyncRef.current = elapsed;
+      useGameStore.getState().syncPaperBoatPositionsToSave();
+    }
 
     for (let i = 0; i < list.length; i++) {
       const rt = list[i];
@@ -517,22 +513,11 @@ function PaperBoatsFleetLayer({
   const handleBoatClick = (e: ThreeEvent<MouseEvent>, boatId: string) => {
     if (e.delta > 6) return;
     e.stopPropagation();
-    const state = useGameStore.getState();
     const rt = ensurePaperBoatRuntime(boatId);
     if (rt.location !== 'water') return;
 
-    if (state.cameraMode === 'character') {
-      const dist = Math.hypot(
-        rt.x - characterMotionState.x,
-        rt.z - characterMotionState.z,
-      );
-      if (dist > 4.6 || Math.abs(rt.y - characterMotionState.y) > 1.9) {
-        state.setActionFeedback(
-          'Tritt näher ans Wasser oder auf die Brücke, um das Papierboot aufzunehmen.',
-        );
-        return;
-      }
-    }
+    // Reach (incl. height window, also in free camera) is enforced
+    // centrally in pickUpPaperBoat, identical to the E key.
 
     if (
       boatId === 'egg-paperboat-brook' &&
@@ -540,9 +525,10 @@ function PaperBoatsFleetLayer({
       !isEasterEggDiscovered('egg-paperboat-brook')
     ) {
       const picked = pickUpPaperBoat(boatId, { silentFeedback: true });
+      if (!picked) return;
       discoverEasterEgg(
         primaryBoatEgg,
-        picked ? ' — Du hältst das Boot nun in der Hand.' : '',
+        ' — Du hältst das Boot nun in der Hand.',
       );
       onBoatEggDiscovered();
       document.body.style.cursor = 'auto';
@@ -618,6 +604,8 @@ function PaperBoatsFleetLayer({
 
 export function HiddenEasterEggsLayer() {
   const currentArea = useGameStore((state) => state.currentArea);
+  // Reaktiv auf entdeckte Eggs (Spielstand), statt localStorage zu pollen.
+  useGameStore((state) => state.gardenSave.discoveredEasterEggIds);
   const [, setFoundVersion] = useState(0);
 
   const areaEggs = useMemo(

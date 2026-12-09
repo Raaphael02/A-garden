@@ -7,6 +7,7 @@ import { useGameStore } from '../../state/useGameStore';
 import type { AreaId } from '../../storage/saveSchema';
 import {
   createAtmosphereFrameState,
+  getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
   resolveAtmosphereFrame,
 } from '../atmosphereCatalog';
@@ -642,13 +643,13 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     sharedPropResources,
   ]);
 
-  useFrame(({ clock }) => {
-    const elapsed = clock.getElapsedTime();
-    const { timeOfDay, weatherMode } = getEffectiveAtmosphereModes(
+  useFrame(() => {
+    const elapsed = getAtmosphereElapsedSec();
+    const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
       useGameStore.getState(),
       elapsed,
     );
-    resolveAtmosphereFrame(timeOfDay, weatherMode, elapsed, atmosphereState);
+    resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, elapsed, atmosphereState);
     const glow = Math.max(0.28, atmosphereState.lanternGlowFactor);
     sharedPropResources.lanternGlassMat.emissiveIntensity = 0.48 + glow * 1.45;
   });

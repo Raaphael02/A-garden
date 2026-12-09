@@ -236,7 +236,7 @@ export interface GameState {
     name: string;
     personalityId: PetPersonalityId;
     homeAreaId?: AreaId | 'all';
-  }) => PetCompanionRecord;
+  }) => PetCompanionRecord | null;
   updatePetCompanion: (
     petId: string,
     patch: {
@@ -267,6 +267,7 @@ export interface GameState {
     parentBId: string,
     areaId: AreaId,
   ) => boolean;
+  hatchReadyEggs: () => boolean;
   hydrateGardenSave: (data: GardenSaveData) => void;
   hydratePersonalContent: (vault: PersonalContentVault) => void;
   updateGardenSave: (updater: (prev: GardenSaveData) => GardenSaveData) => void;
@@ -330,6 +331,7 @@ export interface GameState {
   launchHeldPaperBoatAt: (x: number, z: number) => boolean;
   launchHeldPaperBoatNearCharacter: () => boolean;
   foldExtraPaperBoat: () => boolean;
+  syncPaperBoatPositionsToSave: () => void;
   inspectWorldFeature: (inspectId: string) => void;
   closeInspectedFeature: () => void;
   openTelescopeModal: () => void;

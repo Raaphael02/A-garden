@@ -59,7 +59,7 @@ export interface CharacterVirtualInput {
   lookDeltaY: number;
 }
 
-export function getAreaSpawnPoint(
+function getAreaSpawnPoint(
   areaId: AreaId,
   fromAreaId?: AreaId | null,
 ): {

@@ -7,6 +7,7 @@ import type {
 } from '../storage/personalContentSchema';
 import type { AreaId, GardenSaveData, PlantInstanceRecord } from '../storage/saveSchema';
 import {
+  getAtmosphereElapsedSec,
   getEffectiveTimeOfDay,
   getEffectiveWeatherMode,
   isWeatherRaining,
@@ -333,6 +334,7 @@ export function isCustomMomentUnlocked(
   timeOfDay: TimeOfDayMode,
   weatherMode: WeatherMode = 'clear',
   currentArea?: AreaId,
+  nowMs: number = Date.now(),
 ): boolean {
   if (!moment.enabled) return false;
   const cond = moment.unlockCondition;
@@ -363,10 +365,13 @@ export function isCustomMomentUnlocked(
         : gardenSave.unlockedMemoryIds.length >= 1;
     case 'time-of-day':
       if (!cond.targetTimeOfDay) return true;
-      return getEffectiveTimeOfDay(timeOfDay) === cond.targetTimeOfDay;
+      return (
+        getEffectiveTimeOfDay(timeOfDay, getAtmosphereElapsedSec(nowMs)) ===
+        cond.targetTimeOfDay
+      );
     case 'rainy-day':
       return isWeatherRaining(
-        getEffectiveWeatherMode(weatherMode, Date.now() / 1000),
+        getEffectiveWeatherMode(weatherMode, getAtmosphereElapsedSec(nowMs)),
       );
     case 'workbench-craft':
       return hasAnyCraftedWorkbenchKeepsake(gardenSave);

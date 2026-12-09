@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import {
   setHerbalAudioModulation,
   stopAllAmbientSoundscapes,
@@ -10,23 +10,52 @@ import {
   getHerbEffectStrength,
   useGameStore,
 } from '../state/useGameStore';
+import {
+  getAtmosphereElapsedSec,
+  getEffectiveAtmosphereModes,
+} from './atmosphereCatalog';
 
 export function AmbientSoundscapeController() {
   const currentArea = useGameStore((state) => state.currentArea);
   const weatherMode = useGameStore((state) => state.weatherMode);
   const timeOfDay = useGameStore((state) => state.timeOfDay);
+  const photoModeActive = useGameStore((state) => state.photoModeActive);
+  const photoTimeOverride = useGameStore((state) => state.photoTimeOverride);
+  const photoWeatherOverride = useGameStore(
+    (state) => state.photoWeatherOverride,
+  );
   const playerInsideGardenHouse = useGameStore(
     (state) => state.playerInsideGardenHouse,
   );
   const herbEffect = useGameStore((state) => state.herbEffect);
+  const lastSoundscapeKeyRef = useRef<string | null>(null);
+
+  // Das Audio bekommt nur aufgelöste Modi (nie 'auto'), damit Vogel-/
+  // Grillen- und Regengeräusche zur sichtbaren Tagesphase und zum
+  // sichtbaren Wetter passen. `force` umgeht die Deduplizierung, z. B.
+  // nach der ersten Nutzer-Geste, wenn der AudioContext erst läuft.
+  const syncAmbientSoundscape = useCallback((force = false) => {
+    const state = useGameStore.getState();
+    const { resolvedTimeOfDay, resolvedWeather } =
+      getEffectiveAtmosphereModes(state, getAtmosphereElapsedSec());
+    const key = [
+      state.currentArea,
+      resolvedWeather,
+      resolvedTimeOfDay,
+      state.playerInsideGardenHouse,
+    ].join('|');
+    if (!force && lastSoundscapeKeyRef.current === key) return;
+    lastSoundscapeKeyRef.current = key;
+    updateAmbientSoundscape({
+      areaId: state.currentArea,
+      weatherMode: resolvedWeather,
+      timeOfDay: resolvedTimeOfDay,
+      isInsideHouse: state.playerInsideGardenHouse,
+    });
+  }, []);
 
   useEffect(() => {
-    updateAmbientSoundscape({
-      areaId: currentArea,
-      weatherMode,
-      timeOfDay,
-      isInsideHouse: playerInsideGardenHouse,
-    });
+    syncAmbientSoundscape();
     updateSpatialWaterAudio(
       currentArea,
       characterMotionState.x,
@@ -34,7 +63,27 @@ export function AmbientSoundscapeController() {
       characterMotionState.y,
       playerInsideGardenHouse,
     );
-  }, [currentArea, weatherMode, timeOfDay, playerInsideGardenHouse]);
+  }, [
+    currentArea,
+    weatherMode,
+    timeOfDay,
+    photoModeActive,
+    photoTimeOverride,
+    photoWeatherOverride,
+    playerInsideGardenHouse,
+    syncAmbientSoundscape,
+  ]);
+
+  // Der Auto-Zyklus läuft ohne Store-Änderung weiter: regelmäßig neu
+  // auflösen, gesendet wird nur bei einem tatsächlichen Phasenwechsel.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      syncAmbientSoundscape();
+    }, 1000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [syncAmbientSoundscape]);
 
   useEffect(() => {
     const waterTimer = window.setInterval(() => {
@@ -78,12 +127,7 @@ export function AmbientSoundscapeController() {
   useEffect(() => {
     const handleFirstGesture = () => {
       const state = useGameStore.getState();
-      updateAmbientSoundscape({
-        areaId: state.currentArea,
-        weatherMode: state.weatherMode,
-        timeOfDay: state.timeOfDay,
-        isInsideHouse: state.playerInsideGardenHouse,
-      });
+      syncAmbientSoundscape(true);
       updateSpatialWaterAudio(
         state.currentArea,
         characterMotionState.x,
@@ -103,7 +147,7 @@ export function AmbientSoundscapeController() {
       window.removeEventListener('keydown', handleFirstGesture);
       stopAllAmbientSoundscapes();
     };
-  }, []);
+  }, [syncAmbientSoundscape]);
 
   return null;
 }

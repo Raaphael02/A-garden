@@ -5,7 +5,12 @@ import {
   GARDEN_CONSTELLATIONS,
   getCelestialSkySnapshot,
 } from '../world/celestialCatalog';
-import { createAtmosphereFrameState, resolveAtmosphereFrame } from '../world/atmosphereCatalog';
+import {
+  createAtmosphereFrameState,
+  getAtmosphereElapsedSec,
+  getEffectiveTimeOfDay,
+  resolveAtmosphereFrame,
+} from '../world/atmosphereCatalog';
 
 const CONSTELLATION_PATTERNS: Record<
   string,
@@ -105,15 +110,17 @@ export function StarTelescopeModal() {
   const setActionFeedback = useGameStore((state) => state.setActionFeedback);
 
   const [selectedId, setSelectedId] = useState(GARDEN_CONSTELLATIONS[0].id);
-  const [tickSec, setTickSec] = useState(() => Math.floor(performance.now() / 1000));
+  const [tickSec, setTickSec] = useState(() =>
+    Math.floor(getAtmosphereElapsedSec()),
+  );
 
   useEffect(() => {
     if (!open) return;
     // Show the current second immediately, then tick via the interval.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setTickSec(Math.floor(performance.now() / 1000));
+    setTickSec(Math.floor(getAtmosphereElapsedSec()));
     const timer = window.setInterval(() => {
-      setTickSec(Math.floor(performance.now() / 1000));
+      setTickSec(Math.floor(getAtmosphereElapsedSec()));
     }, 1000);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -334,7 +341,7 @@ export function StarTelescopeModal() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
-              {timeOfDay !== 'night' && (
+              {getEffectiveTimeOfDay(timeOfDay, tickSec) !== 'night' && (
                 <button
                   type="button"
                   onClick={() => {

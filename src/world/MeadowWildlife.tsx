@@ -11,6 +11,7 @@ import { useGameStore } from '../state/useGameStore';
 import type { AreaId } from '../storage/saveSchema';
 import {
   createAtmosphereFrameState,
+  getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
   isWeatherRaining,
   resolveAtmosphereFrame,
@@ -25,9 +26,13 @@ import {
 import {
   POND_CENTER,
   POND_WATER_Y,
+  WHISPERING_BROOK_WATERFALL_POOL,
   getAreaHeight,
+  getWhisperingBrookStreamCenterZ,
+  getWhisperingBrookWaterSurfaceY,
 } from './terrainMath';
 import { getProceduralTextureSet } from './proceduralTextures';
+import { getDragonflyActivity } from './wildlifeActivity';
 
 const BIRD_FEATHER_N = new THREE.Vector2(0.32, 0.32);
 
@@ -249,6 +254,7 @@ interface DragonflyConfig {
   phase: number;
   radiusX: number;
   radiusZ: number;
+  habitat: 'pond' | 'brook-stream' | 'brook-pool';
 }
 
 const DRAGONFLIES: DragonflyConfig[] = [
@@ -258,6 +264,7 @@ const DRAGONFLIES: DragonflyConfig[] = [
     phase: 0.0,
     radiusX: 1.45,
     radiusZ: 0.95,
+    habitat: 'pond',
   },
   {
     color: '#6ec4a6',
@@ -265,6 +272,23 @@ const DRAGONFLIES: DragonflyConfig[] = [
     phase: 2.8,
     radiusX: 1.15,
     radiusZ: 1.35,
+    habitat: 'pond',
+  },
+  {
+    color: '#5a8fd6',
+    speed: 0.5,
+    phase: 1.4,
+    radiusX: 4.6,
+    radiusZ: 0.55,
+    habitat: 'brook-stream',
+  },
+  {
+    color: '#7fc46e',
+    speed: 0.58,
+    phase: 4.1,
+    radiusX: 1.55,
+    radiusZ: 1.55,
+    habitat: 'brook-pool',
   },
 ];
 
@@ -371,6 +395,7 @@ export function MeadowWildlife() {
   const fireflyMeshRef = useRef<THREE.InstancedMesh>(null);
   const butterflyScaleRef = useRef(0.9);
   const fireflyFadeRef = useRef(0.0);
+  const dragonflyActivityRef = useRef(1);
   const lastGlobalBirdAudioRef = useRef(-10);
   const initializedAreaRef = useRef<AreaId | null>(null);
 
@@ -505,10 +530,17 @@ export function MeadowWildlife() {
     const t = clock.getElapsedTime();
     const state = useGameStore.getState();
     const { gardenSave, currentArea: areaId } = state;
-    const { timeOfDay, weatherMode, resolvedWeather } =
-      getEffectiveAtmosphereModes(state, t);
+    const atmosphereElapsed = getAtmosphereElapsedSec();
+    const { rawTimeOfDay, rawWeatherMode, resolvedTimeOfDay, resolvedWeather } =
+      getEffectiveAtmosphereModes(state, atmosphereElapsed);
 
-    resolveAtmosphereFrame(timeOfDay, weatherMode, t, atmosphereTarget, areaId);
+    resolveAtmosphereFrame(
+      rawTimeOfDay,
+      rawWeatherMode,
+      atmosphereElapsed,
+      atmosphereTarget,
+      areaId,
+    );
 
     butterflyScaleRef.current = THREE.MathUtils.damp(
       butterflyScaleRef.current,
@@ -570,33 +602,98 @@ export function MeadowWildlife() {
       if (rw) rw.rotation.z = -flap;
     }
 
-    // 2. Pond dragonflies gliding over the First Meadow pond
-    const dFactor = Math.max(0.15, bScale);
+    // 2. Dragonflies gliding over the First Meadow pond and the brook.
+    // Nachts/bei Dämmerung ruhen sie am Ufer statt weiterzufliegen.
+    dragonflyActivityRef.current = THREE.MathUtils.damp(
+      dragonflyActivityRef.current,
+      getDragonflyActivity(resolvedTimeOfDay, resolvedWeather),
+      1.8,
+      delta,
+    );
+    const dAct = dragonflyActivityRef.current;
     for (let i = 0; i < DRAGONFLIES.length; i++) {
       const group = dragonflyRefs.current[i];
       if (!group) continue;
-      if (isWeatherRaining(resolvedWeather) || areaId !== 'first-meadow') {
+      const cfg = DRAGONFLIES[i];
+      const inHabitat =
+        cfg.habitat === 'pond'
+          ? areaId === 'first-meadow'
+          : areaId === 'whispering-brook';
+      if (isWeatherRaining(resolvedWeather) || !inHabitat) {
         group.visible = false;
         continue;
       }
       group.visible = true;
 
-      const cfg = DRAGONFLIES[i];
       const a = t * cfg.speed + cfg.phase;
       const nextA = a + 0.04;
-      const x = POND_CENTER.x + Math.cos(a) * cfg.radiusX;
-      const z = POND_CENTER.z + Math.sin(a * 2) * cfg.radiusZ * 0.55;
-      const nextX = POND_CENTER.x + Math.cos(nextA) * cfg.radiusX;
-      const nextZ = POND_CENTER.z + Math.sin(nextA * 2) * cfg.radiusZ * 0.55;
-      const y = POND_WATER_Y + 0.34 + Math.sin(t * 3.2 + cfg.phase) * 0.07;
+      let x: number;
+      let z: number;
+      let nextX: number;
+      let nextZ: number;
+      let y: number;
+      if (cfg.habitat === 'pond') {
+        x = POND_CENTER.x + Math.cos(a) * cfg.radiusX;
+        z = POND_CENTER.z + Math.sin(a * 2) * cfg.radiusZ * 0.55;
+        nextX = POND_CENTER.x + Math.cos(nextA) * cfg.radiusX;
+        nextZ = POND_CENTER.z + Math.sin(nextA * 2) * cfg.radiusZ * 0.55;
+        y = POND_WATER_Y + 0.34 + Math.sin(t * 3.2 + cfg.phase) * 0.07;
+      } else if (cfg.habitat === 'brook-stream') {
+        // Patrols a reach of the channel, following its winding centreline.
+        x = -5.6 + Math.sin(a * 0.42) * cfg.radiusX;
+        z =
+          getWhisperingBrookStreamCenterZ(x) +
+          Math.sin(a * 1.7) * cfg.radiusZ;
+        nextX = -5.6 + Math.sin(nextA * 0.42) * cfg.radiusX;
+        nextZ =
+          getWhisperingBrookStreamCenterZ(nextX) +
+          Math.sin(nextA * 1.7) * cfg.radiusZ;
+        y =
+          getWhisperingBrookWaterSurfaceY(x, z) +
+          0.3 +
+          Math.sin(t * 3.0 + cfg.phase) * 0.06;
+      } else {
+        x = WHISPERING_BROOK_WATERFALL_POOL.x + Math.cos(a) * cfg.radiusX;
+        z = WHISPERING_BROOK_WATERFALL_POOL.z + Math.sin(a) * cfg.radiusZ;
+        nextX =
+          WHISPERING_BROOK_WATERFALL_POOL.x + Math.cos(nextA) * cfg.radiusX;
+        nextZ =
+          WHISPERING_BROOK_WATERFALL_POOL.z + Math.sin(nextA) * cfg.radiusZ;
+        y =
+          getWhisperingBrookWaterSurfaceY(x, z) +
+          0.36 +
+          Math.sin(t * 2.7 + cfg.phase) * 0.07;
+      }
 
-      group.position.set(x, y, z);
+      // Ruheplatz am Gewässerrand; Flugposition wird per Aktivität
+      // eingeblendet, damit der Übergang nicht springt.
+      const restX =
+        cfg.habitat === 'pond'
+          ? POND_CENTER.x + cfg.radiusX + 0.55
+          : cfg.habitat === 'brook-stream'
+            ? -5.6 + cfg.radiusX
+            : WHISPERING_BROOK_WATERFALL_POOL.x + cfg.radiusX + 0.4;
+      const restZ =
+        cfg.habitat === 'pond'
+          ? POND_CENTER.z + (i % 2 === 0 ? 0.9 : -0.9)
+          : cfg.habitat === 'brook-stream'
+            ? getWhisperingBrookStreamCenterZ(restX) + 0.75
+            : WHISPERING_BROOK_WATERFALL_POOL.z + 0.6;
+      const restY =
+        cfg.habitat === 'pond'
+          ? POND_WATER_Y + 0.14
+          : getWhisperingBrookWaterSurfaceY(restX, restZ) + 0.16;
+      group.position.set(
+        THREE.MathUtils.lerp(restX, x, dAct),
+        THREE.MathUtils.lerp(restY, y, dAct),
+        THREE.MathUtils.lerp(restZ, z, dAct),
+      );
       group.rotation.y = Math.atan2(nextX - x, nextZ - z);
-      group.scale.setScalar(0.85 + dFactor * 0.15);
+      group.scale.setScalar(1);
 
       const wingPair = dragonflyWingRefs.current[i];
       if (wingPair) {
-        wingPair.rotation.z = Math.sin(t * 24 + i) * 0.28;
+        wingPair.rotation.z = Math.sin(t * 24 + i) * 0.28 * dAct;
       }
     }
 
@@ -635,7 +732,7 @@ export function MeadowWildlife() {
     const showBirds =
       areaId !== 'greenhouse' &&
       !isWeatherRaining(resolvedWeather) &&
-      timeOfDay !== 'night';
+      resolvedTimeOfDay !== 'night';
 
     const playerX = characterMotionState.x;
     const playerY = characterMotionState.y;
@@ -1202,6 +1299,40 @@ export function MeadowWildlife() {
         args={[fireflyGeometry, fireflyMaterial, FIREFLY_COUNT]}
         frustumCulled={false}
       />
+
+      {/* Vogelnest mit Eiern am ersten Baum-/Häuschenplatz des Gebiets */}
+      {(() => {
+        const nestPerch =
+          perches.find((perch) => perch.kind === 'tree') ??
+          perches.find((perch) => perch.kind === 'birdhouse');
+        if (!nestPerch) return null;
+        return (
+          <group position={[nestPerch.x + 0.16, nestPerch.y - 0.04, nestPerch.z + 0.1]}>
+            <mesh rotation={[Math.PI / 2, 0, 0]} scale={[1, 1, 0.55]} castShadow>
+              <torusGeometry args={[0.085, 0.032, 8, 18]} />
+              <meshStandardMaterial color="#7a5c3e" roughness={0.95} />
+            </mesh>
+            <mesh position={[0, -0.018, 0]} scale={[1, 0.45, 1]}>
+              <sphereGeometry args={[0.082, 12, 10]} />
+              <meshStandardMaterial color="#8a6b48" roughness={0.95} />
+            </mesh>
+            {[
+              [-0.032, 0.012, 0.01],
+              [0.03, 0.014, -0.018],
+              [0.002, 0.02, 0.038],
+            ].map(([x, y, z], i) => (
+              <mesh key={i} position={[x, y, z]} scale={[0.82, 1.05, 0.82]} castShadow>
+                <sphereGeometry args={[0.026, 12, 10]} />
+                <meshPhysicalMaterial
+                  color={i === 1 ? '#cfe3dd' : '#e8f0e4'}
+                  roughness={0.5}
+                  clearcoat={0.3}
+                />
+              </mesh>
+            ))}
+          </group>
+        );
+      })()}
 
       {/* Living Multi-Species Garden Songbirds */}
       {MEADOW_BIRD_SEEDS.map((seed, idx) => {

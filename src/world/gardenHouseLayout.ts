@@ -222,7 +222,7 @@ export interface HouseCameraBoxCollider {
 export const GARDEN_HOUSE_ROOF_PITCH = Math.PI / 4.75;
 const ROOF_TAN_PITCH = Math.tan(GARDEN_HOUSE_ROOF_PITCH);
 
-export function getGardenHouseRoofUndersideLocalY(worldX: number): number {
+function getGardenHouseRoofUndersideLocalY(worldX: number): number {
   const lx = Math.abs(worldX - GARDEN_HOUSE_CENTER.x);
   const span = Math.max(0, GARDEN_HOUSE_HALF_W - lx);
   return GARDEN_HOUSE_FLOOR_LOCAL_Y + GARDEN_HOUSE_WALL_HEIGHT + span * ROOF_TAN_PITCH;

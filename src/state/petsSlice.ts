@@ -1,12 +1,71 @@
 import { characterMotionState } from '../character/characterState';
 import { playGentleSurpriseSound, playPetSound } from '../audio/gentleSounds';
-import { type PetCompanionRecord } from '../storage/personalContentSchema';
-import { PET_PERSONALITY_MAP, PET_SPECIES_MAP, requestAllPetsCallToPlayer } from '../world/petCatalog';
+import {
+  MAX_PET_COMPANIONS,
+  sanitizePetCompanionReferences,
+  type PetCompanionRecord,
+  type PetEggRecord,
+} from '../storage/personalContentSchema';
+import {
+  EGG_INCUBATION_MS,
+  decideBreedingAttempt,
+  eggHatchState,
+  inheritCoatVariant,
+  inheritPersonalityId,
+  resolveOffspringHomeArea,
+  rollLitterSize,
+} from '../world/petBreeding';
+import {
+  getAtmosphereElapsedSec,
+  getEffectiveAtmosphereModes,
+} from '../world/atmosphereCatalog';
+import {
+  PET_PERSONALITY_MAP,
+  PET_SPECIES_MAP,
+  getPreferredHabitatForSpecies,
+  petRuntimeRegistry,
+  requestAllPetsCallToPlayer,
+} from '../world/petCatalog';
 import type {
   GameState,
   GameStateSlice,
 } from './gameStateTypes';
 import { gameRandom } from '../core/random';
+
+const BABY_NAMES_BY_SPECIES: Record<string, string[]> = {
+  rabbit: ['Hoppel', 'Flocke', 'Kleechen', 'Wuschel', 'Möhrchen'],
+  cat: ['Miezchen', 'Samtpfote', 'Sternchen', 'Krümel', 'Mondchen'],
+  dog: ['Welpi', 'Taps', 'Bello', 'Fleck', 'Keks'],
+  hedgehog: ['Stachelchen', 'Krümel', 'Nuss', 'Piekser', 'Mooschen'],
+  duck: ['Küken', 'Platsch', 'Flausch', 'Watschel', 'Seerosen'],
+};
+
+function pickBabyName(
+  type: PetCompanionRecord['type'],
+  usedNames: ReadonlySet<string>,
+): string {
+  const pool = BABY_NAMES_BY_SPECIES[type] ?? ['Kleines'];
+  const free = pool.filter((name) => !usedNames.has(name));
+  return gameRandom.pick(free.length > 0 ? free : pool) ?? pool[0];
+}
+
+/** Jungtier erscheint bei den Eltern, ersatzweise im Art-Habitat. */
+function offspringSpawnHint(
+  parentAId: string,
+  parentBId: string,
+  areaId: Parameters<typeof getPreferredHabitatForSpecies>[0],
+  type: PetCompanionRecord['type'],
+): PetCompanionRecord['spawnHint'] {
+  const rtA = petRuntimeRegistry.get(parentAId);
+  const rtB = petRuntimeRegistry.get(parentBId);
+  if (rtA && rtB) {
+    return { areaId, x: (rtA.x + rtB.x) / 2, z: (rtA.z + rtB.z) / 2 };
+  }
+  const rt = rtA ?? rtB;
+  if (rt) return { areaId, x: rt.x, z: rt.z };
+  const habitat = getPreferredHabitatForSpecies(areaId, type);
+  return { areaId, x: habitat.x, z: habitat.z };
+}
 
 /** Tiergefährten: Pflege, Simulation und Nachwuchs. */
 export const createPetsSlice: GameStateSlice<
@@ -22,9 +81,16 @@ export const createPetsSlice: GameStateSlice<
   | 'feedPetCompanion'
   | 'syncPetSimulationBatch'
   | 'trySpawnOffspring'
+  | 'hatchReadyEggs'
   >
 > = (set, get) => ({
   addPetCompanion: ({ type, name, personalityId, homeAreaId = 'all' }) => {
+    if ((get().personalContent.petCompanions?.length ?? 0) >= MAX_PET_COMPANIONS) {
+      set({
+        actionFeedback: `Der Garten ist mit ${MAX_PET_COMPANIONS} Begleitern voll – erst muss jemand ins Gartenhaus umziehen.`,
+      });
+      return null;
+    }
     const now = Date.now();
     const species = PET_SPECIES_MAP[type];
     const personalityDef = PET_PERSONALITY_MAP[personalityId];
@@ -103,7 +169,9 @@ export const createPetsSlice: GameStateSlice<
         personalContent: {
           ...prev.personalContent,
           updatedAt: now,
-          petCompanions: existing.filter((p) => p.id !== petId),
+          petCompanions: sanitizePetCompanionReferences(
+            existing.filter((p) => p.id !== petId),
+          ),
         },
         personalContentRevision: prev.personalContentRevision + 1,
       };
@@ -263,62 +331,200 @@ export const createPetsSlice: GameStateSlice<
   trySpawnOffspring: (parentAId, parentBId, areaId) => {
     const state = get();
     const existing = state.personalContent.petCompanions ?? [];
-    if (existing.length >= 6) return false;
-    const parentA = existing.find((p) => p.id === parentAId);
-    const parentB = existing.find((p) => p.id === parentBId);
-    if (!parentA || !parentB || parentA.type !== parentB.type) return false;
-    if (
-      (parentA.growthStage ?? 'adult') !== 'adult' ||
-      (parentB.growthStage ?? 'adult') !== 'adult'
-    ) {
-      return false;
-    }
-    if ((parentA.hunger ?? 80) < 60 || (parentB.hunger ?? 80) < 60) return false;
-    if ((parentA.thirst ?? 80) < 60 || (parentB.thirst ?? 80) < 60) return false;
-    // Prevent uncontrolled multiplication: max 1 juvenile per parent pair
-    const hasExistingOffspring = existing.some(
-      (p) =>
-        p.parentIds &&
-        ((p.parentIds[0] === parentAId && p.parentIds[1] === parentBId) ||
-          (p.parentIds[0] === parentBId && p.parentIds[1] === parentAId)),
-    );
-    if (hasExistingOffspring) return false;
-
-    const babyNamesBySpecies: Record<string, string[]> = {
-      rabbit: ['Hoppel', 'Flocke', 'Kleechen'],
-      cat: ['Miezchen', 'Samtpfote', 'Sternchen'],
-      dog: ['Welpi', 'Taps', 'Bello'],
-      hedgehog: ['Stachelchen', 'Krümel', 'Nuss'],
-      duck: ['Küken', 'Platsch', 'Flausch'],
-    };
-    const pool = babyNamesBySpecies[parentA.type] ?? ['Kleines'];
-    const babyName = pool[existing.length % pool.length];
     const now = Date.now();
+    const { resolvedTimeOfDay } = getEffectiveAtmosphereModes(
+      state,
+      getAtmosphereElapsedSec(),
+    );
+    const attempt = decideBreedingAttempt(
+      existing,
+      parentAId,
+      parentBId,
+      now,
+      gameRandom.next,
+      { month: new Date(now).getMonth(), timeOfDay: resolvedTimeOfDay },
+      state.personalContent.petEggs ?? [],
+    );
+    if (attempt.outcome === 'bond') {
+      // Paarbindung: beide Partner merken sich einander (persistiert).
+      playGentleSurpriseSound('wind-bell');
+      set((prev) => ({
+        actionFeedback: `${attempt.parentA.name} und ${attempt.parentB.name} haben sich gefunden und bleiben nun ein Paar!`,
+        personalContent: {
+          ...prev.personalContent,
+          updatedAt: now,
+          petCompanions: (prev.personalContent.petCompanions ?? []).map((pet) =>
+            pet.id === parentAId
+              ? { ...pet, partnerId: parentBId }
+              : pet.id === parentBId
+                ? { ...pet, partnerId: parentAId }
+                : pet,
+          ),
+        },
+        personalContentRevision: prev.personalContentRevision + 1,
+      }));
+      return true;
+    }
+    if (attempt.outcome !== 'offspring') return false;
+    const { parentA, parentB } = attempt;
+
     const species = PET_SPECIES_MAP[parentA.type];
-    const offspring: PetCompanionRecord = {
-      id: `pet-offspring-${now}-${gameRandom.idSuffix(4)}`,
-      type: parentA.type,
-      name: babyName,
-      personality: 'Verspielt & munter',
-      personalityId: 'playful',
-      homeAreaId: areaId,
-      createdAt: now,
-      hunger: 85,
-      thirst: 85,
-      energy: 95,
-      mood: 96,
-      growthStage: 'juvenile',
-      parentIds: [parentAId, parentBId],
-      coatVariant: ((parentA.coatVariant ?? 0) + 1) % 3,
-    };
+    const markParentsBred = (pets: PetCompanionRecord[]) =>
+      pets.map((pet) =>
+        pet.id === parentAId || pet.id === parentBId
+          ? { ...pet, lastBredAt: now }
+          : pet,
+      );
+
+    if (parentA.type === 'duck') {
+      // Enten legen ein Ei ins Nest; das Küken schlüpft nach der Brutzeit.
+      const nest = getPreferredHabitatForSpecies(areaId, 'duck');
+      const egg: PetEggRecord = {
+        id: `pet-egg-${now}-${gameRandom.idSuffix(4)}`,
+        type: 'duck',
+        parentIds: [parentAId, parentBId],
+        areaId,
+        nestId: nest.id,
+        x: nest.x,
+        z: nest.z,
+        laidAt: now,
+        hatchAt: now + EGG_INCUBATION_MS,
+        homeAreaId: resolveOffspringHomeArea(parentA, parentB, areaId),
+      };
+      playGentleSurpriseSound('harp-warm');
+      set((prev) => ({
+        actionFeedback: `${parentA.name} hat ein Ei ins Nest (${nest.label}) gelegt – nun wird gebrütet!`,
+        personalContent: {
+          ...prev.personalContent,
+          updatedAt: now,
+          petCompanions: markParentsBred(
+            prev.personalContent.petCompanions ?? [],
+          ),
+          petEggs: [...(prev.personalContent.petEggs ?? []), egg],
+        },
+        personalContentRevision: prev.personalContentRevision + 1,
+      }));
+      return true;
+    }
+
+    const litterSize = rollLitterSize(
+      parentA.type,
+      gameRandom.next,
+      MAX_PET_COMPANIONS - existing.length,
+    );
+    if (litterSize <= 0) return false;
+    const usedNames = new Set(existing.map((p) => p.name));
+    const baseSpawn = offspringSpawnHint(parentAId, parentBId, areaId, parentA.type);
+    const litter: PetCompanionRecord[] = [];
+    for (let i = 0; i < litterSize; i++) {
+      const babyName = pickBabyName(parentA.type, usedNames);
+      usedNames.add(babyName);
+      const personalityId = inheritPersonalityId(parentA, parentB, gameRandom.next);
+      const angle = (i / Math.max(1, litterSize)) * Math.PI * 2;
+      litter.push({
+        id: `pet-offspring-${now}-${gameRandom.idSuffix(4)}`,
+        type: parentA.type,
+        name: babyName,
+        personality: PET_PERSONALITY_MAP[personalityId].label,
+        personalityId,
+        homeAreaId: resolveOffspringHomeArea(parentA, parentB, areaId),
+        spawnHint: baseSpawn
+          ? {
+              areaId,
+              x: baseSpawn.x + Math.cos(angle) * 0.35 * i,
+              z: baseSpawn.z + Math.sin(angle) * 0.35 * i,
+            }
+          : undefined,
+        createdAt: now,
+        hunger: 85,
+        thirst: 85,
+        energy: 95,
+        mood: 96,
+        growthStage: 'juvenile',
+        parentIds: [parentAId, parentBId],
+        coatVariant: inheritCoatVariant(parentA, parentB, gameRandom.next),
+      });
+    }
 
     playGentleSurpriseSound('harp-warm');
     set((prev) => ({
-      actionFeedback: `Nachwuchs im Garten! ${offspring.name} (kleines ${species.label}) erkundet nun behütet den Bereich.`,
+      actionFeedback:
+        litter.length === 1
+          ? `Nachwuchs im Garten! ${litter[0].name} (kleines ${species.label}) erkundet nun behütet den Bereich.`
+          : `Nachwuchs im Garten! ${litter.map((p) => p.name).join(', ')} (${litter.length} kleine ${species.label}) erkunden nun behütet den Bereich.`,
       personalContent: {
         ...prev.personalContent,
         updatedAt: now,
-        petCompanions: [...(prev.personalContent.petCompanions ?? []), offspring],
+        petCompanions: [
+          ...markParentsBred(prev.personalContent.petCompanions ?? []),
+          ...litter,
+        ],
+      },
+      personalContentRevision: prev.personalContentRevision + 1,
+    }));
+    return true;
+  },
+  hatchReadyEggs: () => {
+    const state = get();
+    const eggs = state.personalContent.petEggs ?? [];
+    if (eggs.length === 0) return false;
+    const now = Date.now();
+    const companions = state.personalContent.petCompanions ?? [];
+    const ready = eggs.filter(
+      (egg) => eggHatchState(egg, now, companions.length) === 'ready',
+    );
+    if (ready.length === 0) return false;
+    // Nur so viele Küken schlüpfen, wie Plätze frei sind; der Rest wartet.
+    const hatching = ready.slice(
+      0,
+      Math.max(0, MAX_PET_COMPANIONS - companions.length),
+    );
+    if (hatching.length === 0) return false;
+    const usedNames = new Set(companions.map((p) => p.name));
+    const chicks: PetCompanionRecord[] = hatching.map((egg) => {
+      const parentA = companions.find((p) => p.id === egg.parentIds[0]);
+      const parentB = companions.find((p) => p.id === egg.parentIds[1]);
+      const name = pickBabyName('duck', usedNames);
+      usedNames.add(name);
+      const personalityId =
+        parentA && parentB
+          ? inheritPersonalityId(parentA, parentB, gameRandom.next)
+          : 'water-lover';
+      return {
+        id: `pet-offspring-${now}-${gameRandom.idSuffix(4)}`,
+        type: 'duck' as const,
+        name,
+        personality: PET_PERSONALITY_MAP[personalityId].label,
+        personalityId,
+        homeAreaId: egg.homeAreaId,
+        spawnHint: { areaId: egg.areaId, x: egg.x, z: egg.z },
+        createdAt: now,
+        hunger: 85,
+        thirst: 85,
+        energy: 95,
+        mood: 96,
+        growthStage: 'juvenile' as const,
+        parentIds: egg.parentIds,
+        coatVariant:
+          parentA && parentB
+            ? inheritCoatVariant(parentA, parentB, gameRandom.next)
+            : 0,
+      };
+    });
+    const hatchedIds = new Set(hatching.map((e) => e.id));
+    playGentleSurpriseSound('harp-warm');
+    set((prev) => ({
+      actionFeedback: `Ein Küken ist geschlüpft! ${chicks.map((c) => c.name).join(', ')} watschelt nun behütet am Nest.`,
+      personalContent: {
+        ...prev.personalContent,
+        updatedAt: now,
+        petCompanions: sanitizePetCompanionReferences([
+          ...(prev.personalContent.petCompanions ?? []),
+          ...chicks,
+        ]),
+        petEggs: (prev.personalContent.petEggs ?? []).filter(
+          (egg) => !hatchedIds.has(egg.id),
+        ),
       },
       personalContentRevision: prev.personalContentRevision + 1,
     }));

@@ -134,6 +134,64 @@ export interface PersonalMemoryNote {
   createdAt: number;
 }
 
+export interface PaperBoatSaveRecord {
+  id: string;
+  location: 'water' | 'held';
+  x: number;
+  z: number;
+  yaw: number;
+}
+
+/**
+ * Default fleet for fresh saves and legacy saves without a paperBoats field:
+ * the primary boat at its pool spawn (keep in sync with PAPER_BOAT_SPECS in
+ * world/props/paperBoatState.ts).
+ */
+export function createDefaultPaperBoatSaveRecords(): PaperBoatSaveRecord[] {
+  return [
+    { id: 'egg-paperboat-brook', location: 'water', x: 12.25, z: -11.95, yaw: 0 },
+  ];
+}
+
+export function normalizePaperBoatSaveRecords(
+  raw: unknown,
+): PaperBoatSaveRecord[] {
+  if (!Array.isArray(raw)) return createDefaultPaperBoatSaveRecords();
+  const seen = new Set<string>();
+  const records: PaperBoatSaveRecord[] = [];
+  let heldSeen = false;
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const candidate = entry as Partial<PaperBoatSaveRecord>;
+    if (typeof candidate.id !== 'string' || seen.has(candidate.id)) continue;
+    if (
+      typeof candidate.x !== 'number' ||
+      !Number.isFinite(candidate.x) ||
+      typeof candidate.z !== 'number' ||
+      !Number.isFinite(candidate.z)
+    ) {
+      continue;
+    }
+    seen.add(candidate.id);
+    // At most one boat can be held; extra held records fall back to water.
+    const location =
+      candidate.location === 'held' && !heldSeen ? 'held' : 'water';
+    if (location === 'held') heldSeen = true;
+    records.push({
+      id: candidate.id,
+      location,
+      x: candidate.x,
+      z: candidate.z,
+      yaw:
+        typeof candidate.yaw === 'number' && Number.isFinite(candidate.yaw)
+          ? candidate.yaw
+          : 0,
+    });
+    if (records.length >= 3) break;
+  }
+  return records.length > 0 ? records : createDefaultPaperBoatSaveRecords();
+}
+
 export interface AreaBowlLevelState {
   food: number; // 0.0 -> 1.0
   water: number; // 0.0 -> 1.0
@@ -154,6 +212,10 @@ export interface GardenSaveData {
   completedTaskIds: string[];
   claimedTaskIds: string[];
   discoveredSpeciesIds: string[];
+  /** Entdeckte Easter Eggs (früher eigener localStorage-Key). */
+  discoveredEasterEggIds?: string[];
+  /** Entdeckte Inspectable-Geheimnisse (früher nur flüchtiger Store). */
+  discoveredSecretFeatureIds?: string[];
   unlockedMemoryIds: string[];
   visitedAreaIds?: AreaId[];
   triggeredSurpriseIds?: string[];
@@ -162,6 +224,7 @@ export interface GardenSaveData {
   personalNotes?: PersonalMemoryNote[];
   hasSeenWelcome?: boolean;
   areaBowlLevels?: Partial<Record<AreaId, AreaBowlLevelState>>;
+  paperBoats?: PaperBoatSaveRecord[];
   stats: GardenStats;
 }
 
@@ -201,6 +264,8 @@ export function createDefaultGardenSaveData(now = Date.now()): GardenSaveData {
     completedTaskIds: [],
     claimedTaskIds: [],
     discoveredSpeciesIds: [],
+    discoveredEasterEggIds: [],
+    discoveredSecretFeatureIds: [],
     unlockedMemoryIds: [],
     visitedAreaIds: ['first-meadow'],
     triggeredSurpriseIds: [],
@@ -208,6 +273,7 @@ export function createDefaultGardenSaveData(now = Date.now()): GardenSaveData {
     surpriseTriggerTimestamps: {},
     personalNotes: [],
     hasSeenWelcome: false,
+    paperBoats: createDefaultPaperBoatSaveRecords(),
     stats: {
       plantedCount: 0,
       wateredCount: 0,
@@ -215,6 +281,18 @@ export function createDefaultGardenSaveData(now = Date.now()): GardenSaveData {
       crossbredCount: 0,
     },
   };
+}
+
+function normalizeStringIdList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const id of raw) {
+    if (typeof id !== 'string' || id.length === 0 || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+  return result;
 }
 
 function normalizeTimestampMap(raw: unknown): Record<string, number> {
@@ -428,6 +506,12 @@ export function normalizeGardenSaveData(raw: unknown): GardenSaveData {
     discoveredSpeciesIds: Array.isArray(candidate.discoveredSpeciesIds)
       ? candidate.discoveredSpeciesIds.filter((id) => typeof id === 'string')
       : [],
+    discoveredEasterEggIds: normalizeStringIdList(
+      candidate.discoveredEasterEggIds,
+    ),
+    discoveredSecretFeatureIds: normalizeStringIdList(
+      candidate.discoveredSecretFeatureIds,
+    ),
     unlockedMemoryIds: Array.isArray(candidate.unlockedMemoryIds)
       ? candidate.unlockedMemoryIds.filter((id) => typeof id === 'string')
       : [],
@@ -487,6 +571,7 @@ export function normalizeGardenSaveData(raw: unknown): GardenSaveData {
       }
       return normalized;
     })(),
+    paperBoats: normalizePaperBoatSaveRecords(candidate.paperBoats),
     stats: {
       plantedCount:
         typeof candidate.stats?.plantedCount === 'number'

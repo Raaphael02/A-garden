@@ -7,6 +7,7 @@ import { gameRandom, type RandomSource } from '../core/random';
 import type { PlantInstanceRecord } from '../storage/saveSchema';
 import { getGardenArea } from '../world/areasCatalog';
 import {
+  getAtmosphereElapsedSec,
   getEffectiveWeatherMode,
   type WeatherMode,
 } from '../world/atmosphereCatalog';
@@ -186,7 +187,6 @@ export function waterPlantIncremental(
 
 function getWeatherMoistureDynamics(
   resolvedWeather: Exclude<WeatherMode, 'auto'>,
-  lossPerMin: number,
 ): { gainPerMin: number; rainCap: number; dryMultiplier: number } {
   switch (resolvedWeather) {
     case 'light-rain':
@@ -199,7 +199,7 @@ function getWeatherMoistureDynamics(
     case 'thunderstorm':
       return { gainPerMin: 0.35, rainCap: 0.99, dryMultiplier: 0.04 };
     case 'foggy':
-      return { gainPerMin: 0, rainCap: 0, dryMultiplier: lossPerMin > 0 ? 0.32 : 0.32 };
+      return { gainPerMin: 0, rainCap: 0, dryMultiplier: 0.32 };
     case 'cloudy':
       return { gainPerMin: 0, rainCap: 0, dryMultiplier: 0.65 };
     case 'clear':
@@ -268,9 +268,9 @@ export function advancePlantGrowth(
   while (cursorMs < simEndMs) {
     const dtMs = Math.min(STEP_MS, simEndMs - cursorMs);
     const dtMin = dtMs / 60_000;
-    const midSec = (cursorMs + dtMs * 0.5) / 1000;
-    const resolvedWeather = getEffectiveWeatherMode(weatherMode, midSec);
-    const dyn = getWeatherMoistureDynamics(resolvedWeather, lossPerMin);
+    const midElapsedSec = getAtmosphereElapsedSec(cursorMs + dtMs * 0.5);
+    const resolvedWeather = getEffectiveWeatherMode(weatherMode, midElapsedSec);
+    const dyn = getWeatherMoistureDynamics(resolvedWeather);
 
     const prevM = moisture;
     if (dyn.gainPerMin > 0) {
@@ -299,8 +299,11 @@ export function advancePlantGrowth(
 
   if (tailDryMs > 0) {
     // Long offline tail (>2h): dry soil equilibrates cleanly without dying
-    const resolvedEnd = getEffectiveWeatherMode(weatherMode, toTimeMs / 1000);
-    const endDyn = getWeatherMoistureDynamics(resolvedEnd, lossPerMin);
+    const resolvedEnd = getEffectiveWeatherMode(
+      weatherMode,
+      getAtmosphereElapsedSec(toTimeMs),
+    );
+    const endDyn = getWeatherMoistureDynamics(resolvedEnd);
     if (endDyn.gainPerMin > 0) {
       moisture = Math.max(moisture, endDyn.rainCap);
     } else {

@@ -7,7 +7,9 @@ import { getGraphicsCapabilities } from '../../core/graphics';
 import { useGameStore } from '../../state/useGameStore';
 import { createOrganicGrassClusterGeometry } from '../organicGeometries';
 import { getProceduralTextureSet } from '../proceduralTextures';
+import { getAtmosphereElapsedSec } from '../atmosphereCatalog';
 import { getFirstMeadowHeight, getNormalizedPondDistance } from '../terrainMath';
+import { resolveWindForStoreState } from '../windSystem';
 import {
   FIRST_MEADOW_FENCES,
   FIRST_MEADOW_TREES,
@@ -157,6 +159,10 @@ export function MeadowFoliage() {
   const leavesRef = useRef<THREE.InstancedMesh>(null);
 
   const windTimeRef = useRef<{ value: number }>({ value: 0 });
+  const windSwayRef = useRef<{ value: number }>({ value: 0.56 });
+  const windDirRef = useRef<{ value: THREE.Vector2 }>({
+    value: new THREE.Vector2(-1, 0),
+  });
 
   const grassGeo = useMemo(() => createOrganicGrassClusterGeometry(), []);
   const stemGeo = useMemo(() => createWildflowerStemGeometry(), []);
@@ -183,7 +189,11 @@ export function MeadowFoliage() {
 
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = windTimeRef.current;
-      shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader;
+      shader.uniforms.uWindSway = windSwayRef.current;
+      shader.uniforms.uWindDir = windDirRef.current;
+      shader.vertexShader =
+        'uniform float uTime;\nuniform float uWindSway;\nuniform vec2 uWindDir;\n' +
+        shader.vertexShader;
       shader.vertexShader = shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
@@ -191,9 +201,9 @@ export function MeadowFoliage() {
         float tipWeight = smoothstep(0.05, 0.36, position.y);
         vec4 instWorld = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
         float gust = 0.78 + 0.35 * sin(uTime * 0.42 + instWorld.x * 0.25);
-        float sway = sin(uTime * 1.65 + instWorld.x * 0.7 + instWorld.z * 0.5) * 0.058 * gust;
-        transformed.x += sway * tipWeight;
-        transformed.z += sway * 0.45 * tipWeight;
+        float sway = sin(uTime * 1.65 + instWorld.x * 0.7 + instWorld.z * 0.5) * 0.058 * gust * uWindSway;
+        transformed.x += sway * tipWeight * uWindDir.x;
+        transformed.z += sway * tipWeight * uWindDir.y;
         `,
       );
     };
@@ -211,16 +221,20 @@ export function MeadowFoliage() {
     });
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = windTimeRef.current;
-      shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader;
+      shader.uniforms.uWindSway = windSwayRef.current;
+      shader.uniforms.uWindDir = windDirRef.current;
+      shader.vertexShader =
+        'uniform float uTime;\nuniform float uWindSway;\nuniform vec2 uWindDir;\n' +
+        shader.vertexShader;
       shader.vertexShader = shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
         #include <begin_vertex>
         float tipW = smoothstep(0.03, 0.3, position.y);
         vec4 iw = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-        float swayF = sin(uTime * 1.45 + iw.x * 0.7 + iw.z * 0.5) * 0.032;
-        transformed.x += swayF * tipW;
-        transformed.z += swayF * 0.45 * tipW;
+        float swayF = sin(uTime * 1.45 + iw.x * 0.7 + iw.z * 0.5) * 0.032 * uWindSway;
+        transformed.x += swayF * tipW * uWindDir.x;
+        transformed.z += swayF * tipW * uWindDir.y;
         `,
       );
     };
@@ -236,15 +250,19 @@ export function MeadowFoliage() {
     });
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = windTimeRef.current;
-      shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader;
+      shader.uniforms.uWindSway = windSwayRef.current;
+      shader.uniforms.uWindDir = windDirRef.current;
+      shader.vertexShader =
+        'uniform float uTime;\nuniform float uWindSway;\nuniform vec2 uWindDir;\n' +
+        shader.vertexShader;
       shader.vertexShader = shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
         #include <begin_vertex>
         vec4 iw = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-        float swayF = sin(uTime * 1.45 + iw.x * 0.7 + iw.z * 0.5) * 0.032;
-        transformed.x += swayF;
-        transformed.z += swayF * 0.45;
+        float swayF = sin(uTime * 1.45 + iw.x * 0.7 + iw.z * 0.5) * 0.032 * uWindSway;
+        transformed.x += swayF * uWindDir.x;
+        transformed.z += swayF * uWindDir.y;
         `,
       );
     };
@@ -261,16 +279,20 @@ export function MeadowFoliage() {
     });
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = windTimeRef.current;
-      shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader;
+      shader.uniforms.uWindSway = windSwayRef.current;
+      shader.uniforms.uWindDir = windDirRef.current;
+      shader.vertexShader =
+        'uniform float uTime;\nuniform float uWindSway;\nuniform vec2 uWindDir;\n' +
+        shader.vertexShader;
       shader.vertexShader = shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
         #include <begin_vertex>
         float reedW = smoothstep(0.08, 0.85, position.y);
         vec4 iw = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-        float swayR = sin(uTime * 1.25 + iw.x * 0.6 + iw.z * 0.6) * 0.045;
-        transformed.x += swayR * reedW;
-        transformed.z += swayR * 0.55 * reedW;
+        float swayR = sin(uTime * 1.25 + iw.x * 0.6 + iw.z * 0.6) * 0.045 * uWindSway;
+        transformed.x += swayR * reedW * uWindDir.x;
+        transformed.z += swayR * reedW * uWindDir.y;
         `,
       );
     };
@@ -682,6 +704,12 @@ export function MeadowFoliage() {
 
   useFrame(({ clock }) => {
     windTimeRef.current.value = clock.getElapsedTime();
+    const wind = resolveWindForStoreState(
+      useGameStore.getState(),
+      getAtmosphereElapsedSec(),
+    );
+    windSwayRef.current.value = wind.swayMultiplier;
+    windDirRef.current.value.set(wind.vectorX, wind.vectorZ);
   });
 
   return (

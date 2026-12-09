@@ -5,7 +5,11 @@ import * as THREE from 'three';
 import { characterMotionState } from '../../character/characterState';
 import { useGameStore } from '../../state/useGameStore';
 import type { AreaId } from '../../storage/saveSchema';
-import { getProceduralTextureSet } from '../proceduralTextures';
+import {
+  cloneProceduralTextureSet,
+  disposeProceduralTextureSet,
+  getProceduralTextureSet,
+} from '../proceduralTextures';
 import {
   createBrilliantCrystalGeometry,
   createOrganicBoulderGeometry,
@@ -530,7 +534,11 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
   const triggerWorldMechanism = useGameStore((s) => s.triggerWorldMechanism);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  const waterTex = useMemo(() => getProceduralTextureSet('water-normal', 2, 2), []);
+  // Own clone: the waterwheel scrolls offset.y and must not move the brook/pool normals.
+  const waterTex = useMemo(
+    () => cloneProceduralTextureSet(getProceduralTextureSet('water-normal', 2, 2)),
+    [],
+  );
   const crystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.16, 0.56), []);
   const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
   const animGroupRef = useRef<THREE.Group>(null);
@@ -539,6 +547,11 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
   const mistRingRef = useRef<THREE.Mesh>(null);
   const waterSplashRef = useRef<THREE.Group>(null);
   const waterSpillRef = useRef<THREE.Group>(null);
+  const sluiceGateRef = useRef<THREE.Group>(null);
+  const flumeWaterRef = useRef<THREE.Mesh>(null);
+  // Accumulated flume-flow phase so toggling the sluice changes the scroll
+  // speed without the normal map jumping to a new offset.
+  const flumeFlowPhaseRef = useRef(0);
 
   const y = useMemo(
     () => resolvePropWorldY(def.areaId, def.x, def.z, { absoluteY: def.absoluteY }),
@@ -546,7 +559,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
   );
 
   // Parabolic falling water jet curve feeding upper-forward buckets (+X descending quadrant)
-  const { spoutGeo, spillArcGeo } = useMemo(() => {
+  const { spoutGeo, spillArcGeo, springJetGeo, springRockGeo } = useMemo(() => {
     const axleLocalY = 0.62 - y;
     const flumeLipLocalY = 1.64 - y;
     const waterLocalY = -0.18 - y;
@@ -564,9 +577,27 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
     ]);
     const sGeo = new THREE.TubeGeometry(spoutCurve, 18, 0.095, 10, false);
     const spGeo = new THREE.TubeGeometry(spillCurve, 14, 0.068, 8, false);
+    // Hillside spring feeding the flume head pool: the jet arcs out of the
+    // rock mound behind the headwall into the pool the flume draws from, so
+    // the elevated channel has a visible source instead of water from nowhere.
+    const headPoolLocalY = 1.72 - y + 0.04;
+    const springCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.3, headPoolLocalY + 0.34, 1.72),
+      new THREE.Vector3(0.3, headPoolLocalY + 0.31, 1.52),
+      new THREE.Vector3(0.3, headPoolLocalY + 0.17, 1.32),
+      new THREE.Vector3(0.3, headPoolLocalY + 0.02, 1.18),
+    ]);
+    const springGeo = new THREE.TubeGeometry(springCurve, 16, 0.055, 8, false);
+    const rockGeo = createOrganicBoulderGeometry(41, 0.85);
     sGeo.computeBoundingSphere();
     spGeo.computeBoundingSphere();
-    return { spoutGeo: sGeo, spillArcGeo: spGeo };
+    springGeo.computeBoundingSphere();
+    return {
+      spoutGeo: sGeo,
+      spillArcGeo: spGeo,
+      springJetGeo: springGeo,
+      springRockGeo: rockGeo,
+    };
   }, [y]);
 
   useEffect(() => {
@@ -574,8 +605,11 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
       crystalGeo.dispose();
       spoutGeo.dispose();
       spillArcGeo.dispose();
+      springJetGeo.dispose();
+      springRockGeo.dispose();
+      disposeProceduralTextureSet(waterTex);
     };
-  }, [crystalGeo, spoutGeo, spillArcGeo]);
+  }, [crystalGeo, spoutGeo, spillArcGeo, springJetGeo, springRockGeo, waterTex]);
 
   useFrame(({ clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.08);
@@ -605,7 +639,29 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
     }
     if (def.kind === 'waterwheel') {
       const speed = isActive ? 1.85 : 0.62;
-      waterTex.normalMap.offset.y = (t * (isActive ? 1.65 : 0.72)) % 1;
+      // Sluice state drives the visible flow: scroll speed, gate height and
+      // flume stream width all follow it (phase accumulated, no offset jump).
+      flumeFlowPhaseRef.current =
+        (flumeFlowPhaseRef.current + dt * (isActive ? 1.65 : 0.72)) % 1;
+      waterTex.normalMap.offset.y = flumeFlowPhaseRef.current;
+      if (sluiceGateRef.current) {
+        const gateTargetY = 1.72 - y + (isActive ? 0.34 : 0.1);
+        sluiceGateRef.current.position.y = THREE.MathUtils.damp(
+          sluiceGateRef.current.position.y,
+          gateTargetY,
+          5,
+          dt,
+        );
+      }
+      if (flumeWaterRef.current) {
+        const widthTarget = isActive ? 1 : 0.55;
+        flumeWaterRef.current.scale.x = THREE.MathUtils.damp(
+          flumeWaterRef.current.scale.x,
+          widthTarget,
+          5,
+          dt,
+        );
+      }
       if (wheelRef.current) {
         wheelRef.current.rotation.z -= dt * speed;
       }
@@ -865,7 +921,9 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
     const flumeMidY = (flumeStartY + flumeEndY) * 0.5;
     const flumeLen = 2.68; // spans z = +1.12 (headwall) to z = -1.56 (spout lip)
     const flumeMidZ = -0.22;
-    const flumeTiltX = Math.atan2(flumeStartY - flumeEndY, flumeLen);
+    // Negative: rotation.x > 0 would drop the +z (headwall) end; the channel
+    // must slope down from the head pool toward the spout lip.
+    const flumeTiltX = -Math.atan2(flumeStartY - flumeEndY, flumeLen);
 
     return (
       <group
@@ -973,6 +1031,120 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
           </mesh>
         </group>
 
+        {/* Hillside spring rock mound behind the headwall: the visible source
+            feeding the head pool (jet under a stone lintel), with foam where
+            it lands. The spring flows constantly; the sluice only gates how
+            much of it the flume takes. */}
+        <mesh
+          position={[0.3, 0.35, 2.1]}
+          geometry={springRockGeo}
+          scale={[1.45, 0.8, 1.1]}
+          castShadow
+          receiveShadow
+        >
+          <meshStandardMaterial color="#6b7268" map={stoneTex.map} roughness={0.92} />
+        </mesh>
+        <mesh
+          position={[0.3, 1.15, 2.02]}
+          geometry={springRockGeo}
+          rotation={[0, 0.7, 0]}
+          scale={[1.3, 1.6, 1.05]}
+          castShadow
+          receiveShadow
+        >
+          <meshStandardMaterial color="#717772" map={stoneTex.map} roughness={0.9} />
+        </mesh>
+        <mesh
+          position={[-0.42, 0.55, 1.92]}
+          geometry={springRockGeo}
+          rotation={[0, 1.9, 0]}
+          scale={[0.85, 0.95, 0.8]}
+          castShadow
+          receiveShadow
+        >
+          <meshStandardMaterial color="#676d68" map={stoneTex.map} roughness={0.92} />
+        </mesh>
+        <mesh position={[0.3, 2.08, 2.08]} geometry={springRockGeo} scale={[1.05, 0.3, 0.85]} receiveShadow>
+          <meshStandardMaterial color="#5f8a4f" map={stoneTex.map} roughness={0.94} />
+        </mesh>
+        {/* Dark spring mouth + lintel the jet emerges from */}
+        <mesh position={[0.3, flumeStartY + 0.34, 1.68]} rotation={[0, Math.PI, 0]} scale={[1, 1.3, 1]}>
+          <circleGeometry args={[0.13, 16]} />
+          <meshStandardMaterial color="#22302c" roughness={0.65} />
+        </mesh>
+        <mesh position={[0.3, flumeStartY + 0.52, 1.64]} castShadow>
+          <boxGeometry args={[0.46, 0.12, 0.32]} />
+          <meshStandardMaterial color="#676d68" map={stoneTex.map} roughness={0.9} />
+        </mesh>
+        <mesh geometry={springJetGeo}>
+          <meshPhysicalMaterial
+            color="#c2eff4"
+            emissive="#8ae0e8"
+            emissiveIntensity={0.5}
+            normalMap={waterTex.normalMap}
+            roughness={0.06}
+            clearcoat={1.0}
+            transparent
+            opacity={0.82}
+          />
+        </mesh>
+        {/* Foam in the head pool where the spring jet lands */}
+        <mesh position={[0.3, flumeStartY + 0.055, 1.14]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.09, 0.2, 20]} />
+          <meshBasicMaterial
+            color="#eafcfc"
+            transparent
+            opacity={isActive ? 0.4 : 0.62}
+            depthWrite={false}
+          />
+        </mesh>
+
+        {/* Overflow return: excess spring water trickles down the headwall's
+            east face into a stone channel that runs back into the brook.
+            It runs stronger while the sluice is throttled. */}
+        <mesh position={[0.84, 1.12, 1.13]}>
+          <boxGeometry args={[0.1, 1.35, 0.16]} />
+          <meshPhysicalMaterial
+            color="#bfe9ee"
+            emissive="#8ae0e8"
+            emissiveIntensity={isActive ? 0.25 : 0.5}
+            roughness={0.08}
+            clearcoat={0.95}
+            transparent
+            opacity={isActive ? 0.35 : 0.72}
+          />
+        </mesh>
+        <group>
+          <mesh position={[0.95, 0.14, 0.32]} rotation={[-0.24, 0, 0]} castShadow receiveShadow>
+            <boxGeometry args={[0.36, 0.09, 1.85]} />
+            <meshStandardMaterial color="#676d68" map={stoneTex.map} roughness={0.92} />
+          </mesh>
+          {[-0.19, 0.19].map((dx, idx) => (
+            <mesh
+              key={`overflow-rail-${idx}`}
+              position={[0.95 + dx, 0.2, 0.32]}
+              rotation={[-0.24, 0, 0]}
+              castShadow
+            >
+              <boxGeometry args={[0.07, 0.15, 1.85]} />
+              <meshStandardMaterial color="#5f6660" map={stoneTex.map} roughness={0.92} />
+            </mesh>
+          ))}
+          <mesh position={[0.95, 0.21, 0.32]} rotation={[-Math.PI / 2 - 0.24, 0, 0]}>
+            <planeGeometry args={[0.24, 1.8]} />
+            <meshPhysicalMaterial
+              color="#5ca7a8"
+              emissive="#7ed2d2"
+              emissiveIntensity={isActive ? 0.3 : 0.48}
+              normalMap={waterTex.normalMap}
+              roughness={0.07}
+              clearcoat={1.0}
+              transparent
+              opacity={isActive ? 0.6 : 0.9}
+            />
+          </mesh>
+        </group>
+
         {/* Raised Timber Aqueduct Support Bents rooted on the Bank */}
         <group position={[0.3, 0, -0.25]}>
           {[-0.18, 0.18].map((bx, idx) => {
@@ -1004,7 +1176,11 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
               <meshStandardMaterial color="#67472f" map={woodTex.map} roughness={0.84} />
             </mesh>
           ))}
-          <mesh position={[0, 0.045, 0]} rotation={[-Math.PI / 2 + flumeTiltX, 0, 0]}>
+          <mesh
+            ref={flumeWaterRef}
+            position={[0, 0.045, 0]}
+            rotation={[-Math.PI / 2 + flumeTiltX, 0, 0]}
+          >
             <planeGeometry args={[0.26, flumeLen - 0.04]} />
             <meshPhysicalMaterial
               color="#5ca7a8"
@@ -1017,6 +1193,37 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
               transparent
               opacity={0.88}
             />
+          </mesh>
+        </group>
+
+        {/* Sluice gate at the flume intake: raised when open, lowered onto
+            the stream when throttled (animated in useFrame). */}
+        <group position={[0.3, 0, 1.06]}>
+          {[-0.24, 0.24].map((dx, idx) => (
+            <mesh key={`gate-post-${idx}`} position={[dx, flumeStartY + 0.25, 0]} castShadow>
+              <boxGeometry args={[0.07, 0.62, 0.09]} />
+              <meshStandardMaterial color="#503724" map={woodTex.map} roughness={0.88} />
+            </mesh>
+          ))}
+          <mesh position={[0, flumeStartY + 0.58, 0]} castShadow>
+            <boxGeometry args={[0.58, 0.08, 0.1]} />
+            <meshStandardMaterial color="#5a3d27" map={woodTex.map} roughness={0.88} />
+          </mesh>
+        </group>
+        <group ref={sluiceGateRef} position={[0.3, flumeStartY + 0.1, 1.06]}>
+          <mesh castShadow>
+            <boxGeometry args={[0.42, 0.34, 0.05]} />
+            <meshStandardMaterial color="#6a482e" map={woodTex.map} roughness={0.85} />
+          </mesh>
+          {[-0.1, 0.1].map((dy, idx) => (
+            <mesh key={`gate-strap-${idx}`} position={[0, dy, -0.032]}>
+              <boxGeometry args={[0.44, 0.045, 0.015]} />
+              <meshStandardMaterial color="#2d3034" roughness={0.4} metalness={0.82} />
+            </mesh>
+          ))}
+          <mesh position={[0, 0.24, 0]} castShadow>
+            <cylinderGeometry args={[0.022, 0.022, 0.16, 8]} />
+            <meshStandardMaterial color="#35383d" roughness={0.35} metalness={0.8} />
           </mesh>
         </group>
 
