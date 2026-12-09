@@ -1,3 +1,6 @@
+// Kosmetischer Zufall: `Math.random` in dieser Datei beeinflusst nur
+// Klangfarbe, Rauschen und Tonhöhen-Jitter – keine Spielmechanik und
+// keine Spielstände. Seedbarer Mechanik-Zufall lebt in `core/random.ts`.
 import type { AreaId } from '../storage/saveSchema';
 import type { TimeOfDayMode, WeatherMode } from '../world/atmosphereCatalog';
 import { isWeatherRaining } from '../world/atmosphereCatalog';
@@ -486,7 +489,6 @@ function playOccasionalNatureDetails(): void {
   const ctx = getAudioContext();
   if (!ctx || ctx.state !== 'running' || !natureBus) return;
 
-  const now = ctx.currentTime;
   const isRaining = isWeatherRaining(activeWeather);
 
   // 1. Daytime Birds (Morning/Day in outdoor areas)
@@ -856,9 +858,7 @@ export function playCricketChirpSound(): void {
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
-    const now = ctx.currentTime;
     [0, 0.05].forEach((offset) => {
-      const start = now + offset;
       scheduleTone(ctx, 4600, offset, 0.035, 0.018, 'sine', natureBus ?? masterGain ?? undefined);
     });
   } catch {

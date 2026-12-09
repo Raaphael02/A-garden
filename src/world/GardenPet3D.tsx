@@ -1,3 +1,6 @@
+// Kosmetischer Zufall: `Math.random` in dieser Datei steuert nur
+// Animations- und Wanderverhalten der Pets – keine Spielmechanik und
+// keine Spielstände. Seedbarer Mechanik-Zufall lebt in `core/random.ts`.
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -121,6 +124,9 @@ export function GardenPet3D({
     return () => {
       unregisterPetRuntimeState(companion.id);
     };
+    // Initial runtime sync only: hunger/thirst/energy are read once here;
+    // depending on them would reset the pet's position on every stat change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     companion.id,
     companion.name,

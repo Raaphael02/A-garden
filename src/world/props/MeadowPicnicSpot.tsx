@@ -124,11 +124,11 @@ export function MeadowPicnicSpot() {
           <meshStandardMaterial color="#d4a459" roughness={0.35} metalness={0.6} />
         </mesh>
         {/* Two Porcelain Teacups */}
-        <mesh position={[0.08, 0.058, -0.07]} castShadow>
+        <mesh position={[0.08, 0.058, -0.07]}>
           <cylinderGeometry args={[0.034, 0.025, 0.055, 10]} />
           <meshStandardMaterial color="#f8f4ec" roughness={0.32} />
         </mesh>
-        <mesh position={[0.11, 0.058, 0.05]} castShadow>
+        <mesh position={[0.11, 0.058, 0.05]}>
           <cylinderGeometry args={[0.034, 0.025, 0.055, 10]} />
           <meshStandardMaterial color="#f8f4ec" roughness={0.32} />
         </mesh>
@@ -137,7 +137,7 @@ export function MeadowPicnicSpot() {
           <cylinderGeometry args={[0.075, 0.065, 0.014, 12]} />
           <meshStandardMaterial color="#f8f4ec" roughness={0.35} />
         </mesh>
-        <mesh position={[-0.02, 0.056, 0.1]} castShadow>
+        <mesh position={[-0.02, 0.056, 0.1]}>
           <cylinderGeometry args={[0.045, 0.048, 0.026, 10]} />
           <meshStandardMaterial color="#e5b887" roughness={0.7} />
         </mesh>

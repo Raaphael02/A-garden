@@ -207,8 +207,7 @@ function BlossomHead({
               material={sharedMats.daisyPetalMat}
               position={[0, idx % 2 === 0 ? 0.002 : -0.004, 0.03]}
               rotation={[-petalTilt, 0, 0]}
-              castShadow
-            />
+                          />
           </group>
         ))}
       </group>
@@ -227,8 +226,7 @@ function BlossomHead({
               material={sharedMats.tulipOuterMat}
               position={[0, 0, 0.025]}
               rotation={[outerSpread, 0, 0]}
-              castShadow
-            />
+                          />
           </group>
         ))}
         {TULIP_INNER_ANGLES.map((angle, idx) => (
@@ -239,8 +237,7 @@ function BlossomHead({
               position={[0, 0.008, 0.018]}
               rotation={[innerSpread, 0, 0]}
               scale={[0.92, 0.94, 0.92]}
-              castShadow
-            />
+                          />
           </group>
         ))}
       </group>
@@ -263,8 +260,7 @@ function BlossomHead({
                 material={sharedMats.simplePetalMat}
                 position={[Math.sin(angle) * 0.008, 0, Math.cos(angle) * 0.008]}
                 rotation={[-0.18, angle, 0]}
-                castShadow
-              />
+                              />
             ))}
           </group>
         ))}
@@ -328,8 +324,7 @@ function BlossomHead({
               material={sharedMats.simplePetalMat}
               position={[0, 0.004, 0.016]}
               rotation={[-outerSpread, 0, 0]}
-              castShadow
-            />
+                          />
           </group>
         ))}
         {STARLILY_INNER_ANGLES.map((angle, idx) => (
@@ -340,8 +335,7 @@ function BlossomHead({
               position={[0, 0.012, 0.012]}
               rotation={[-innerSpread, 0, 0]}
               scale={[0.86, 0.9, 0.86]}
-              castShadow
-            />
+                          />
           </group>
         ))}
       </group>
@@ -410,8 +404,7 @@ function BlossomHead({
             material={sharedMats.simplePetalMat}
             position={[0, 0, 0.022]}
             rotation={[outerTilt, 0, 0]}
-            castShadow
-          />
+                      />
         </group>
       ))}
       {PEONY_MID_ANGLES.map((angle, idx) => (
@@ -422,8 +415,7 @@ function BlossomHead({
             position={[0, 0.01, 0.015]}
             rotation={[midTilt, 0, 0]}
             scale={[0.84, 0.88, 0.84]}
-            castShadow
-          />
+                      />
         </group>
       ))}
       {PEONY_INNER_ANGLES.map((angle, idx) => (
@@ -434,8 +426,7 @@ function BlossomHead({
             position={[0, 0.018, 0.01]}
             rotation={[innerTilt, 0, 0]}
             scale={[0.66, 0.72, 0.66]}
-            castShadow
-          />
+                      />
         </group>
       ))}
     </group>

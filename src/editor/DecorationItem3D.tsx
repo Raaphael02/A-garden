@@ -1031,7 +1031,7 @@ function CopperWindChimeModel() {
           <meshStandardMaterial color="#966a45" roughness={0.7} />
         </mesh>
         {tubes.map(([x, len], idx) => (
-          <mesh key={idx} position={[x, -0.06 - len * 0.5, 0]} castShadow>
+          <mesh key={idx} position={[x, -0.06 - len * 0.5, 0]}>
             <cylinderGeometry args={[0.008, 0.008, len, 10]} />
             <meshStandardMaterial color="#d89262" roughness={0.28} metalness={0.84} />
           </mesh>

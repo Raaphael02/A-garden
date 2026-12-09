@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/immutability -- R3F scene component: three.js objects are created once (useMemo/refs) and mutated imperatively in useFrame. The React Compiler is not used; making this immutable would require rewriting the render loop. */
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -331,8 +332,8 @@ export function MeadowFoliage() {
     let attempts = 0;
     while (items.length < 1650 && attempts < 6800) {
       attempts++;
-      let x = 0;
-      let z = 0;
+      let x: number;
+      let z: number;
       if (attempts % 3 === 0) {
         const p = pockets[attempts % pockets.length];
         const a = rand() * Math.PI * 2;
@@ -400,9 +401,9 @@ export function MeadowFoliage() {
     let attempts = 0;
     while (items.length < 340 && attempts < 3800) {
       attempts++;
-      let x = 0;
-      let z = 0;
-      let clusterIdx = 0;
+      let x: number;
+      let z: number;
+      let clusterIdx: number;
       if (attempts % 4 !== 0) {
         clusterIdx = attempts % flowerClusters.length;
         const cl = flowerClusters[clusterIdx];

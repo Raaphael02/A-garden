@@ -124,6 +124,8 @@ function FramedKeepsakePicture({
 
   useEffect(() => {
     if (!photo?.dataUrl) {
+      // Drop the texture when the photo is removed.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setPhotoTexture(null);
       return;
     }

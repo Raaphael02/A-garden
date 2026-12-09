@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/immutability -- R3F scene component: three.js objects are created once (useMemo/refs) and mutated imperatively in useFrame. The React Compiler is not used; making this immutable would require rewriting the render loop. */
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -1241,8 +1242,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
     const rand = seededRand(7249);
     const dummy = new THREE.Object3D();
     for (let i = 0; i < 52; i++) {
-      let x = 0;
-      let z = 0;
+      let x: number;
+      let z: number;
       const side = i % 2 === 0 ? 1 : -1;
       if (i < 38) {
         x = -22 + rand() * 28;

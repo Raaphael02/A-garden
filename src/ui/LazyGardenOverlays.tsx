@@ -36,6 +36,8 @@ function useHasBeenOpened(open: boolean): boolean {
 
   useEffect(() => {
     if (open) {
+      // Latch: mount the overlay once it has been opened the first time.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setHasBeenOpened(true);
     }
   }, [open]);

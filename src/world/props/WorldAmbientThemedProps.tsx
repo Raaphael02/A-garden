@@ -18,7 +18,6 @@ import { GARDEN_HOUSE_CENTER } from '../gardenHouseLayout';
 const STONE_N = new THREE.Vector2(0.7, 0.7);
 const WOOD_N = new THREE.Vector2(0.5, 0.5);
 const FOLIAGE_N = new THREE.Vector2(0.45, 0.45);
-const BARK_N = new THREE.Vector2(0.75, 0.75);
 
 interface ScatterSeed {
   x: number;

@@ -1,0 +1,161 @@
+import { useSyncExternalStore } from 'react';
+
+/**
+ * Opt-in performance measurement mode.
+ *
+ * Enabled only via `?perf=1` in the URL or the Shift+P keyboard shortcut;
+ * off by default so normal play pays no overlay/profiler cost. See
+ * docs/performance.md for the measurement protocol.
+ */
+
+function initialPerfMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  return new URLSearchParams(window.location.search).get('perf') === '1';
+}
+
+let perfEnabled = initialPerfMode();
+const listeners = new Set<() => void>();
+
+export function isPerfModeEnabled(): boolean {
+  return perfEnabled;
+}
+
+export function setPerfModeEnabled(next: boolean): void {
+  if (next === perfEnabled) return;
+  perfEnabled = next;
+  for (const listener of listeners) listener();
+}
+
+export function togglePerfMode(): void {
+  setPerfModeEnabled(!perfEnabled);
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function usePerfMode(): boolean {
+  return useSyncExternalStore(subscribe, isPerfModeEnabled, () => false);
+}
+
+/** Installs the Shift+P toggle once; returns an uninstall function. */
+export function installPerfModeShortcut(): () => void {
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (
+      event.target instanceof HTMLInputElement ||
+      event.target instanceof HTMLTextAreaElement ||
+      (event.target instanceof HTMLElement && event.target.isContentEditable)
+    ) {
+      return;
+    }
+    if (event.code === 'KeyP' && event.shiftKey && !event.repeat) {
+      togglePerfMode();
+    }
+  };
+  window.addEventListener('keydown', onKeyDown);
+  return () => window.removeEventListener('keydown', onKeyDown);
+}
+
+/**
+ * Mutable stats bag written by the in-canvas probe (PerfProbe) once per
+ * frame and read by the DOM overlay a few times per second. Deliberately
+ * not React state: per-frame setState would distort the measurement.
+ */
+export interface PerfStats {
+  /** Ring buffer of recent frame durations in milliseconds. */
+  frameTimesMs: number[];
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  programs: number;
+  /** performance.now() of the last probe write, 0 = no sample yet. */
+  updatedAt: number;
+}
+
+export const perfStats: PerfStats = {
+  frameTimesMs: [],
+  drawCalls: 0,
+  triangles: 0,
+  geometries: 0,
+  textures: 0,
+  programs: 0,
+  updatedAt: 0,
+};
+
+export function resetPerfStats(): void {
+  perfStats.frameTimesMs.length = 0;
+  perfStats.drawCalls = 0;
+  perfStats.triangles = 0;
+  perfStats.geometries = 0;
+  perfStats.textures = 0;
+  perfStats.programs = 0;
+  perfStats.updatedAt = 0;
+}
+
+export interface FrameTimeSummary {
+  fps: number;
+  avgMs: number;
+  p95Ms: number;
+  sampleCount: number;
+}
+
+export function summarizeFrameTimes(
+  frameTimesMs: readonly number[],
+): FrameTimeSummary {
+  if (frameTimesMs.length === 0) {
+    return { fps: 0, avgMs: 0, p95Ms: 0, sampleCount: 0 };
+  }
+  const sorted = [...frameTimesMs].sort((a, b) => a - b);
+  const total = sorted.reduce((sum, value) => sum + value, 0);
+  const avgMs = total / sorted.length;
+  const p95Index = Math.min(
+    sorted.length - 1,
+    Math.floor(sorted.length * 0.95),
+  );
+  return {
+    fps: avgMs > 0 ? 1000 / avgMs : 0,
+    avgMs,
+    p95Ms: sorted[p95Index],
+    sampleCount: sorted.length,
+  };
+}
+
+/**
+ * React <Profiler> aggregation. Note: React only invokes Profiler
+ * onRender in development / profiling builds; in a production build this
+ * stays empty (the frame/renderer metrics above still work there).
+ */
+export interface ProfilerAggregate {
+  commits: number;
+  totalActualMs: number;
+  maxActualMs: number;
+  lastActualMs: number;
+}
+
+export const profilerStats = new Map<string, ProfilerAggregate>();
+
+export function recordProfilerRender(
+  id: string,
+  phase: 'mount' | 'update' | 'nested-update',
+  actualDuration: number,
+  baseDuration: number,
+): void {
+  const aggregate = profilerStats.get(id) ?? {
+    commits: 0,
+    totalActualMs: 0,
+    maxActualMs: 0,
+    lastActualMs: 0,
+  };
+  aggregate.commits += 1;
+  aggregate.totalActualMs += actualDuration;
+  aggregate.maxActualMs = Math.max(aggregate.maxActualMs, actualDuration);
+  aggregate.lastActualMs = actualDuration;
+  profilerStats.set(id, aggregate);
+  console.debug(
+    `[perf:profiler] ${id} ${phase} actual=${actualDuration.toFixed(2)}ms base=${baseDuration.toFixed(2)}ms`,
+  );
+}

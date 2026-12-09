@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/immutability -- R3F scene component: three.js objects are created once (useMemo/refs) and mutated imperatively in useFrame. The React Compiler is not used; making this immutable would require rewriting the render loop. */
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -934,7 +935,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
                   <sphereGeometry args={[0.085, 14, 10]} />
                   <meshPhysicalMaterial color="#f5efe3" roughness={0.28} clearcoat={0.55} />
                 </mesh>
-                <mesh position={[-0.12, 0.615, 0.09]} castShadow>
+                <mesh position={[-0.12, 0.615, 0.09]}>
                   <cylinderGeometry args={[0.045, 0.036, 0.055, 12]} />
                   <meshPhysicalMaterial color="#f3ede0" roughness={0.3} clearcoat={0.5} />
                 </mesh>

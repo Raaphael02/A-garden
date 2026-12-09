@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/immutability, react-hooks/purity -- R3F scene component: three.js objects are mutated imperatively in useFrame and gather-spot cooldowns intentionally read the wall clock (Date.now) on re-render; the React Compiler is not used. */
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';

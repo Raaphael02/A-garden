@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/purity -- Cooldown visibility intentionally reads the wall clock (Date.now) on tick-driven re-renders. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';

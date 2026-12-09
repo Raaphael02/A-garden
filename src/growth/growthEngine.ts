@@ -3,6 +3,7 @@ import {
   type GrowthStage,
   type MoistureNeedLevel,
 } from '../plants/plantCatalog';
+import { gameRandom, type RandomSource } from '../core/random';
 import type { PlantInstanceRecord } from '../storage/saveSchema';
 import { getGardenArea } from '../world/areasCatalog';
 import {
@@ -144,6 +145,7 @@ export function waterPlantIncremental(
   plant: PlantInstanceRecord,
   now = Date.now(),
   pourAmount?: number,
+  rng: RandomSource = gameRandom.next,
 ): WateringResult {
   const beforeRatio = getPlantMoistureRatio(plant, now);
   if (beforeRatio >= 0.96) {
@@ -161,7 +163,7 @@ export function waterPlantIncremental(
   }
 
   // Varying water pour amount per action (~29% - 37%)
-  const defaultPour = 0.29 + Math.random() * 0.08;
+  const defaultPour = 0.29 + rng() * 0.08;
   const effectivePour = pourAmount ?? defaultPour;
   const afterRatio = clamp01(beforeRatio + effectivePour);
   const addedAmount = Math.max(0, afterRatio - beforeRatio);

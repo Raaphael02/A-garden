@@ -881,7 +881,6 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         <instancedMesh
           ref={flowerRef}
           args={[flowerGeo, undefined, outerData.flowers.length]}
-          castShadow
         >
           <meshPhysicalMaterial roughness={0.62} sheen={0.26} />
         </instancedMesh>
@@ -905,7 +904,6 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
       <instancedMesh
         ref={fernRef}
         args={[fernGeo, undefined, outerData.ferns.length]}
-        castShadow
         receiveShadow
       >
         <meshPhysicalMaterial
