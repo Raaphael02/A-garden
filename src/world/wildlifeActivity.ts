@@ -251,3 +251,35 @@ export function getSnailActivity(
   if (wetness < 0.25) return 0;
   return clamp01((wetness - 0.25) / 0.5);
 }
+
+/**
+ * Singvögel: Morgenchor (höchste Rufaktivität), tagsüber ruhiger,
+ * abends ausklingend, nachts schlafend (Eule übernimmt). Regen
+ * dämpft, Gewitter/Starkregen verstummt sie ganz.
+ */
+export function getSongbirdActivity(
+  timeOfDay: EffectiveTimeOfDay,
+  weather: EffectiveWeatherMode,
+): number {
+  const byTime =
+    timeOfDay === 'morning'
+      ? 1
+      : timeOfDay === 'day'
+        ? 0.6
+        : timeOfDay === 'golden'
+          ? 0.4
+          : 0;
+  const byWeather =
+    weather === 'thunderstorm' || weather === 'heavy-rain'
+      ? 0
+      : weather === 'rain'
+        ? 0.3
+        : weather === 'light-rain'
+          ? 0.55
+          : weather === 'foggy'
+            ? 0.7
+            : weather === 'cloudy'
+              ? 0.85
+              : 1;
+  return clamp01(byTime * byWeather);
+}

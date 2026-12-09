@@ -8,6 +8,7 @@ import {
   getKoiActivity,
   getOwlActivity,
   getPollenMoteActivity,
+  getSongbirdActivity,
   getSnailActivity,
   stepGroundWetness,
 } from './wildlifeActivity';
@@ -102,5 +103,22 @@ describe('ground wetness and snails', () => {
     expect(getSnailActivity(0.8, 'clear')).toBeGreaterThan(0.5);
     expect(getSnailActivity(1, 'thunderstorm')).toBe(0);
     expect(getSnailActivity(0.8, 'light-rain')).toBeGreaterThan(0);
+  });
+});
+
+describe('songbird activity', () => {
+  it('morning chorus is loudest, night is silent', () => {
+    expect(getSongbirdActivity('morning', 'clear')).toBe(1);
+    expect(getSongbirdActivity('day', 'clear')).toBeLessThan(1);
+    expect(getSongbirdActivity('golden', 'clear')).toBeLessThan(
+      getSongbirdActivity('day', 'clear'),
+    );
+    expect(getSongbirdActivity('night', 'clear')).toBe(0);
+  });
+
+  it('rain dampens and storms silence songbirds', () => {
+    expect(getSongbirdActivity('morning', 'rain')).toBeLessThan(0.5);
+    expect(getSongbirdActivity('morning', 'thunderstorm')).toBe(0);
+    expect(getSongbirdActivity('morning', 'heavy-rain')).toBe(0);
   });
 });

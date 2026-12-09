@@ -64,6 +64,7 @@ import {
   MEADOW_HERO_TREE_POS,
 } from './props/firstMeadowPropLayout';
 import { getExpandedAreaDynamicColliders } from './areas/expandedAreaPropLayout';
+import { getHiddenSidePathColliders } from './hiddenSidePaths';
 import { getOuterWorldColliders } from './OuterWorldScenery';
 import { useGameStore } from '../state/useGameStore';
 import {
@@ -427,25 +428,28 @@ function getInteractiveAreaCircles(areaId: AreaId): CircleCollider[] {
 function getStaticAreaCircles(areaId: AreaId): CircleCollider[] {
   const interactive = getInteractiveAreaCircles(areaId);
   const outer = getOuterWorldColliders(areaId);
+  // Versteckte Nebenwege: Collider kommen aus derselben Spec wie das
+  // Rendering (hiddenSidePaths.ts), der Pfadkorridor bleibt frei.
+  const sidePaths = getHiddenSidePathColliders(areaId);
   switch (areaId) {
     case 'first-meadow':
-      return [...FIRST_MEADOW_CIRCLES, ...outer, ...interactive];
+      return [...FIRST_MEADOW_CIRCLES, ...outer, ...interactive, ...sidePaths];
     case 'memory-forest':
-      return [...MEMORY_FOREST_BOULDERS, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive];
+      return [...MEMORY_FOREST_BOULDERS, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive, ...sidePaths];
     case 'evening-field':
-      return [...EVENING_FIELD_PERGOLA_POSTS, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive];
+      return [...EVENING_FIELD_PERGOLA_POSTS, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive, ...sidePaths];
     case 'star-garden':
-      return [...STAR_GARDEN_CIRCLES, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive];
+      return [...STAR_GARDEN_CIRCLES, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive, ...sidePaths];
     case 'greenhouse':
-      return [...GREENHOUSE_PLANTERS, ...outer, ...interactive];
+      return [...GREENHOUSE_PLANTERS, ...outer, ...interactive, ...sidePaths];
     case 'treehouse':
-      return [...TREEHOUSE_CIRCLES, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive];
+      return [...TREEHOUSE_CIRCLES, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive, ...sidePaths];
     case 'secret-grove':
-      return [...SECRET_GROVE_CIRCLES, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive];
+      return [...SECRET_GROVE_CIRCLES, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive, ...sidePaths];
     case 'sunlit-glade':
-      return [...SUNLIT_GLADE_CIRCLES, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive];
+      return [...SUNLIT_GLADE_CIRCLES, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive, ...sidePaths];
     case 'whispering-brook':
-      return [...WHISPERING_BROOK_CIRCLES, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive];
+      return [...WHISPERING_BROOK_CIRCLES, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive, ...sidePaths];
   }
 }
 

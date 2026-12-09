@@ -15,6 +15,11 @@ import {
 } from '../world/gardenHouseLayout';
 import { FIRST_MEADOW_PICNIC_SPOT } from '../world/props/firstMeadowPropLayout';
 import { getFirstMeadowHeight } from '../world/terrainMath';
+import {
+  advanceWaterLevelOffset,
+  getCurrentWaterLevelOffset,
+  setCurrentWaterLevelOffset,
+} from '../world/waterLevel';
 import { initialSettings, persistSettingsSnapshot } from './storeShared';
 import type {
   GameState,
@@ -253,6 +258,16 @@ export const createHouseSlice: GameStateSlice<
       now,
       state.weatherMode,
     );
+    // Der Pegel erlebt dieselbe simulierte Nacht (Regen hebt ihn,
+    // klare Nacht senkt ihn nur wenig).
+    const nightWaterOffset = advanceWaterLevelOffset(
+      getCurrentWaterLevelOffset(),
+      nightSimulatedFrom,
+      now,
+      state.weatherMode,
+      'night',
+    );
+    setCurrentWaterLevelOffset(nightWaterOffset);
     playGentleSurpriseSound('harp-warm');
     characterMotionState.pose = 'stand';
     characterMotionState.wakeTimer = 1.05;
@@ -278,14 +293,13 @@ export const createHouseSlice: GameStateSlice<
         lastGrowthTickAt: now,
         actionFeedback:
           'Eine erholsame Nacht ist vergangen – ein frischer Morgen bricht an!',
-        gardenSave: summary.changed
-          ? {
-              ...prev.gardenSave,
-              updatedAt: now,
-              plants: summary.plants,
-            }
-          : prev.gardenSave,
-        saveRevision: summary.changed ? prev.saveRevision + 1 : prev.saveRevision,
+        gardenSave: {
+          ...prev.gardenSave,
+          updatedAt: now,
+          plants: summary.changed ? summary.plants : prev.gardenSave.plants,
+          waterLevel: { offset: nightWaterOffset, updatedAt: now },
+        },
+        saveRevision: prev.saveRevision + 1,
       };
     });
     get().evaluateSurprises();

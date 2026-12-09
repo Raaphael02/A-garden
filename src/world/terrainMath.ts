@@ -1,11 +1,25 @@
 import * as THREE from 'three';
 import type { AreaId } from '../storage/saveSchema';
+import {
+  WATER_LEVEL_SPRING_SCALE,
+  getCurrentWaterLevelOffset,
+  getScaledWaterLevelOffset,
+  getWaterFlowFactor,
+} from './waterLevel';
 
 export const FIRST_MEADOW_SIZE = 210;
 export const POND_CENTER = { x: 5.4, z: -2.6 };
 export const POND_RADIUS_X = 3.45;
 export const POND_RADIUS_Z = 2.75;
+/** Basis-Wasserhöhe des Teichs bei Pegel-Offset 0 (siehe waterLevel.ts). */
 export const POND_WATER_Y = -0.16;
+
+/** Aktuelle Teich-Wasserhöhe inkl. dynamischem Pegel-Offset. */
+export function getPondWaterY(
+  offset: number = getCurrentWaterLevelOffset(),
+): number {
+  return POND_WATER_Y + offset;
+}
 export const BENCH_KNOLL_CENTER = { x: -4.2, z: -3.4 };
 
 export const TREEHOUSE_DECK_RADIUS = 4.05;
@@ -51,17 +65,26 @@ export function projectToWhisperingBrookSpring(x: number, z: number): {
   };
 }
 
-export function getWhisperingBrookSpringWaterSurfaceY(along: number): number {
+/**
+ * Wasserhöhe des Quellkanals über dem Wasserfall. Der Pegel wirkt hier
+ * nur mit halber Amplitude (gefasster Fels-Kanal); Geometrie-Builder
+ * übergeben `offset = 0` für die Basisform und verschieben das Mesh.
+ */
+export function getWhisperingBrookSpringWaterSurfaceY(
+  along: number,
+  offset: number = getCurrentWaterLevelOffset(),
+): number {
+  const level = getScaledWaterLevelOffset(WATER_LEVEL_SPRING_SCALE, offset);
   const clamped = THREE.MathUtils.clamp(along, -1.0, WHISPERING_BROOK_SPRING_AXIS_LEN + 0.35);
   if (clamped <= 0.15) {
-    return 3.18;
+    return 3.18 + level;
   }
   if (clamped <= 9.15) {
     const t = (clamped - 0.15) / 9.0;
-    return THREE.MathUtils.lerp(3.18, 2.63, t);
+    return THREE.MathUtils.lerp(3.18, 2.63, t) + level;
   }
   const lipT = THREE.MathUtils.clamp((clamped - 9.15) / 0.55, 0, 1);
-  return THREE.MathUtils.lerp(2.63, 2.40, lipT * lipT);
+  return THREE.MathUtils.lerp(2.63, 2.40, lipT * lipT) + level;
 }
 
 export interface WaterfallCascadePoint {
@@ -296,16 +319,25 @@ const _brookMetricScratch: BrookChannelMetrics = {
   nearestZ: 0,
 };
 
-export function getWhisperingBrookWaterSurfaceY(x: number, z: number): number {
+/**
+ * Wasserhöhe von Bach und Wasserfallbecken inkl. dynamischem Pegel
+ * (volle Amplitude). Geometrie-Builder nutzen die Basiswerte direkt
+ * und verschieben ihre Meshes um den Offset.
+ */
+export function getWhisperingBrookWaterSurfaceY(
+  x: number,
+  z: number,
+  offset: number = getCurrentWaterLevelOffset(),
+): number {
   const poolDist = Math.hypot(
     x - WHISPERING_BROOK_WATERFALL_POOL.x,
     z - WHISPERING_BROOK_WATERFALL_POOL.z,
   );
   if (poolDist < 3.05) {
     const rNorm = THREE.MathUtils.clamp(poolDist / 2.95, 0, 1);
-    return THREE.MathUtils.lerp(-0.165, -0.18, Math.pow(rNorm, 1.35));
+    return THREE.MathUtils.lerp(-0.165, -0.18, Math.pow(rNorm, 1.35)) + offset;
   }
-  return -0.18;
+  return -0.18 + offset;
 }
 
 export type BrookWaterCurrentZone = 'spring' | 'pool' | 'stream' | 'bank';
@@ -331,12 +363,13 @@ const _currentMetricScratch: BrookChannelMetrics = {
 };
 
 const WB_PLUNGE_CENTER = { x: 14.48, z: -14.08 };
-const WB_DOWNSTREAM_EDDY = { x: -13.1, z: -2.44 };
+const WB_DOWNSTREAM_BASIN = { x: -13.1, z: -2.44 };
 
 /**
  * Unified hydrodynamic water-current sampler for Whispering Brook:
  * covers the upper cliff spring channel, waterfall plunge pool + southern outflow funnel,
- * S-bend chute, bridge narrows, and tranquil western woodland bend eddy.
+ * S-bend chute, bridge narrows, and the tranquil western settling basin
+ * behind the stepping stones where the current comes to rest.
  */
 export function sampleWhisperingBrookWaterCurrent(
   x: number,
@@ -377,7 +410,8 @@ export function sampleWhisperingBrookWaterCurrent(
       along < 1.0
         ? THREE.MathUtils.lerp(0.16, 0.42, smoothstep(-0.6, 1.0, along))
         : THREE.MathUtils.lerp(0.42, 0.92, lipBoost);
-    const speed = baseSpeed * bankFactor;
+    const speed =
+      baseSpeed * bankFactor * getWaterFlowFactor(getCurrentWaterLevelOffset());
     const centerPull = -across * 0.28;
     const dirX = WB_FLOW_X + WB_ACROSS_X * centerPull;
     const dirZ = WB_FLOW_Z + WB_ACROSS_Z * centerPull;
@@ -484,21 +518,31 @@ export function sampleWhisperingBrookWaterCurrent(
   let finalStreamVx = dirStreamX * streamSpeed * crossProfile;
   let finalStreamVz = dirStreamZ * streamSpeed * crossProfile;
 
-  // Tranquil woodland bend eddy around (-13.1, -2.44) so boats slow and circulate gently
-  // without floating out past the playable valley or hitting the western willow at (-16.2, -1.4)
+  // Tranquil settling basin around (-13.1, -2.44), the brook's downstream
+  // end behind the stepping stones. The current decays into a gentle sink
+  // toward the basin centre proportional to the offset from the centre, so
+  // the speed tends to zero there and floating craft glide in, slow down
+  // and come to rest bobbing in calm, reachable water. (The previous
+  // constant-speed swirl around a fixed ring was a closed orbit: boats
+  // circled endlessly with
+  // no way out.) The sink also keeps craft from drifting out past the
+  // playable valley or into the western willow at (-16.2, -1.4).
   if (x < -10.4) {
-    const eddyWeight = smoothstep(-10.6, -13.0, x);
-    const ex = x - WB_DOWNSTREAM_EDDY.x;
-    const ez = z - WB_DOWNSTREAM_EDDY.z;
-    const eDist = Math.hypot(ex, ez) || 0.001;
-    // Soft counter-clockwise backwater swirl + slight centering around 0.42m eddy ring
-    const swirlTx = -ez / eDist;
-    const swirlTz = ex / eDist;
-    const radialErr = eDist - 0.42;
-    const swirlVx = (swirlTx - (ex / eDist) * radialErr * 0.85) * 0.13;
-    const swirlVz = (swirlTz - (ez / eDist) * radialErr * 0.85) * 0.13;
-    finalStreamVx = THREE.MathUtils.lerp(finalStreamVx, swirlVx, eddyWeight);
-    finalStreamVz = THREE.MathUtils.lerp(finalStreamVz, swirlVz, eddyWeight);
+    const basinWeight = smoothstep(-10.6, -13.0, x);
+    const ex = x - WB_DOWNSTREAM_BASIN.x;
+    const ez = z - WB_DOWNSTREAM_BASIN.z;
+    // No tangential component: even a weak swirl would keep a cluster of
+    // resting boats slowly orbiting the centre forever.
+    let basinVx = -ex * 0.1;
+    let basinVz = -ez * 0.1;
+    const basinSpeed = Math.hypot(basinVx, basinVz);
+    if (basinSpeed > 0.13) {
+      const capScale = 0.13 / basinSpeed;
+      basinVx *= capScale;
+      basinVz *= capScale;
+    }
+    finalStreamVx = THREE.MathUtils.lerp(finalStreamVx, basinVx, basinWeight);
+    finalStreamVz = THREE.MathUtils.lerp(finalStreamVz, basinVz, basinWeight);
   }
 
   // 2. Waterfall pool zone with radial plunge push, dipolar bay eddies, and outflow funnel
@@ -555,8 +599,11 @@ export function sampleWhisperingBrookWaterCurrent(
     // Blend seamlessly into the outflow stream near the southern mouth
     const outflowBlend =
       smoothstep(-12.0, -10.55, z) * (1 - smoothstep(0.45, 1.55, metrics.distFromCenter));
-    const finalVx = THREE.MathUtils.lerp(poolCompVx, finalStreamVx, outflowBlend);
-    const finalVz = THREE.MathUtils.lerp(poolCompVz, finalStreamVz, outflowBlend);
+    const flowFactor = getWaterFlowFactor(getCurrentWaterLevelOffset());
+    const finalVx =
+      THREE.MathUtils.lerp(poolCompVx, finalStreamVx, outflowBlend) * flowFactor;
+    const finalVz =
+      THREE.MathUtils.lerp(poolCompVz, finalStreamVz, outflowBlend) * flowFactor;
     const finalSpeed = Math.hypot(finalVx, finalVz);
 
     sample.zone = depth > 0.01 ? 'pool' : 'bank';
@@ -572,6 +619,9 @@ export function sampleWhisperingBrookWaterCurrent(
   }
 
   if (metrics.distFromCenter < 1.52) {
+    const flowFactor = getWaterFlowFactor(getCurrentWaterLevelOffset());
+    finalStreamVx *= flowFactor;
+    finalStreamVz *= flowFactor;
     const finalSpeed = Math.hypot(finalStreamVx, finalStreamVz);
     sample.zone = depth > 0.01 ? 'stream' : 'bank';
     sample.vx = finalStreamVx;

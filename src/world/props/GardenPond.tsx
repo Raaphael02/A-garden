@@ -18,6 +18,7 @@ import {
 import {
   getFirstMeadowHeight,
   getPondContourScale,
+  getPondWaterY,
   POND_CENTER,
   POND_RADIUS_X,
   POND_RADIUS_Z,
@@ -330,6 +331,7 @@ export function GardenPond() {
   const rippleRefs = useRef<Array<THREE.Mesh | null>>([]);
   const rippleMatsRef = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
   const waterShaderRef = useRef<{ uniforms: { uTime: { value: number } } } | null>(null);
+  const waterMeshRef = useRef<THREE.Mesh>(null);
 
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
@@ -600,11 +602,18 @@ export function GardenPond() {
     }
     waterTex.normalMap.offset.set(elapsed * 0.016, elapsed * 0.011);
 
+    // Dynamischer Pegel: Wasserfläche, Seerosen, Koi, Frösche und
+    // Ringe folgen derselben Höhe (Ufersteine/Schilf bleiben fest).
+    const pondWaterY = getPondWaterY();
+    if (waterMeshRef.current) {
+      waterMeshRef.current.position.y = pondWaterY;
+    }
+
     lilyGroupRefs.current.forEach((group, idx) => {
       if (!group) return;
       const item = LILY_PAD_PLACEMENTS[idx];
       if (!item) return;
-      group.position.y = POND_WATER_Y + 0.01 + Math.sin(elapsed * 1.1 + item.phase) * 0.008;
+      group.position.y = pondWaterY + 0.01 + Math.sin(elapsed * 1.1 + item.phase) * 0.008;
       group.rotation.z = Math.sin(elapsed * 0.8 + item.phase) * 0.025;
     });
 
@@ -639,7 +648,7 @@ export function GardenPond() {
 
       group.position.set(
         x,
-        POND_WATER_Y -
+        pondWaterY -
           0.13 +
           koiDepthRef.current +
           Math.sin(elapsed * 1.6 + koi.phase) * 0.015,
@@ -695,7 +704,7 @@ export function GardenPond() {
       const u = fState.diveProgress;
       const diveArc = Math.sin(u * Math.PI) * 0.16;
       const basePadY =
-        POND_WATER_Y + 0.022 + Math.sin(elapsed * 1.1 + cfg.phase) * 0.008;
+        pondWaterY + 0.022 + Math.sin(elapsed * 1.1 + cfg.phase) * 0.008;
       frogGroup.visible = u < 0.92;
       frogGroup.position.set(
         wx + Math.sin(cfg.rotY) * u * 0.24,
@@ -729,6 +738,7 @@ export function GardenPond() {
       const mat = rippleMatsRef.current[i];
       if (!ripple || !mat) continue;
       const spot = POND_RIPPLE_SPOTS[i];
+      ripple.position.y = pondWaterY + 0.012;
       const cycle = ((elapsed * 0.28 + spot.phase) % 1 + 1) % 1;
       const scale = 0.7 + cycle * 2.5;
       ripple.scale.setScalar(scale);
@@ -748,6 +758,7 @@ export function GardenPond() {
     <group>
       {/* Animated PBR Pond Surface */}
       <mesh
+        ref={waterMeshRef}
         geometry={waterGeometry}
         material={waterMaterial}
         position={[POND_CENTER.x, POND_WATER_Y, POND_CENTER.z]}

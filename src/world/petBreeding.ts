@@ -306,8 +306,23 @@ export function resolveOffspringHomeArea(
 export interface PetFamilyRelations {
   partner?: PetCompanionRecord;
   parents: PetCompanionRecord[];
+  /** Alle Geschwister (voll + halb), wie bisher. */
   siblings: PetCompanionRecord[];
+  /** Gleiche beide Eltern (z. B. derselbe Wurf). */
+  fullSiblings: PetCompanionRecord[];
+  /** Nur ein gemeinsames Elternteil. */
+  halfSiblings: PetCompanionRecord[];
   children: PetCompanionRecord[];
+}
+
+/** Verwandtschaftsgrad zweier Tiere über ihre persistierten parentIds. */
+export function siblingKind(
+  a: PetCompanionRecord,
+  b: PetCompanionRecord,
+): 'full' | 'half' | null {
+  if (a.id === b.id || !a.parentIds || !b.parentIds) return null;
+  const shared = a.parentIds.filter((id) => b.parentIds?.includes(id)).length;
+  return shared >= 2 ? 'full' : shared === 1 ? 'half' : null;
 }
 
 /** Familie eines Begleiters für die Anzeige (Partner/Eltern/Geschwister/Kinder). */
@@ -319,15 +334,13 @@ export function getPetFamilyRelations(
   const parents = (pet.parentIds ?? [])
     .map((id) => byId.get(id))
     .filter((p) => p !== undefined);
-  const parentIdSet = new Set(pet.parentIds ?? []);
+  const siblings = all.filter((p) => siblingKind(pet, p) !== null);
   return {
     partner: pet.partnerId ? byId.get(pet.partnerId) : undefined,
     parents,
-    siblings: all.filter(
-      (p) =>
-        p.id !== pet.id &&
-        (p.parentIds ?? []).some((id) => parentIdSet.has(id)),
-    ),
+    siblings,
+    fullSiblings: siblings.filter((p) => siblingKind(pet, p) === 'full'),
+    halfSiblings: siblings.filter((p) => siblingKind(pet, p) === 'half'),
     children: all.filter((p) => p.parentIds?.includes(pet.id)),
   };
 }

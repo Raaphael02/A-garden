@@ -33,6 +33,7 @@ import {
   type InteractivePickupItemDef,
   type InteractiveSeatDef,
 } from './worldInteractionCatalog';
+import { getCurrentWaterLevelOffset } from '../waterLevel';
 
 const STONE_N = new THREE.Vector2(0.7, 0.7);
 const WOOD_N = new THREE.Vector2(0.5, 0.5);
@@ -669,8 +670,13 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         const pulse = Math.sin(t * (isActive ? 14 : 6.5)) * 0.1;
         const s = (isActive ? 1.22 : 0.92) + pulse;
         waterSplashRef.current.scale.set(s, s * 0.82, s);
+        // Wake/Schaum sitzen auf der Bachoberfläche und folgen dem Pegel.
+        waterSplashRef.current.position.y =
+          -0.18 - y + 0.015 + getCurrentWaterLevelOffset();
       }
       if (waterSpillRef.current) {
+        waterSpillRef.current.position.y =
+          -0.18 - y + getCurrentWaterLevelOffset();
         const children = waterSpillRef.current.children;
         for (let i = 0; i < children.length; i++) {
           const phase = (t * (isActive ? 2.4 : 1.15) + i * 0.27) % 1;

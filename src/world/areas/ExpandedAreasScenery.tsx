@@ -21,6 +21,10 @@ import {
   TREEHOUSE_STAIR_Z_TOP,
 } from '../terrainMath';
 import { GREENHOUSE_RADIUS } from '../weatherShelter';
+import {
+  WATER_LEVEL_BASIN_SCALE,
+  getScaledWaterLevelOffset,
+} from '../waterLevel';
 import { getFireflyActivity } from '../wildlifeActivity';
 import { ExpandedAreasDecorations } from './ExpandedAreasDecorations';
 import { StarGardenAtmosphere } from './StarGardenAtmosphere';
@@ -564,6 +568,7 @@ function EveningFieldScenery() {
 function StarGardenScenery() {
   const pebbleMeshRef = useRef<THREE.InstancedMesh>(null);
   const waterMatRef = useRef<THREE.MeshPhysicalMaterial>(null);
+  const basinWaterMeshRef = useRef<THREE.Mesh>(null);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   // Own clone: offset is animated below and must not scroll other waters sharing the cache.
   const waterTex = useMemo(
@@ -638,6 +643,12 @@ function StarGardenScenery() {
     if (waterMatRef.current) {
       waterMatRef.current.emissiveIntensity = 0.24 + Math.sin(t * 1.4) * 0.06;
     }
+    // Gefasstes Mondbecken: Pegel nur mit halber Amplitude, bleibt
+    // unter dem Sandsteinrand (-0.02).
+    if (basinWaterMeshRef.current) {
+      basinWaterMeshRef.current.position.y =
+        -0.075 + getScaledWaterLevelOffset(WATER_LEVEL_BASIN_SCALE);
+    }
   });
 
   return (
@@ -665,7 +676,7 @@ function StarGardenScenery() {
       </mesh>
 
       {/* Luminous Moon Mirror Water Disc with Animated Ripples */}
-      <mesh position={[0, -0.075, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+      <mesh ref={basinWaterMeshRef} position={[0, -0.075, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <circleGeometry args={[2.12, 48]} />
         <meshPhysicalMaterial
           ref={waterMatRef}
@@ -1931,6 +1942,7 @@ function TreehouseScenery() {
 
 function SecretGroveScenery() {
   const springWaterRef = useRef<THREE.MeshPhysicalMaterial>(null);
+  const springWaterMeshRef = useRef<THREE.Mesh>(null);
   const shrineCrystalRef = useRef<THREE.MeshPhysicalMaterial>(null);
   const fireflyMeshRef = useRef<THREE.InstancedMesh>(null);
   const shrineLightRef = useRef<THREE.PointLight>(null);
@@ -2042,6 +2054,11 @@ function SecretGroveScenery() {
     if (springWaterRef.current) {
       springWaterRef.current.emissiveIntensity = 0.25 + Math.sin(t * 1.5) * 0.07;
     }
+    if (springWaterMeshRef.current) {
+      springWaterMeshRef.current.position.y =
+        Math.max(springGroundY + 0.16, -0.14) +
+        getScaledWaterLevelOffset(WATER_LEVEL_BASIN_SCALE);
+    }
     if (shrineCrystalRef.current) {
       shrineCrystalRef.current.emissiveIntensity = 1.05 + Math.sin(t * 2.1) * 0.24;
     }
@@ -2087,6 +2104,7 @@ function SecretGroveScenery() {
     <group>
       {/* Crystal Spring Water Disc & Organic Mossy Stone Ring */}
       <mesh
+        ref={springWaterMeshRef}
         position={[
           SECRET_GROVE_SPRING_CENTER.x,
           Math.max(springGroundY + 0.16, -0.14),

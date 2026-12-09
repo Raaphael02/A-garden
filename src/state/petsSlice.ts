@@ -275,6 +275,19 @@ export const createPetsSlice: GameStateSlice<
     const target = get().personalContent.petCompanions?.find((p) => p.id === petId);
     if (!target) return;
     playPetSound(target.type, 'pet');
+    // Ist das Tier in der Welt unterwegs, frisst es sichtbar: Hunger
+    // und Durst steigen dann nur während der Fressanimation und
+    // werden über den Simulations-Sync persistiert. Nur wenn es gar
+    // nicht gespawnt ist (anderes Heimatgebiet), gilt der alte
+    // Sofort-Effekt als Fallback, damit die Aktion nicht verloren geht.
+    const runtime = petRuntimeRegistry.get(petId);
+    if (runtime) {
+      runtime.pendingAction = 'feed';
+      set({
+        actionFeedback: `${target.name} knabbert vergnügt an einem Leckerbissen!`,
+      });
+      return;
+    }
     set((prev) => {
       const existing = prev.personalContent.petCompanions ?? [];
       const nextPets = existing.map((pet) =>

@@ -38,6 +38,12 @@ import {
   INTERACTIVE_PLACE_SPOTS,
   INTERACTIVE_SEATS,
 } from './props/worldInteractionCatalog';
+import {
+  distanceToHiddenSidePath,
+  getHiddenSidePathDestination,
+  getHiddenSidePathProps,
+  getHiddenSidePathsForArea,
+} from './hiddenSidePaths';
 
 export const PLAYABLE_PLANTING_RADIUS = 44.0;
 export const MIN_PLANT_SPACING = 0.58;
@@ -185,6 +191,30 @@ function checkAreaBasePlacement(
     }
     if (getWhisperingBrookSteppingStoneMetrics(x, z).distToPath < 0.72 + radius) {
       return { valid: false, reason: 'path' };
+    }
+  }
+
+  // Versteckte Nebenwege: Pfadkorridor, Ziel-Lichtung und solide
+  // Flanken-Props bleiben frei, damit der Weg nicht zugebaut wird.
+  for (const spec of getHiddenSidePathsForArea(areaId)) {
+    if (distanceToHiddenSidePath(spec, x, z) < spec.halfWidth + 0.15 + radius) {
+      return { valid: false, reason: 'path' };
+    }
+    const dest = getHiddenSidePathDestination(spec);
+    if (
+      Math.hypot(x - dest.x, z - dest.z) <
+      spec.destination.radius + radius
+    ) {
+      return { valid: false, reason: 'path' };
+    }
+    for (const prop of getHiddenSidePathProps(spec)) {
+      if (prop.colliderRadius <= 0) continue;
+      if (
+        Math.hypot(x - prop.x, z - prop.z) <
+        prop.colliderRadius + 0.2 + radius
+      ) {
+        return { valid: false, reason: 'prop' };
+      }
     }
   }
 

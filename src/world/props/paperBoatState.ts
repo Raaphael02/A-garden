@@ -9,6 +9,10 @@ import {
   type BrookWaterCurrentSample,
   type WaterfallCascadePoint,
 } from '../terrainMath';
+import {
+  WATER_LEVEL_SPRING_SCALE,
+  getScaledWaterLevelOffset,
+} from '../waterLevel';
 
 export interface PaperBoatSpec {
   id: string;
@@ -599,7 +603,12 @@ export function stepPaperBoatSimulationFrame(
       const outY = _cascadeScratch.tangentAlong * 0.038;
       const nextX = _cascadeScratch.x + WB_FLOW_X * outAlong;
       const nextZ = _cascadeScratch.z + WB_FLOW_Z * outAlong;
-      const nextY = _cascadeScratch.y + outY;
+      // Kaskaden-Geometrie ist Basisform; Boot folgt dem Quellpegel
+      // wie das Wasserfall-Mesh (halbe Amplitude).
+      const nextY =
+        _cascadeScratch.y +
+        outY +
+        getScaledWaterLevelOffset(WATER_LEVEL_SPRING_SCALE);
       const poolSurfaceY = getWhisperingBrookWaterSurfaceY(nextX, nextZ);
 
       if (nextY <= poolSurfaceY) {
@@ -707,7 +716,10 @@ export function stepPaperBoatSimulationFrame(
         phys.cascadeAcross = THREE.MathUtils.clamp(springProj.across, -0.68, 0.68);
         evalWhisperingBrookWaterfallCascade(0, phys.cascadeAcross, _cascadeScratch);
         phys.x = _cascadeScratch.x + WB_FLOW_X * (-_cascadeScratch.tangentY * 0.038);
-        phys.y = _cascadeScratch.y + _cascadeScratch.tangentAlong * 0.038;
+        phys.y =
+          _cascadeScratch.y +
+          _cascadeScratch.tangentAlong * 0.038 +
+          getScaledWaterLevelOffset(WATER_LEVEL_SPRING_SCALE);
         phys.z = _cascadeScratch.z + WB_FLOW_Z * (-_cascadeScratch.tangentY * 0.038);
         phys.bobY = 0;
         phys.pitch =
