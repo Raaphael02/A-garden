@@ -72,6 +72,64 @@ export function createOrganicPebbleGeometry(
 }
 
 /**
+ * Flat-topped, weathered river stepping stone whose local y=0 sits at the
+ * walkable crown and tapers down to y=-1.0 so submerged pedestals anchor cleanly
+ * into the riverbed without floating.
+ */
+export function createRiverSteppingStoneGeometry(
+  seed = 1,
+): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(1.0, 3);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const s = seed * 1.91;
+
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const horizLen = Math.hypot(x, z);
+    const ang = Math.atan2(z, x);
+
+    const contour =
+      1 +
+      0.08 * Math.sin(ang * 3 + s) +
+      0.045 * Math.cos(ang * 5 - s * 0.7) +
+      0.028 * Math.sin(ang * 2 + 0.8);
+
+    // Taper smoothly inward below the shoulder so underwater bases look like natural river boulders
+    const radialScale =
+      y >= 0.28
+        ? 1.0 - Math.max(0, (y - 0.55) * 0.08)
+        : THREE.MathUtils.lerp(0.64, 1.0, THREE.MathUtils.clamp((y + 1.0) / 1.28, 0, 1));
+
+    const strataRipple =
+      y < 0.28 ? 1 + 0.04 * Math.sin(y * 9.5 + ang * 2.0 + s) : 1.0;
+
+    let outY: number;
+    if (y >= 0.34) {
+      // Gentle weathered walkable river-slab crown around y = 0
+      const edgeDrop = (1 - THREE.MathUtils.clamp((y - 0.34) / 0.66, 0, 1)) * 0.022;
+      const microRelief = 0.004 * Math.sin(x * 6.5 + z * 5.8 + s);
+      outY = -edgeDrop + microRelief * (1 - horizLen * 0.3);
+    } else {
+      const lowerT = THREE.MathUtils.clamp((0.34 - y) / 1.34, 0, 1);
+      outY = -0.022 - Math.pow(lowerT, 0.92) * 0.978;
+    }
+
+    pos.setXYZ(
+      i,
+      x * contour * radialScale * strataRipple * 1.05,
+      outY,
+      z * contour * radialScale * strataRipple * 0.94,
+    );
+  }
+
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
  * Organic multi-bough tree trunk with root buttresses.
  */
 export function createSculptedTreeTrunkGeometry(seed = 1): THREE.BufferGeometry {

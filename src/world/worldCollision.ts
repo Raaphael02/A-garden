@@ -7,6 +7,7 @@ import {
   getFirstMeadowHeight,
   getNormalizedPondDistance,
   getWhisperingBrookChannelMetrics,
+  getWhisperingBrookSteppingStoneMetrics,
   POND_CENTER,
   SECRET_GROVE_SPRING_CENTER,
   SUNLIT_GLADE_OVERLOOK_CENTER,
@@ -18,6 +19,14 @@ import {
   WHISPERING_BROOK_BRIDGE_HALF_W,
   WHISPERING_BROOK_WATERFALL_POOL,
 } from './terrainMath';
+
+const _brookStepScratch = {
+  onPath: false,
+  distToPath: 99,
+  surfaceY: 0,
+  nearestX: 0,
+  nearestZ: 0,
+};
 import {
   GARDEN_HOUSE_ATTIC_CAMERA_BOXES,
   GARDEN_HOUSE_ATTIC_HALF_D,
@@ -510,7 +519,22 @@ function resolveActorWorldCollision(
         const metrics = getWhisperingBrookChannelMetrics(x, z);
         const minBankDist = 1.25 + actorRadius;
         if (metrics.distFromCenter < minBankDist) {
-          if (metrics.distFromCenter > 1e-4) {
+          const stepMetrics = getWhisperingBrookSteppingStoneMetrics(
+            x,
+            z,
+            _brookStepScratch,
+          );
+          const onSteppingCrossing =
+            stepMetrics.distToPath <= 0.58 ||
+            (metrics.distFromCenter < 1.18 && stepMetrics.distToPath <= 0.95);
+          if (onSteppingCrossing) {
+            const maxLateral = 0.42;
+            if (stepMetrics.distToPath > maxLateral && stepMetrics.distToPath > 1e-4) {
+              const pullScale = maxLateral / stepMetrics.distToPath;
+              x = stepMetrics.nearestX + (x - stepMetrics.nearestX) * pullScale;
+              z = stepMetrics.nearestZ + (z - stepMetrics.nearestZ) * pullScale;
+            }
+          } else if (metrics.distFromCenter > 1e-4) {
             const scale = minBankDist / metrics.distFromCenter;
             x = metrics.nearestX + (x - metrics.nearestX) * scale;
             z = metrics.nearestZ + (z - metrics.nearestZ) * scale;

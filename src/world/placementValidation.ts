@@ -8,6 +8,7 @@ import type {
 import {
   getNormalizedPondDistance,
   getWhisperingBrookChannelMetrics,
+  getWhisperingBrookSteppingStoneMetrics,
   SECRET_GROVE_SPRING_CENTER,
   SECRET_GROVE_SPRING_RADIUS,
   SUNLIT_GLADE_OVERLOOK_CENTER,
@@ -181,6 +182,9 @@ function checkAreaBasePlacement(
     }
     if (getWhisperingBrookChannelMetrics(x, z).distFromCenter < 1.4 + radius) {
       return { valid: false, reason: 'water' };
+    }
+    if (getWhisperingBrookSteppingStoneMetrics(x, z).distToPath < 0.72 + radius) {
+      return { valid: false, reason: 'path' };
     }
   }
 

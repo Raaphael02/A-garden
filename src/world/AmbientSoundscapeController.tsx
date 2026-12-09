@@ -3,7 +3,9 @@ import {
   setHerbalAudioModulation,
   stopAllAmbientSoundscapes,
   updateAmbientSoundscape,
+  updateSpatialWaterAudio,
 } from '../audio/gentleSounds';
+import { characterMotionState } from '../character/characterState';
 import {
   getHerbEffectStrength,
   useGameStore,
@@ -25,7 +27,30 @@ export function AmbientSoundscapeController() {
       timeOfDay,
       isInsideHouse: playerInsideGardenHouse,
     });
+    updateSpatialWaterAudio(
+      currentArea,
+      characterMotionState.x,
+      characterMotionState.z,
+      characterMotionState.y,
+      playerInsideGardenHouse,
+    );
   }, [currentArea, weatherMode, timeOfDay, playerInsideGardenHouse]);
+
+  useEffect(() => {
+    const waterTimer = window.setInterval(() => {
+      const state = useGameStore.getState();
+      updateSpatialWaterAudio(
+        state.currentArea,
+        characterMotionState.x,
+        characterMotionState.z,
+        characterMotionState.y,
+        state.playerInsideGardenHouse,
+      );
+    }, 220);
+    return () => {
+      window.clearInterval(waterTimer);
+    };
+  }, []);
 
   useEffect(() => {
     if (!herbEffect) {
@@ -52,12 +77,20 @@ export function AmbientSoundscapeController() {
 
   useEffect(() => {
     const handleFirstGesture = () => {
+      const state = useGameStore.getState();
       updateAmbientSoundscape({
-        areaId: useGameStore.getState().currentArea,
-        weatherMode: useGameStore.getState().weatherMode,
-        timeOfDay: useGameStore.getState().timeOfDay,
-        isInsideHouse: useGameStore.getState().playerInsideGardenHouse,
+        areaId: state.currentArea,
+        weatherMode: state.weatherMode,
+        timeOfDay: state.timeOfDay,
+        isInsideHouse: state.playerInsideGardenHouse,
       });
+      updateSpatialWaterAudio(
+        state.currentArea,
+        characterMotionState.x,
+        characterMotionState.z,
+        characterMotionState.y,
+        state.playerInsideGardenHouse,
+      );
       window.removeEventListener('pointerdown', handleFirstGesture);
       window.removeEventListener('keydown', handleFirstGesture);
     };

@@ -23,7 +23,7 @@ import {
   type PetBehaviorState,
 } from './petCatalog';
 import { getEffectiveAtmosphereModes } from './atmosphereCatalog';
-import { getAreaHeight } from './terrainMath';
+import { getAreaHeight, getExpandedAreaWalkSurfaceHeight } from './terrainMath';
 import { getProceduralTextureSet } from './proceduralTextures';
 import { resolvePetWorldCollision } from './worldCollision';
 
@@ -456,7 +456,13 @@ export function GardenPet3D({
             baseTerrainY,
             HOUSE_BASE_GROUND_Y,
           )
-        : baseTerrainY;
+        : getExpandedAreaWalkSurfaceHeight(
+            store.currentArea,
+            pet.x,
+            pet.z,
+            baseTerrainY,
+            group.position.y,
+          );
 
     const growthStage = companion.growthStage ?? 'adult';
     const stageScale =

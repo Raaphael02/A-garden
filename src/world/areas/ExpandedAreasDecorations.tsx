@@ -14,7 +14,7 @@ import {
   getAreaHeight,
   getWhisperingBrookBridgeDeckY,
   getWhisperingBrookChannelMetrics,
-  getWhisperingBrookStreamCenterZ,
+  getWhisperingBrookSteppingStoneMetrics,
   SECRET_GROVE_SPRING_CENTER,
   SUNLIT_GLADE_OVERLOOK_CENTER,
   SUNLIT_GLADE_OVERLOOK_HEIGHT,
@@ -22,6 +22,7 @@ import {
   TREEHOUSE_DECK_HEIGHT,
   WHISPERING_BROOK_BRIDGE_CENTER,
   WHISPERING_BROOK_BRIDGE_HALF_W,
+  WHISPERING_BROOK_STEPPING_STONES,
   WHISPERING_BROOK_WATERFALL_POOL,
 } from '../terrainMath';
 import {
@@ -37,6 +38,7 @@ import {
   createOrganicMushroomGeometry,
   createOrganicPebbleGeometry,
   createOrganicShrubGeometry,
+  createRiverSteppingStoneGeometry,
   createWildflowerSprayGeometry,
 } from '../organicGeometries';
 import { getProceduralTextureSet } from '../proceduralTextures';
@@ -123,7 +125,8 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
   const flowerGeo = useMemo(() => createWildflowerSprayGeometry(), []);
   const mossGeo = useMemo(() => createOrganicPebbleGeometry(9, 0.24), []);
   const shrubGeo = useMemo(() => createOrganicShrubGeometry(7), []);
-  const brookStepGeo = useMemo(() => createOrganicPebbleGeometry(5, 0.42), []);
+  const brookStepGeoA = useMemo(() => createRiverSteppingStoneGeometry(5), []);
+  const brookStepGeoB = useMemo(() => createRiverSteppingStoneGeometry(11), []);
 
   const grassMat = useMemo(
     () =>
@@ -314,6 +317,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       if (areaId === 'whispering-brook') {
         if (
           getWhisperingBrookChannelMetrics(x, z).distFromCenter < 1.85 ||
+          getWhisperingBrookSteppingStoneMetrics(x, z).distToPath < 0.72 ||
           Math.hypot(
             x - WHISPERING_BROOK_WATERFALL_POOL.x,
             z - WHISPERING_BROOK_WATERFALL_POOL.z,
@@ -370,6 +374,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       if (
         areaId === 'whispering-brook' &&
         (getWhisperingBrookChannelMetrics(cx, cz).distFromCenter < 2.0 ||
+          getWhisperingBrookSteppingStoneMetrics(cx, cz).distToPath < 0.75 ||
           Math.hypot(
             cx - WHISPERING_BROOK_WATERFALL_POOL.x,
             cz - WHISPERING_BROOK_WATERFALL_POOL.z,
@@ -449,6 +454,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
         if (
           areaId === 'whispering-brook' &&
           (getWhisperingBrookChannelMetrics(x, z).distFromCenter < 1.9 ||
+            getWhisperingBrookSteppingStoneMetrics(x, z).distToPath < 0.72 ||
             Math.hypot(
               x - WHISPERING_BROOK_WATERFALL_POOL.x,
               z - WHISPERING_BROOK_WATERFALL_POOL.z,
@@ -609,7 +615,8 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       flowerGeo.dispose();
       mossGeo.dispose();
       shrubGeo.dispose();
-      brookStepGeo.dispose();
+      brookStepGeoA.dispose();
+      brookStepGeoB.dispose();
       grassMat.dispose();
       mushroomMat.dispose();
       rockMat.dispose();
@@ -624,7 +631,8 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     flowerGeo,
     mossGeo,
     shrubGeo,
-    brookStepGeo,
+    brookStepGeoA,
+    brookStepGeoB,
     grassMat,
     mushroomMat,
     rockMat,
@@ -1092,31 +1100,56 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
               />
             ),
           )}
-          {/* Sculpted river stepping stones beside the west bend */}
-          {[-1.55, -0.5, 0.55, 1.55].map((dz, idx) => {
-            const x = -11.4 + idx * 0.22;
-            const cz = getWhisperingBrookStreamCenterZ(x) + dz;
-            return (
+          {/* Grounded flat-topped river stepping stones across the west bend */}
+          {WHISPERING_BROOK_STEPPING_STONES.map((stone, idx) => (
+            <group key={stone.id}>
               <mesh
-                key={`brook-step-stone-${idx}`}
-                geometry={brookStepGeo}
-                position={[x, -0.08, cz]}
-                rotation={[0, idx * 0.9, 0]}
-                scale={[1.05, 0.36, 0.95]}
+                geometry={idx % 2 === 0 ? brookStepGeoA : brookStepGeoB}
+                position={[stone.x, stone.topY, stone.z]}
+                rotation={[0, stone.rotY, 0]}
+                scale={[stone.topRadius, stone.slabDepth, stone.topRadius]}
                 receiveShadow
                 castShadow
               >
                 <meshStandardMaterial
-                  color="#8f968d"
+                  color={
+                    idx % 3 === 0
+                      ? '#969d94'
+                      : idx % 3 === 1
+                        ? '#8b9289'
+                        : '#9aa097'
+                  }
                   map={stoneTex.map}
                   normalMap={stoneTex.normalMap}
                   normalScale={DECOR_STONE_N}
                   roughnessMap={stoneTex.roughnessMap}
-                  roughness={0.88}
+                  roughness={0.86}
                 />
               </mesh>
-            );
-          })}
+              {(idx === 0 || idx === WHISPERING_BROOK_STEPPING_STONES.length - 1) && (
+                <mesh
+                  geometry={mossGeo}
+                  position={[
+                    stone.x + (idx === 0 ? -0.34 : 0.34),
+                    stone.terrainY - 0.015,
+                    stone.z + (idx === 0 ? -0.22 : 0.22),
+                  ]}
+                  rotation={[0, stone.rotY + 0.6, 0]}
+                  scale={[0.92, 0.42, 0.78]}
+                  receiveShadow
+                >
+                  <meshStandardMaterial
+                    color="#628a53"
+                    map={mossTex.map}
+                    normalMap={mossTex.normalMap}
+                    normalScale={DECOR_MOSS_N}
+                    roughnessMap={mossTex.roughnessMap}
+                    roughness={0.93}
+                  />
+                </mesh>
+              )}
+            </group>
+          ))}
         </>
       )}
 

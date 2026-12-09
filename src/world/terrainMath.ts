@@ -977,6 +977,144 @@ export function getWhisperingBrookBridgeDeckY(localX: number): number {
   return bankBaseY + 0.04 + (1 - u * u) * 0.56;
 }
 
+export interface WhisperingBrookSteppingStoneSpec {
+  id: string;
+  idx: number;
+  x: number;
+  z: number;
+  dzOffset: number;
+  terrainY: number;
+  topY: number;
+  topRadius: number;
+  obRadius: number;
+  slabDepth: number;
+  rotY: number;
+  inWater: boolean;
+}
+
+export interface BrookSteppingStoneMetrics {
+  onPath: boolean;
+  distToPath: number;
+  surfaceY: number;
+  nearestX: number;
+  nearestZ: number;
+}
+
+const _brookSteppingStoneScratch: BrookSteppingStoneMetrics = {
+  onPath: false,
+  distToPath: 99,
+  surfaceY: 0,
+  nearestX: 0,
+  nearestZ: 0,
+};
+
+export const WHISPERING_BROOK_STEPPING_STONES: ReadonlyArray<WhisperingBrookSteppingStoneSpec> =
+  (() => {
+    const baseX = -10.85;
+    const rawSpecs: ReadonlyArray<{
+      dx: number;
+      dzOffset: number;
+      topY: number;
+      topRadius: number;
+      obRadius: number;
+      minBottomY: number;
+      rotY: number;
+    }> = [
+      { dx: -1.15, dzOffset: -2.18, topY: 0.035, topRadius: 0.48, obRadius: 0.42, minBottomY: -0.14, rotY: 0.35 },
+      { dx: -0.78, dzOffset: -1.32, topY: 0.035, topRadius: 0.46, obRadius: 0.40, minBottomY: -0.38, rotY: 1.42 },
+      { dx: -0.38, dzOffset: -0.47, topY: 0.050, topRadius: 0.45, obRadius: 0.36, minBottomY: -0.56, rotY: 2.38 },
+      { dx: 0.38, dzOffset: 0.47, topY: 0.050, topRadius: 0.45, obRadius: 0.36, minBottomY: -0.56, rotY: 0.92 },
+      { dx: 0.78, dzOffset: 1.32, topY: 0.035, topRadius: 0.46, obRadius: 0.40, minBottomY: -0.38, rotY: 1.98 },
+      { dx: 1.15, dzOffset: 2.18, topY: 0.035, topRadius: 0.48, obRadius: 0.42, minBottomY: -0.14, rotY: 2.86 },
+    ];
+
+    return rawSpecs.map((spec, idx) => {
+      const x = baseX + spec.dx;
+      const z = getWhisperingBrookStreamCenterZ(x) + spec.dzOffset;
+      const metrics = getWhisperingBrookChannelMetrics(x, z);
+      const streamCarve = (1 - smoothstep(0.55, 2.25, metrics.distFromCenter)) * -0.46;
+      const bankRoll =
+        Math.sin(x * 0.2) *
+        Math.cos(z * 0.22) *
+        0.14 *
+        smoothstep(2.2, 5.5, metrics.distFromCenter);
+      const terrainY = streamCarve + bankRoll;
+      const bottomY = Math.min(spec.minBottomY, terrainY - 0.10);
+      return {
+        id: `brook-step-stone-${idx}`,
+        idx,
+        x,
+        z,
+        dzOffset: spec.dzOffset,
+        terrainY,
+        topY: spec.topY,
+        topRadius: spec.topRadius,
+        obRadius: spec.obRadius,
+        slabDepth: spec.topY - bottomY,
+        rotY: spec.rotY,
+        inWater: terrainY < -0.20,
+      };
+    });
+  })();
+
+export function getWhisperingBrookSteppingStoneMetrics(
+  x: number,
+  z: number,
+  out?: BrookSteppingStoneMetrics,
+): BrookSteppingStoneMetrics {
+  const target = out ?? {
+    onPath: false,
+    distToPath: 99,
+    surfaceY: 0,
+    nearestX: 0,
+    nearestZ: 0,
+  };
+
+  if (x < -14.0 || x > -7.5 || z < -7.5 || z > 1.5) {
+    target.onPath = false;
+    target.distToPath = 99;
+    target.surfaceY = 0;
+    target.nearestX = x;
+    target.nearestZ = z;
+    return target;
+  }
+
+  let bestDistSq = Infinity;
+  let bestX = x;
+  let bestZ = z;
+  let bestY = 0;
+
+  for (let i = 0; i < WHISPERING_BROOK_STEPPING_STONES.length - 1; i++) {
+    const a = WHISPERING_BROOK_STEPPING_STONES[i];
+    const b = WHISPERING_BROOK_STEPPING_STONES[i + 1];
+    const abx = b.x - a.x;
+    const abz = b.z - a.z;
+    const abLenSq = abx * abx + abz * abz || 1;
+    const t = THREE.MathUtils.clamp(
+      ((x - a.x) * abx + (z - a.z) * abz) / abLenSq,
+      0,
+      1,
+    );
+    const px = a.x + abx * t;
+    const pz = a.z + abz * t;
+    const dSq = (x - px) * (x - px) + (z - pz) * (z - pz);
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestX = px;
+      bestZ = pz;
+      bestY = THREE.MathUtils.lerp(a.topY, b.topY, t);
+    }
+  }
+
+  const dist = Math.sqrt(bestDistSq);
+  target.onPath = dist <= 0.56;
+  target.distToPath = dist;
+  target.surfaceY = bestY;
+  target.nearestX = bestX;
+  target.nearestZ = bestZ;
+  return target;
+}
+
 /**
  * Resolves walk surface height including elevated wooden bridges, stairs, and decks in expanded areas.
  */
@@ -996,6 +1134,16 @@ export function getExpandedAreaWalkSurfaceHeight(
     ) {
       const deckY = getWhisperingBrookBridgeDeckY(relX);
       return Math.max(terrainY, deckY);
+    }
+    const stepMetrics = getWhisperingBrookSteppingStoneMetrics(
+      x,
+      z,
+      _brookSteppingStoneScratch,
+    );
+    if (stepMetrics.distToPath <= 0.58) {
+      const edgeBlend = 1 - smoothstep(0.36, 0.58, stepMetrics.distToPath);
+      const blended = THREE.MathUtils.lerp(terrainY, stepMetrics.surfaceY, edgeBlend);
+      return Math.max(terrainY, blended);
     }
   }
   if (areaId === 'treehouse') {

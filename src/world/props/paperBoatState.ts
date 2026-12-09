@@ -4,6 +4,7 @@ import {
   getWhisperingBrookWaterSurfaceY,
   projectToWhisperingBrookSpring,
   sampleWhisperingBrookWaterCurrent,
+  WHISPERING_BROOK_STEPPING_STONES,
   type BrookWaterCurrentSample,
   type WaterfallCascadePoint,
 } from '../terrainMath';
@@ -74,6 +75,13 @@ export const BROOK_BOAT_OBSTACLES: ReadonlyArray<BoatObstacleCircle> = [
   { x: 19.88, z: -16.72, r: 1.12, layer: 'upper' },
   { x: 14.36, z: -16.3, r: 1.05, layer: 'upper' },
   { x: 16.7, z: -13.96, r: 1.05, layer: 'upper' },
+  // Submerged west-bend stepping stone pedestals
+  ...WHISPERING_BROOK_STEPPING_STONES.filter((s) => s.inWater).map((s) => ({
+    x: s.x,
+    z: s.z,
+    r: s.obRadius,
+    layer: 'lower' as const,
+  })),
 ];
 
 export interface PaperBoatRuntime {

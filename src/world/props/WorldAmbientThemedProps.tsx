@@ -411,14 +411,23 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
         </group>
       )}
 
-      {/* 9. Whispering Brook: Tall Riverside Cattail Reeds & Willow Creels */}
+      {/* 9. Whispering Brook: Tall Riverside Cattail Reeds along stream bends & pool */}
       {areaId === 'whispering-brook' && (
         <group>
-          {[-7.2, -3.4, 2.8, 7.2].map((rx, idx) => {
-            const rz = getWhisperingBrookStreamCenterZ(rx) + (idx % 2 === 0 ? 1.55 : -1.55);
-            const ry = getAreaHeight('whispering-brook', rx, rz);
+          {[
+            { x: -14.4, z: getWhisperingBrookStreamCenterZ(-14.4) - 1.55 },
+            { x: -7.2, z: getWhisperingBrookStreamCenterZ(-7.2) + 1.52 },
+            { x: -3.9, z: getWhisperingBrookStreamCenterZ(-3.9) - 1.58 },
+            { x: 3.9, z: getWhisperingBrookStreamCenterZ(3.9) + 1.55 },
+            { x: 6.9, z: getWhisperingBrookStreamCenterZ(6.9) - 1.54 },
+            { x: 9.79, z: 1.46 },
+            { x: 10.04, z: -4.64 },
+            { x: 14.75, z: -8.01 },
+            { x: 11.2, z: -13.15 },
+          ].map((pos, idx) => {
+            const ry = getAreaHeight('whispering-brook', pos.x, pos.z) - 0.04;
             return (
-              <group key={idx} position={[rx, ry, rz]}>
+              <group key={idx} position={[pos.x, ry, pos.z]}>
                 {[-0.14, 0, 0.14].map((ox, cIdx) => (
                   <group key={cIdx} position={[ox, 0, (cIdx - 1) * 0.08]}>
                     <mesh position={[0, 0.45, 0]} castShadow>

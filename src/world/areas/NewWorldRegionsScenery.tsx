@@ -13,6 +13,7 @@ import {
   getWhisperingBrookBridgeDeckY,
   getWhisperingBrookChannelMetrics,
   getWhisperingBrookSpringWaterSurfaceY,
+  getWhisperingBrookSteppingStoneMetrics,
   getWhisperingBrookStreamCenterZ,
   SUNLIT_GLADE_OVERLOOK_CENTER,
   SUNLIT_GLADE_OVERLOOK_HEIGHT,
@@ -1242,18 +1243,27 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
     for (let i = 0; i < 52; i++) {
       let x = 0;
       let z = 0;
+      const side = i % 2 === 0 ? 1 : -1;
       if (i < 38) {
         x = -22 + rand() * 28;
+        // Keep riverbank pebbles clear of bridge abutments and the west-bend stepping stones
+        if (Math.abs(x - WHISPERING_BROOK_BRIDGE_CENTER.x) < WHISPERING_BROOK_BRIDGE_HALF_LEN + 0.85) {
+          x = x < WHISPERING_BROOK_BRIDGE_CENTER.x
+            ? WHISPERING_BROOK_BRIDGE_CENTER.x - (WHISPERING_BROOK_BRIDGE_HALF_LEN + 0.95 + rand() * 1.4)
+            : WHISPERING_BROOK_BRIDGE_CENTER.x + (WHISPERING_BROOK_BRIDGE_HALF_LEN + 0.95 + rand() * 1.4);
+        }
         const cz = getWhisperingBrookStreamCenterZ(x);
-        const side = i % 2 === 0 ? 1 : -1;
         z = cz + side * (1.28 + rand() * 0.55);
+        if (getWhisperingBrookSteppingStoneMetrics(x, z).distToPath < 0.88) {
+          x = x < -10.85 ? -13.2 - rand() * 1.4 : -8.5 + rand() * 1.2;
+          z = getWhisperingBrookStreamCenterZ(x) + side * (1.32 + rand() * 0.48);
+        }
       } else {
         const sampleIdx = Math.min(
           WHISPERING_BROOK_OUTFLOW_SAMPLES.length - 3,
           Math.max(1, Math.floor(rand() * (WHISPERING_BROOK_OUTFLOW_SAMPLES.length - 4))),
         );
         const s = WHISPERING_BROOK_OUTFLOW_SAMPLES[sampleIdx];
-        const side = i % 2 === 0 ? 1 : -1;
         const offset = side * (1.42 + rand() * 0.55);
         x = s.x + -s.tz * offset;
         z = s.z + s.tx * offset;
@@ -1262,7 +1272,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
           z += s.tx * side * 0.45;
         }
       }
-      const y = getAreaHeight('whispering-brook', x, z) + 0.02;
+      const y = getAreaHeight('whispering-brook', x, z) - 0.01;
       const sx = 0.75 + rand() * 0.85;
       dummy.position.set(x, y, z);
       dummy.rotation.set(rand() * 0.25, rand() * Math.PI, rand() * 0.25);

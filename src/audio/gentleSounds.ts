@@ -2,6 +2,13 @@ import type { AreaId } from '../storage/saveSchema';
 import type { TimeOfDayMode, WeatherMode } from '../world/atmosphereCatalog';
 import { isWeatherRaining } from '../world/atmosphereCatalog';
 import type { CompanionPetType } from '../storage/personalContentSchema';
+import {
+  getWhisperingBrookChannelMetrics,
+  POND_CENTER,
+  projectToWhisperingBrookSpring,
+  SECRET_GROVE_SPRING_CENTER,
+  WHISPERING_BROOK_WATERFALL_POOL,
+} from '../world/terrainMath';
 
 export type GentleSoundId = 'chime-soft' | 'harp-warm' | 'wind-bell' | 'none';
 
@@ -33,6 +40,66 @@ let windSourceNode: AudioBufferSourceNode | null = null;
 let windGainNode: GainNode | null = null;
 let rainSourceNode: AudioBufferSourceNode | null = null;
 let rainGainNode: GainNode | null = null;
+let brookSourceNode: AudioBufferSourceNode | null = null;
+let brookGainNode: GainNode | null = null;
+let waterfallSourceNode: AudioBufferSourceNode | null = null;
+let waterfallGainNode: GainNode | null = null;
+
+function smoothstepAudio(edge0: number, edge1: number, x: number): number {
+  const t = THREE_CLAMP_AUDIO((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+export function computeSpatialWaterTargets(
+  areaId: AreaId,
+  x: number,
+  z: number,
+  y: number,
+  isInsideHouse = false,
+): { brook: number; waterfall: number } {
+  if (isInsideHouse) {
+    return { brook: 0.0001, waterfall: 0.0001 };
+  }
+
+  if (areaId === 'whispering-brook') {
+    const streamDist = getWhisperingBrookChannelMetrics(x, z).distFromCenter;
+    const streamNear = 1 - smoothstepAudio(1.2, 11.5, streamDist);
+    const springProj = projectToWhisperingBrookSpring(x, z);
+    const springNear =
+      springProj.along > -2.0 && springProj.along < 10.6
+        ? 1 - smoothstepAudio(1.2, 7.6, Math.abs(springProj.across))
+        : 0;
+    const brookFactor = Math.max(streamNear * 0.94, springNear * 0.72);
+
+    const wfDist = Math.hypot(
+      x - (WHISPERING_BROOK_WATERFALL_POOL.x + 0.7),
+      (y - 0.85) * 0.7,
+      z - (WHISPERING_BROOK_WATERFALL_POOL.z - 0.5),
+    );
+    const wfFactor = 1 - smoothstepAudio(2.6, 20.5, wfDist);
+    return {
+      brook: 0.0001 + brookFactor * 0.036,
+      waterfall: 0.0001 + wfFactor * wfFactor * 0.056,
+    };
+  }
+
+  if (areaId === 'secret-grove') {
+    const springDist = Math.hypot(
+      x - SECRET_GROVE_SPRING_CENTER.x,
+      z - SECRET_GROVE_SPRING_CENTER.z,
+    );
+    const factor = 1 - smoothstepAudio(1.4, 10.5, springDist);
+    return { brook: 0.0001 + factor * 0.022, waterfall: 0.0001 };
+  }
+
+  if (areaId === 'first-meadow') {
+    const pondDist = Math.hypot(x - POND_CENTER.x, z - POND_CENTER.z);
+    const factor = 1 - smoothstepAudio(2.8, 10.5, pondDist);
+    return { brook: 0.0001 + factor * 0.012, waterfall: 0.0001 };
+  }
+
+  return { brook: 0.0001, waterfall: 0.0001 };
+}
 
 export function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -335,6 +402,47 @@ function startContinuousNoiseLayers(ctx: AudioContext): void {
     rainGainNode.connect(natureBus);
     rainSourceNode.start(now);
   }
+
+  // 3. Flowing brook babble bed (spatialized per position)
+  if (!brookSourceNode) {
+    const brookBuffer = createNoiseBuffer(ctx, 3.8);
+    brookSourceNode = ctx.createBufferSource();
+    brookSourceNode.buffer = brookBuffer;
+    brookSourceNode.loop = true;
+
+    const brookFilter = ctx.createBiquadFilter();
+    brookFilter.type = 'bandpass';
+    brookFilter.frequency.setValueAtTime(840, now);
+    brookFilter.Q.setValueAtTime(0.68, now);
+
+    brookGainNode = ctx.createGain();
+    brookGainNode.gain.setValueAtTime(0.0001, now);
+
+    brookSourceNode.connect(brookFilter);
+    brookFilter.connect(brookGainNode);
+    brookGainNode.connect(natureBus);
+    brookSourceNode.start(now);
+  }
+
+  // 4. Waterfall cascade rush bed (spatialized near waterfall & upper lip)
+  if (!waterfallSourceNode) {
+    const wfBuffer = createNoiseBuffer(ctx, 4.2);
+    waterfallSourceNode = ctx.createBufferSource();
+    waterfallSourceNode.buffer = wfBuffer;
+    waterfallSourceNode.loop = true;
+
+    const wfFilter = ctx.createBiquadFilter();
+    wfFilter.type = 'lowpass';
+    wfFilter.frequency.setValueAtTime(920, now);
+
+    waterfallGainNode = ctx.createGain();
+    waterfallGainNode.gain.setValueAtTime(0.0001, now);
+
+    waterfallSourceNode.connect(wfFilter);
+    wfFilter.connect(waterfallGainNode);
+    waterfallGainNode.connect(natureBus);
+    waterfallSourceNode.start(now);
+  }
 }
 
 function updateNatureAmbiance(): void {
@@ -454,6 +562,33 @@ export function updateAmbientSoundscape(params: {
   }
 }
 
+export function updateSpatialWaterAudio(
+  areaId: AreaId,
+  x: number,
+  z: number,
+  y: number,
+  isInsideHouse = false,
+): void {
+  if (!sharedAudioCtx || sharedAudioCtx.state !== 'running' || !isAudioRunning) {
+    return;
+  }
+  startContinuousNoiseLayers(sharedAudioCtx);
+  const now = sharedAudioCtx.currentTime;
+  const { brook, waterfall } = computeSpatialWaterTargets(
+    areaId,
+    x,
+    z,
+    y,
+    isInsideHouse,
+  );
+  if (brookGainNode) {
+    brookGainNode.gain.setTargetAtTime(brook, now, 0.25);
+  }
+  if (waterfallGainNode) {
+    waterfallGainNode.gain.setTargetAtTime(waterfall, now, 0.25);
+  }
+}
+
 export function stopAllAmbientSoundscapes(): void {
   isAudioRunning = false;
   if (musicTimer !== null && typeof window !== 'undefined') {
@@ -469,6 +604,8 @@ export function stopAllAmbientSoundscapes(): void {
     if (musicBus) musicBus.gain.setTargetAtTime(0.0001, now, 0.35);
     if (windGainNode) windGainNode.gain.setTargetAtTime(0.0001, now, 0.35);
     if (rainGainNode) rainGainNode.gain.setTargetAtTime(0.0001, now, 0.35);
+    if (brookGainNode) brookGainNode.gain.setTargetAtTime(0.0001, now, 0.35);
+    if (waterfallGainNode) waterfallGainNode.gain.setTargetAtTime(0.0001, now, 0.35);
   }
 }
 
