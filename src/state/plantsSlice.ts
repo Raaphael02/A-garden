@@ -20,6 +20,11 @@ import type {
   GameStateSlice,
 } from './gameStateTypes';
 import { gameRandom } from '../core/random';
+import {
+  advanceWaterLevelOffset,
+  getCurrentWaterLevelOffset,
+  setCurrentWaterLevelOffset,
+} from '../world/waterLevel';
 
 /** Pflanzen: Auswahl, Wachstum, Pflanzen, Gießen, Ernte und Kreuzung. */
 export const createPlantsSlice: GameStateSlice<
@@ -192,7 +197,34 @@ export const createPlantsSlice: GameStateSlice<
       now,
       state.weatherMode,
     );
+
+    // Dynamischer Wasserstand: gleicher Tick, gleiche Wetterbasis wie
+    // das Wachstum (Foto-Overrides wirken nicht auf den Pegel). Der
+    // Laufzeit-Snapshot ist die Basis, der Spielstand wird nur bei
+    // Persistenz-Anlässen mitgeschrieben (kein Revision-Churn pro Sekunde).
+    const nextWaterOffset = advanceWaterLevelOffset(
+      getCurrentWaterLevelOffset(),
+      prevTick,
+      now,
+      state.weatherMode,
+      state.timeOfDay,
+    );
+    setCurrentWaterLevelOffset(nextWaterOffset);
+    const savedWaterOffset = state.gardenSave.waterLevel?.offset ?? 0;
+    const waterLevel = { offset: nextWaterOffset, updatedAt: now };
+    const waterPersistDue =
+      forcePersist && Math.abs(nextWaterOffset - savedWaterOffset) >= 0.0005;
+
     if (!summary.changed) {
+      if (waterPersistDue) {
+        set((prev) => ({
+          lastGrowthTickAt: now,
+          gardenSave: { ...prev.gardenSave, waterLevel, updatedAt: now },
+          saveRevision: prev.saveRevision + 1,
+        }));
+        get().evaluateSurprises();
+        return true;
+      }
       set({ lastGrowthTickAt: now });
       get().evaluateSurprises();
       return false;
@@ -204,6 +236,7 @@ export const createPlantsSlice: GameStateSlice<
       gardenSave: {
         ...prev.gardenSave,
         plants: summary.plants,
+        waterLevel,
         updatedAt: now,
       },
       saveRevision: shouldBumpRevision ? prev.saveRevision + 1 : prev.saveRevision,

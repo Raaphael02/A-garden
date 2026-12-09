@@ -39,6 +39,15 @@ import {
   getWhisperingBrookStreamCenterZ,
 } from './terrainMath';
 import { sampleDuckSwim, type DuckSwimSample } from './waterLife';
+import {
+  autonomousWeights,
+  pickAutonomousState,
+  sampleFeedingPose,
+  shouldSeekSleep,
+  socialApproachDistance,
+  stepFeedingIntake,
+  type FeedingPose,
+} from './petBehavior';
 import { getProceduralTextureSet } from './proceduralTextures';
 import { resolvePetWorldCollision } from './worldCollision';
 
@@ -113,6 +122,12 @@ export function GardenPet3D({
     // 0 = walking on land, 1 = floating on water (ducks only).
     swimBlend: 0,
     careTimer: 6,
+    // Fress-/Trinkanimation: verstrichene Zeit, noch nicht in den Store
+    // gefluschter Schalenverbrauch, Handfütterung ohne Schale.
+    feedElapsed: 0,
+    bowlFlush: 0,
+    bowlFlushKind: 'food' as 'food' | 'water',
+    handFed: false,
   });
 
   const initialX = initialPosition[0];
@@ -203,7 +218,6 @@ export function GardenPet3D({
       store,
       getAtmosphereElapsedSec(),
     );
-    const isNight = resolvedTimeOfDay === 'night';
 
     // Reposition cleanly if the player switched garden areas
     if (pet.areaId !== store.currentArea) {
@@ -223,10 +237,12 @@ export function GardenPet3D({
       const action = runtimeEntry.pendingAction;
       runtimeEntry.pendingAction = null;
       if (action === 'feed') {
-        pet.hunger = Math.min(100, pet.hunger + 34);
-        pet.thirst = Math.min(100, pet.thirst + 24);
+        // Leckerbissen aus der Hand: Hunger steigt erst während der
+        // Fressanimation (siehe Aufnahme-Schritt unten).
         pet.state = 'eat';
-        pet.actionTimer = 3.0;
+        pet.actionTimer = 3.4;
+        pet.feedElapsed = 0;
+        pet.handFed = true;
       } else {
         triggerHappyReaction(action);
       }
@@ -234,13 +250,14 @@ export function GardenPet3D({
 
     if (runtimeEntry?.pendingCare) {
       runtimeEntry.pendingCare = false;
-      // Elternfürsorge: gefüttert und beruhigt.
-      pet.hunger = Math.min(100, pet.hunger + 7);
-      pet.thirst = Math.min(100, pet.thirst + 5);
+      // Elternfürsorge: Das Jungtier frisst sichtbar aus der Fürsorge
+      // heraus; Hunger steigt nur während dieser Animation.
       pet.energy = Math.min(100, pet.energy + 3);
       if (pet.state !== 'eat' && pet.state !== 'drink' && pet.state !== 'sleep') {
-        pet.state = 'happy';
-        pet.actionTimer = Math.max(pet.actionTimer, 1.6);
+        pet.state = 'eat';
+        pet.actionTimer = Math.max(pet.actionTimer, 1.8);
+        pet.feedElapsed = 0;
+        pet.handFed = true;
       }
     }
 
@@ -254,11 +271,68 @@ export function GardenPet3D({
       characterMotionState.z - pet.z,
     );
 
+    // Fressen/Trinken: artabhängige Animation; Hunger/Durst und
+    // Schalenstand ändern sich nur während der Aufnahme-Phase
+    // (Biss/Schlabbern/Picken), nicht beim Kauen oder Schlucken.
+    let feedingPose: FeedingPose | null = null;
+    if (pet.state === 'eat' || pet.state === 'drink') {
+      const mode = pet.state;
+      pet.feedElapsed += delta;
+      feedingPose = sampleFeedingPose(companion.type, mode, pet.feedElapsed);
+      const bowlKind = mode === 'eat' ? 'food' : 'water';
+      const step = stepFeedingIntake({
+        need: mode === 'eat' ? pet.hunger : pet.thirst,
+        bowlLevel: pet.handFed ? null : bowlLevels[bowlKind],
+        deltaSec: delta,
+        intake: feedingPose.intake,
+        needRatePerSec: pet.handFed ? 34 : mode === 'eat' ? 26 : 30,
+        bowlRatePerSec: 0.05,
+      });
+      if (mode === 'eat') {
+        pet.hunger = step.need;
+        if (pet.handFed) {
+          pet.thirst = Math.min(100, pet.thirst + delta * feedingPose.intake * 10);
+        }
+      } else {
+        pet.thirst = step.need;
+      }
+      // Schalenstand sichtbar und graduell senken, aber Store-Updates
+      // bündeln statt pro Frame zu schreiben.
+      pet.bowlFlush += step.bowlUsed;
+      pet.bowlFlushKind = bowlKind;
+      if (pet.bowlFlush >= 0.008) {
+        store.consumeAreaBowl(store.currentArea, bowlKind, pet.bowlFlush);
+        pet.bowlFlush = 0;
+      }
+      if (!pet.handFed) {
+        const bowl =
+          mode === 'eat' ? station.foodBowl : station.waterBowl;
+        pet.rotY +=
+          normalizeAngleDelta(
+            Math.atan2(bowl[0] - pet.x, bowl[1] - pet.z),
+            pet.rotY,
+          ) * Math.min(1, delta * 6);
+      }
+      if (step.satiated || step.bowlEmpty) {
+        if (pet.bowlFlush > 0) {
+          store.consumeAreaBowl(store.currentArea, bowlKind, pet.bowlFlush);
+          pet.bowlFlush = 0;
+        }
+        pet.state = 'idle';
+        pet.actionTimer = 2.0;
+        pet.handFed = false;
+        feedingPose = null;
+      }
+    } else if (pet.bowlFlush > 0) {
+      // Animation endete über den Timer: Restverbrauch noch buchen.
+      store.consumeAreaBowl(store.currentArea, pet.bowlFlushKind, pet.bowlFlush);
+      pet.bowlFlush = 0;
+      pet.handFed = false;
+    }
+
     // Update living needs smoothly
-    if (pet.state === 'eat') {
-      pet.hunger = Math.min(100, pet.hunger + delta * 15);
-    } else if (pet.state === 'drink') {
-      pet.thirst = Math.min(100, pet.thirst + delta * 18);
+    if (pet.state === 'eat' || pet.state === 'drink') {
+      // Bedarf steigt oben aufnahme-synchron; kein passiver Abbau.
     } else if (pet.state === 'sleep') {
       pet.energy = Math.min(100, pet.energy + delta * 8.5);
     } else {
@@ -343,21 +417,15 @@ export function GardenPet3D({
       const seeksSleep =
         !seeksWater &&
         !seeksFood &&
-        (pet.energy < 34 || (isNight && (isWild || pet.energy < 76))) &&
+        shouldSeekSleep(companion.type, resolvedTimeOfDay, pet.energy, isWild) &&
         pet.state !== 'happy';
 
       if (seeksWater && pet.state !== 'drink') {
         if (distToWater <= 0.46) {
           pet.state = 'drink';
           pet.actionTimer = 3.4;
-          pet.rotY +=
-            normalizeAngleDelta(
-              Math.atan2(station.waterBowl[0] - pet.x, station.waterBowl[1] - pet.z),
-              pet.rotY,
-            ) * Math.min(1, delta * 8);
-          if (!isWild) {
-            store.consumeAreaBowl(store.currentArea, 'water', 0.06);
-          }
+          pet.feedElapsed = 0;
+          pet.handFed = false;
         } else {
           pet.state = 'walk';
           pet.wanderAngle = Math.atan2(
@@ -370,14 +438,8 @@ export function GardenPet3D({
         if (distToFood <= 0.46) {
           pet.state = 'eat';
           pet.actionTimer = 3.6;
-          pet.rotY +=
-            normalizeAngleDelta(
-              Math.atan2(station.foodBowl[0] - pet.x, station.foodBowl[1] - pet.z),
-              pet.rotY,
-            ) * Math.min(1, delta * 8);
-          if (!isWild) {
-            store.consumeAreaBowl(store.currentArea, 'food', 0.06);
-          }
+          pet.feedElapsed = 0;
+          pet.handFed = false;
         } else {
           pet.state = 'walk';
           pet.wanderAngle = Math.atan2(
@@ -396,9 +458,20 @@ export function GardenPet3D({
           speed = species.baseSpeed * personality.speedMultiplier * 0.92;
         }
       } else if (canRunDecision && pet.actionTimer <= 0) {
-        const r = Math.random();
-        const { walk, idle, sit } = personality.weights;
-        if (r < walk * 0.72) {
+        // Persönlichkeit × Art-Chronotyp × Tageszeit × Energie,
+        // inkl. autonomem Spielen (vorher nie von selbst erreicht).
+        const nextState = pickAutonomousState(
+          autonomousWeights({
+            personalityId: personality.id,
+            baseWeights: personality.weights,
+            type: companion.type,
+            timeOfDay: resolvedTimeOfDay,
+            energy: pet.energy,
+            growthStage: companion.growthStage ?? 'adult',
+          }),
+          Math.random(),
+        );
+        if (nextState === 'walk') {
           pet.state = 'walk';
           pet.actionTimer = 2.8 + Math.random() * 4.0;
           if (
@@ -439,16 +512,19 @@ export function GardenPet3D({
           } else {
             pet.wanderAngle = Math.random() * Math.PI * 2;
           }
-        } else if (r < walk) {
+        } else if (nextState === 'forage') {
           pet.state = 'forage';
           pet.actionTimer = 2.6 + Math.random() * 2.8;
-        } else if (r < walk + idle * 0.6) {
+        } else if (nextState === 'play') {
+          pet.state = 'play';
+          pet.actionTimer = 2.2 + Math.random() * 1.8;
+        } else if (nextState === 'idle') {
           pet.state = 'idle';
           pet.actionTimer = 2.0 + Math.random() * 3.0;
-        } else if (r < walk + idle) {
+        } else if (nextState === 'groom') {
           pet.state = 'groom';
           pet.actionTimer = 2.4 + Math.random() * 2.4;
-        } else if (r < walk + idle + sit) {
+        } else if (nextState === 'sit') {
           pet.state = 'sit';
           pet.actionTimer = 3.5 + Math.random() * 4.5;
         } else {
@@ -526,6 +602,28 @@ export function GardenPet3D({
       const socialPhase = (t + pet.animPhase * 3) % 18 < 7;
       pet.careTimer -= delta;
 
+      // Geschwister (gemeinsame Eltern) und nächstes anderes Tier:
+      // Jungtiere spielen miteinander, Spielende suchen Gesellschaft.
+      let siblingRt: ReturnType<typeof petRuntimeRegistry.get>;
+      let nearestOtherRt: ReturnType<typeof petRuntimeRegistry.get>;
+      let nearestOtherDist = Infinity;
+      petRuntimeRegistry.forEach((entry) => {
+        if (entry.id === companion.id) return;
+        const d = Math.hypot(entry.x - pet.x, entry.z - pet.z);
+        if (d < nearestOtherDist) {
+          nearestOtherDist = d;
+          nearestOtherRt = entry;
+        }
+        if (
+          companion.parentIds &&
+          entry.parentIds?.some((id) => companion.parentIds?.includes(id)) &&
+          (!siblingRt ||
+            d < Math.hypot(siblingRt.x - pet.x, siblingRt.z - pet.z))
+        ) {
+          siblingRt = entry;
+        }
+      });
+
       if (nearestParentRt && pet.state !== 'sleep' && pet.state !== 'eat' && pet.state !== 'drink') {
         const dp = Math.hypot(nearestParentRt.x - pet.x, nearestParentRt.z - pet.z);
         if (dp > 1.85) {
@@ -563,6 +661,41 @@ export function GardenPet3D({
           pet.state = 'sit';
         }
       } else if (
+        siblingRt &&
+        companion.growthStage !== 'adult' &&
+        pet.state !== 'sleep' &&
+        pet.state !== 'eat' &&
+        pet.state !== 'drink' &&
+        pet.state !== 'happy' &&
+        socialPhase &&
+        Math.hypot(siblingRt.x - pet.x, siblingRt.z - pet.z) <= 4.5
+      ) {
+        // Geschwister spielen miteinander (Hüpfen zur Schwester/zum Bruder).
+        const dsib = Math.hypot(siblingRt.x - pet.x, siblingRt.z - pet.z);
+        pet.state = 'play';
+        pet.rotY +=
+          normalizeAngleDelta(
+            Math.atan2(siblingRt.x - pet.x, siblingRt.z - pet.z),
+            pet.rotY,
+          ) * Math.min(1, delta * 5);
+        if (dsib > 1.0) {
+          pet.wanderAngle = Math.atan2(siblingRt.x - pet.x, siblingRt.z - pet.z);
+          speed = species.baseSpeed * 0.55;
+        }
+      } else if (
+        pet.state === 'play' &&
+        nearestOtherRt &&
+        nearestOtherDist <= 5 &&
+        nearestOtherDist > socialApproachDistance(personality.id)
+      ) {
+        // Spielendes Tier hüpft auf Gesellschaft zu; der Abstand hängt
+        // von der Persönlichkeit ab (verschmust nah, gemütlich fern).
+        pet.wanderAngle = Math.atan2(
+          nearestOtherRt.x - pet.x,
+          nearestOtherRt.z - pet.z,
+        );
+        speed = species.baseSpeed * 0.5;
+      } else if (
         freeToSocialize &&
         isAdult &&
         socialRt &&
@@ -585,6 +718,7 @@ export function GardenPet3D({
       } else if (
         !isWild &&
         pet.state !== 'happy' &&
+        pet.state !== 'play' &&
         pet.state !== 'sleep' &&
         pet.state !== 'eat' &&
         pet.state !== 'drink' &&
@@ -761,8 +895,16 @@ export function GardenPet3D({
       scaleX = 1.03 - sitBreath * 0.5;
       scaleZ = 1.03 - sitBreath * 0.5;
     } else if (pet.state === 'eat' || pet.state === 'drink') {
+      const pose =
+        feedingPose ??
+        sampleFeedingPose(companion.type, pet.state, pet.feedElapsed);
       body.position.y = -0.015;
-      body.rotation.x = THREE.MathUtils.damp(body.rotation.x, 0.22, 6, delta);
+      body.rotation.x = THREE.MathUtils.damp(
+        body.rotation.x,
+        pose.bodyPitch,
+        8,
+        delta,
+      );
       body.rotation.z = THREE.MathUtils.damp(body.rotation.z, 0, 6, delta);
     } else if (pet.state === 'forage') {
       body.position.y = 0;
@@ -876,12 +1018,15 @@ export function GardenPet3D({
       if (pet.state === 'sleep') {
         targetHeadPitch = 0.24;
         targetHeadYaw = 0.22;
-      } else if (pet.state === 'eat') {
-        targetHeadPitch = 0.44 + Math.sin(t * 10.5) * 0.12;
-        targetHeadYaw = Math.sin(t * 5.2) * 0.14;
-      } else if (pet.state === 'drink') {
-        targetHeadPitch = 0.48 + Math.sin(t * 6.5) * 0.16;
-        targetHeadYaw = 0;
+      } else if (pet.state === 'eat' || pet.state === 'drink') {
+        // Artabhängige Biss-/Kau-/Pickbewegung (Kaninchen knabbert,
+        // Ente gründelt, Igel schnüffelt-pickt, Hund schlabbert).
+        const pose =
+          feedingPose ??
+          sampleFeedingPose(companion.type, pet.state, pet.feedElapsed);
+        targetHeadPitch = pose.headPitch;
+        targetHeadYaw = pose.headYaw;
+        targetHeadRoll = pose.headRoll;
       } else if (pet.state === 'forage') {
         targetHeadPitch = 0.32 + Math.sin(t * 8.2) * 0.08;
         targetHeadYaw = Math.sin(t * 3.4) * 0.42;

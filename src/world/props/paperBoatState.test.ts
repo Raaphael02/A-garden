@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { getAreaHeight, sampleWhisperingBrookWaterCurrent } from '../terrainMath';
+import {
+  getAreaHeight,
+  getWhisperingBrookStreamCenterZ,
+  sampleWhisperingBrookWaterCurrent,
+} from '../terrainMath';
 import {
   PAPER_BOAT_REACH_MAX_HEIGHT_DIFF,
   PAPER_BOAT_REACH_RADIUS,
@@ -125,6 +129,106 @@ describe('stranded boat recovery', () => {
     expect(cur.zone).not.toBe('bank');
     expect(cur.depth).toBeGreaterThanOrEqual(0.035);
     expect(rt.strandedForSec).toBe(0);
+  });
+});
+
+describe('downstream settling basin behind the stepping stones', () => {
+  beforeEach(() => {
+    resetAllPaperBoatRuntimes();
+  });
+
+  // Regression: the old constant-speed eddy west of the stepping stones was
+  // a closed orbit, so boats circled around (-13.1, -2.44) at ~0.13 m/s
+  // forever. They must now glide into the calm basin and come to rest.
+  it('a boat launched upstream of the stepping stones comes to rest in the basin', () => {
+    const rt = ensurePaperBoatRuntime('egg-paperboat-brook');
+    placePaperBoatInWaterRuntime(rt.id, -8.5, getWhisperingBrookStreamCenterZ(-8.5));
+
+    const dt = 0.05;
+    const totalSteps = 240 / dt;
+    const lateWindowStart = 180 / dt;
+    let prevX = rt.x;
+    let prevZ = rt.z;
+    let lateStartX = rt.x;
+    let lateStartZ = rt.z;
+    let latePath = 0;
+    let reachedBasin = false;
+    for (let i = 0; i < totalSteps; i++) {
+      stepPaperBoatSimulationFrame([rt], i * dt, dt);
+      if (Math.hypot(rt.x + 13.1, rt.z + 2.44) < 0.35) reachedBasin = true;
+      if (i === lateWindowStart) {
+        lateStartX = rt.x;
+        lateStartZ = rt.z;
+      }
+      if (i > lateWindowStart) {
+        latePath += Math.hypot(rt.x - prevX, rt.z - prevZ);
+      }
+      prevX = rt.x;
+      prevZ = rt.z;
+    }
+
+    expect(reachedBasin).toBe(true);
+    expect(Math.hypot(rt.x + 13.1, rt.z + 2.44)).toBeLessThan(0.35);
+    // The old eddy orbit covered ~7.8 m of path in 60 s; a resting boat
+    // only sways a few centimetres around its spot.
+    expect(latePath).toBeLessThan(1.5);
+    expect(Math.hypot(rt.x - lateStartX, rt.z - lateStartZ)).toBeLessThan(0.2);
+    expect(Math.hypot(rt.vx, rt.vz)).toBeLessThan(0.03);
+    // Resting spot stays valid, reachable water (pickable, persistable).
+    expect(isValidPaperBoatWaterPoint(rt.x, rt.z, rt.id).valid).toBe(true);
+    expect(rt.strandedForSec).toBe(0);
+  });
+
+  it('three boats settle in the basin without orbiting each other', () => {
+    const ids = ['egg-paperboat-brook', 'paperboat-sky', 'paperboat-blossom'];
+    const boats = ids.map((id, i) => {
+      const rt = ensurePaperBoatRuntime(id);
+      placePaperBoatInWaterRuntime(
+        id,
+        -8.5 + i * 0.6,
+        getWhisperingBrookStreamCenterZ(-8.5 + i * 0.6) + (i % 2) * 0.5 - 0.25,
+      );
+      return rt;
+    });
+
+    const dt = 0.05;
+    const totalSteps = 240 / dt;
+    const lateWindowStart = 180 / dt;
+    const prev = boats.map((b) => ({ x: b.x, z: b.z }));
+    const latePaths = boats.map(() => 0);
+    for (let i = 0; i < totalSteps; i++) {
+      stepPaperBoatSimulationFrame(boats, i * dt, dt);
+      boats.forEach((b, j) => {
+        if (i > lateWindowStart) {
+          latePaths[j] += Math.hypot(b.x - prev[j].x, b.z - prev[j].z);
+        }
+        prev[j] = { x: b.x, z: b.z };
+      });
+    }
+
+    for (const [j, b] of boats.entries()) {
+      expect(Math.hypot(b.x + 13.1, b.z + 2.44)).toBeLessThan(0.75);
+      expect(latePaths[j]).toBeLessThan(1.5);
+      expect(b.strandedForSec).toBe(0);
+    }
+    for (let i = 0; i < boats.length; i++) {
+      for (let j = i + 1; j < boats.length; j++) {
+        expect(
+          Math.hypot(boats[i].x - boats[j].x, boats[i].z - boats[j].z),
+        ).toBeGreaterThanOrEqual(0.45);
+      }
+    }
+  });
+
+  it('basin current vanishes at the centre and contains craft west of it', () => {
+    expect(sampleWhisperingBrookWaterCurrent(-13.1, -2.44).speed).toBeLessThan(0.01);
+    // West of the basin the sink pulls back east, so nothing drifts out
+    // past the playable valley.
+    const west = sampleWhisperingBrookWaterCurrent(
+      -13.8,
+      getWhisperingBrookStreamCenterZ(-13.8),
+    );
+    expect(west.vx).toBeGreaterThan(0);
   });
 });
 

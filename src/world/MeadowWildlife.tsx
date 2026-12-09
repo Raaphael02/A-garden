@@ -25,14 +25,17 @@ import {
 } from './birdBehavior';
 import {
   POND_CENTER,
-  POND_WATER_Y,
+  getPondWaterY,
   WHISPERING_BROOK_WATERFALL_POOL,
   getAreaHeight,
   getWhisperingBrookStreamCenterZ,
   getWhisperingBrookWaterSurfaceY,
 } from './terrainMath';
 import { getProceduralTextureSet } from './proceduralTextures';
-import { getDragonflyActivity } from './wildlifeActivity';
+import {
+  getDragonflyActivity,
+  getSongbirdActivity,
+} from './wildlifeActivity';
 
 const BIRD_FEATHER_N = new THREE.Vector2(0.32, 0.32);
 
@@ -637,7 +640,7 @@ export function MeadowWildlife() {
         z = POND_CENTER.z + Math.sin(a * 2) * cfg.radiusZ * 0.55;
         nextX = POND_CENTER.x + Math.cos(nextA) * cfg.radiusX;
         nextZ = POND_CENTER.z + Math.sin(nextA * 2) * cfg.radiusZ * 0.55;
-        y = POND_WATER_Y + 0.34 + Math.sin(t * 3.2 + cfg.phase) * 0.07;
+        y = getPondWaterY() + 0.34 + Math.sin(t * 3.2 + cfg.phase) * 0.07;
       } else if (cfg.habitat === 'brook-stream') {
         // Patrols a reach of the channel, following its winding centreline.
         x = -5.6 + Math.sin(a * 0.42) * cfg.radiusX;
@@ -681,7 +684,7 @@ export function MeadowWildlife() {
             : WHISPERING_BROOK_WATERFALL_POOL.z + 0.6;
       const restY =
         cfg.habitat === 'pond'
-          ? POND_WATER_Y + 0.14
+          ? getPondWaterY() + 0.14
           : getWhisperingBrookWaterSurfaceY(restX, restZ) + 0.16;
       group.position.set(
         THREE.MathUtils.lerp(restX, x, dAct),
@@ -729,10 +732,15 @@ export function MeadowWildlife() {
     }
 
     // 4. Autonomous multi-species songbirds with natural perching, hopping, startle fleeing & return
+    // Singvögel: Morgenchor, abends ruhiger, nachts schlafend.
+    const songbirdActivity = getSongbirdActivity(
+      resolvedTimeOfDay,
+      resolvedWeather,
+    );
     const showBirds =
       areaId !== 'greenhouse' &&
       !isWeatherRaining(resolvedWeather) &&
-      resolvedTimeOfDay !== 'night';
+      songbirdActivity > 0;
 
     const playerX = characterMotionState.x;
     const playerY = characterMotionState.y;
@@ -925,7 +933,9 @@ export function MeadowWildlife() {
             // Gentle perched birdsong
             b.chirpCooldown -= delta;
             if (b.chirpCooldown <= 0) {
-              b.chirpCooldown = 5.5 + b.seedRand * 8.5;
+              // Morgenchor: kürzere Pausen bei hoher Aktivität.
+              b.chirpCooldown =
+                (5.5 + b.seedRand * 8.5) / Math.max(0.25, songbirdActivity);
               triggerBirdAudio('chirp');
             }
 
@@ -1088,7 +1098,8 @@ export function MeadowWildlife() {
 
         b.chirpCooldown -= delta;
         if (b.chirpCooldown <= 0) {
-          b.chirpCooldown = 6.5 + b.seedRand * 8.0;
+          b.chirpCooldown =
+            (6.5 + b.seedRand * 8.0) / Math.max(0.25, songbirdActivity);
           triggerBirdAudio('chirp');
         }
 

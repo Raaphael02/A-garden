@@ -1,7 +1,7 @@
 import type { AreaId } from '../storage/saveSchema';
 import type { EffectiveTimeOfDay } from './atmosphereCatalog';
 import {
-  POND_WATER_Y,
+  getPondWaterY,
   WHISPERING_BROOK_WATERFALL_POOL,
   getNormalizedPondDistance,
   getWhisperingBrookChannelMetrics,
@@ -69,8 +69,8 @@ export function sampleDuckSwim(
   if (areaId === 'first-meadow') {
     if (getNormalizedPondDistance(x, z) <= 0.9) {
       target.swimming = true;
-      target.waterY = POND_WATER_Y;
-      target.swimY = POND_WATER_Y - DUCK_SWIM_DRAFT;
+      target.waterY = getPondWaterY();
+      target.swimY = target.waterY - DUCK_SWIM_DRAFT;
     }
     return target;
   }

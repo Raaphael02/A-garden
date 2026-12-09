@@ -49,6 +49,7 @@ import { GardenHouseScene } from './GardenHouseScene';
 import { AreaPortalsLayer } from './AreaPortalsLayer';
 import { TeleportWaystonesLayer } from './TeleportWaystonesLayer';
 import { HiddenEasterEggsLayer } from './props/HiddenEasterEggsLayer';
+import { HiddenSidePathsLayer } from './areas/HiddenSidePathsLayer';
 import { BotanicalGatherSpotsLayer } from './props/BotanicalGatherSpotsLayer';
 import { WorldThemedDecorAndInteractions } from './props/WorldThemedDecorAndInteractions';
 import { WorldAmbientThemedProps } from './props/WorldAmbientThemedProps';
@@ -331,6 +332,7 @@ export function GardenCanvas() {
           )}
           {currentArea === 'whispering-brook' && <BrookWaterLife />}
           <OuterWorldScenery areaId={currentArea} />
+          <HiddenSidePathsLayer areaId={currentArea} />
           <AreaPortalsLayer />
           <TeleportWaystonesLayer />
           <MemorySpotsLayer />

@@ -11,6 +11,10 @@ import {
 } from '../storage/secretDiscovery';
 import { restorePaperBoatRuntimes } from '../world/props/paperBoatState';
 import {
+  advanceWaterLevelOffset,
+  setCurrentWaterLevelOffset,
+} from '../world/waterLevel';
+import {
   MAX_PET_COMPANIONS,
   sanitizePetCompanionReferences,
 } from '../storage/personalContentSchema';
@@ -81,6 +85,7 @@ export const createSaveSlice: GameStateSlice<
     clearLegacyEasterEggIds();
     resetCharacterToAreaSpawn('first-meadow');
     const freshBoats = restorePaperBoatRuntimes(freshSave.paperBoats);
+    setCurrentWaterLevelOffset(freshSave.waterLevel?.offset ?? 0);
     await saveGardenSave(freshSave);
 
     set((prev) => ({
@@ -132,6 +137,15 @@ export const createSaveSlice: GameStateSlice<
     };
     resetCharacterToAreaSpawn(restored.lastSavedArea);
     const restoredBoats = restorePaperBoatRuntimes(restored.paperBoats);
+    const restoredWaterOffset = advanceWaterLevelOffset(
+      restored.waterLevel?.offset ?? 0,
+      restored.waterLevel?.updatedAt ?? restored.updatedAt,
+      now,
+      get().weatherMode,
+      get().timeOfDay,
+    );
+    restored.waterLevel = { offset: restoredWaterOffset, updatedAt: now };
+    setCurrentWaterLevelOffset(restoredWaterOffset);
     await saveGardenSave(restored);
 
     set((prev) => ({
@@ -191,9 +205,19 @@ export const createSaveSlice: GameStateSlice<
       mergedEggIds.length !== (seeded.discoveredEasterEggIds?.length ?? 0);
     if (legacyEggIds.length > 0) clearLegacyEasterEggIds();
 
+    const hydratedWaterOffset = advanceWaterLevelOffset(
+      seeded.waterLevel?.offset ?? 0,
+      seeded.waterLevel?.updatedAt ?? seeded.updatedAt,
+      now,
+      get().weatherMode,
+      get().timeOfDay,
+    );
+    setCurrentWaterLevelOffset(hydratedWaterOffset);
+
     const hydrated: GardenSaveData = {
       ...seeded,
       plants: offlineSummary.plants,
+      waterLevel: { offset: hydratedWaterOffset, updatedAt: now },
       discoveredEasterEggIds: mergedEggIds,
       discoveredSecretFeatureIds: seeded.discoveredSecretFeatureIds ?? [],
       updatedAt: now,
@@ -204,6 +228,9 @@ export const createSaveSlice: GameStateSlice<
       !rawLoaded.initializedDecorations ||
       !rawLoaded.paperBoats ||
       eggsMigrated ||
+      !rawLoaded.waterLevel ||
+      Math.abs(hydratedWaterOffset - (seeded.waterLevel?.offset ?? 0)) >=
+        0.0005 ||
       offlineSummary.changed;
     // Legacy saves without paperBoats were backfilled by normalization.
     const boats = restorePaperBoatRuntimes(hydrated.paperBoats);
@@ -230,6 +257,14 @@ export const createSaveSlice: GameStateSlice<
   importGardenBackup: (data, importedPersonalContent) => {
     const now = Date.now();
     const boats = restorePaperBoatRuntimes(data.paperBoats);
+    const importedWaterOffset = advanceWaterLevelOffset(
+      data.waterLevel?.offset ?? 0,
+      data.waterLevel?.updatedAt ?? data.updatedAt,
+      now,
+      get().weatherMode,
+      get().timeOfDay,
+    );
+    setCurrentWaterLevelOffset(importedWaterOffset);
     set((prev) => {
       // Merge incoming personal content cleanly without ever erasing existing memories/notes
       const existingNotes = prev.personalContent.personalNotes;
@@ -303,6 +338,7 @@ export const createSaveSlice: GameStateSlice<
         lastGrowthTickAt: now,
         gardenSave: {
           ...data,
+          waterLevel: { offset: importedWaterOffset, updatedAt: now },
           updatedAt: now,
         },
         saveRevision: prev.saveRevision + 1,

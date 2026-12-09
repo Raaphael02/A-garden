@@ -235,6 +235,21 @@ describe('getPetFamilyRelations', () => {
     expect(familyKid.siblings.map((p) => p.id)).toEqual(['sib']);
     expect(familyKid.partner).toBeUndefined();
   });
+
+  it('distinguishes full and half siblings per juvenile', () => {
+    const kid = pet('kid', { growthStage: 'juvenile', parentIds: ['a', 'b'] });
+    const full = pet('full', { parentIds: ['b', 'a'] });
+    const half = pet('half', { parentIds: ['a', 'x'] });
+    const stranger = pet('stranger', { parentIds: ['x', 'y'] });
+    const all = [pet('a'), pet('b'), pet('x'), pet('y'), kid, full, half, stranger];
+    const family = getPetFamilyRelations(kid, all);
+    expect(family.fullSiblings.map((p) => p.id)).toEqual(['full']);
+    expect(family.halfSiblings.map((p) => p.id)).toEqual(['half']);
+    // siblings bleibt die bisherige Gesamtliste (Kompatibilität).
+    expect(family.siblings.map((p) => p.id)).toEqual(['full', 'half']);
+    // Elternlose Tiere haben keine Geschwister.
+    expect(getPetFamilyRelations(all[0], all).siblings).toEqual([]);
+  });
 });
 
 import {

@@ -26,10 +26,17 @@ import { isShelteredFromRain, wrapFieldCoordinate } from './weatherShelter';
 import { getPollenMoteActivity } from './wildlifeActivity';
 import { getSharedWindState } from './windSystem';
 import {
-  POND_WATER_Y,
   getAreaHeight,
   getNormalizedPondDistance,
+  getPondWaterY,
+  getWhisperingBrookChannelMetrics,
+  getWhisperingBrookWaterSurfaceY,
+  WHISPERING_BROOK_WATERFALL_POOL,
 } from './terrainMath';
+import {
+  WATER_LEVEL_BASIN_SCALE,
+  getScaledWaterLevelOffset,
+} from './waterLevel';
 
 export const weatherRuntimeState = {
   lightningFlash: 0,
@@ -37,10 +44,20 @@ export const weatherRuntimeState = {
 
 function getRainFloorY(areaId: AreaId, x: number, z: number): number {
   if (areaId === 'first-meadow' && getNormalizedPondDistance(x, z) < 0.98) {
-    return POND_WATER_Y + 0.02;
+    return getPondWaterY() + 0.02;
+  }
+  if (
+    areaId === 'whispering-brook' &&
+    (getWhisperingBrookChannelMetrics(x, z).distFromCenter < 1.35 ||
+      Math.hypot(
+        x - WHISPERING_BROOK_WATERFALL_POOL.x,
+        z - WHISPERING_BROOK_WATERFALL_POOL.z,
+      ) < 2.9)
+  ) {
+    return getWhisperingBrookWaterSurfaceY(x, z) + 0.02;
   }
   if (areaId === 'star-garden' && Math.hypot(x, z) < 2.15) {
-    return -0.055;
+    return -0.055 + getScaledWaterLevelOffset(WATER_LEVEL_BASIN_SCALE);
   }
   return getAreaHeight(areaId, x, z);
 }

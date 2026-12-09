@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import type { CameraPresetId } from '../camera/cameraPresets';
 import type { TimeOfDayMode, WeatherMode } from '../world/atmosphereCatalog';
+import {
+  clampWaterLevelOffset,
+  type WaterLevelSaveState,
+} from '../world/waterLevel';
+
+export type { WaterLevelSaveState };
 
 export const SAVE_SCHEMA_VERSION = 1;
 
@@ -225,6 +231,8 @@ export interface GardenSaveData {
   hasSeenWelcome?: boolean;
   areaBowlLevels?: Partial<Record<AreaId, AreaBowlLevelState>>;
   paperBoats?: PaperBoatSaveRecord[];
+  /** Dynamischer Wasserstand (fehlt in alten Spielständen = Basispegel). */
+  waterLevel?: WaterLevelSaveState;
   stats: GardenStats;
 }
 
@@ -274,6 +282,7 @@ export function createDefaultGardenSaveData(now = Date.now()): GardenSaveData {
     personalNotes: [],
     hasSeenWelcome: false,
     paperBoats: createDefaultPaperBoatSaveRecords(),
+    waterLevel: { offset: 0, updatedAt: now },
     stats: {
       plantedCount: 0,
       wateredCount: 0,
@@ -461,6 +470,26 @@ export function normalizeUserSettings(raw: unknown): UserSettingsSave {
   };
 }
 
+export function normalizeWaterLevelSaveState(
+  raw: unknown,
+  fallbackUpdatedAt: number,
+): WaterLevelSaveState {
+  if (!raw || typeof raw !== 'object') {
+    return { offset: 0, updatedAt: fallbackUpdatedAt };
+  }
+  const candidate = raw as Partial<WaterLevelSaveState>;
+  return {
+    offset: clampWaterLevelOffset(
+      typeof candidate.offset === 'number' ? candidate.offset : 0,
+    ),
+    updatedAt:
+      typeof candidate.updatedAt === 'number' &&
+      Number.isFinite(candidate.updatedAt)
+        ? candidate.updatedAt
+        : fallbackUpdatedAt,
+  };
+}
+
 export function normalizeGardenSaveData(raw: unknown): GardenSaveData {
   const defaults = createDefaultGardenSaveData();
   if (!raw || typeof raw !== 'object') return defaults;
@@ -572,6 +601,13 @@ export function normalizeGardenSaveData(raw: unknown): GardenSaveData {
       return normalized;
     })(),
     paperBoats: normalizePaperBoatSaveRecords(candidate.paperBoats),
+    waterLevel: normalizeWaterLevelSaveState(
+      candidate.waterLevel,
+      typeof candidate.updatedAt === 'number' &&
+        Number.isFinite(candidate.updatedAt)
+        ? candidate.updatedAt
+        : defaults.updatedAt,
+    ),
     stats: {
       plantedCount:
         typeof candidate.stats?.plantedCount === 'number'

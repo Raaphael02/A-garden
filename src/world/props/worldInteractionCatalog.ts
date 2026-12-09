@@ -7,6 +7,10 @@ import {
   TREEHOUSE_DECK_HEIGHT,
 } from '../terrainMath';
 import { GARDEN_HOUSE_CENTER, GARDEN_HOUSE_FLOOR_LOCAL_Y } from '../gardenHouseLayout';
+import {
+  getHiddenSidePathFeaturePosition,
+  HIDDEN_SIDE_PATHS,
+} from '../hiddenSidePaths';
 
 export interface InteractiveLightDef {
   id: string;
@@ -180,6 +184,14 @@ export interface InteractiveInspectableDef {
 const WB_WHEEL_STREAM_Z = getWhisperingBrookStreamCenterZ(-5.8); // ~ -2.85
 const WB_BOAT_STREAM_Z = getWhisperingBrookStreamCenterZ(5.4); // ~ +1.35
 const WB_TOUCH_STREAM_Z = getWhisperingBrookStreamCenterZ(-1.8); // ~ -1.58
+
+// Felsnische am Ende des versteckten Farnpfads im Erinnerungswald:
+// Anker aus der gemeinsamen Nebenweg-Spec (hiddenSidePaths.ts), damit
+// Pfad, Lichtung und Inspectable immer zusammenpassen.
+const MF_FERN_NICHE_SPEC = HIDDEN_SIDE_PATHS.find(
+  (p) => p.id === 'sidepath-mf-fern-niche',
+)!;
+const MF_FERN_NICHE_POS = getHiddenSidePathFeaturePosition(MF_FERN_NICHE_SPEC);
 
 export const INTERACTIVE_LIGHTS: InteractiveLightDef[] = [
   // First Meadow
@@ -1114,6 +1126,21 @@ export const INTERACTIVE_INSPECTABLES: InteractiveInspectableDef[] = [
     kind: 'cave-grotto',
     isSecret: true,
     colliderRadius: 0.9,
+  },
+  {
+    id: 'inspect-mf-fern-niche',
+    areaId: 'memory-forest',
+    x: MF_FERN_NICHE_POS.x,
+    z: MF_FERN_NICHE_POS.z,
+    title: 'Farn-Felsnische',
+    actionLabel: 'Felsnische untersuchen',
+    subtitle: 'Versteckter Nebenweg im Nordosten des Erinnerungswalds',
+    body:
+      'Am Ende des schmalen Farnpfads schmiegt sich eine moosige Felsnische in den Hang. In einer Mulde liegt ein glatt geschliffener Flusskiesel, daneben blitzt ein kleiner Bergkristall im Farnlicht.',
+    loreTag: 'Versteckter Ort',
+    kind: 'cave-grotto',
+    isSecret: true,
+    colliderRadius: 0.55,
   },
   {
     id: 'inspect-mf-ranger',

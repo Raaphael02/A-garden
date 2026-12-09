@@ -29,6 +29,13 @@ import {
 } from '../terrainMath';
 import { ZoneStreamingSection } from './ZoneStreamingSection';
 import {
+  WATER_LEVEL_MAX_OFFSET,
+  WATER_LEVEL_SPRING_SCALE,
+  getCurrentWaterLevelOffset,
+  getScaledWaterLevelOffset,
+  getWaterFlowFactor,
+} from '../waterLevel';
+import {
   cloneProceduralTextureSet,
   disposeProceduralTextureSet,
   getProceduralTextureSet,
@@ -352,6 +359,13 @@ export function WhisperingBrookScenery() {
   const mistPuffsRef = useRef<THREE.InstancedMesh>(null);
   const splashRingRefs = useRef<Array<THREE.Mesh | null>>([]);
   const springFoamRef = useRef<THREE.Mesh>(null);
+  const brookWaterMeshRef = useRef<THREE.Mesh>(null);
+  const poolWaterMeshRef = useRef<THREE.Mesh>(null);
+  const springWaterMeshRef = useRef<THREE.Mesh>(null);
+  const springOutletRef = useRef<THREE.Group>(null);
+  const waterfallCurtainGroupRef = useRef<THREE.Group>(null);
+  const waterfallChurnRef = useRef<THREE.Mesh>(null);
+  const waterFlowTimeRef = useRef(0);
   const springFoamMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const splashBoundsReadyRef = useRef(false);
   const mistBoundsReadyRef = useRef(false);
@@ -484,8 +498,15 @@ export function WhisperingBrookScenery() {
         const vx = st.x + st.nx * offset;
         const vz = st.z + st.nz * offset;
         const isSkirt = Math.abs(frac) > 1;
+        // Skirt um den maximalen Pegel vertieft: Das Mesh wird um den
+        // Offset angehoben, die Kante bleibt trotzdem im Ufer.
         const vy = isSkirt
-          ? Math.min(st.y, getAreaHeight('whispering-brook', vx, vz) - 0.03)
+          ? Math.min(
+              st.y,
+              getAreaHeight('whispering-brook', vx, vz) -
+                0.03 -
+                WATER_LEVEL_MAX_OFFSET,
+            )
           : st.y;
         positions.push(vx, vy, vz);
         uvs.push(u, (frac + 1) / 2);
@@ -559,7 +580,9 @@ export function WhisperingBrookScenery() {
                 'whispering-brook',
                 WHISPERING_BROOK_WATERFALL_POOL.x + lx,
                 WHISPERING_BROOK_WATERFALL_POOL.z + lz,
-              ) - 0.03,
+              ) -
+                0.03 -
+                WATER_LEVEL_MAX_OFFSET,
             )
           : edgeSlope;
         positions.push(lx, vy, lz);
@@ -623,14 +646,19 @@ export function WhisperingBrookScenery() {
       const halfW = 0.82 + poolBulge;
       const cx = WHISPERING_BROOK_SPRING_HEAD.x + flowX * along + acrossX * wander;
       const cz = WHISPERING_BROOK_SPRING_HEAD.z + flowZ * along + acrossZ * wander;
-      const y = getWhisperingBrookSpringWaterSurfaceY(along);
+      const y = getWhisperingBrookSpringWaterSurfaceY(along, 0);
 
       for (const frac of crossFracs) {
         const vx = cx + acrossX * frac * halfW;
         const vz = cz + acrossZ * frac * halfW;
         const vy =
           Math.abs(frac) > 1
-            ? Math.min(y, getAreaHeight('whispering-brook', vx, vz) - 0.04)
+            ? Math.min(
+                y,
+                getAreaHeight('whispering-brook', vx, vz) -
+                  0.04 -
+                  WATER_LEVEL_MAX_OFFSET * WATER_LEVEL_SPRING_SCALE,
+              )
             : y;
         positions.push(vx, vy, vz);
         // U decreases downstream so +normalMap.offset.x scrolls ripples toward cliff lip
@@ -669,7 +697,7 @@ export function WhisperingBrookScenery() {
         y,
         WHISPERING_BROOK_SPRING_HEAD.z + flowZ * along + acrossZ * across,
       );
-    const basinY = getWhisperingBrookSpringWaterSurfaceY(-0.3);
+    const basinY = getWhisperingBrookSpringWaterSurfaceY(-0.3, 0);
     // Starts inside the grotto rock, exits under the mossy arch lip and
     // falls into the spring basin.
     const mainCurve = new THREE.CatmullRomCurve3([
@@ -1446,16 +1474,54 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
     springWaterTex,
   ]);
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock }, rawDelta) => {
     const elapsed = clock.getElapsedTime();
+    const delta = Math.min(rawDelta, 0.08);
+
+    // Dynamischer Pegel: Bach/Becken folgen voll, Quellkanal und
+    // Wasserfall-Krone mit halber Amplitude; Durchfluss (Scroll- und
+    // Shader-Tempo, Schaum) skaliert mit dem Pegel. Die akkumulierte
+    // Flusszeit verhindert Phasensprünge bei Tempoänderungen.
+    const levelOffset = getCurrentWaterLevelOffset();
+    const springOffset = getScaledWaterLevelOffset(
+      WATER_LEVEL_SPRING_SCALE,
+      levelOffset,
+    );
+    const flowFactor = getWaterFlowFactor(levelOffset);
+    waterFlowTimeRef.current += delta * flowFactor;
+    const flowTime = waterFlowTimeRef.current;
+    if (brookWaterMeshRef.current) {
+      brookWaterMeshRef.current.position.y = levelOffset;
+    }
+    if (poolWaterMeshRef.current) {
+      poolWaterMeshRef.current.position.y = levelOffset;
+    }
+    if (springWaterMeshRef.current) {
+      springWaterMeshRef.current.position.y = springOffset;
+    }
+    if (springOutletRef.current) {
+      springOutletRef.current.position.y = springOffset;
+    }
+    if (waterfallCurtainGroupRef.current) {
+      waterfallCurtainGroupRef.current.position.y = springOffset;
+    }
+    if (waterfallChurnRef.current) {
+      waterfallChurnRef.current.position.y = -0.148 + levelOffset;
+    }
+    waterfallCurtainMat.opacity = Math.min(0.96, 0.88 * flowFactor);
+    waterfallVeilMat.opacity = Math.min(0.9, 0.72 * flowFactor);
+    waterfallChurnMat.opacity = Math.min(0.95, 0.82 * flowFactor);
+    dropletMat.opacity = Math.min(0.95, 0.86 * flowFactor);
+    mistPuffMat.opacity = Math.min(0.24, 0.17 * flowFactor);
+
     // Independent clones, independent flow rates: brook fastest, pool calm,
     // spring feeder in between (its U runs against the flow, see geometry).
-    brookWaterTex.normalMap.offset.x = (elapsed * 0.16) % 1;
-    brookWaterTex.normalMap.offset.y = (elapsed * 0.03) % 1;
-    poolWaterTex.normalMap.offset.x = (elapsed * 0.055) % 1;
-    poolWaterTex.normalMap.offset.y = (elapsed * 0.012) % 1;
-    springWaterTex.normalMap.offset.x = (elapsed * 0.11) % 1;
-    springWaterTex.normalMap.offset.y = (elapsed * 0.02) % 1;
+    brookWaterTex.normalMap.offset.x = (flowTime * 0.16) % 1;
+    brookWaterTex.normalMap.offset.y = (flowTime * 0.03) % 1;
+    poolWaterTex.normalMap.offset.x = (flowTime * 0.055) % 1;
+    poolWaterTex.normalMap.offset.y = (flowTime * 0.012) % 1;
+    springWaterTex.normalMap.offset.x = (flowTime * 0.11) % 1;
+    springWaterTex.normalMap.offset.y = (flowTime * 0.02) % 1;
     if (springFoamRef.current && springFoamMatRef.current) {
       const pulse = (elapsed * 0.9) % 1;
       const foamScale = 0.75 + pulse * 0.85;
@@ -1464,11 +1530,11 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
     }
     brookWaterMat.emissiveIntensity = 0.22 + Math.sin(elapsed * 1.9) * 0.05;
     poolWaterMat.emissiveIntensity = 0.25 + Math.cos(elapsed * 2.2) * 0.05;
-    brookWaterMat.userData.uTime.value = elapsed;
-    poolWaterMat.userData.uTime.value = elapsed;
-    waterfallCurtainMat.userData.uTime.value = elapsed;
-    waterfallVeilMat.userData.uTime.value = elapsed;
-    waterfallChurnMat.userData.uTime.value = elapsed;
+    brookWaterMat.userData.uTime.value = flowTime;
+    poolWaterMat.userData.uTime.value = flowTime;
+    waterfallCurtainMat.userData.uTime.value = flowTime;
+    waterfallVeilMat.userData.uTime.value = flowTime;
+    waterfallChurnMat.userData.uTime.value = flowTime;
 
     // Expanding asymmetric foam wave rings at pool impact
     const ring0 = splashRingRefs.current[0];
@@ -1477,7 +1543,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
       const s0 = 0.72 + p0 * 1.65;
       ring0.scale.set(s0, s0 * (0.88 + 0.08 * Math.sin(elapsed * 1.7)), 1);
       ring0.rotation.z = elapsed * 0.25;
-      splashRingMatA.opacity = (1 - p0) * (1 - p0) * 0.34;
+      ring0.position.y = -0.141 + levelOffset;
+      splashRingMatA.opacity = (1 - p0) * (1 - p0) * 0.34 * flowFactor;
     }
     const ring1 = splashRingRefs.current[1];
     if (ring1) {
@@ -1485,7 +1552,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
       const s1 = 0.75 + p1 * 1.85;
       ring1.scale.set(s1 * (0.94 + 0.06 * Math.cos(elapsed * 1.4)), s1, 1);
       ring1.rotation.z = -elapsed * 0.19;
-      splashRingMatB.opacity = (1 - p1) * (1 - p1) * 0.28;
+      ring1.position.y = -0.139 + levelOffset;
+      splashRingMatB.opacity = (1 - p1) * (1 - p1) * 0.28 * flowFactor;
     }
 
     // Ballistic water droplets at mid-cliff shelf & pool plunge
@@ -1496,9 +1564,13 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
         const age = ((elapsed + d.phase) % d.duration);
         const life = age / d.duration;
         const px = d.originX + d.vx * age;
-        const py = d.originY + d.vy * age - 0.5 * d.gravity * age * age;
+        const py =
+          d.originY +
+          (d.originY < 0.5 ? levelOffset : 0) +
+          d.vy * age -
+          0.5 * d.gravity * age * age;
         const pz = d.originZ + d.vz * age;
-        const fadeScale = Math.sin(life * Math.PI) * d.baseScale;
+        const fadeScale = Math.sin(life * Math.PI) * d.baseScale * flowFactor;
         splashDummy.position.set(px, py, pz);
         splashDummy.rotation.set(elapsed * 2.4 + i, i * 0.7, 0);
         splashDummy.scale.set(fadeScale, fadeScale * 1.35, fadeScale);
@@ -1522,10 +1594,15 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
         const age = (elapsed + m.phase) % m.duration;
         const life = age / m.duration;
         const px = m.originX + m.driftX * age + Math.sin(elapsed * 1.4 + i) * 0.08;
-        const py = m.originY + m.driftY * age;
+        const py =
+          m.originY + (m.originY < 0.5 ? levelOffset : 0) + m.driftY * age;
         const pz = m.originZ + m.driftZ * age + Math.cos(elapsed * 1.2 + i) * 0.08;
         const envelope = Math.sin(life * Math.PI);
-        const s = m.baseScale * (0.45 + life * 0.95) * Math.max(0.01, envelope);
+        const s =
+          m.baseScale *
+          (0.45 + life * 0.95) *
+          Math.max(0.01, envelope) *
+          flowFactor;
         splashDummy.position.set(px, py, pz);
         splashDummy.rotation.set(0, m.rotOffset + elapsed * 0.45, 0);
         splashDummy.scale.set(s, s * 0.72, s);
@@ -1555,6 +1632,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
     <group>
       {/* Flowing Woodland Stream Surface with Animated Surface Waves & Outflow Connection */}
       <mesh
+        ref={brookWaterMeshRef}
         geometry={brookWaterGeo}
         material={brookWaterMat}
         receiveShadow
@@ -1882,6 +1960,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
         <group>
           {/* Organically Contoured Waterfall Pool Surface flowing seamlessly southward into the Brook */}
           <mesh
+            ref={poolWaterMeshRef}
             position={[
               WHISPERING_BROOK_WATERFALL_POOL.x,
               0,
@@ -1919,7 +1998,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
             </mesh>
           ))}
           {/* Upper Spring Basin & Feeder Stream Surface inside Carved Rock Channel */}
-          <mesh geometry={upperSourceWaterGeo} receiveShadow {...waterLaunchProps}>
+          <mesh ref={springWaterMeshRef} geometry={upperSourceWaterGeo} receiveShadow {...waterLaunchProps}>
             <meshPhysicalMaterial
               color="#479393"
               emissive="#64b8b4"
@@ -1960,6 +2039,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               side={THREE.DoubleSide}
             />
           </mesh>
+          <group ref={springOutletRef}>
           <mesh geometry={springRivuletGeos.main} raycast={NO_RAYCAST}>
             <meshPhysicalMaterial
               color="#c2eff4"
@@ -2013,6 +2093,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               depthWrite={false}
             />
           </mesh>
+          </group>
 
           {/* Spring Grotto Backdrop Cleft & Mossy Rock Arch (Seals Water Source Origin) */}
           <mesh
@@ -2265,20 +2346,25 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
             />
           </mesh>
 
-          {/* Sculpted Dual-Layer 3D Waterfall Curtain & Sunlit Veil */}
-          <mesh
-            geometry={waterfallCurtainGeo}
-            material={waterfallCurtainMat}
-            raycast={NO_RAYCAST}
-          />
-          <mesh
-            geometry={waterfallVeilGeo}
-            material={waterfallVeilMat}
-            raycast={NO_RAYCAST}
-          />
+          {/* Sculpted Dual-Layer 3D Waterfall Curtain & Sunlit Veil;
+              die Gruppe folgt dem (skalierten) Quellpegel an der Krone,
+              das untere Ende bleibt bei jedem Pegel im Becken getaucht */}
+          <group ref={waterfallCurtainGroupRef}>
+            <mesh
+              geometry={waterfallCurtainGeo}
+              material={waterfallCurtainMat}
+              raycast={NO_RAYCAST}
+            />
+            <mesh
+              geometry={waterfallVeilGeo}
+              material={waterfallVeilMat}
+              raycast={NO_RAYCAST}
+            />
+          </group>
 
           {/* Churning Plunge Impact Vortex & Foam Surface */}
           <mesh
+            ref={waterfallChurnRef}
             position={[14.48, -0.148, -14.08]}
             rotation={[-Math.PI / 2, 0, 0]}
             geometry={waterfallChurnGeo}

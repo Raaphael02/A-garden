@@ -10,6 +10,10 @@ import {
   getSoftGlowHaloTexture,
 } from '../organicGeometries';
 import { getProceduralTextureSet } from '../proceduralTextures';
+import {
+  WATER_LEVEL_BASIN_SCALE,
+  getScaledWaterLevelOffset,
+} from '../waterLevel';
 
 const STAR_STONE_N = new THREE.Vector2(0.7, 0.7);
 const STAR_FOLIAGE_N = new THREE.Vector2(0.45, 0.45);
@@ -66,6 +70,7 @@ const MOTE_COUNT = 44;
 export function StarGardenAtmosphere() {
   const starStreakRefs = useRef<Array<THREE.Group | null>>([]);
   const mistRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const lotusGroupRef = useRef<THREE.Group>(null);
   const moteMeshRef = useRef<THREE.InstancedMesh>(null);
   const sitOnTarget = useGameStore((state) => state.sitOnTarget);
 
@@ -182,6 +187,12 @@ export function StarGardenAtmosphere() {
       group.scale.set(0.65 + fade * 0.4, 0.35 + fade * 1.1, 0.65 + fade * 0.4);
     }
 
+    // Lotus-Pads schwimmen auf dem (skalierten) Beckenpegel.
+    if (lotusGroupRef.current) {
+      lotusGroupRef.current.position.y =
+        getScaledWaterLevelOffset(WATER_LEVEL_BASIN_SCALE);
+    }
+
     // 2. Soft drifting silver-blue ground mist rings
     for (let i = 0; i < mistRefs.current.length; i++) {
       const m = mistRefs.current[i];
@@ -244,6 +255,7 @@ export function StarGardenAtmosphere() {
       ))}
 
       {/* Glowing Moon-Lotus Blossoms & Pads floating on Reflection Pool */}
+      <group ref={lotusGroupRef}>
       {LOTUS_POSITIONS.map(([lx, lz, rot, glowCol], idx) => (
         <group key={`lotus-${idx}`} position={[lx, -0.068, lz]} rotation={[0, rot, 0]}>
           <mesh rotation={[-Math.PI / 2, 0, 0]}>
@@ -283,6 +295,7 @@ export function StarGardenAtmosphere() {
           </mesh>
         </group>
       ))}
+      </group>
 
       {/* Soft Dreamy Ground Mist Rings drifting over the Moon Basin & Terrace */}
       {[

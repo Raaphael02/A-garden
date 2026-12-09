@@ -205,9 +205,13 @@ export function PetCompanionsPanel() {
                         parts.push(
                           `Eltern: ${family.parents.map((p) => p.name).join(' & ')}`,
                         );
-                      if (family.siblings.length > 0)
+                      if (family.fullSiblings.length > 0)
                         parts.push(
-                          `Geschwister: ${family.siblings.map((p) => p.name).join(', ')}`,
+                          `Geschwister: ${family.fullSiblings.map((p) => p.name).join(', ')}`,
+                        );
+                      if (family.halfSiblings.length > 0)
+                        parts.push(
+                          `Halbgeschwister: ${family.halfSiblings.map((p) => p.name).join(', ')}`,
                         );
                       if (family.children.length > 0)
                         parts.push(
