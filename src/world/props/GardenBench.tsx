@@ -4,6 +4,10 @@ import * as THREE from 'three';
 import { getProceduralTextureSet } from '../proceduralTextures';
 import { getFirstMeadowHeight } from '../terrainMath';
 import { useGameStore } from '../../state/useGameStore';
+import {
+  getSitRootYForSurface,
+  SEAT_SURFACE_Y,
+} from '../placementGeometry';
 
 function createBenchFrameSideGeometry(): THREE.BufferGeometry {
   const shape = new THREE.Shape();
@@ -70,7 +74,7 @@ export function getGardenBenchSitSpot() {
   return {
     label: 'die Gartenbank',
     seatX: BENCH_X + Math.sin(BENCH_ROT_Y) * 0.06,
-    seatY: benchY + 0.34,
+    seatY: benchY + getSitRootYForSurface(SEAT_SURFACE_Y.gardenBench),
     seatZ: BENCH_Z + Math.cos(BENCH_ROT_Y) * 0.06,
     seatYaw: BENCH_ROT_Y,
     returnX: BENCH_X + Math.sin(BENCH_ROT_Y) * 0.88,

@@ -13,7 +13,13 @@ import {
 import { getProceduralTextureSet } from './proceduralTextures';
 import { getFirstMeadowHeight } from './terrainMath';
 import { HousePhotoWall } from './HousePhotoWall';
-import { GARDEN_HOUSE_COAT_STAND_LOCAL } from './placementGeometry';
+import {
+  ARMCHAIR_CUSHION,
+  ARMCHAIR_CUSHION_TOP_Y,
+  BED_PILLOWS,
+  GARDEN_HOUSE_COAT_STAND_LOCAL,
+  getSitRootYForSurface,
+} from './placementGeometry';
 import { buildInteriorDetailLayout } from './houseInteriorDetail';
 import {
   APOTHECARY_CABINET,
@@ -438,9 +444,17 @@ export function GardenHouseInterior() {
           <boxGeometry args={[0.09, 0.035, 0.68]} />
           <meshPhysicalMaterial color="#e3d3bd" normalMap={textileTex.normalMap} normalScale={textileNormalScale} roughness={0.92} sheen={0.4} />
         </mesh>
-        {/* Pillows */}
-        <Cushion size={[0.3, 0.13, 0.3]} color="#f0e7d6" position={[-0.35, 0.45, -0.14]} rotation={[0.1, 0.12, 0.18]} />
-        <Cushion size={[0.3, 0.13, 0.3]} color="#d8c3a5" position={[-0.35, 0.45, 0.15]} rotation={[-0.08, -0.1, 0.2]} />
+        {/* Pillows: vollständig auf der Matratze, ohne Kopfteil- oder
+            Bettkanten-Kontakt (placementGeometry) */}
+        {BED_PILLOWS.map((pillow, i) => (
+          <Cushion
+            key={`bed-pillow-${i}`}
+            size={pillow.size}
+            color={pillow.color}
+            position={pillow.position}
+            rotation={pillow.rotation}
+          />
+        ))}
       </group>
 
       {/* Bedside Table & Warm Lantern Lamp */}
@@ -595,7 +609,7 @@ export function GardenHouseInterior() {
           sitOnTarget({
             label: 'den Lesesessel',
             seatX: GARDEN_HOUSE_CENTER.x - 1.88,
-            seatY: floorWorldY + 0.2,
+            seatY: floorWorldY + getSitRootYForSurface(ARMCHAIR_CUSHION_TOP_Y),
             seatZ: GARDEN_HOUSE_CENTER.z + 0.17,
             seatYaw: Math.PI / 2 + 0.32,
             returnX: GARDEN_HOUSE_CENTER.x - 1.28,
@@ -645,7 +659,12 @@ export function GardenHouseInterior() {
           />
         </mesh>
         {/* Sitzkissen, gerollte Armlehnen, gedrechselte Füße, Plaid */}
-        <Cushion size={[0.5, 0.14, 0.42]} color="#a07c62" position={[0.02, 0.35, 0]} />
+        <Cushion
+          size={ARMCHAIR_CUSHION.size}
+          color={ARMCHAIR_CUSHION.color}
+          position={ARMCHAIR_CUSHION.position}
+          rotation={ARMCHAIR_CUSHION.rotation}
+        />
         {[-0.25, 0.25].map((az, i) => (
           <mesh key={`arm-roll-${i}`} position={[0, 0.52, az]} rotation={[0, 0, Math.PI / 2]} castShadow>
             <cylinderGeometry args={[0.065, 0.065, 0.56, 12]} />
@@ -871,15 +890,22 @@ export function GardenHouseInterior() {
           onClick={handleZoneClick(() => toggleOpenedWorldObject('open-gh-drawer'))}
           {...pointerHandlers}
         >
-          <mesh position={[0, 0, 0.16]} castShadow>
-            <boxGeometry args={[0.56, 0.11, 0.34]} />
-            <meshStandardMaterial
-              color="#63422b"
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              normalScale={woodNormalScale}
-              roughness={0.78}
-            />
+          {/* Hohler Schubladenkasten (Boden, Seiten, Rückwand) statt
+              Vollkörper: Der Brief liegt darin, nicht auf einem Block,
+              und schiebt sich geschlossen unter die Tischplatte. */}
+          <mesh position={[0, -0.045, 0.16]} castShadow receiveShadow>
+            <boxGeometry args={[0.52, 0.02, 0.32]} />
+            <meshStandardMaterial color="#63422b" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={woodNormalScale} roughness={0.78} />
+          </mesh>
+          {[-0.26, 0.26].map((sx, i) => (
+            <mesh key={`drawer-side-${i}`} position={[sx, 0, 0.16]} castShadow>
+              <boxGeometry args={[0.02, 0.09, 0.32]} />
+              <meshStandardMaterial color="#6e4a30" map={woodTex.map} roughness={0.78} />
+            </mesh>
+          ))}
+          <mesh position={[0, 0, 0.01]} castShadow>
+            <boxGeometry args={[0.52, 0.09, 0.02]} />
+            <meshStandardMaterial color="#6e4a30" map={woodTex.map} roughness={0.78} />
           </mesh>
           <mesh position={[0, 0, 0.34]} castShadow>
             <boxGeometry args={[0.6, 0.12, 0.03]} />
@@ -895,7 +921,7 @@ export function GardenHouseInterior() {
             <meshStandardMaterial color="#cca252" roughness={0.28} metalness={0.84} />
           </mesh>
           {/* Pressed clover letter tucked inside drawer */}
-          <mesh position={[0.04, 0.062, 0.16]} rotation={[0, 0.18, 0]}>
+          <mesh position={[0.04, -0.028, 0.16]} rotation={[0, 0.18, 0]}>
             <boxGeometry args={[0.22, 0.012, 0.16]} />
             <meshStandardMaterial color="#f5ecd4" roughness={0.88} />
           </mesh>
@@ -1441,6 +1467,41 @@ export function GardenHouseInterior() {
           <meshStandardMaterial color="#fff3d1" emissive={lampEmissive} emissiveIntensity={1.2} roughness={0.3} />
         </mesh>
         <pointLight position={[0, 1.52, 0]} color={lampEmissive} intensity={0.4} distance={3.2} decay={1.9} />
+      </group>
+
+      {/* Pendelleuchte über dem Ost-Läufer (Arbeits-/Pflanzenzimmer),
+          am Deckenbalken verankert wie die West-Pendelleuchte */}
+      <group position={[1.18, 0, 0.05]}>
+        <mesh position={[0, 1.9, 0]}>
+          <cylinderGeometry args={[0.008, 0.008, 0.34, 6]} />
+          <meshStandardMaterial color="#3a3d40" roughness={0.45} metalness={0.7} />
+        </mesh>
+        <mesh position={[0, 1.68, 0]} castShadow>
+          <coneGeometry args={[0.16, 0.15, 16, 1, true]} />
+          <meshStandardMaterial color="#5f6f5a" map={woodTex.map} roughness={0.55} metalness={0.3} side={THREE.DoubleSide} />
+        </mesh>
+        <mesh position={[0, 1.62, 0]}>
+          <sphereGeometry args={[0.042, 10, 8]} />
+          <meshStandardMaterial color="#fff3d1" emissive={lampEmissive} emissiveIntensity={1.15} roughness={0.3} />
+        </mesh>
+        <pointLight position={[0, 1.54, 0]} color={lampEmissive} intensity={0.36} distance={3.0} decay={1.9} />
+      </group>
+
+      {/* Wandleuchte neben der Eingangstür (innen, Südwand) */}
+      <group position={[-0.55, 1.62, GARDEN_HOUSE_INTERIOR_HALF_D - 0.06]}>
+        <mesh position={[0, 0, 0.02]} castShadow>
+          <boxGeometry args={[0.05, 0.22, 0.04]} />
+          <meshStandardMaterial color="#3a3d40" roughness={0.45} metalness={0.8} />
+        </mesh>
+        <mesh position={[0, 0.08, -0.06]} rotation={[0.6, 0, 0]} castShadow>
+          <cylinderGeometry args={[0.011, 0.011, 0.16, 8]} />
+          <meshStandardMaterial color="#3a3d40" roughness={0.45} metalness={0.8} />
+        </mesh>
+        <mesh position={[0, 0.16, -0.11]}>
+          <sphereGeometry args={[0.045, 10, 8]} />
+          <meshStandardMaterial color="#fff3d1" emissive={lampEmissive} emissiveIntensity={1.1} roughness={0.3} />
+        </mesh>
+        <pointLight position={[0, 0.16, -0.16]} color={lampEmissive} intensity={0.28} distance={2.4} decay={1.9} />
       </group>
 
       {/* Kamin-Glutlicht (flackernd) + warmes Fensterlicht Süd */}

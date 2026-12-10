@@ -15,13 +15,16 @@ import {
   getScaledWaterLevelOffset,
 } from '../waterLevel';
 import {
+  getSitRootYForSurface,
+  STAR_BENCH_CUSHION,
+  STAR_BENCH_CUSHION_TOP_Y,
   STAR_GARDEN_BENCH_POS,
   STAR_GARDEN_BENCH_ROT_Y,
 } from '../placementGeometry';
+import { Cushion } from '../architectureDetail';
 
 const STAR_STONE_N = new THREE.Vector2(0.7, 0.7);
 const STAR_FOLIAGE_N = new THREE.Vector2(0.45, 0.45);
-const STAR_TEXTILE_N = new THREE.Vector2(0.35, 0.35);
 
 // Bankposition/-ausrichtung kommen aus placementGeometry (dort hängen
 // auch die Napfpositionen unter der Bank); Re-Export für Bestandskonsumenten.
@@ -32,7 +35,7 @@ export function getStarGardenBenchSitSpot() {
   return {
     label: 'die Mondsteinbank',
     seatX: STAR_GARDEN_BENCH_POS.x + Math.sin(STAR_GARDEN_BENCH_ROT_Y) * 0.04,
-    seatY: benchY + 0.32,
+    seatY: benchY + getSitRootYForSurface(STAR_BENCH_CUSHION_TOP_Y),
     seatZ: STAR_GARDEN_BENCH_POS.z + Math.cos(STAR_GARDEN_BENCH_ROT_Y) * 0.04,
     seatYaw: STAR_GARDEN_BENCH_ROT_Y,
     returnX: STAR_GARDEN_BENCH_POS.x + Math.sin(STAR_GARDEN_BENCH_ROT_Y) * 0.85,
@@ -128,7 +131,6 @@ export function StarGardenAtmosphere() {
   const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
-  const textileTex = useMemo(() => getProceduralTextureSet('plaster', 1, 1), []);
 
   const moteMat = useMemo(
     () =>
@@ -313,7 +315,7 @@ export function StarGardenAtmosphere() {
           ref={(el) => {
             mistRefs.current[idx] = el;
           }}
-          position={[0, 0.08 + idx * 0.08, 0]}
+          position={[0, 0.035 + idx * 0.025, 0]}
           rotation={[-Math.PI / 2, 0, 0]}
         >
           <ringGeometry args={[innerR, outerR, 36]} />
@@ -370,18 +372,14 @@ export function StarGardenAtmosphere() {
             roughness={0.78}
           />
         </mesh>
-        {/* Cozy Tufted Starry Cushion on the Stone Bench */}
-        <mesh position={[0, 0.475, 0.02]} scale={[1.25, 0.35, 0.44]} castShadow>
-          <cylinderGeometry args={[0.48, 0.5, 0.16, 18]} />
-          <meshPhysicalMaterial
-            color="#587094"
-            map={textileTex.map}
-            normalMap={textileTex.normalMap}
-            normalScale={STAR_TEXTILE_N}
-            roughness={0.9}
-            sheen={0.44}
-          />
-        </mesh>
+        {/* Cozy Tufted Starry Cushion on the Stone Bench: mit
+            Randabstand vollständig auf der Sitzplatte */}
+        <Cushion
+          size={STAR_BENCH_CUSHION.size}
+          color={STAR_BENCH_CUSHION.color}
+          position={STAR_BENCH_CUSHION.position}
+          rotation={STAR_BENCH_CUSHION.rotation}
+        />
         {/* Small glowing star-lantern beside bench + soft warm halo */}
         <mesh position={[0.88, 0.14, 0.12]} castShadow>
           <cylinderGeometry args={[0.075, 0.095, 0.26, 12]} />

@@ -55,6 +55,28 @@ let activeWeather: EffectiveWeatherMode = 'clear';
 let activeTimeOfDay: EffectiveTimeOfDay = 'day';
 let activeInsideHouse = false;
 let herbalModulationIntensity = 0;
+// Quelle der geheimen Lichtung: 0,45 = dünnes Rinnsal, 1 = nach dem
+// Trinken sprudelnd (Punkt 9). Wird vom Mechanismus gesetzt, damit
+// das Dauergeräusch zum sichtbaren Strahl passt.
+let secretGroveSpringFlow = 0.45;
+
+export function setSecretGroveSpringFlow(active: boolean): void {
+  secretGroveSpringFlow = active ? 1 : 0.45;
+}
+
+/**
+ * Dauer-Gain des Quellgeräuschs je Distanz und Flow (rein/testbar).
+ * Bei dünnem Rinnsal leiser und kürzer hörbar, sprudelnd voller.
+ */
+export function getSecretGroveSpringAmbienceGain(
+  distance: number,
+  flow01: number,
+): number {
+  const flow = Math.min(1, Math.max(0, flow01));
+  const range = 7.5 + flow * 4.5;
+  const factor = getDistanceAttenuation(distance, 1.4, range).gain;
+  return 0.0001 + factor * (0.016 + flow * 0.034);
+}
 
 // Audio generators state
 let musicTimer: number | null = null;
@@ -144,9 +166,9 @@ function computeSpatialWaterTargets(
       x - SECRET_GROVE_SPRING_CENTER.x,
       z - SECRET_GROVE_SPRING_CENTER.z,
     );
-    const factor = getDistanceAttenuation(springDist, 1.4, 10.5).gain;
     return {
-      brook: 0.0001 + factor * 0.034,
+      // Flow-abhängig: dünnes Rinnsal vs. sprudelnde Quelle (Punkt 9).
+      brook: getSecretGroveSpringAmbienceGain(springDist, secretGroveSpringFlow),
       waterfall: 0.0001,
       brookSource: SECRET_GROVE_SPRING_CENTER,
       waterfallSource: SECRET_GROVE_SPRING_CENTER,
@@ -1505,6 +1527,57 @@ export function playWoodenLatchSound(opening = true): void {
     osc.stop(now + 0.16);
 
     scheduleTone(ctx, opening ? 520 : 390, 0.05, 0.12, 0.025, 'sine', dest);
+  } catch {
+    // Non-blocking
+  }
+}
+
+/**
+ * Steinhebel der geheimen Lichtung (Punkt 8): schweres Stein-auf-
+ * Stein-Schaben, dumpfes Einrasten und — beim Öffnen — ein heller
+ * Siegel-Klang. Vorher spielte hier derselbe Holzriegel wie an
+ * jeder Tür, obwohl der Hebel aus Stein ist und ein Siegel öffnet.
+ */
+export function playStoneLeverSound(opening = true): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const dest = masterGain ?? ctx.destination;
+
+    // Schaben: tiefpassgefiltertes Rauschen, ~0,35 s.
+    const dur = 0.38;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    let smoothed = 0;
+    for (let i = 0; i < len; i++) {
+      const env = Math.sin((i / len) * Math.PI);
+      smoothed = smoothed * 0.82 + (Math.random() * 2 - 1) * 0.18;
+      data[i] = smoothed * env;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const lowpass = ctx.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    lowpass.frequency.setValueAtTime(opening ? 620 : 480, now);
+    lowpass.frequency.exponentialRampToValueAtTime(opening ? 320 : 240, now + dur);
+    const scrapeGain = ctx.createGain();
+    scrapeGain.gain.setValueAtTime(0.11, now);
+    src.connect(lowpass);
+    lowpass.connect(scrapeGain);
+    scrapeGain.connect(dest);
+    src.start(now);
+    src.stop(now + dur + 0.02);
+
+    // Einrasten: tiefer Stein-Klack am Ende der Bewegung.
+    scheduleTone(ctx, opening ? 118 : 96, dur * 0.82, 0.22, 0.09, 'triangle', dest);
+    scheduleTone(ctx, opening ? 236 : 192, dur * 0.82, 0.14, 0.035, 'sine', dest);
+    if (opening) {
+      // Siegel-Klang: zwei helle Töne, wenn die Lichtfäden angehen.
+      scheduleTone(ctx, 784, dur + 0.04, 0.9, 0.032, 'sine', dest);
+      scheduleTone(ctx, 1174.66, dur + 0.16, 0.8, 0.022, 'sine', dest);
+    }
   } catch {
     // Non-blocking
   }

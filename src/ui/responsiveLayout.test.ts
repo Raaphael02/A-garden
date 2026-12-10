@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   cameraFovForAspect,
   MIN_TOUCH_TARGET_PX,
+  resolveHouseMenuVisibility,
   resolveHudLayout,
 } from './responsiveLayout';
 
@@ -63,5 +64,54 @@ describe('cameraFovForAspect', () => {
     expect(cameraFovForAspect(9 / 19.5)).toBeLessThanOrEqual(58);
     expect(cameraFovForAspect(0.3)).toBe(58);
     expect(cameraFovForAspect(Number.NaN)).toBe(44);
+  });
+});
+
+describe('resolveHouseMenuVisibility (Punkt 5)', () => {
+  it('blendet im Haus oben und unten aus, Toggle und Touch-Steuerung bleiben', () => {
+    const v = resolveHouseMenuVisibility({
+      insideHouse: true,
+      collapsed: true,
+      hudVisible: true,
+    });
+    expect(v.collapsed).toBe(true);
+    expect(v.showTopBar).toBe(false);
+    expect(v.showBottomDock).toBe(false);
+    expect(v.showToggle).toBe(true);
+    expect(v.touchControlsAtBottom).toBe(true);
+  });
+
+  it('zeigt im Haus ohne Einklappen alles wie bisher', () => {
+    const v = resolveHouseMenuVisibility({
+      insideHouse: true,
+      collapsed: false,
+      hudVisible: true,
+    });
+    expect(v.showTopBar).toBe(true);
+    expect(v.showBottomDock).toBe(true);
+    expect(v.showToggle).toBe(true);
+    expect(v.touchControlsAtBottom).toBe(false);
+  });
+
+  it('wirkt außerhalb des Hauses nicht und verdeckt den globalen Rückweg nicht', () => {
+    const outside = resolveHouseMenuVisibility({
+      insideHouse: false,
+      collapsed: true,
+      hudVisible: true,
+    });
+    expect(outside.collapsed).toBe(false);
+    expect(outside.showTopBar).toBe(true);
+    expect(outside.showBottomDock).toBe(true);
+    expect(outside.showToggle).toBe(false);
+
+    const hudHidden = resolveHouseMenuVisibility({
+      insideHouse: true,
+      collapsed: true,
+      hudVisible: false,
+    });
+    // Kopfleiste mit „Menü zeigen“ bleibt der Rückweg, kein zweiter Toggle.
+    expect(hudHidden.showTopBar).toBe(true);
+    expect(hudHidden.showBottomDock).toBe(false);
+    expect(hudHidden.showToggle).toBe(false);
   });
 });

@@ -8,8 +8,10 @@ import {
   playHerbGatherSound,
   playPaperRustleSound,
   playSpatialSpringSound,
+  playStoneLeverSound,
   playWaterMechanismSound,
   playWoodenLatchSound,
+  setSecretGroveSpringFlow,
 } from '../audio/gentleSounds';
 import {
   getSpatialAudio,
@@ -164,7 +166,13 @@ export const createWorldInteractionSlice: GameStateSlice<
     set((prev) => {
       const current = Boolean(prev.activatedMechanisms[mechanismId]);
       const next = isRepeatableMechanism(def) ? true : !current;
-      if (def.kind === 'moon-well') {
+      if (def.kind === 'alcove-switch') {
+        // Steinhebel: Schaben + Einrasten + Siegel-Klang (Punkt 8),
+        // nicht der Holzriegel der Türen.
+        playStoneLeverSound(next);
+      } else if (def.kind === 'moon-well') {
+        // Dauergeräusch folgt dem sichtbaren Flow (Punkt 9).
+        setSecretGroveSpringFlow(next);
         // Quelle: räumliches Rinnsal von der Austrittsstelle her,
         // nicht der generische Wasser-Klang aus der Mitte.
         const spatial = getSpatialAudio(

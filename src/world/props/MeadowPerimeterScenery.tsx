@@ -29,6 +29,7 @@ import {
 } from '../terrainMath';
 import { ZoneStreamingSection } from '../areas/ZoneStreamingSection';
 import { FairyLightString } from './FairyLightString';
+import { scaledLanternEmissive } from '../lightingCalibration';
 import {
   createFirewoodStackGeometry,
   createMeadowBirdNestGeometry,
@@ -59,6 +60,10 @@ import {
   MEADOW_HERO_TREE_POS,
   type MeadowTreeKind,
 } from './firstMeadowPropLayout';
+import {
+  getSitRootYForSurface,
+  SEAT_SURFACE_Y,
+} from '../placementGeometry';
 
 function getTreeColors(kind: MeadowTreeKind): { trunk: string; crown: string } {
   switch (kind) {
@@ -275,6 +280,10 @@ export function MeadowPerimeterScenery() {
   const birdhouseGeos = useMemo(() => createWatertightBirdhouseGeometries(), []);
 
   const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
+  const birchBarkTex = useMemo(
+    () => getProceduralTextureSet('birch-bark', 1, 2),
+    [],
+  );
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
@@ -284,20 +293,25 @@ export function MeadowPerimeterScenery() {
   const stoneNormalScale = useMemo(() => new THREE.Vector2(0.85, 0.85), []);
   const canopySheenColor = useMemo(() => new THREE.Color('#bce098'), []);
 
-  const trunkMaterial = useMemo(
+  // Stamm-Material je Art: Birken bekommen Birkenrinde (helle Rinde
+  // mit Lentizellen) statt der Längsfurchen-Rinde von Eiche/Blüte.
+  const trunkMaterials = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        map: barkTex.map,
-        normalMap: barkTex.normalMap,
-        normalScale: barkNormalScale,
-        roughnessMap: barkTex.roughnessMap,
-        aoMap: barkTex.aoMap,
-        aoMapIntensity: 0.55,
-        roughness: 0.92,
-        metalness: 0.0,
+      treeBuckets.map((bucket) => {
+        const tex = bucket.kind === 'birch' ? birchBarkTex : barkTex;
+        return new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          map: tex.map,
+          normalMap: tex.normalMap,
+          normalScale: barkNormalScale,
+          roughnessMap: tex.roughnessMap,
+          aoMap: tex.aoMap,
+          aoMapIntensity: 0.55,
+          roughness: bucket.kind === 'birch' ? 0.84 : 0.92,
+          metalness: 0.0,
+        });
       }),
-    [barkTex, barkNormalScale],
+    [treeBuckets, barkTex, birchBarkTex, barkNormalScale],
   );
   const crownMaterial = useMemo(() => {
     const mat = new THREE.MeshPhysicalMaterial({
@@ -692,7 +706,7 @@ export function MeadowPerimeterScenery() {
       firewoodGeo.dispose();
       birdhouseGeos.bodyGeo.dispose();
       birdhouseGeos.roofGeo.dispose();
-      trunkMaterial.dispose();
+      trunkMaterials.forEach((mat) => mat.dispose());
       crownMaterial.dispose();
       bushMaterial.dispose();
       bushDotsMaterial.dispose();
@@ -710,7 +724,7 @@ export function MeadowPerimeterScenery() {
     wheelbarrowPlantGeos,
     firewoodGeo,
     birdhouseGeos,
-    trunkMaterial,
+    trunkMaterials,
     crownMaterial,
     bushMaterial,
     bushDotsMaterial,
@@ -732,7 +746,10 @@ export function MeadowPerimeterScenery() {
       atmosphereStateRef.current,
     );
     const glow = atmosphereStateRef.current.lanternGlowFactor;
-    sharedPropResources.lanternGlassMat.emissiveIntensity = 0.25 + glow * 1.15;
+    // Gedeckeltes Laternen-Budget (lightingCalibration) statt eigener Formel:
+    // tagsüber fast aus, nachts warm ohne Überstrahlen.
+    sharedPropResources.lanternGlassMat.emissiveIntensity =
+      scaledLanternEmissive(1.45, glow);
   });
 
   return (
@@ -745,7 +762,7 @@ export function MeadowPerimeterScenery() {
             ref={(el) => {
               trunkRefs.current[bucketIdx] = el;
             }}
-            args={[treeGeos[bucketIdx].trunk, trunkMaterial, bucket.trees.length]}
+            args={[treeGeos[bucketIdx].trunk, trunkMaterials[bucketIdx], bucket.trees.length]}
             castShadow
             receiveShadow
           />
@@ -1058,7 +1075,7 @@ export function MeadowPerimeterScenery() {
               useGameStore.getState().sitOnTarget({
                 label: 'die Tee-Gartenbank',
                 seatX: wx,
-                seatY: teaNookY + 0.38,
+                seatY: teaNookY + getSitRootYForSurface(SEAT_SURFACE_Y.teaBench),
                 seatZ: wz,
                 seatYaw: b.seatYaw + FIRST_MEADOW_TEA_NOOK.rotY,
                 returnX: FIRST_MEADOW_TEA_NOOK.x,

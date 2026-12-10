@@ -10,7 +10,7 @@ export function HudAreasPanel({ onClose }: { onClose: () => void }) {
   const unlockArea = useGameStore((state) => state.unlockArea);
   const plants = gardenSave.plants;
   return (
-                <div className="pointer-events-auto self-start w-full max-w-sm rounded-2xl border border-[#26332b]/10 bg-[#f6f4ee]/95 p-2.5 shadow-md sm:p-3">
+                <div className="hud-context-panel pointer-events-auto self-start w-full max-w-sm rounded-2xl border border-[#26332b]/10 bg-[#f6f4ee]/95 p-2.5 shadow-md sm:p-3">
               <div className="flex items-center justify-between gap-4">
                 <p className="text-xs font-semibold text-[#1f2e24]">
                   Gartenbereiche
@@ -25,7 +25,7 @@ export function HudAreasPanel({ onClose }: { onClose: () => void }) {
                 </button>
               </div>
 
-              <div className="mt-2 flex max-h-[46dvh] flex-col gap-1.5 overflow-y-auto overscroll-contain landscape:max-h-[58dvh]">
+              <div className="mt-2 flex flex-col gap-1.5">
                 {GARDEN_AREAS_LIST.map((area) => {
                   const unlocked = gardenSave.unlockedAreas.includes(area.id);
                   const isCurrent = currentArea === area.id;

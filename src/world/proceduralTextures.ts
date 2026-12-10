@@ -6,6 +6,7 @@ export type ProceduralSurfaceKind =
   | 'shingle'
   | 'stone'
   | 'bark'
+  | 'birch-bark'
   | 'plaster'
   | 'foliage'
   | 'fur'
@@ -506,6 +507,58 @@ function generateSurfaceBuffersBase(
     };
   }
 
+  if (kind === 'birch-bark') {
+    // Birkenrinde (Paket E): helle, glatte Rinde mit dunklen
+    // horizontalen Lentizellen-Strichen und abblätternden Streifen.
+    // Vorher bekamen Birken die generische Längsfurchen-Rinde und
+    // lasen sich als helle Eichen. u = Umfang, v = Stammhöhe;
+    // alle Frequenzen ganzzahlig => nahtlos kachelbar.
+    const warp = createTileableField(size, 4703, 4, 3);
+    const fine = createTileableField(size, 4801, 20, 4);
+    const rows = 26;
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      const rowIdx = Math.floor(v * rows);
+      const rowLocal = (v * rows) % 1;
+      // Lentizellen sitzen in schmalen Bändern je Reihe.
+      const band = Math.exp(-Math.pow((rowLocal - 0.5) / 0.16, 2));
+      // Segmentierung entlang des Umfangs, je Reihe versetzt.
+      const rowPhase = ((rowIdx * 37) % 11) / 11;
+      const segs = 7 + (rowIdx % 3);
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const i = y * size + x;
+        const segWave =
+          Math.sin((u * segs + rowPhase + warp[i] * 0.35) * Math.PI * 2) * 0.5 + 0.5;
+        const dash = band * THREE.MathUtils.smoothstep(segWave, 0.62, 0.85);
+        // Abblätternde horizontale Streifen: sanfte Höhenstufe je Reihe.
+        const peel = Math.sin((v * 9 + warp[i] * 0.8) * Math.PI * 2) * 0.5 + 0.5;
+        const h = THREE.MathUtils.clamp(
+          0.55 + peel * 0.14 + fine[i] * 0.16 - dash * 0.34,
+          0,
+          1,
+        );
+        const shade = (0.9 + h * 0.12) * (1 - dash * 0.72);
+        height[i] = h;
+        rough[i] = 0.62 + (1 - h) * 0.3 + dash * 0.12;
+        r[i] = shade;
+        g[i] = shade * (0.985 - dash * 0.04);
+        b[i] = shade * (0.95 - dash * 0.02);
+      }
+    }
+    return {
+      size,
+      height,
+      rough,
+      r,
+      g,
+      b,
+      normalStrength: 1.35,
+      roughMin: 0.58,
+      roughMax: 0.94,
+    };
+  }
+
   if (kind === 'plaster') {
     const macro = createTileableField(size, 919, 4, 4);
     const fine = createTileableField(size, 977, 16, 4);
@@ -972,14 +1025,14 @@ function generateSurfaceBuffersBase(
 const MACRO_SEED: Record<ProceduralSurfaceKind, number> = {
   wood: 3101, shingle: 3203, stone: 3301, bark: 3407, plaster: 3511,
   foliage: 3607, fur: 3701, meadow: 3803, moss: 3907, earth: 4001,
-  metal: 4099, 'water-normal': 4201, gravel: 4307,
+  metal: 4099, 'water-normal': 4201, gravel: 4307, 'birch-bark': 4409,
 };
 
 /** AO-Stärke je Oberfläche: tiefe Strukturen (Rinde/Stein) mehr, Metall/Wasser fast keine. */
 const AO_STRENGTH: Record<ProceduralSurfaceKind, number> = {
   wood: 0.55, shingle: 0.7, stone: 0.85, bark: 1, plaster: 0.35,
   foliage: 0.75, fur: 0.4, meadow: 0.5, moss: 0.8, earth: 0.85,
-  metal: 0.3, 'water-normal': 0, gravel: 0.9,
+  metal: 0.3, 'water-normal': 0, gravel: 0.9, 'birch-bark': 0.55,
 };
 
 /**

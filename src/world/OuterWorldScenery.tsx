@@ -31,7 +31,10 @@ import {
 import { FallenLogsLayer, PavilionProp } from './props/QualityProps';
 import {
   getMonumentColliders,
+  getMonumentScale,
   getMonumentVariant,
+  getPavilionScale,
+  MONUMENT_STYLES,
 } from './monumentRuins';
 
 const N_BARK = new THREE.Vector2(0.85, 0.85);
@@ -515,28 +518,31 @@ export function getOuterWorldColliders(areaId: AreaId): OuterColliderCircle[] {
   }
 
   // Fern-Monument: Collider je Bauform aus monumentRuins (dieselbe
-  // Spezifikation wie das Rendering, Öffnungen bleiben begehbar).
+  // Spezifikation wie das Rendering inkl. Landmarken-Skala,
+  // Öffnungen bleiben begehbar).
   colliders.push(
     ...getMonumentColliders(
       getMonumentVariant(areaId, lm.arch.x, lm.arch.z),
       lm.arch.x,
       lm.arch.z,
       lm.arch.rotY,
+      getMonumentScale(areaId),
     ),
   );
 
-  // DistantHillPavilion 6 timber corner posts
+  // DistantHillPavilion 6 timber corner posts (Skala je Welt)
+  const pavilionScale = getPavilionScale(areaId);
   for (let i = 0; i < 6; i++) {
     const ang = (i / 6) * Math.PI * 2;
-    const px = Math.cos(ang) * 1.85;
-    const pz = Math.sin(ang) * 1.85;
+    const px = Math.cos(ang) * 1.85 * pavilionScale;
+    const pz = Math.sin(ang) * 1.85 * pavilionScale;
     const pavCos = Math.cos(lm.pavilion.rotY);
     const pavSin = Math.sin(lm.pavilion.rotY);
     colliders.push({
       x: lm.pavilion.x + px * pavCos + pz * pavSin,
       z: lm.pavilion.z - px * pavSin + pz * pavCos,
-      radius: 0.17,
-      height: 2.35,
+      radius: 0.17 * pavilionScale,
+      height: 2.35 * pavilionScale,
     });
   }
 
@@ -545,9 +551,11 @@ export function getOuterWorldColliders(areaId: AreaId): OuterColliderCircle[] {
 }
 
 /**
- * Fern-Monument je Welt (Punkt 5): 5 echte Bauformen statt immer
- * desselben Bogens. Auswahl deterministisch je Standort
- * (monumentRuins.getMonumentVariant), Collider aus derselben Spec.
+ * Fern-Monument je Welt (Punkt 11): kuratierte Bauform, Landmarken-
+ * Skala und eigenes Material je Form (monumentRuins), Collider aus
+ * derselben Spezifikation. Vorher: Hash-Verteilung mit 3× Steinkreis,
+ * nur 2–3,6 m hoch bei 25–36 m Entfernung und identisches Grau —
+ * aus der Spielzone wirkte alles gleich.
  */
 function DistantMonument({
   areaId,
@@ -569,21 +577,26 @@ function DistantMonument({
   const y = getAreaHeight(areaId, x, z) - 0.08;
   const detailTier = useMemo(() => currentArchitectureDetailTier(), []);
   const variant = getMonumentVariant(areaId, x, z);
+  const style = MONUMENT_STYLES[variant];
+  const monumentScale = getMonumentScale(areaId);
   const crystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.14, 0.34), []);
   useEffect(() => () => crystalGeo.dispose(), [crystalGeo]);
 
+  // Alle Steinfarben der Bauform in ihr Materialprofil blenden
+  // (Sandstein/Granit/Kalkstein/Marmor/Rotstein statt Einheitsgrau).
+  const stoneTintColor = useMemo(() => new THREE.Color(style.stoneTint), [style]);
   const stoneMat = (color: string) => (
     <meshStandardMaterial
-      color={color}
+      color={`#${new THREE.Color(color).lerp(stoneTintColor, 0.55).getHexString()}`}
       map={stoneTex.map}
       normalMap={stoneTex.normalMap}
       normalScale={N_STONE}
-      roughness={0.92}
+      roughness={style.roughness}
     />
   );
   const mossMat = (
     <meshStandardMaterial
-      color="#5d894f"
+      color={style.mossTint}
       map={mossTex.map}
       normalMap={mossTex.normalMap}
       roughness={0.95}
@@ -621,9 +634,9 @@ function DistantMonument({
 
   return (
     <ZoneStreamingSection centerX={x} centerZ={z} loadRadius={58}>
-      <group position={[x, y, z]} rotation={[0, rotY, 0]}>
-        <InstancedBoxes items={plinthDetail.foundation} surface="stone" tint="#a8a296" roughness={0.94} />
-        <InstancedBoxes items={plinthDetail.moss} surface="moss" tint="#7d9a66" roughness={0.96} castShadow={false} />
+      <group position={[x, y, z]} rotation={[0, rotY, 0]} scale={monumentScale}>
+        <InstancedBoxes items={plinthDetail.foundation} surface="stone" tint={style.stoneTint} roughness={0.94} />
+        <InstancedBoxes items={plinthDetail.moss} surface="moss" tint={style.mossTint} roughness={0.96} castShadow={false} />
 
         {variant === 'obelisk' && (
           <group>
@@ -969,7 +982,9 @@ function DistantHillPavilion({
   const y = getAreaHeight(areaId, x, z) - 0.05;
   return (
     <ZoneStreamingSection centerX={x} centerZ={z} loadRadius={62}>
-      <group position={[x, y, z]} rotation={[0, rotY, 0]}>
+      {/* Skala je Welt (Punkt 11): kein identischer Pavillon überall;
+          Pfosten-Collider nutzen dieselbe Skala. */}
+      <group position={[x, y, z]} rotation={[0, rotY, 0]} scale={getPavilionScale(areaId)}>
         {/* Paket D: Plankendeck, gedrechselte Pfosten, Ringbalken,
             Schindeldach und Schmiedelaterne statt Achteck-Scheibe,
             glatter Zylinderpfosten und flachem Kegel */}

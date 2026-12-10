@@ -33,6 +33,10 @@ import {
 import { ZoneStreamingSection } from './ZoneStreamingSection';
 import { getBrookPebblePlacements } from './brookPebbleLayout';
 import {
+  SUNLIT_GLADE_BIRCHES,
+  WHISPERING_BROOK_TREES,
+} from '../sceneryTreeLayout';
+import {
   WATER_LEVEL_MAX_OFFSET,
   WATER_LEVEL_SPRING_SCALE,
   getCurrentWaterLevelOffset,
@@ -78,40 +82,30 @@ export function SunlitGladeScenery() {
   const lanternLightRef = useRef<THREE.PointLight>(null);
   const atmosphereState = useMemo(() => createAtmosphereFrameState(), []);
 
-  const birchTrees = useMemo(() => {
-    const coords: Array<[number, number, number, string]> = [
-      [-8.6, -5.4, 1.05, '#8bb863'],
-      [-12.4, 3.8, 1.12, '#99c46c'],
-      [-5.4, 11.8, 0.96, '#84b25d'],
-      [6.2, 10.6, 1.14, '#92be67'],
-      [5.8, -12.4, 1.04, '#8db965'],
-      [-15.8, -11.2, 1.18, '#7ea85a'],
-      [18.2, 7.4, 1.1, '#9ac56e'],
-      // Outer forest boundary birches
-      [-23.5, -14.2, 1.28, '#7aa456'],
-      [-25.2, 12.6, 1.24, '#85b15e'],
-      [2.8, -26.5, 1.32, '#88b461'],
-      [25.6, -15.4, 1.28, '#95c16a'],
-      [24.4, 16.8, 1.26, '#7da758'],
-      [-4.6, 26.8, 1.3, '#89b562'],
-    ];
-    return coords.map(([x, z, scale, canopyColor]) => ({
-      x,
-      z,
-      y: getAreaHeight('sunlit-glade', x, z) - 0.08,
-      scale,
-      canopyColor,
-      rotY: ((x * 0.7 + z * 0.5) % (Math.PI * 2)) + Math.PI,
-    }));
-  }, []);
+  // Positionen aus sceneryTreeLayout (dieselbe Quelle wie die
+  // Collider – vorher fehlte der Außenring in der Kollision).
+  const birchTrees = useMemo(
+    () =>
+      SUNLIT_GLADE_BIRCHES.map((tree) => ({
+        ...tree,
+        y: getAreaHeight('sunlit-glade', tree.x, tree.z) - 0.08,
+      })),
+    [],
+  );
 
-  const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
+  const barkTex = useMemo(() => getProceduralTextureSet('birch-bark', 1, 2), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 2, 2), []);
 
   const flowerGeo = useMemo(() => createWildflowerSprayGeometry(), []);
-  const birchTrunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(23), []);
-  const birchCrownGeo = useMemo(() => createSculptedTreeCrownGeometry(29, 0.98), []);
+  const birchTrunkGeo = useMemo(
+    () => createSculptedTreeTrunkGeometry(23, { species: 'birch' }),
+    [],
+  );
+  const birchCrownGeo = useMemo(
+    () => createSculptedTreeCrownGeometry(29, 0.98, 2, { species: 'birch' }),
+    [],
+  );
 
   const flowerMat = useMemo(
     () =>
@@ -249,7 +243,10 @@ export function SunlitGladeScenery() {
                 map={barkTex.map}
                 normalMap={barkTex.normalMap}
                 normalScale={SHARED_BARK_N}
-                roughness={0.86}
+                roughnessMap={barkTex.roughnessMap}
+                aoMap={barkTex.aoMap}
+                aoMapIntensity={0.45}
+                roughness={0.84}
               />
             </mesh>
             <mesh geometry={birchCrownGeo} castShadow receiveShadow>
@@ -947,30 +944,15 @@ export function WhisperingBrookScenery() {
     return geo;
   }, []);
 
-  const valleyTrees = useMemo(() => {
-    const coords: Array<[number, number, number, string]> = [
-      [-9.5, -7.8, 1.04, '#4e7c4a'],
-      [-12.6, 7.2, 1.08, '#5a8a53'],
-      [9.4, 7.6, 1.02, '#53824d'],
-      [-4.8, -13.5, 1.12, '#4c7848'],
-      [5.4, 14.2, 1.06, '#5e8f56'],
-      [-16.2, -1.4, 1.14, '#54844f'],
-      // Outer framing conifers & willows
-      [-24.2, -15.6, 1.26, '#466f44'],
-      [-26.5, 10.4, 1.22, '#4e7c4b'],
-      [1.8, -26.4, 1.3, '#497345'],
-      [24.8, 12.2, 1.24, '#53824d'],
-      [-7.2, 26.2, 1.26, '#4b7647'],
-    ];
-    return coords.map(([x, z, scale, canopy], idx) => ({
-      x,
-      z,
-      y: getAreaHeight('whispering-brook', x, z) - 0.1,
-      scale,
-      canopy,
-      rotY: idx * 0.95,
-    }));
-  }, []);
+  const valleyTrees = useMemo(
+    () =>
+      WHISPERING_BROOK_TREES.map((tree) => ({
+        ...tree,
+        canopy: tree.canopyColor,
+        y: getAreaHeight('whispering-brook', tree.x, tree.z) - 0.1,
+      })),
+    [],
+  );
 
   const bridgeBalusters = useMemo<BoxTransform[]>(() => {
     const items: BoxTransform[] = [];

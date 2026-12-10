@@ -22,6 +22,9 @@ import {
 import { GardenHouseInterior } from './GardenHouseInterior';
 import { buildAtticDetailLayout } from './houseInteriorDetail';
 import {
+  ATTIC_CUSHIONS,
+  ATTIC_NEST_SEAT_SURFACE_Y,
+  getSitRootYForSurface,
   GARDEN_HOUSE_DOOR_INTERIOR_TRIM,
   GARDEN_HOUSE_DOOR_LEAF,
   GARDEN_HOUSE_DOOR_OPEN_ANGLE,
@@ -32,6 +35,7 @@ import {
   buildMossSkirtLayout,
   buildRoofTileLayout,
   CasementSash,
+  Cushion,
   currentArchitectureDetailTier,
   CurtainPanel,
   InstancedBoxes,
@@ -51,6 +55,7 @@ import {
   GARDEN_HOUSE_DOOR_HANDLE,
   GARDEN_HOUSE_DOOR_HINGE_YS,
   GARDEN_HOUSE_DOOR_PIVOT_Z_OFFSET,
+  GARDEN_HOUSE_WINDOW_SWING_SIGNS,
   SOUTH_WINDOW_CURTAIN,
 } from './gardenHouseDoorCabinet';
 import { getFirstMeadowHeight } from './terrainMath';
@@ -115,6 +120,7 @@ function GardenHouseDoorLeaf({ glassEmissive }: { glassEmissive: string }) {
           position={part.position}
           castShadow
           receiveShadow
+          frustumCulled={false}
         >
           <boxGeometry args={part.size} />
           <meshStandardMaterial
@@ -392,7 +398,7 @@ export function GardenHouseScene() {
     if (southWinLeftRef.current) {
       southWinLeftRef.current.rotation.y = THREE.MathUtils.damp(
         southWinLeftRef.current.rotation.y,
-        -winTarget,
+        GARDEN_HOUSE_WINDOW_SWING_SIGNS.southLeft * winTarget,
         8.5,
         delta,
       );
@@ -400,7 +406,7 @@ export function GardenHouseScene() {
     if (southWinRightRef.current) {
       southWinRightRef.current.rotation.y = THREE.MathUtils.damp(
         southWinRightRef.current.rotation.y,
-        winTarget,
+        GARDEN_HOUSE_WINDOW_SWING_SIGNS.southRight * winTarget,
         8.5,
         delta,
       );
@@ -408,7 +414,7 @@ export function GardenHouseScene() {
     if (eastWinNorthRef.current) {
       eastWinNorthRef.current.rotation.y = THREE.MathUtils.damp(
         eastWinNorthRef.current.rotation.y,
-        -winTarget,
+        GARDEN_HOUSE_WINDOW_SWING_SIGNS.east * winTarget,
         8.5,
         delta,
       );
@@ -416,7 +422,7 @@ export function GardenHouseScene() {
     if (eastWinSouthRef.current) {
       eastWinSouthRef.current.rotation.y = THREE.MathUtils.damp(
         eastWinSouthRef.current.rotation.y,
-        -winTarget,
+        GARDEN_HOUSE_WINDOW_SWING_SIGNS.east * winTarget,
         8.5,
         delta,
       );
@@ -424,7 +430,7 @@ export function GardenHouseScene() {
     if (westWinRef.current) {
       westWinRef.current.rotation.y = THREE.MathUtils.damp(
         westWinRef.current.rotation.y,
-        winTarget,
+        GARDEN_HOUSE_WINDOW_SWING_SIGNS.west * winTarget,
         8.5,
         delta,
       );
@@ -914,7 +920,10 @@ export function GardenHouseScene() {
       <InstancedBoxes items={mossSkirt} surface="moss" tint="#7d9a66" roughness={0.96} castShadow={false} />
       {[
         { pos: [0, 0.335, -GARDEN_HOUSE_HALF_D - 0.045] as const, size: [GARDEN_HOUSE_HALF_W * 2 + 0.22, 0.055, 0.16] as const },
-        { pos: [0, 0.335, GARDEN_HOUSE_HALF_D + 0.045] as const, size: [GARDEN_HOUSE_HALF_W * 2 + 0.22, 0.055, 0.16] as const },
+        // Süd-Gesims endet beidseits der Türöffnung statt quer vor
+        // dem unteren Türblatt durchzulaufen.
+        { pos: [(-GARDEN_HOUSE_HALF_W - 0.11 + doorLeftEdge - 0.02) / 2, 0.335, GARDEN_HOUSE_HALF_D + 0.045] as const, size: [doorLeftEdge - 0.02 - (-GARDEN_HOUSE_HALF_W - 0.11), 0.055, 0.16] as const },
+        { pos: [(doorRightEdge + 0.02 + GARDEN_HOUSE_HALF_W + 0.11) / 2, 0.335, GARDEN_HOUSE_HALF_D + 0.045] as const, size: [GARDEN_HOUSE_HALF_W + 0.11 - (doorRightEdge + 0.02), 0.055, 0.16] as const },
         { pos: [-GARDEN_HOUSE_HALF_W - 0.045, 0.335, 0] as const, size: [0.16, 0.055, GARDEN_HOUSE_HALF_D * 2 + 0.22] as const },
         { pos: [GARDEN_HOUSE_HALF_W + 0.045, 0.335, 0] as const, size: [0.16, 0.055, GARDEN_HOUSE_HALF_D * 2 + 0.22] as const },
       ].map((ledge, i) => (
@@ -930,24 +939,33 @@ export function GardenHouseScene() {
         </mesh>
       ))}
 
-      {/* Expanded Cozy South Wooden Porch Deck, Cheek Stringers, & Uniform Grounded Steps */}
-      <mesh
-        position={[GARDEN_HOUSE_DOOR_LOCAL_X, 0.1, GARDEN_HOUSE_HALF_D + 0.3]}
-        castShadow
-        receiveShadow
-      >
-        <boxGeometry args={[1.86, 0.52, 0.62]} />
-        <meshStandardMaterial
-          color="#7b583d"
-          map={woodTex.map}
-          normalMap={woodTex.normalMap}
-          normalScale={woodNormalScale}
-          roughnessMap={woodTex.roughnessMap}
-          aoMap={woodTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.84}
-        />
-      </mesh>
+      {/* Veranda vor der Tür als Rahmenkonstruktion (Wangen, Front-
+          blende, Pfosten, Balken unter den Dielen) statt massiver
+          Kiste, die wie ein Block vor dem unteren Türblatt stand. */}
+      <group position={[GARDEN_HOUSE_DOOR_LOCAL_X, 0, GARDEN_HOUSE_HALF_D + 0.3]}>
+        {[-0.88, 0.88].map((sx, i) => (
+          <mesh key={`porch-stringer-${i}`} position={[sx, 0.17, 0]} castShadow receiveShadow>
+            <boxGeometry args={[0.07, 0.34, 0.62]} />
+            <meshStandardMaterial color="#6e4f33" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={woodNormalScale} roughness={0.84} />
+          </mesh>
+        ))}
+        <mesh position={[0, 0.17, 0.285]} castShadow receiveShadow>
+          <boxGeometry args={[1.83, 0.34, 0.06]} />
+          <meshStandardMaterial color="#75563c" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={woodNormalScale} roughness={0.84} />
+        </mesh>
+        {[-0.78, 0, 0.78].map((px, i) => (
+          <mesh key={`porch-post-${i}`} position={[px, 0.02, 0.24]} castShadow>
+            <boxGeometry args={[0.09, 0.4, 0.09]} />
+            <meshStandardMaterial color="#5d4029" map={woodTex.map} roughness={0.86} />
+          </mesh>
+        ))}
+        {[-0.6, -0.2, 0.2, 0.6].map((px, i) => (
+          <mesh key={`porch-joist-${i}`} position={[px, 0.325, 0]} castShadow>
+            <boxGeometry args={[0.06, 0.07, 0.6]} />
+            <meshStandardMaterial color="#65462e" map={woodTex.map} roughness={0.85} />
+          </mesh>
+        ))}
+      </group>
       <InstancedBoxes items={porchPlanks} surface="wood" tint="#8a6544" roughness={0.84} />
       {/* Veranda-Geländer beidseitig (außerhalb der Treppenbreite) */}
       {[-0.88, 0.88].map((rx, i) => (
@@ -1607,6 +1625,16 @@ export function GardenHouseScene() {
               <ShutterPanel width={0.28} height={0.82} color={wallPalette.trim} axis="x" />
             </group>
           ))}
+          {/* Leinen-Vorhänge innen (Flügel schwingt nach außen) */}
+          {[-1, 1].map((sd) => (
+            <group key={`curtain-e-${sd}`} position={[-0.16, 0.04, sd * 0.3]}>
+              <CurtainPanel width={0.2} height={0.78} color="#e7dcc6" axis="x" />
+            </group>
+          ))}
+          <mesh position={[-0.16, 0.47, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+            <cylinderGeometry args={[0.012, 0.012, 0.98, 8]} />
+            <meshStandardMaterial color="#6e5a33" roughness={0.36} metalness={0.84} />
+          </mesh>
         </group>
       ))}
 
@@ -1643,6 +1671,16 @@ export function GardenHouseScene() {
             <ShutterPanel width={0.3} height={0.76} color={wallPalette.trim} axis="x" />
           </group>
         ))}
+        {/* Leinen-Vorhänge innen (Flügel schwingt nach außen) */}
+        {[-1, 1].map((sd) => (
+          <group key={`curtain-w-${sd}`} position={[0.16, 0.04, sd * 0.28]}>
+            <CurtainPanel width={0.2} height={0.74} color="#e7dcc6" axis="x" />
+          </group>
+        ))}
+        <mesh position={[0.16, 0.45, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+          <cylinderGeometry args={[0.012, 0.012, 0.92, 8]} />
+          <meshStandardMaterial color="#6e5a33" roughness={0.36} metalness={0.84} />
+        </mesh>
       </group>
 
       {/* Soft Warm Ground-Floor Indoor Lighting */}
@@ -1788,7 +1826,7 @@ export function GardenHouseScene() {
             sitOnTarget({
               label: 'das Dachboden-Kissennest',
               seatX: GARDEN_HOUSE_CENTER.x - 0.85,
-              seatY: atticFloorY + 0.02,
+              seatY: atticFloorY + getSitRootYForSurface(ATTIC_NEST_SEAT_SURFACE_Y),
               seatZ: GARDEN_HOUSE_CENTER.z + 1.05,
               seatYaw: 0.48,
               returnX: GARDEN_HOUSE_CENTER.x - 0.25,
@@ -1797,18 +1835,19 @@ export function GardenHouseScene() {
           }}
           {...pointerHandlers}
         >
-          <mesh position={[0, 0.08, 0]} castShadow receiveShadow>
+          <mesh position={[0, 0.07, 0]} castShadow receiveShadow>
             <cylinderGeometry args={[0.42, 0.45, 0.14, 16]} />
             <meshStandardMaterial color="#e7dcc9" map={plasterTex.map} normalMap={plasterTex.normalMap} normalScale={plasterNormalScale} roughness={0.94} />
           </mesh>
-          <mesh position={[0.14, 0.16, -0.08]} rotation={[0.25, 0.2, 0.1]} castShadow>
-            <boxGeometry args={[0.28, 0.1, 0.26]} />
-            <meshStandardMaterial color="#c99387" roughness={0.92} />
-          </mesh>
-          <mesh position={[-0.14, 0.15, 0.08]} rotation={[-0.1, -0.25, 0.12]} castShadow>
-            <boxGeometry args={[0.26, 0.09, 0.24]} />
-            <meshStandardMaterial color="#9fb39b" roughness={0.92} />
-          </mesh>
+          {ATTIC_CUSHIONS.map((cushion, i) => (
+            <Cushion
+              key={`attic-cushion-${i}`}
+              size={cushion.size}
+              color={cushion.color}
+              position={cushion.position}
+              rotation={cushion.rotation}
+            />
+          ))}
         </group>
 
         {/* Brass Sky Telescope by the South Gable Window */}

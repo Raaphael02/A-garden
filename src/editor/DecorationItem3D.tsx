@@ -29,6 +29,8 @@ import {
 } from '../world/lightingCalibration';
 import { getProceduralTextureSet } from '../world/proceduralTextures';
 import { getDecorationDefinition } from './decorationCatalog';
+import { Cushion } from '../world/architectureDetail';
+import { DECO_BENCH_CUSHION } from '../world/placementGeometry';
 
 function createShepherdHookGeometry(): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3([
@@ -312,32 +314,135 @@ function MossyStoneGroupModel() {
 
 function WoodenSignpostModel() {
   const bank = useMemo(() => getDecorationBank(), []);
+  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
+  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
+  const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
+  // Paket E: Alt-Modell ersetzt (glatter Zylinder + Kugel + flache
+  // Tafel ohne Textur). Jetzt: verjüngter Pfosten mit Holz-PBR,
+  // Stein-Fundament, zwei versetzte Wegweiser-Tafeln mit
+  // eingravierten Linien, Messing-Nägeln und gedrechseltem Knauf.
+  // Fußabdruck/Höhe unverändert (Collider bleibt gültig).
   return (
     <group>
-      {/* Timber Post */}
-      <mesh position={[0, 0.36, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[0.042, 0.052, 0.74, 10]} />
-        <meshStandardMaterial color="#7b583d" roughness={0.88} />
-      </mesh>
-      {/* Carved Sign Board */}
+      {/* Stein-Fundament statt Pfosten direkt im Gras */}
       <mesh
-        geometry={bank.signPlaque}
-        position={[0.02, 0.56, 0.04]}
-        rotation={[0, 0, 0.04]}
+        geometry={bank.steppingStone}
+        position={[0, 0.015, 0]}
+        scale={[0.62, 0.32, 0.62]}
         castShadow
         receiveShadow
       >
-        <meshStandardMaterial color="#ad7d52" roughness={0.76} />
+        <meshStandardMaterial
+          color="#9a958a"
+          map={stoneTex.map}
+          normalMap={stoneTex.normalMap}
+          roughnessMap={stoneTex.roughnessMap}
+          aoMap={stoneTex.aoMap}
+          aoMapIntensity={0.45}
+          roughness={0.9}
+        />
       </mesh>
-      {/* Brass Nail / Emblem */}
-      <mesh position={[-0.14, 0.56, 0.056]} rotation={[Math.PI / 2, 0, 0]}>
-        <cylinderGeometry args={[0.014, 0.014, 0.012, 10]} />
-        <meshStandardMaterial color="#d4a459" roughness={0.28} metalness={0.82} />
+      <mesh position={[0.09, 0.02, 0.07]} scale={[1, 0.4, 1]} receiveShadow>
+        <sphereGeometry args={[0.055, 10, 8]} />
+        <meshStandardMaterial
+          color="#6c9152"
+          map={mossTex.map}
+          normalMap={mossTex.normalMap}
+          roughness={0.95}
+        />
       </mesh>
-      {/* Small top finial */}
-      <mesh position={[0, 0.74, 0]} castShadow>
-        <sphereGeometry args={[0.046, 10, 8]} />
-        <meshStandardMaterial color="#8f6647" roughness={0.84} />
+      {/* Verjüngter Holzpfosten mit Maserung */}
+      <mesh position={[0, 0.38, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.034, 0.05, 0.72, 12]} />
+        <meshStandardMaterial
+          color="#7b583d"
+          map={woodTex.map}
+          normalMap={woodTex.normalMap}
+          roughnessMap={woodTex.roughnessMap}
+          aoMap={woodTex.aoMap}
+          aoMapIntensity={0.4}
+          roughness={0.86}
+        />
+      </mesh>
+      {/* Haupt-Tafel (Pfeilform) mit Gravur-Linien */}
+      <mesh
+        geometry={bank.signPlaque}
+        position={[0.02, 0.58, 0.035]}
+        rotation={[0, 0, 0.03]}
+        castShadow
+        receiveShadow
+      >
+        <meshStandardMaterial
+          color="#ad7d52"
+          map={woodTex.map}
+          normalMap={woodTex.normalMap}
+          roughnessMap={woodTex.roughnessMap}
+          aoMap={woodTex.aoMap}
+          aoMapIntensity={0.35}
+          roughness={0.78}
+        />
+      </mesh>
+      {[-0.028, 0.012].map((dy) => (
+        <mesh key={dy} position={[0.0, 0.58 + dy, 0.052]} rotation={[0, 0, 0.03]}>
+          <boxGeometry args={[0.26, 0.008, 0.004]} />
+          <meshStandardMaterial color="#6e4c2e" roughness={0.9} />
+        </mesh>
+      ))}
+      {/* Zweite, kleinere Tafel in Gegenrichtung */}
+      <mesh
+        geometry={bank.signPlaque}
+        position={[-0.015, 0.44, -0.03]}
+        rotation={[0, Math.PI, -0.04]}
+        scale={0.78}
+        castShadow
+        receiveShadow
+      >
+        <meshStandardMaterial
+          color="#9c6f47"
+          map={woodTex.map}
+          normalMap={woodTex.normalMap}
+          roughnessMap={woodTex.roughnessMap}
+          aoMap={woodTex.aoMap}
+          aoMapIntensity={0.35}
+          roughness={0.8}
+        />
+      </mesh>
+      {/* Messing-Nägel an beiden Tafeln */}
+      {[
+        [-0.13, 0.58, 0.055],
+        [0.1, 0.44, -0.052],
+      ].map(([x, y, z]) => (
+        <mesh
+          key={`${x}-${y}`}
+          position={[x, y, z]}
+          rotation={[Math.PI / 2, 0, 0]}
+        >
+          <cylinderGeometry args={[0.013, 0.013, 0.012, 10]} />
+          <meshStandardMaterial
+            color="#d4a459"
+            roughness={0.3}
+            metalness={0.82}
+          />
+        </mesh>
+      ))}
+      {/* Gedrechselter Knauf statt Kugel */}
+      <mesh position={[0, 0.755, 0]} castShadow>
+        <cylinderGeometry args={[0.02, 0.042, 0.045, 12]} />
+        <meshStandardMaterial
+          color="#8f6647"
+          map={woodTex.map}
+          normalMap={woodTex.normalMap}
+          roughness={0.84}
+        />
+      </mesh>
+      <mesh position={[0, 0.795, 0]} castShadow>
+        <sphereGeometry args={[0.028, 12, 10]} />
+        <meshStandardMaterial
+          color="#8f6647"
+          map={woodTex.map}
+          normalMap={woodTex.normalMap}
+          roughness={0.84}
+        />
       </mesh>
     </group>
   );
@@ -348,14 +453,55 @@ function RaisedFlowerBedModel() {
     () => Array.from({ length: 12 }, (_, i) => (i / 12) * Math.PI * 2),
     [],
   );
+  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
+  const earthTex = useMemo(() => getProceduralTextureSet('earth', 2, 2), []);
+  const clods = useMemo(
+    () =>
+      [
+        [0.18, 0.1, 0.07],
+        [-0.24, -0.08, 0.06],
+        [0.05, -0.3, 0.055],
+        [-0.12, 0.28, 0.05],
+        [0.34, -0.18, 0.045],
+      ] as Array<[number, number, number]>,
+    [],
+  );
 
+  // Paket E: Alt-Modell aufgewertet – Erde mit Erd-PBR und
+  // Erdklumpen statt flacher Farbfläche, Dauben mit Holzmaserung,
+  // zweites Spannband. Maße/Fußabdruck unverändert.
   return (
     <group>
       {/* Rich Soil Fill */}
       <mesh position={[0, 0.11, 0]} receiveShadow>
         <cylinderGeometry args={[0.56, 0.56, 0.2, 24]} />
-        <meshStandardMaterial color="#5c4938" roughness={0.95} />
+        <meshStandardMaterial
+          color="#5c4938"
+          map={earthTex.map}
+          normalMap={earthTex.normalMap}
+          roughnessMap={earthTex.roughnessMap}
+          aoMap={earthTex.aoMap}
+          aoMapIntensity={0.5}
+          roughness={0.96}
+        />
       </mesh>
+      {clods.map(([x, z, r]) => (
+        <mesh
+          key={`${x}-${z}`}
+          position={[x, 0.205, z]}
+          scale={[1, 0.45, 0.85]}
+          castShadow
+          receiveShadow
+        >
+          <sphereGeometry args={[r, 10, 8]} />
+          <meshStandardMaterial
+            color="#66513c"
+            map={earthTex.map}
+            normalMap={earthTex.normalMap}
+            roughness={0.97}
+          />
+        </mesh>
+      ))}
 
       {/* Cedar Timber Stave Wall */}
       {staveAngles.map((angle, idx) => (
@@ -369,16 +515,27 @@ function RaisedFlowerBedModel() {
           <boxGeometry args={[0.29, 0.26, 0.055]} />
           <meshStandardMaterial
             color={idx % 2 === 0 ? '#9c6c46' : '#a8764e'}
-            roughness={0.78}
+            map={woodTex.map}
+            normalMap={woodTex.normalMap}
+            roughnessMap={woodTex.roughnessMap}
+            aoMap={woodTex.aoMap}
+            aoMapIntensity={0.4}
+            roughness={0.8}
           />
         </mesh>
       ))}
 
-      {/* Decorative Bronze Retention Band */}
-      <mesh position={[0, 0.14, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.612, 0.014, 8, 32]} />
-        <meshStandardMaterial color="#464d44" roughness={0.36} metalness={0.72} />
-      </mesh>
+      {/* Decorative Bronze Retention Bands */}
+      {[0.06, 0.2].map((y) => (
+        <mesh key={y} position={[0, y, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.612, 0.013, 8, 32]} />
+          <meshStandardMaterial
+            color="#464d44"
+            roughness={0.38}
+            metalness={0.72}
+          />
+        </mesh>
+      ))}
     </group>
   );
 }
@@ -646,11 +803,13 @@ function GardenBenchDecoModel() {
           <meshStandardMaterial color="#a87950" roughness={0.78} />
         </mesh>
       ))}
-      {/* Cozy linen seat cushion */}
-      <mesh position={[0.22, 0.43, 0.01]} castShadow receiveShadow>
-        <boxGeometry args={[0.42, 0.045, 0.32]} />
-        <meshStandardMaterial color="#e8dfd0" roughness={0.9} />
-      </mesh>
+      {/* Cozy linen seat cushion: vollständig auf den Sitzlatten */}
+      <Cushion
+        size={DECO_BENCH_CUSHION.size}
+        color={DECO_BENCH_CUSHION.color}
+        position={DECO_BENCH_CUSHION.position}
+        rotation={DECO_BENCH_CUSHION.rotation}
+      />
     </group>
   );
 }

@@ -16,6 +16,10 @@ import {
 } from '../lightingCalibration';
 import { FairyLightString } from '../props/FairyLightString';
 import {
+  getSitRootYForSurface,
+  SEAT_SURFACE_Y,
+} from '../placementGeometry';
+import {
   getAreaHeight,
   getWhisperingBrookBridgeDeckY,
   getWhisperingBrookBridgeWorldPoint,
@@ -884,7 +888,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
                 useGameStore.getState().sitOnTarget({
                   label: b.label,
                   seatX: b.x,
-                  seatY: y + 0.42,
+                  seatY: y + getSitRootYForSurface(SEAT_SURFACE_Y.expandedBench),
                   seatZ: b.z,
                   seatYaw: b.rotY,
                   returnX: b.x + Math.sin(b.rotY) * 0.9,

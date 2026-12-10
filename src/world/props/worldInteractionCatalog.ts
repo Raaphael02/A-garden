@@ -13,12 +13,15 @@ import {
   HIDDEN_SIDE_PATHS,
 } from '../hiddenSidePaths';
 import {
+  getSitRootYForSurface,
+  SEAT_SURFACE_Y,
   GREENHOUSE_VENT_POS,
   GREENHOUSE_VENT_ROT_Y,
   STAR_GARDEN_CHEST,
   STAR_GARDEN_CHEST_POS,
   STAR_GARDEN_CHEST_ROT_Y,
   HAMMOCK_POS,
+  HAMMOCK_SEAT_POS,
   HAMMOCK_SEAT_YAW,
   HAMMOCK_SEAT_Y_OFFSET,
   EASEL_POS,
@@ -491,7 +494,7 @@ export const INTERACTIVE_OPENABLES: InteractiveOpenableDef[] = [
     absoluteY: TREEHOUSE_DECK_HEIGHT,
   },
   // Star Garden chest west of the moon basin (placementGeometry);
-  // no absoluteY -> group origin = terrain height, body bottom +0,01 m
+  // no absoluteY -> group origin = terrain height, body on stone plinth
   {
     id: 'open-sg-chest',
     areaId: 'star-garden',
@@ -650,13 +653,13 @@ export const INTERACTIVE_MECHANISMS: InteractiveMechanismDef[] = [
     x: -5.4,
     z: -5.4,
     title: 'Sternenpfeiler Nordwest',
-    actionLabel: 'Kristalllicht einschalten',
-    activeActionLabel: 'Kristalllicht dimmen',
+    actionLabel: 'Kristalllicht an',
+    activeActionLabel: 'Kristalllicht aus',
     kind: 'rune-pillar',
     soundKind: 'crystal',
     crystalIndex: 0,
-    feedbackOn: 'Der nördliche Sternenpfeiler stimmt einen klaren Kristallton an.',
-    feedbackOff: 'Der Sternenpfeiler ruht wieder im Mondlicht.',
+    feedbackOn: 'Das Kristalllicht des nördlichen Sternenpfeilers leuchtet auf.',
+    feedbackOff: 'Das Kristalllicht des Sternenpfeilers ist aus.',
     colliderRadius: 0.36,
   },
   {
@@ -665,13 +668,13 @@ export const INTERACTIVE_MECHANISMS: InteractiveMechanismDef[] = [
     x: 5.4,
     z: 5.4,
     title: 'Sternenpfeiler Südost',
-    actionLabel: 'Kristalllicht einschalten',
-    activeActionLabel: 'Kristalllicht dimmen',
+    actionLabel: 'Kristalllicht an',
+    activeActionLabel: 'Kristalllicht aus',
     kind: 'rune-pillar',
     soundKind: 'crystal',
     crystalIndex: 2,
-    feedbackOn: 'Der südliche Sternenpfeiler antwortet mit warmem Lichtglanz.',
-    feedbackOff: 'Der Sternenpfeiler sinkt in sanften Schlummer.',
+    feedbackOn: 'Das Kristalllicht des südlichen Sternenpfeilers leuchtet warm auf.',
+    feedbackOff: 'Das Kristalllicht des Sternenpfeilers ist aus.',
     colliderRadius: 0.36,
   },
   // Greenhouse
@@ -709,8 +712,8 @@ export const INTERACTIVE_MECHANISMS: InteractiveMechanismDef[] = [
     x: -5.2,
     z: -2.2,
     title: 'Klangkristall (Quarz)',
-    actionLabel: 'Kristallklang erklingen lassen',
-    activeActionLabel: 'Kristallklang beenden',
+    actionLabel: 'Kristallklang an',
+    activeActionLabel: 'Kristallklang aus',
     kind: 'harmony-crystal',
     soundKind: 'crystal',
     crystalIndex: 0,
@@ -724,12 +727,12 @@ export const INTERACTIVE_MECHANISMS: InteractiveMechanismDef[] = [
     x: 5.8,
     z: -4.2,
     title: 'Klangkristall (Amethyst)',
-    actionLabel: 'Kristallklang erklingen lassen',
-    activeActionLabel: 'Kristallklang beenden',
+    actionLabel: 'Kristallklang an',
+    activeActionLabel: 'Kristallklang aus',
     kind: 'harmony-crystal',
     soundKind: 'crystal',
     crystalIndex: 1,
-    feedbackOn: 'Der violette Kristall antwortet in reiner Harmonie.',
+    feedbackOn: 'Der violette Kristallton antwortet in reiner Harmonie.',
     feedbackOff: 'Der Amethyst-Kristallklang verklingt sanft über der Lichtung.',
     colliderRadius: 0.36,
   },
@@ -739,12 +742,12 @@ export const INTERACTIVE_MECHANISMS: InteractiveMechanismDef[] = [
     x: 4.8,
     z: 3.4,
     title: 'Klangkristall (Smaragd)',
-    actionLabel: 'Kristallklang erklingen lassen',
-    activeActionLabel: 'Kristallklang beenden',
+    actionLabel: 'Kristallklang an',
+    activeActionLabel: 'Kristallklang aus',
     kind: 'harmony-crystal',
     soundKind: 'crystal',
     crystalIndex: 2,
-    feedbackOn: 'Ein grüner Schimmer legt sich über das Moos rund um die Quelle.',
+    feedbackOn: 'Ein tiefer Kristallton schwingt durch die geheime Lichtung.',
     feedbackOff: 'Der Smaragd-Kristallklang verklingt sanft über der Lichtung.',
     colliderRadius: 0.36,
   },
@@ -758,8 +761,12 @@ export const INTERACTIVE_MECHANISMS: InteractiveMechanismDef[] = [
     activeActionLabel: 'Steinhebel zurücksetzen',
     kind: 'alcove-switch',
     soundKind: 'latch',
-    feedbackOn: 'Ein verstecktes Ruinen-Siegel öffnet ein leuchtendes Lichtspiel zwischen den Bäumen!',
-    feedbackOff: 'Das alte Ruinensiegel schließt sich geräuschlos im Efeu.',
+    feedbackOn: 'Der Steinhebel rastet ein: Das Ruinen-Siegel dreht sich auf und Lichtfäden spannen sich zwischen den Runensteinen der Lichtung!',
+    feedbackOff: 'Der Steinhebel springt zurück, das Siegel schließt sich und die Lichtfäden erlöschen.',
+    // Großzügiger als Standard (1,85): Der Hebel steht eng zwischen
+    // Kirschbaum und Quellwächter-Stele, die E-Taste soll greifen,
+    // bevor man am Collider hängen bleibt.
+    radius: 2.1,
     colliderRadius: 0.4,
   },
   // Whispering Brook
@@ -801,7 +808,7 @@ export const INTERACTIVE_SEATS: InteractiveSeatDef[] = [
     z: 2.2,
     seatX: 6.4,
     seatZ: 2.2,
-    seatYOffset: 0.34,
+    seatYOffset: getSitRootYForSurface(SEAT_SURFACE_Y.mossLog),
     seatYaw: -0.9,
     returnX: 5.5,
     returnZ: 2.8,
@@ -814,9 +821,9 @@ export const INTERACTIVE_SEATS: InteractiveSeatDef[] = [
     areaId: 'treehouse',
     x: HAMMOCK_POS.x,
     z: HAMMOCK_POS.z,
-    seatX: HAMMOCK_POS.x,
-    seatZ: HAMMOCK_POS.z,
-    // Sitzpunkt knapp über der durchhängenden Stoffmitte, Blick +X
+    seatX: HAMMOCK_SEAT_POS.x,
+    seatZ: HAMMOCK_SEAT_POS.z,
+    // Sitzpunkt aus der besetzten Stoffhöhe unter dem Gesäß, Blick +X
     // (seitlich in der Matte) — siehe placementGeometry.
     seatYOffset: HAMMOCK_SEAT_Y_OFFSET,
     seatYaw: HAMMOCK_SEAT_YAW,
@@ -834,7 +841,7 @@ export const INTERACTIVE_SEATS: InteractiveSeatDef[] = [
     z: 2.15,
     seatX: 2.85,
     seatZ: 2.15,
-    seatYOffset: 0.28,
+    seatYOffset: getSitRootYForSurface(SEAT_SURFACE_Y.stoneSteps),
     seatYaw: -2.4,
     returnX: 3.5,
     returnZ: 2.8,
@@ -849,7 +856,7 @@ export const INTERACTIVE_SEATS: InteractiveSeatDef[] = [
     z: 3.8,
     seatX: 3.4,
     seatZ: 3.8,
-    seatYOffset: 0.42,
+    seatYOffset: getSitRootYForSurface(SEAT_SURFACE_Y.slatBench),
     seatYaw: -2.35,
     returnX: 2.6,
     returnZ: 3.0,
@@ -864,7 +871,7 @@ export const INTERACTIVE_SEATS: InteractiveSeatDef[] = [
     z: 3.8,
     seatX: -4.6,
     seatZ: 3.8,
-    seatYOffset: 0.36,
+    seatYOffset: getSitRootYForSurface(SEAT_SURFACE_Y.toadstool),
     seatYaw: 0.85,
     returnX: -3.7,
     returnZ: 3.4,
@@ -879,7 +886,7 @@ export const INTERACTIVE_SEATS: InteractiveSeatDef[] = [
     z: 5.2,
     seatX: 2.4,
     seatZ: 5.2,
-    seatYOffset: 0.4,
+    seatYOffset: getSitRootYForSurface(SEAT_SURFACE_Y.slatBench),
     seatYaw: -2.6,
     returnX: 1.8,
     returnZ: 4.3,
@@ -894,7 +901,7 @@ export const INTERACTIVE_SEATS: InteractiveSeatDef[] = [
     z: WB_BOAT_STREAM_Z + 1.15,
     seatX: 5.4,
     seatZ: WB_BOAT_STREAM_Z,
-    seatYOffset: 0.08,
+    seatYOffset: getSitRootYForSurface(SEAT_SURFACE_Y.rowboat),
     // Float on the brook water surface (-0.18) instead of the channel
     // bed (-0.46): without this the hull was fully submerged and only
     // the pier post / vertical oar stuck out of the water like a stick.
@@ -1368,11 +1375,18 @@ export function resolvePropWorldY(
 
 /**
  * Kristall-Toggles sind zwei verschiedene Dinge und werden getrennt
- * beschriftet/verdrahtet (Punkt 15):
- * - `rune-pillar` = Kristall**licht** (Leuchten an/dimmen),
- * - `harmony-crystal` = Kristall**klang** (Ton an/aus).
- * Früher hießen beide sinngemäß „Kristall aus“/„Klang beenden“ und
- * beim Ausschalten spielte trotzdem der Kristallton.
+ * beschriftet, dargestellt und verdrahtet (Punkte 15/19):
+ * - `rune-pillar` = Kristall**licht** an/aus: nur das Leuchten
+ *   wechselt, kein Ton.
+ * - `harmony-crystal` = Kristall**klang** an/aus: nur der Ton
+ *   wechselt, das Leuchten bleibt gleichmäßig dezent.
+ * Die Beschriftungen sind kurz und parallel („Kristalllicht aus“
+ * vs. „Kristallklang aus“), damit sie auf der Touch-Schaltfläche
+ * vollständig lesbar bleiben statt abgeschnitten zu werden. Zuvor
+ * kreuzten sich die Funktionen trotz getrennter Namen: Auch der
+ * Lichtpfeiler spielte den Kristallton und auch der Klangkristall
+ * dimmte sein Leuchten, was weiter wie „Kristall aus“/„Klang aus“
+ * für dieselbe Sache wirkte.
  */
 export type MechanismToggleKind = 'crystal-light' | 'crystal-sound' | 'other';
 
@@ -1394,13 +1408,33 @@ export function getMechanismActionLabel(
 
 /**
  * Ob beim Umschalten der Kristallton erklingen darf: nur beim
- * Einschalten/Erklingenlassen, nie beim Dimmen oder Klang-Beenden.
+ * Klangkristall und nur beim Einschalten. Licht-Toggles
+ * (Sternenpfeiler, Wald-Rune) bleiben still, Klang-Aus ebenso.
  */
 export function shouldPlayCrystalToneOnToggle(
   def: Pick<InteractiveMechanismDef, 'kind' | 'soundKind'>,
   nextActive: boolean,
 ): boolean {
-  return def.soundKind === 'crystal' && nextActive;
+  return def.kind === 'harmony-crystal' && nextActive;
+}
+
+/**
+ * Sichtbare Darstellung der Kristall-Toggles: Nur das Kristalllicht
+ * wechselt Leuchtstärke/Halo mit dem Zustand; der Klangkristall
+ * leuchtet unabhängig vom Klang gleichmäßig dezent, damit „Klang
+ * aus“ nicht wie „Kristall/Licht aus“ aussieht.
+ */
+export function getCrystalTogglePresentation(
+  def: Pick<InteractiveMechanismDef, 'kind'>,
+  isActive: boolean,
+): { emissiveIntensity: number; showHalo: boolean } {
+  if (def.kind === 'harmony-crystal') {
+    return { emissiveIntensity: 0.55, showHalo: false };
+  }
+  return {
+    emissiveIntensity: isActive ? 1.85 : 0.45,
+    showHalo: isActive,
+  };
 }
 
 /** Mechanismen, die aktiv bleiben und bei jedem Druck erneut wirken. */

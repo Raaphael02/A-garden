@@ -11,6 +11,10 @@ import {
 } from '../placementValidation';
 import { getProceduralTextureSet } from '../proceduralTextures';
 import {
+  getAreaGroundProfile,
+  groundTextureRepeat,
+} from '../areaGroundProfile';
+import {
   FIRST_MEADOW_SIZE,
   getAreaHeight,
   getAreaVertexColor,
@@ -68,28 +72,40 @@ export function FirstMeadowTerrain({
     return geometry;
   }, [currentArea]);
 
-  const meadowTex = useMemo(() => {
-    const set = getProceduralTextureSet('meadow', 40, 40);
+  // Boden-Identität je Welt (areaGroundProfile): eigenes Material,
+  // Weltmaß-Kachelung und Akzente statt überall derselben Wiese.
+  const groundProfile = getAreaGroundProfile(currentArea);
+  const groundTex = useMemo(() => {
+    const repeat = groundTextureRepeat(groundProfile, FIRST_MEADOW_SIZE);
+    const set = getProceduralTextureSet(
+      groundProfile.textureKind,
+      repeat,
+      repeat,
+    );
     const maxAniso = Math.min(8, gl.capabilities.getMaxAnisotropy());
     set.map.anisotropy = maxAniso;
     set.normalMap.anisotropy = maxAniso;
     set.roughnessMap.anisotropy = maxAniso;
     set.aoMap.anisotropy = maxAniso;
     return set;
-  }, [gl]);
+  }, [gl, groundProfile]);
 
-  const normalScale = useMemo(() => new THREE.Vector2(0.62, 0.62), []);
+  const normalScale = useMemo(
+    () =>
+      new THREE.Vector2(groundProfile.normalScale, groundProfile.normalScale),
+    [groundProfile],
+  );
 
   const terrainMaterial = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      map: meadowTex.map,
-      normalMap: meadowTex.normalMap,
+      map: groundTex.map,
+      normalMap: groundTex.normalMap,
       normalScale,
-      roughnessMap: meadowTex.roughnessMap,
-      aoMap: meadowTex.aoMap,
-      aoMapIntensity: 0.35,
-      roughness: 0.92,
+      roughnessMap: groundTex.roughnessMap,
+      aoMap: groundTex.aoMap,
+      aoMapIntensity: groundProfile.aoMapIntensity,
+      roughness: groundProfile.roughness,
       metalness: 0.0,
     });
 
@@ -149,16 +165,16 @@ export function FirstMeadowTerrain({
            vec3 sunlitClover = vec3(0.76, 0.88, 0.54);
            vec3 loamFlecks = vec3(0.62, 0.54, 0.42);
            diffuseColor.rgb *= mix(0.88, 1.12, macroPatch * 0.65 + bladeDetail * 0.35);
-           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * mossTint * 1.38, mossMask * 0.62);
+           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * mossTint * 1.38, mossMask * 0.62 * ${groundProfile.mossAccent.toFixed(2)});
            float cloverMask = smoothstep(0.66, 0.86, tSmoothNoise(wp * 0.44 + vec2(-5.1, 9.3)));
-           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * sunlitClover * 1.16, cloverMask * 0.35);
+           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * sunlitClover * 1.16, cloverMask * 0.35 * ${groundProfile.cloverAccent.toFixed(2)});
            float earthMask = smoothstep(0.76, 0.94, tSmoothNoise(wp * 0.92 + vec2(4.4, 2.2))) * (1.0 - dampHollow * 0.5);
-           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * loamFlecks * 1.24, earthMask * 0.38);`,
+           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * loamFlecks * 1.24, earthMask * 0.38 * ${groundProfile.earthAccent.toFixed(2)});`,
         );
     };
-    mat.customProgramCacheKey = () => 'garden-terrain-micro-v1';
+    mat.customProgramCacheKey = () => `garden-terrain-micro-v2-${currentArea}`;
     return mat;
-  }, [meadowTex, normalScale]);
+  }, [groundTex, normalScale, groundProfile, currentArea]);
 
   useEffect(() => {
     return () => {
