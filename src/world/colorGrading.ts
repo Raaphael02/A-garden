@@ -119,18 +119,31 @@ export function getColorGradeParams(
   timeOfDay: EffectiveTimeOfDay,
   weather: EffectiveWeatherMode,
 ): ColorGradeParams {
+  return getColorGradeParamsInto(timeOfDay, weather, {
+    vignetteStrength: 0,
+    saturation: 1,
+    warmth: 0,
+    contrast: 1,
+  });
+}
+
+/** Wie {@link getColorGradeParams}, schreibt aber in `out` (Frame-Pfad). */
+export function getColorGradeParamsInto(
+  timeOfDay: EffectiveTimeOfDay,
+  weather: EffectiveWeatherMode,
+  out: ColorGradeParams,
+): ColorGradeParams {
   const base = TIME_OF_DAY_BASE[timeOfDay];
   const delta = WEATHER_DELTA[weather];
-  return {
-    vignetteStrength: clamp(
-      base.vignetteStrength + delta.vignetteStrength,
-      0,
-      0.35,
-    ),
-    saturation: clamp(base.saturation + delta.saturation, 0.8, 1.1),
-    warmth: clamp(base.warmth + delta.warmth, -1, 1),
-    contrast: clamp(base.contrast + delta.contrast, 0.95, 1.06),
-  };
+  out.vignetteStrength = clamp(
+    base.vignetteStrength + delta.vignetteStrength,
+    0,
+    0.35,
+  );
+  out.saturation = clamp(base.saturation + delta.saturation, 0.8, 1.1);
+  out.warmth = clamp(base.warmth + delta.warmth, -1, 1);
+  out.contrast = clamp(base.contrast + delta.contrast, 0.95, 1.06);
+  return out;
 }
 
 /**
@@ -144,12 +157,30 @@ export function lerpColorGradeParams(
   to: ColorGradeParams,
   t: number,
 ): ColorGradeParams {
+  return lerpColorGradeParamsInto(from, to, t, {
+    vignetteStrength: 0,
+    saturation: 1,
+    warmth: 0,
+    contrast: 1,
+  });
+}
+
+/**
+ * Wie {@link lerpColorGradeParams}, schreibt aber in `out` statt zu
+ * allokieren (Frame-Pfad in PostProcessingEffects). `out` darf mit
+ * `from` identisch sein.
+ */
+export function lerpColorGradeParamsInto(
+  from: ColorGradeParams,
+  to: ColorGradeParams,
+  t: number,
+  out: ColorGradeParams,
+): ColorGradeParams {
   const k = clamp(t, 0, 1);
-  return {
-    vignetteStrength:
-      from.vignetteStrength + (to.vignetteStrength - from.vignetteStrength) * k,
-    saturation: from.saturation + (to.saturation - from.saturation) * k,
-    warmth: from.warmth + (to.warmth - from.warmth) * k,
-    contrast: from.contrast + (to.contrast - from.contrast) * k,
-  };
+  out.vignetteStrength =
+    from.vignetteStrength + (to.vignetteStrength - from.vignetteStrength) * k;
+  out.saturation = from.saturation + (to.saturation - from.saturation) * k;
+  out.warmth = from.warmth + (to.warmth - from.warmth) * k;
+  out.contrast = from.contrast + (to.contrast - from.contrast) * k;
+  return out;
 }

@@ -72,6 +72,8 @@ export interface PerfStats {
   geometries: number;
   textures: number;
   programs: number;
+  /** Aktuelle Render-DPR (adaptiv, siehe adaptiveQuality.ts), 0 = unbekannt. */
+  dpr: number;
   /** performance.now() of the last probe write, 0 = no sample yet. */
   updatedAt: number;
 }
@@ -83,6 +85,7 @@ export const perfStats: PerfStats = {
   geometries: 0,
   textures: 0,
   programs: 0,
+  dpr: 0,
   updatedAt: 0,
 };
 
@@ -93,6 +96,7 @@ export function resetPerfStats(): void {
   perfStats.geometries = 0;
   perfStats.textures = 0;
   perfStats.programs = 0;
+  perfStats.dpr = 0;
   perfStats.updatedAt = 0;
 }
 

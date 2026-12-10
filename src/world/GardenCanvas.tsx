@@ -2,6 +2,7 @@ import {
   Fragment,
   Suspense,
   lazy,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -9,7 +10,10 @@ import {
 } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { getGraphicsCapabilities } from '../core/graphics';
+import {
+  getGraphicsCapabilities,
+  resolveGraphicsQualityProfile,
+} from '../core/graphics';
 import { CAMERA_PRESETS } from '../camera/cameraPresets';
 import {
   getPhotoCssFilter,
@@ -52,6 +56,7 @@ import { TeleportWaystonesLayer } from './TeleportWaystonesLayer';
 import { HiddenEasterEggsLayer } from './props/HiddenEasterEggsLayer';
 import { HiddenSidePathsLayer } from './areas/HiddenSidePathsLayer';
 import { MagicDetailsLayer } from './MagicDetailsLayer';
+import { SpecialContentsLayer } from './SpecialContentsLayer';
 import { BotanicalGatherSpotsLayer } from './props/BotanicalGatherSpotsLayer';
 import { WorldThemedDecorAndInteractions } from './props/WorldThemedDecorAndInteractions';
 import { WorldAmbientThemedProps } from './props/WorldAmbientThemedProps';
@@ -59,6 +64,10 @@ import { PetHabitatsAndBowls } from './props/PetHabitatsAndBowls';
 import { AmbientSoundscapeController } from './AmbientSoundscapeController';
 import { PostProcessingEffects } from './PostProcessingEffects';
 import { PerfProbe } from '../perf/PerfProbe';
+import {
+  AdaptiveDprController,
+  initialAdaptiveDpr,
+} from '../perf/AdaptiveDprController';
 import { usePerfMode } from '../perf/perfMode';
 
 /**
@@ -212,6 +221,22 @@ export function GardenCanvas() {
   const photoModeActive = useGameStore((state) => state.photoModeActive);
   const photoFilter = useGameStore((state) => state.photoFilter);
   const containerRef = useRef<HTMLDivElement>(null);
+  // Adaptive Renderauflösung (siehe src/perf/adaptiveQuality.ts): Die
+  // gültige DPR lebt hier als State und geht als Canvas-Prop hinein,
+  // weil R3F viewport.dpr bei jedem Canvas-Re-Render auf den Prop-Wert
+  // zurücksetzt. Geändert wird sie nur bei Stufenwechseln des Reglers
+  // (mit Abkühlzeit), nicht pro Frame. Obergrenze bleibt wie bisher
+  // capabilities.maxDpr bzw. 1 bei „Sparsam".
+  const [adaptiveDpr, setAdaptiveDpr] = useState(() =>
+    initialAdaptiveDpr(
+      useGameStore.getState().highQuality
+        ? getGraphicsCapabilities().maxDpr
+        : 1,
+    ),
+  );
+  const handleAdaptiveDprChange = useCallback((dpr: number) => {
+    setAdaptiveDpr((previous) => (previous === dpr ? previous : dpr));
+  }, []);
   const hoverTargetRef = useRef<PlantingHoverTarget>({
     x: 0,
     z: 0,
@@ -244,9 +269,11 @@ export function GardenCanvas() {
   );
   const canvasAntialias = capabilities.antialias && !initialBloomEnabled;
   const maxDpr = highQuality ? capabilities.maxDpr : 1;
-  const shadowMapSize = highQuality
-    ? capabilities.shadowMapSize
-    : Math.min(1024, capabilities.shadowMapSize);
+  const qualityProfile = resolveGraphicsQualityProfile(
+    capabilities,
+    highQuality,
+  );
+  const shadowMapSize = qualityProfile.shadowMapSize;
 
   if (contextLost) {
     return (
@@ -266,7 +293,7 @@ export function GardenCanvas() {
     >
       <Canvas
         shadows={shadowsEnabled}
-        dpr={capabilities.isSoftwareGl ? 1 : [1, maxDpr]}
+        dpr={capabilities.isSoftwareGl ? 1 : adaptiveDpr}
         camera={{ position: initialCameraPosition, fov: 44, near: 0.2, far: 240 }}
         gl={{
           antialias: canvasAntialias,
@@ -302,8 +329,10 @@ export function GardenCanvas() {
         <SceneEnvironment
           shadowsEnabled={shadowsEnabled}
           shadowMapSize={shadowMapSize}
+          shadowRadius={qualityProfile.shadowRadius}
+          shadowNormalBias={qualityProfile.shadowNormalBias}
         />
-        <SkyDome />
+        <SkyDome detail={qualityProfile.skyDetail} />
         <PhotoCaptureBridge />
         <GardenCamera isSoftwareGl={capabilities.isSoftwareGl} />
         <FirstMeadowTerrain hoverTargetRef={hoverTargetRef} />
@@ -338,6 +367,7 @@ export function GardenCanvas() {
           <OuterWorldScenery areaId={currentArea} />
           <HiddenSidePathsLayer areaId={currentArea} />
           <MagicDetailsLayer areaId={currentArea} />
+          <SpecialContentsLayer areaId={currentArea} />
           <AreaPortalsLayer />
           <TeleportWaystonesLayer />
           <MemorySpotsLayer />
@@ -366,7 +396,15 @@ export function GardenCanvas() {
         <PostProcessingEffects
           enabled={bloomEnabled}
           isMobile={capabilities.isMobile}
+          samples={qualityProfile.postSamples}
+          resolutionScale={qualityProfile.postResolutionScale}
         />
+        {!capabilities.isSoftwareGl && (
+          <AdaptiveDprController
+            maxDpr={maxDpr}
+            onDprChange={handleAdaptiveDprChange}
+          />
+        )}
         {perfEnabled && <PerfProbe />}
       </Canvas>
       <HerbVisualOverlay

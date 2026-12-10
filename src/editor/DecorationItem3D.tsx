@@ -10,10 +10,9 @@ import { characterMotionState } from '../character/characterState';
 import { useGameStore } from '../state/useGameStore';
 import type { DecorationRecord } from '../storage/saveSchema';
 import {
-  createAtmosphereFrameState,
   getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
-  resolveAtmosphereFrame,
+  getLanternGlowFactor,
 } from '../world/atmosphereCatalog';
 import {
   createBrilliantCrystalGeometry,
@@ -125,25 +124,20 @@ function LanternModel() {
   const bank = useMemo(() => getDecorationBank(), []);
   const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  const atmosphereTarget = useMemo(() => createAtmosphereFrameState(), []);
   const lightRef = useRef<THREE.PointLight>(null);
   const glassMatRef = useRef<THREE.MeshStandardMaterial>(null);
 
   useFrame(({ clock }, rawDelta) => {
     const delta = Math.min(rawDelta, 0.1);
     const elapsed = getAtmosphereElapsedSec();
-    const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
+    const { rawTimeOfDay } = getEffectiveAtmosphereModes(
       useGameStore.getState(),
       elapsed,
     );
-    resolveAtmosphereFrame(
-      rawTimeOfDay,
-      rawWeatherMode,
-      elapsed,
-      atmosphereTarget,
-    );
 
-    const glow = atmosphereTarget.lanternGlowFactor;
+    // Nur der Glow-Faktor wird gebraucht; die volle Frame-Interpolation
+    // pro platzierter Laterne und Frame wäre verschwendete Arbeit.
+    const glow = getLanternGlowFactor(rawTimeOfDay, elapsed);
     const flicker = 1 + Math.sin(clock.getElapsedTime() * 4.2) * 0.04;
     if (lightRef.current) {
       const targetIntensity = (0.45 + glow * 1.45) * flicker;

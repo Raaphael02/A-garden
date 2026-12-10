@@ -75,11 +75,45 @@ function interpolateAnchors(anchors: number[], monthCoordinate: number): number 
 }
 
 /**
+ * Cache für den tagesaktuellen Zustand. Die Faktoren hängen nur vom
+ * Kalendertag ab (nicht von der Uhrzeit), der Cache ist also exakt —
+ * er erspart den vielen Frame-Verbrauchern (`resolveAtmosphereFrame`,
+ * `getEffectiveAtmosphereModes` über ihre Default-Parameter) pro
+ * Aufruf zwei `Date`-Allokationen plus ein Ergebnisobjekt. Das
+ * zurückgegebene Objekt ist geteilt und darf nicht mutiert werden.
+ */
+let cachedCurrentState: SeasonState | null = null;
+let cachedUntilMs = 0;
+
+function getCurrentSeasonState(): SeasonState {
+  const nowMs = Date.now();
+  if (cachedCurrentState && nowMs < cachedUntilMs) {
+    return cachedCurrentState;
+  }
+  const now = new Date(nowMs);
+  cachedCurrentState = computeSeasonState(now);
+  // Bis zur nächsten lokalen Mitternacht gültig.
+  cachedUntilMs = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1,
+  ).getTime();
+  return cachedCurrentState;
+}
+
+/**
  * Jahreszeit + Übergangs-Faktoren für ein Datum (lokale Zeit).
  * Ungültige Daten fallen auf einen neutralen Sommerzustand zurück,
- * damit Verbraucher nie mit NaN-Faktoren rechnen müssen.
+ * damit Verbraucher nie mit NaN-Faktoren rechnen müssen. Ohne Datum
+ * wird der tagesaktuelle, gecachte Zustand zurückgegeben (geteilt,
+ * nicht mutieren).
  */
-export function getSeasonState(date: Date = new Date()): SeasonState {
+export function getSeasonState(date?: Date): SeasonState {
+  if (!date) return getCurrentSeasonState();
+  return computeSeasonState(date);
+}
+
+function computeSeasonState(date: Date): SeasonState {
   if (!Number.isFinite(date.getTime())) {
     return {
       season: 'summer',
@@ -104,6 +138,7 @@ export function getSeasonState(date: Date = new Date()): SeasonState {
 }
 
 /** Bequemer Zugriff auf die aktuelle Jahreszeit (Geräte-Kalender). */
-export function getCurrentSeason(now: Date = new Date()): Season {
+export function getCurrentSeason(now?: Date): Season {
+  if (!now) return getCurrentSeasonState().season;
   return getSeasonForDate(now);
 }

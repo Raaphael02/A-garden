@@ -35,18 +35,35 @@ export interface GroundEffectCounts {
  * Software-GL am sparsamsten, mobil oder niedrige Qualität in der
  * Mitte, Desktop mit hoher Qualität voll.
  */
+const SOFTWARE_GL_COUNTS: GroundEffectCounts = {
+  puddles: 16,
+  cloudShadows: 4,
+  leaves: 28,
+  godRays: 3,
+};
+const REDUCED_COUNTS: GroundEffectCounts = {
+  puddles: 24,
+  cloudShadows: 5,
+  leaves: 48,
+  godRays: 4,
+};
+
+/**
+ * Gibt geteilte Konstanten-Objekte zurück (läuft pro Frame in
+ * AtmosphereGroundEffects) — nicht mutieren.
+ */
 export function getGroundEffectCounts(options: {
   isMobile: boolean;
   isSoftwareGl: boolean;
   highQuality: boolean;
 }): GroundEffectCounts {
   if (options.isSoftwareGl) {
-    return { puddles: 16, cloudShadows: 4, leaves: 28, godRays: 3 };
+    return SOFTWARE_GL_COUNTS;
   }
   if (options.isMobile || !options.highQuality) {
-    return { puddles: 24, cloudShadows: 5, leaves: 48, godRays: 4 };
+    return REDUCED_COUNTS;
   }
-  return { ...GROUND_EFFECT_MAX_COUNTS };
+  return GROUND_EFFECT_MAX_COUNTS;
 }
 
 function clamp01(value: number): number {

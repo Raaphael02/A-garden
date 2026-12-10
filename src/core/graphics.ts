@@ -50,3 +50,87 @@ export function getGraphicsCapabilities(): GraphicsCapabilities {
 
   return cachedCapabilities;
 }
+
+export type GraphicsQualityTier = 'low' | 'medium' | 'high';
+
+/**
+ * Ein zentrales, reines Qualitätsprofil statt verstreuter
+ * `isMobile ? … : …`-Entscheidungen. `highQuality` ist die
+ * Nutzereinstellung; Software-GL bleibt immer `low`, Mobilgeräte mit
+ * hoher Einstellung `medium` (dort war bisher schon alles reduziert),
+ * Desktop mit hoher Einstellung `high`. Alle Werte sind so gewählt,
+ * dass `medium`/`low` das bisherige Verhalten erhalten und nur
+ * `high` echte Mehrqualität bekommt (weichere Schattenkanten über
+ * größeren Radius bei gleicher Map-Größe, mehr Vegetation, MSAA im
+ * Composer, volles Sky-Detail).
+ */
+export interface GraphicsQualityProfile {
+  tier: GraphicsQualityTier;
+  shadowMapSize: number;
+  /** PCF-Soft-Radius; nur wirksam mit PCFSoftShadowMap. */
+  shadowRadius: number;
+  shadowNormalBias: number;
+  /** Anteil der instanzierten Vegetation, der gezeichnet wird. */
+  vegetationDensityScale: number;
+  /** Halme pro instanziertem Grasbüschel (Geometrie-Detail). */
+  grassBladesPerCluster: number;
+  textureAnisotropy: number;
+  /** MSAA-Samples des Post-Processing-Render-Targets. */
+  postSamples: number;
+  /** Auflösungsskalierung des Composers (1 = volle Auflösung). */
+  postResolutionScale: number;
+  /** 0 = reduzierte Wolken-/Sternendetails im Sky-Shader, 1 = voll. */
+  skyDetail: number;
+}
+
+export function resolveGraphicsQualityProfile(
+  capabilities: Pick<
+    GraphicsCapabilities,
+    'isMobile' | 'isSoftwareGl' | 'shadowMapSize'
+  >,
+  highQuality: boolean,
+): GraphicsQualityProfile {
+  if (capabilities.isSoftwareGl || !highQuality) {
+    return {
+      tier: 'low',
+      shadowMapSize: Math.min(1024, capabilities.shadowMapSize),
+      shadowRadius: 2.4,
+      shadowNormalBias: 0.03,
+      vegetationDensityScale: 0.5,
+      grassBladesPerCluster: 5,
+      textureAnisotropy: 4,
+      postSamples: 0,
+      postResolutionScale: 0.72,
+      skyDetail: 0,
+    };
+  }
+  if (capabilities.isMobile) {
+    return {
+      tier: 'medium',
+      shadowMapSize: capabilities.shadowMapSize,
+      shadowRadius: 3.2,
+      shadowNormalBias: 0.024,
+      vegetationDensityScale: 0.55,
+      grassBladesPerCluster: 5,
+      textureAnisotropy: 4,
+      postSamples: 0,
+      postResolutionScale: 0.72,
+      skyDetail: 0,
+    };
+  }
+  return {
+    tier: 'high',
+    shadowMapSize: capabilities.shadowMapSize,
+    // Größerer Radius + etwas mehr Normal-Bias: weichere, weniger
+    // treppige Schattenkanten ohne größere (teurere) Shadow-Map und
+    // ohne Panning-Artefakte auf den glatteren organischen Formen.
+    shadowRadius: 4.6,
+    shadowNormalBias: 0.032,
+    vegetationDensityScale: 1,
+    grassBladesPerCluster: 7,
+    textureAnisotropy: 8,
+    postSamples: 4,
+    postResolutionScale: 1,
+    skyDetail: 1,
+  };
+}

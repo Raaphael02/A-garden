@@ -258,3 +258,72 @@ Entladungs-Check (Abschnitt 2, Punkt 5) ist das praktische Netz dafür.
   ohne Nachladen funktioniert.
 - Keine Laufzeit-/FPS-Messung möglich (kein echtes Gerät in der
   Entwicklungsumgebung) — siehe Abschnitt 2.
+
+## 8. Paket A: Adaptive DPR und Allokations-Audit
+
+Stand: Paket A (Android-Performance & Stabilität). Keine
+FPS-Messung auf echten Geräten möglich (siehe Abschnitt 2); alle
+Angaben unten sind Code-Befunde und Logik-Tests, keine Messwerte.
+
+### Adaptive Renderauflösung
+
+Die DPR war statisch (mobil max. 1,35, Desktop max. 1,75, „Sparsam"
+1). Jetzt regelt `src/perf/adaptiveQuality.ts` (reine Logik,
+Unit-Tests in `adaptiveQuality.test.ts`) sie innerhalb dieser
+Obergrenzen: Leiter 100 % / 85 % / 72 % / 60 % der Maximal-DPR,
+Untergrenze 0,75. Abgesenkt wird nur bei anhaltend langsamen Frames
+(EMA > 19 ms für 1,2 s, bei > 28 ms für 0,6 s), angehoben nach 8 s
+stabilen Frames (EMA ≤ 17,2 ms — bewusst bei ~60 fps, weil das
+Frame-Delta auf 60-Hz-Displays vsync-gebunden ist). Dazwischen liegt
+eine Hysterese-Zone; nach jedem Stufenwechsel gilt 2,5 s Abkühlzeit,
+nach einer gescheiterten Anhebe-Probe ein wachsender Backoff
+(20–120 s) gegen Pendeln. Die ersten 1,5 s zählen nicht
+(Shader-Kompilierung), Einzelspitzen werden auf 50 ms gekappt.
+
+Verdrahtung: `AdaptiveDprController` meldet Stufenwechsel an
+`GardenCanvas`, das die DPR als Canvas-Prop führt (R3F setzt
+`viewport.dpr` bei jedem Canvas-Re-Render auf den Prop-Wert zurück —
+imperatives `setDpr` würde beim Gebietswechsel verworfen).
+`PostProcessingEffects` synchronisiert die Composer-PixelRatio mit
+`viewport.dpr`; ohne das bliebe das Bloom-Render-Target auf der
+Startauflösung und die Absenkung entlastete die Szene nicht.
+Software-GL bleibt fest bei DPR 1. Die aktuelle Stufe steht im
+Perf-Overlay („DPR (adaptiv)") und im JSON-Snapshot — beim Messen
+nach Abschnitt 2 also mitnotieren, sonst sind Frame-Zeiten zwischen
+Läufen nicht vergleichbar. Qualitätswechsel setzt den Regler auf
+die volle Auflösung der neuen Stufe zurück.
+
+### Allokationen in heißen Pfaden (behoben)
+
+- `getSeasonState()`/`getCurrentSeason()` erzeugten pro Aufruf
+  `Date`-Objekte (Default-Parameter) plus Ergebnisobjekt — über
+  `resolveAtmosphereFrame` und `getEffectiveAtmosphereModes` in
+  fast jedem `useFrame`. Die Faktoren hängen nur vom Kalendertag
+  ab; der tagesaktuelle Zustand wird jetzt exakt gecacht
+  (`seasons.ts`, geteiltes Objekt, nicht mutieren).
+- `resolveEffectiveAtmosphereModes(..., out)` als allokationsfreie
+  Variante; die Wind-Auflösung (pro Pflanze/Baum und Frame) nutzt
+  sie mit Scratch-Objekt.
+- `resolveAtmosphereFrame` allokierte im Sternengarten- und
+  Blitz-Zweig pro Aufruf neue `THREE.Color`-Objekte — jetzt
+  Konstanten.
+- Laternen (`DecorationItem3D`) und Lichterketten
+  (`FairyLightString`) rechneten pro Instanz und Frame die volle
+  Atmosphären-Interpolation nur für den Glow-Faktor; dafür gibt es
+  jetzt `getLanternGlowFactor` (per Test exakt gleich zum
+  `lanternGlowFactor` der vollen Auflösung).
+- `AmbientFauna` (Bienen-Anker, zwei `filter()` pro Frame) und
+  `MeadowWildlife` (Gebiets-Pflanzen-`filter()` plus neues
+  Perch-`Set` pro Frame) cachen jetzt über die Referenz des
+  immutablen Pflanzen-Arrays bzw. wiederverwenden das Set.
+- Farbgrading (`PostProcessingEffects`): Ziel- und Lerp-Objekte
+  werden wiederverwendet (`*Into`-Varianten in `colorGrading.ts`).
+- `getWeatherFogDistances` und `getGroundEffectCounts` geben
+  geteilte Konstanten statt neuer Objekte zurück.
+
+Nicht angefasst (bewusst): Die 41 Dateien mit `useFrame` (123
+Abonnements, viele pro Pflanze/Pet/Deko) bleiben; Pflanzen haben
+bereits LOD (> 14,5 m) und Sway-Abschaltung (> 19 m), Partikel sind
+instanziiert und mobil reduziert (Regen/Schnee 0,62×), Schatten
+wurden in Abschnitt 5 auditiert. Draw Calls lassen sich ohne Gerät
+nur über das Overlay (Abschnitt 2) beziffern.

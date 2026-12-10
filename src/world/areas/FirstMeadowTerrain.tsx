@@ -74,6 +74,7 @@ export function FirstMeadowTerrain({
     set.map.anisotropy = maxAniso;
     set.normalMap.anisotropy = maxAniso;
     set.roughnessMap.anisotropy = maxAniso;
+    set.aoMap.anisotropy = maxAniso;
     return set;
   }, [gl]);
 
@@ -86,6 +87,8 @@ export function FirstMeadowTerrain({
       normalMap: meadowTex.normalMap,
       normalScale,
       roughnessMap: meadowTex.roughnessMap,
+      aoMap: meadowTex.aoMap,
+      aoMapIntensity: 0.35,
       roughness: 0.92,
       metalness: 0.0,
     });

@@ -48,6 +48,7 @@ export function PerfProbe() {
     perfStats.geometries = gl.info.memory.geometries;
     perfStats.textures = gl.info.memory.textures;
     perfStats.programs = gl.info.programs?.length ?? 0;
+    perfStats.dpr = gl.getPixelRatio();
     perfStats.updatedAt = performance.now();
   }, 2);
 

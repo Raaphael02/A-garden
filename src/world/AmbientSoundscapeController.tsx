@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import {
+  setAcousticModulation,
   setHerbalAudioModulation,
   stopAllAmbientSoundscapes,
   updateAmbientSoundscape,
@@ -14,6 +15,13 @@ import {
   getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
 } from './atmosphereCatalog';
+import {
+  DREAM_AREA_ID,
+  getDreamSpatialFactor,
+  getDreamState,
+  getSharedUnderwaterImmersion,
+  setSharedDreamStrength,
+} from './specialContents';
 
 export function AmbientSoundscapeController() {
   const currentArea = useGameStore((state) => state.currentArea);
@@ -94,6 +102,21 @@ export function AmbientSoundscapeController() {
         characterMotionState.z,
         characterMotionState.y,
         state.playerInsideGardenHouse,
+      );
+      // Akustik: Traum der Quelllichtung + Unterwasser-Ansicht des
+      // Teichs dämpfen Höhen und erhöhen den Hall (acousticSimulation).
+      const elapsed = getAtmosphereElapsedSec();
+      const modes = getEffectiveAtmosphereModes(state, elapsed);
+      const dream =
+        state.currentArea === DREAM_AREA_ID
+          ? getDreamState(elapsed, modes.resolvedTimeOfDay, modes.resolvedWeather)
+              .strength *
+            getDreamSpatialFactor(characterMotionState.x, characterMotionState.z)
+          : 0;
+      setSharedDreamStrength(dream);
+      setAcousticModulation(
+        state.currentArea === 'first-meadow' ? getSharedUnderwaterImmersion() : 0,
+        dream,
       );
     }, 220);
     return () => {

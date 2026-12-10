@@ -19,6 +19,8 @@ export interface ProceduralTextureSet {
   map: THREE.CanvasTexture;
   normalMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
+  /** Cavity-AO aus der Height-Map (siehe generateSurfaceBuffers). */
+  aoMap: THREE.CanvasTexture;
 }
 
 const TEXTURE_CACHE = new Map<string, ProceduralTextureSet>();
@@ -249,6 +251,8 @@ export interface ProceduralSurfaceBuffers {
   size: number;
   height: Float32Array;
   rough: Float32Array;
+  /** Ambient Occlusion in [0,1]: 1 = offen, dunkler in Vertiefungen. */
+  ao: Float32Array;
   r: Float32Array;
   g: Float32Array;
   b: Float32Array;
@@ -257,9 +261,11 @@ export interface ProceduralSurfaceBuffers {
   roughMax: number;
 }
 
-export function generateSurfaceBuffers(
+type ProceduralSurfaceBuffersBase = Omit<ProceduralSurfaceBuffers, 'ao'>;
+
+function generateSurfaceBuffersBase(
   kind: ProceduralSurfaceKind,
-): ProceduralSurfaceBuffers {
+): ProceduralSurfaceBuffersBase {
   const size =
     kind === 'meadow' || kind === 'stone' || kind === 'bark' || kind === 'earth'
       ? 384
@@ -278,6 +284,11 @@ export function generateSurfaceBuffers(
     const fineNoise = createTileableField(size, 203, 16, 4);
     const knotNoise = createTileableField(size, 251, 3, 3);
     const planks = 5;
+    const knotRand = createPrng(271);
+    const knots: Array<{ x: number; y: number; r: number }> = [];
+    for (let k = 0; k < 5; k++) {
+      knots.push({ x: knotRand(), y: knotRand(), r: 0.035 + knotRand() * 0.03 });
+    }
     for (let y = 0; y < size; y++) {
       const v = y / size;
       const plankIdx = Math.floor(v * planks);
@@ -297,12 +308,28 @@ export function generateSurfaceBuffers(
             Math.PI,
         );
         const grain = grainWave * 0.5 + 0.5;
+        // Astknorren: konzentrische Ringe + dunkler Kern, elliptisch
+        // in Maserungsrichtung gestreckt.
+        let knotRelief = 0;
+        let knotShade = 1;
+        for (const knot of knots) {
+          let dx = Math.abs(u - knot.x);
+          let dy = Math.abs(v - knot.y);
+          if (dx > 0.5) dx = 1 - dx;
+          if (dy > 0.5) dy = 1 - dy;
+          const dist = Math.hypot(dx * 0.62, dy);
+          if (dist < knot.r * 2.4) {
+            const falloff = Math.exp(-dist / knot.r);
+            knotRelief += Math.sin(dist * 150) * 0.045 * falloff - falloff * 0.05;
+            knotShade *= 1 - falloff * 0.3;
+          }
+        }
         const h = THREE.MathUtils.clamp(
-          0.6 * grain + 0.28 * fineNoise[i] + 0.12 * baseNoise[i] - seamDip,
+          0.6 * grain + 0.28 * fineNoise[i] + 0.12 * baseNoise[i] - seamDip + knotRelief,
           0,
           1,
         );
-        const tone = plankTint * (0.82 + h * 0.26) * (1 - seamDip * 0.5);
+        const tone = plankTint * (0.82 + h * 0.26) * (1 - seamDip * 0.5) * knotShade;
         height[i] = h;
         rough[i] = 1 - h * 0.45;
         r[i] = tone;
@@ -448,17 +475,21 @@ export function generateSurfaceBuffers(
           0.5;
         const secondaryFurrow =
           Math.sin((u * 32 + fine[i] * 1.2 + v * 3.0) * Math.PI * 2) * 0.5 + 0.5;
+        // Tiefe Längsfurchen zwischen den Rippen: kubisch vertieft,
+        // damit schmale dunkle Risse entstehen statt weicher Wellen.
+        const furrow = Math.pow(1 - primaryRidge, 3) * 0.2;
         const h = THREE.MathUtils.clamp(
-          primaryRidge * 0.52 + secondaryFurrow * 0.2 + fine[i] * 0.2 + warp[i] * 0.08,
+          primaryRidge * 0.52 + secondaryFurrow * 0.2 + fine[i] * 0.2 + warp[i] * 0.08 - furrow,
           0,
           1,
         );
         const mossSpot = lichen[i] > 0.73 ? (lichen[i] - 0.73) * 1.45 : 0;
+        const furrowShade = 1 - furrow * 0.9;
         height[i] = h;
         rough[i] = 1 - h * 0.24;
-        r[i] = (0.72 + h * 0.32) * (1 - mossSpot * 0.25);
-        g[i] = (0.7 + h * 0.32) * (1 + mossSpot * 0.14);
-        b[i] = (0.66 + h * 0.3) * (1 - mossSpot * 0.28);
+        r[i] = (0.72 + h * 0.32) * furrowShade * (1 - mossSpot * 0.25);
+        g[i] = (0.7 + h * 0.32) * furrowShade * (1 + mossSpot * 0.14);
+        b[i] = (0.66 + h * 0.3) * furrowShade * (1 - mossSpot * 0.28);
       }
     }
     return {
@@ -510,13 +541,16 @@ export function generateSurfaceBuffers(
     const macro = createTileableField(size, 1103, 6, 4);
     const fine = createTileableField(size, 1217, 20, 4);
     const rand = createPrng(1249);
-    const leafSpots: Array<{ x: number; y: number; r: number; tone: number }> = [];
-    for (let k = 0; k < 56; k++) {
+    const leafSpots: Array<{
+      x: number; y: number; r: number; tone: number; angle: number;
+    }> = [];
+    for (let k = 0; k < 72; k++) {
       leafSpots.push({
         x: rand(),
         y: rand(),
         r: 0.055 + rand() * 0.055,
         tone: 0.82 + rand() * 0.28,
+        angle: rand() * Math.PI,
       });
     }
 
@@ -527,27 +561,41 @@ export function generateSurfaceBuffers(
         const i = y * size + x;
         let leafRelief = 0;
         let leafTone = 0.92;
+        let leafVein = 0;
         for (let k = 0; k < leafSpots.length; k++) {
           const s = leafSpots[k];
-          let dx = Math.abs(u - s.x);
-          let dy = Math.abs(v - s.y);
-          if (dx > 0.5) dx = 1 - dx;
-          if (dy > 0.5) dy = 1 - dy;
-          const dist = Math.hypot(dx, dy);
+          let dx = u - s.x;
+          let dy = v - s.y;
+          if (dx > 0.5) dx -= 1;
+          if (dx < -0.5) dx += 1;
+          if (dy > 0.5) dy -= 1;
+          if (dy < -0.5) dy += 1;
+          // Elliptisches Blatt in eigener Orientierung statt Kreis:
+          // Länge r, Breite r/2.3, spitz zulaufend über das Relief.
+          const cosA = Math.cos(s.angle);
+          const sinA = Math.sin(s.angle);
+          const along = dx * cosA + dy * sinA;
+          const across = -dx * sinA + dy * cosA;
+          const dist = Math.hypot(along, across * 2.3);
           if (dist < s.r) {
             const w = 1 - dist / s.r;
             if (w > leafRelief) {
               leafRelief = w;
               leafTone = s.tone;
+              // Mittelader: schmale Linie entlang der Blattlängsachse.
+              leafVein = Math.exp(-Math.abs(across) * 260) * w;
             }
           }
         }
         const h = THREE.MathUtils.clamp(
-          0.35 * macro[i] + 0.25 * fine[i] + 0.4 * leafRelief,
+          0.35 * macro[i] + 0.25 * fine[i] + 0.4 * leafRelief - leafVein * 0.08,
           0,
           1,
         );
-        const shade = THREE.MathUtils.lerp(0.8, leafTone, 0.65) * (0.88 + h * 0.2);
+        const shade =
+          THREE.MathUtils.lerp(0.8, leafTone, 0.65) *
+          (0.88 + h * 0.2) *
+          (1 - leafVein * 0.16);
         height[i] = h;
         rough[i] = 0.62 + (1 - h) * 0.28;
         r[i] = shade * 0.97;
@@ -842,6 +890,109 @@ export function generateSurfaceBuffers(
   };
 }
 
+
+const MACRO_SEED: Record<ProceduralSurfaceKind, number> = {
+  wood: 3101, shingle: 3203, stone: 3301, bark: 3407, plaster: 3511,
+  foliage: 3607, fur: 3701, meadow: 3803, moss: 3907, earth: 4001,
+  metal: 4099, 'water-normal': 4201,
+};
+
+/** AO-Stärke je Oberfläche: tiefe Strukturen (Rinde/Stein) mehr, Metall/Wasser fast keine. */
+const AO_STRENGTH: Record<ProceduralSurfaceKind, number> = {
+  wood: 0.55, shingle: 0.7, stone: 0.85, bark: 1, plaster: 0.35,
+  foliage: 0.75, fur: 0.4, meadow: 0.5, moss: 0.8, earth: 0.85,
+  metal: 0.3, 'water-normal': 0,
+};
+
+/**
+ * Cavity-AO: Stellen, die unter dem lokalen Höhenmittel (Box-Blur,
+ * wrap-around = kachelbar) liegen, werden abgedunkelt. Das gibt
+ * Rindenfurchen, Steinfugen und Blattzwischenräumen Tiefe, ohne dass
+ * ein Screen-Space-AO-Pass nötig wäre.
+ */
+function computeAoField(
+  height: Float32Array,
+  size: number,
+  strength: number,
+): Float32Array {
+  const ao = new Float32Array(size * size).fill(1);
+  if (strength <= 0) return ao;
+  const radius = 3;
+  const tmp = new Float32Array(size * size);
+  const blur = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let sum = 0;
+      for (let k = -radius; k <= radius; k++) {
+        sum += height[y * size + (((x + k) % size) + size) % size];
+      }
+      tmp[y * size + x] = sum / (2 * radius + 1);
+    }
+  }
+  let minH = Infinity;
+  let maxH = -Infinity;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      let sum = 0;
+      for (let k = -radius; k <= radius; k++) {
+        sum += tmp[((((y + k) % size) + size) % size) * size + x];
+      }
+      const i = y * size + x;
+      blur[i] = sum / (2 * radius + 1);
+      if (height[i] < minH) minH = height[i];
+      if (height[i] > maxH) maxH = height[i];
+    }
+  }
+  const span = Math.max(1e-5, maxH - minH);
+  for (let i = 0; i < ao.length; i++) {
+    const cavity = Math.max(0, blur[i] - height[i]);
+    const depth = 1 - (height[i] - minH) / span;
+    ao[i] = THREE.MathUtils.clamp(
+      1 - strength * (cavity * 2.6 + depth * depth * 0.3),
+      0.42,
+      1,
+    );
+  }
+  return ao;
+}
+
+/**
+ * Zwei überlagerte Skalen gegen sichtbare Kachelung: eine grobe
+ * Makro-Variation (Albedo/Roughness, Frequenz 2) plus eine feinere
+ * zweite Skala (Albedo/Height, Frequenz 7) über dem eigentlichen
+ * Oberflächenmuster. Beide Felder sind periodisch, die Textur bleibt
+ * also nahtlos kachelbar, wirkt aber nicht mehr wie ein Stempel.
+ */
+export function generateSurfaceBuffers(
+  kind: ProceduralSurfaceKind,
+): ProceduralSurfaceBuffers {
+  const base = generateSurfaceBuffersBase(kind);
+  if (kind !== 'water-normal') {
+    const macro = createTileableField(base.size, MACRO_SEED[kind], 2, 3);
+    const detail = createTileableField(base.size, MACRO_SEED[kind] + 17, 7, 3);
+    for (let i = 0; i < base.r.length; i++) {
+      const factor = (0.93 + macro[i] * 0.14) * (0.982 + detail[i] * 0.036);
+      base.r[i] = THREE.MathUtils.clamp(base.r[i] * factor, 0, 1);
+      base.g[i] = THREE.MathUtils.clamp(base.g[i] * factor, 0, 1);
+      base.b[i] = THREE.MathUtils.clamp(base.b[i] * factor, 0, 1);
+      base.rough[i] = THREE.MathUtils.clamp(
+        base.rough[i] + (macro[i] - 0.5) * 0.09,
+        0,
+        1,
+      );
+      base.height[i] = THREE.MathUtils.clamp(
+        base.height[i] + (detail[i] - 0.5) * 0.035,
+        0,
+        1,
+      );
+    }
+  }
+  return {
+    ...base,
+    ao: computeAoField(base.height, base.size, AO_STRENGTH[kind]),
+  };
+}
+
 export function getProceduralTextureSet(
   kind: ProceduralSurfaceKind,
   repeatX = 1,
@@ -874,6 +1025,7 @@ export function getProceduralTextureSet(
         1,
         1,
       ),
+      aoMap: buildGrayTexture(buf.ao, buf.size, 0, 1, 1, 1),
     };
     TEXTURE_CACHE.set(baseKey, baseSet);
   }
@@ -901,6 +1053,7 @@ export function getProceduralTextureSet(
     map: cloneWithRepeat(baseSet.map, true),
     normalMap: cloneWithRepeat(baseSet.normalMap, false),
     roughnessMap: cloneWithRepeat(baseSet.roughnessMap, false),
+    aoMap: cloneWithRepeat(baseSet.aoMap, false),
   };
   TEXTURE_CACHE.set(key, repeated);
   return repeated;
@@ -931,6 +1084,7 @@ export function cloneProceduralTextureSet(
     map: cloneOne(source.map),
     normalMap: cloneOne(source.normalMap),
     roughnessMap: cloneOne(source.roughnessMap),
+    aoMap: cloneOne(source.aoMap),
   };
 }
 
@@ -939,4 +1093,5 @@ export function disposeProceduralTextureSet(set: ProceduralTextureSet): void {
   set.map.dispose();
   set.normalMap.dispose();
   set.roughnessMap.dispose();
+  set.aoMap.dispose();
 }

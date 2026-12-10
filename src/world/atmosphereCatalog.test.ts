@@ -8,6 +8,7 @@ import {
   WEATHER_OPTIONS,
   getGroundFogOpacity,
   getGroundFogPuffCount,
+  getLanternGlowFactor,
   getWeatherFogDistances,
   isWeatherRaining,
   isWeatherSnowing,
@@ -260,5 +261,28 @@ describe('ground fog (fogFactor)', () => {
     expect(getGroundFogPuffCount(0.5, 36)).toBe(18);
     expect(getGroundFogPuffCount(1, 36)).toBe(36);
     expect(getGroundFogPuffCount(1, 0)).toBe(0);
+  });
+});
+
+describe('getLanternGlowFactor', () => {
+  it('matches the lanternGlowFactor of the full frame resolution', () => {
+    const out = createAtmosphereFrameState();
+    for (const timeMode of ['auto', 'morning', 'day', 'golden', 'night'] as const) {
+      for (const elapsed of [0, 30, 75, 130, 175, 199]) {
+        resolveAtmosphereFrame(timeMode, 'rain', elapsed, out);
+        expect(getLanternGlowFactor(timeMode, elapsed)).toBeCloseTo(
+          out.lanternGlowFactor,
+        );
+      }
+    }
+  });
+
+  it('applies the star-garden floor like the full resolution', () => {
+    const out = createAtmosphereFrameState();
+    resolveAtmosphereFrame('day', 'clear', 0, out, 'star-garden');
+    expect(getLanternGlowFactor('day', 0, 'star-garden')).toBeCloseTo(
+      out.lanternGlowFactor,
+    );
+    expect(getLanternGlowFactor('day', 0, 'star-garden')).toBeGreaterThanOrEqual(1.42);
   });
 });

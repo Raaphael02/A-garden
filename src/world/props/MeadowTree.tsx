@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getProceduralTextureSet } from '../proceduralTextures';
+import { smoothVertexNormals } from '../organicGeometries';
 import { getFirstMeadowHeight } from '../terrainMath';
 import { useGameStore } from '../../state/useGameStore';
 import { getAtmosphereElapsedSec } from '../atmosphereCatalog';
@@ -36,7 +37,7 @@ function createTaperedBranchGeometry(
     }
   }
 
-  geom.computeVertexNormals();
+  smoothVertexNormals(geom);
   geom.computeBoundingSphere();
   return geom;
 }
@@ -68,7 +69,7 @@ function createLeafClusterGeometry(seedOffset: number): THREE.BufferGeometry {
   }
 
   geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geom.computeVertexNormals();
+  smoothVertexNormals(geom);
   geom.computeBoundingSphere();
   return geom;
 }
@@ -282,6 +283,8 @@ export function MeadowTree() {
           normalMap={barkTex.normalMap}
           normalScale={barkNormalScale}
           roughnessMap={barkTex.roughnessMap}
+          aoMap={barkTex.aoMap}
+          aoMapIntensity={0.6}
           roughness={0.94}
           metalness={0.0}
         />
@@ -296,6 +299,8 @@ export function MeadowTree() {
             normalMap={barkTex.normalMap}
             normalScale={barkNormalScale}
             roughnessMap={barkTex.roughnessMap}
+          aoMap={barkTex.aoMap}
+          aoMapIntensity={0.6}
             roughness={0.93}
             metalness={0.0}
           />
@@ -311,6 +316,8 @@ export function MeadowTree() {
             normalMap={barkTex.normalMap}
             normalScale={barkNormalScale}
             roughnessMap={barkTex.roughnessMap}
+          aoMap={barkTex.aoMap}
+          aoMapIntensity={0.6}
             roughness={0.94}
           />
         </mesh>
@@ -337,6 +344,8 @@ export function MeadowTree() {
               normalMap={foliageTex.normalMap}
               normalScale={foliageNormalScale}
               roughnessMap={foliageTex.roughnessMap}
+              aoMap={foliageTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.8}
               sheen={0.32}
               sheenRoughness={0.72}

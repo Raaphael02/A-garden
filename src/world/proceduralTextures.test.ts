@@ -18,7 +18,7 @@ function makeSet(): ProceduralTextureSet {
     tex.repeat.set(2, 2);
     return tex;
   };
-  return { map: make(), normalMap: make(), roughnessMap: make() };
+  return { map: make(), normalMap: make(), roughnessMap: make(), aoMap: make() };
 }
 
 describe('cloneProceduralTextureSet', () => {
@@ -159,9 +159,62 @@ describe('resolveProceduralTextureAnisotropy', () => {
     shared.map.anisotropy = 8;
     shared.normalMap.anisotropy = 8;
     shared.roughnessMap.anisotropy = 8;
+    shared.aoMap.anisotropy = 8;
     const clone = cloneProceduralTextureSet(shared);
     expect(clone.map.anisotropy).toBe(8);
     expect(clone.normalMap.anisotropy).toBe(8);
     expect(clone.roughnessMap.anisotropy).toBe(8);
+    expect(clone.aoMap.anisotropy).toBe(8);
+    expect(clone.aoMap).not.toBe(shared.aoMap);
+  });
+});
+
+describe('cavity AO + macro variation', () => {
+  it.each(['stone', 'bark', 'foliage', 'wood'] as ProceduralSurfaceKind[])(
+    '%s has real AO relief correlated with height',
+    (kind) => {
+      const buf = generateSurfaceBuffers(kind);
+      expect(buf.ao.length).toBe(buf.size * buf.size);
+      let min = Infinity;
+      for (const v of buf.ao) min = Math.min(min, v);
+      expect(min).toBeGreaterThanOrEqual(0.419);
+      expect(min).toBeLessThan(0.9);
+      expect(mean(buf.ao)).toBeGreaterThan(0.68);
+      expect(stdDev(buf.ao)).toBeGreaterThan(0.01);
+      // Höhere Stellen sind offener (heller in AO) als Vertiefungen.
+      const hMean = mean(buf.height);
+      let hiAo = 0, hiN = 0, loAo = 0, loN = 0;
+      for (let i = 0; i < buf.height.length; i++) {
+        if (buf.height[i] > hMean) { hiAo += buf.ao[i]; hiN++; }
+        else { loAo += buf.ao[i]; loN++; }
+      }
+      expect(hiAo / hiN).toBeGreaterThan(loAo / loN);
+    },
+  );
+
+  it('water has no AO darkening', () => {
+    const buf = generateSurfaceBuffers('water-normal');
+    expect(mean(buf.ao)).toBe(1);
+  });
+
+  it('macro variation keeps buffers tileable and in range', () => {
+    const buf = generateSurfaceBuffers('meadow');
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const field of [buf.r, buf.g, buf.b, buf.rough, buf.height]) {
+      for (const v of field) {
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+    }
+    expect(lo).toBeGreaterThanOrEqual(0);
+    expect(hi).toBeLessThanOrEqual(1);
+    const { size, r } = buf;
+    let edge = 0, inner = 0;
+    for (let y = 0; y < size; y++) {
+      edge += Math.abs(r[y * size] - r[y * size + size - 1]);
+      inner += Math.abs(r[y * size + 1] - r[y * size]);
+    }
+    expect(edge).toBeLessThan(inner * 3 + size * 0.02);
   });
 });

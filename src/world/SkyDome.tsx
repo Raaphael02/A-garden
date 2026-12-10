@@ -14,7 +14,7 @@ import { weatherRuntimeState } from './WeatherAtmosphere';
 
 export const SKY_HORIZON_HEX = '#dcebe6';
 
-export function SkyDome() {
+export function SkyDome({ detail = 1 }: { detail?: number }) {
   const targetRef = useMemo(() => createAtmosphereFrameState(), []);
 
   const skyMaterial = useMemo(() => {
@@ -36,6 +36,7 @@ export function SkyDome() {
         uStormFactor: { value: 0.0 },
         uSiderealAngle: { value: 0.0 },
         uTime: { value: 0.0 },
+        uDetail: { value: 1 },
       },
       vertexShader: /* glsl */ `
         varying vec3 vWorldDir;
@@ -60,6 +61,7 @@ export function SkyDome() {
         uniform float uStormFactor;
         uniform float uSiderealAngle;
         uniform float uTime;
+        uniform float uDetail;
 
         varying vec3 vWorldDir;
 
@@ -261,7 +263,10 @@ export function SkyDome() {
             vec2 cumDrift = vec2(uTime * 0.017, -uTime * 0.006);
             vec2 cumUv = domeUv * 0.92 + cumDrift;
             float cumMacro = fbm3(vec3(cumUv * 0.58 + vec2(3.1, -1.7), 1.4));
-            float cumDetail = fbm3(vec3(cumUv * 1.48 - vec2(uTime * 0.006, 0.0), 4.7));
+            float cumDetail = cumMacro;
+            if (uDetail > 0.5) {
+              cumDetail = fbm3(vec3(cumUv * 1.48 - vec2(uTime * 0.006, 0.0), 4.7));
+            }
             float cumShape = cumMacro * 0.68 + cumDetail * 0.32;
             float cumThresh = mix(0.69, 0.27, clamp(uCloudCover, 0.0, 1.0));
             float cumRaw = smoothstep(cumThresh, cumThresh + 0.24, cumShape);
@@ -270,8 +275,11 @@ export function SkyDome() {
 
             // Pseudo-3D directional self-shadowing along sun/moon vector
             vec2 sunStepUv = sunDir.xz * 0.095;
-            float cumSunSample = fbm3(vec3((cumUv + sunStepUv) * 0.58 + vec2(3.1, -1.7), 1.4)) * 0.68
-              + fbm3(vec3((cumUv + sunStepUv) * 1.48 - vec2(uTime * 0.006, 0.0), 4.7)) * 0.32;
+            float cumSunSample = cumShape;
+            if (uDetail > 0.5) {
+              cumSunSample = fbm3(vec3((cumUv + sunStepUv) * 0.58 + vec2(3.1, -1.7), 1.4)) * 0.68
+                + fbm3(vec3((cumUv + sunStepUv) * 1.48 - vec2(uTime * 0.006, 0.0), 4.7)) * 0.32;
+            }
             float sunlitTop = smoothstep(cumThresh - 0.04, cumThresh + 0.32, cumShape - (cumSunSample - cumShape) * 1.65);
 
             // Cloud color palette modulated by time-of-day sky & storm mood
@@ -400,6 +408,8 @@ export function SkyDome() {
             vec3 stars2 = sampleStarLayer(cDirB, 28.0, 0.918, 0.92, 17.7, h, uTime);
             skyColor += stars2 * skyVis * uStarIntensity * moonGlareMask * dustAtten * 0.74;
 
+            // Layer 3+4 nur bei vollem Detail (Mobil/Software-GL sparen die Samples)
+            if (uDetail > 0.5) {
             // Layer 3: Rich background stars (rotated basis C)
             vec3 cDirC = rotateAroundAxis(cDir, normalize(vec3(0.25, -0.5, 0.82)), 2.19);
             vec3 stars3 = sampleStarLayer(cDirC, 46.0, 0.885, 0.78, 39.4, h, uTime);
@@ -409,6 +419,7 @@ export function SkyDome() {
             vec3 starsMW = sampleStarLayer(cDir, 76.0, 0.82, 0.68, 71.9, h, uTime);
             float mwBoost = 0.16 + milkyStructure * 1.15;
             skyColor += starsMW * highSkyVis * uStarIntensity * moonGlareMask * dustAtten * mwBoost * 0.38;
+            }
 
             // Subtle Atmospheric Polarlichter (Aurora Borealis) in Northern/Mid Sky
             if (uAuroraStrength > 0.01 && h > 0.08 && h < 0.78) {
@@ -461,6 +472,8 @@ export function SkyDome() {
             skyColor = mix(skyColor, cloudFinalCol, cloudAlpha);
           }
 
+          // 1-LSB-Dither gegen Farbbänder in den weichen Verläufen.
+          skyColor += (hash31(dir * 913.7) - 0.5) / 255.0;
           gl_FragColor = vec4(skyColor, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -537,6 +550,10 @@ export function SkyDome() {
     skyMaterial.uniforms.uSiderealAngle.value = elapsed * 0.0048;
     skyMaterial.uniforms.uTime.value = elapsed;
   });
+
+  useEffect(() => {
+    skyMaterial.uniforms.uDetail.value = detail;
+  }, [detail, skyMaterial]);
 
   useEffect(() => {
     return () => {
