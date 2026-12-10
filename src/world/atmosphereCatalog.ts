@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import type { AreaId } from '../storage/saveSchema';
+import {
+  getCurrentSeason,
+  getSeasonState,
+  type Season,
+  type SeasonState,
+} from './seasons';
 
 export type TimeOfDayMode = 'auto' | 'morning' | 'day' | 'golden' | 'night';
 export type WeatherMode =
@@ -10,7 +16,8 @@ export type WeatherMode =
   | 'light-rain'
   | 'rain'
   | 'heavy-rain'
-  | 'thunderstorm';
+  | 'thunderstorm'
+  | 'snow';
 
 /** Tagesphase nach Auflösung von `'auto'` – nie `'auto'` selbst. */
 export type EffectiveTimeOfDay = Exclude<TimeOfDayMode, 'auto'>;
@@ -33,13 +40,13 @@ export const WEATHER_OPTIONS: Array<{
   label: string;
   shortLabel: string;
   description: string;
-  iconType: 'sparkles' | 'sun' | 'cloud' | 'cloud-fog' | 'cloud-drizzle' | 'cloud-rain' | 'cloud-lightning';
+  iconType: 'sparkles' | 'sun' | 'cloud' | 'cloud-fog' | 'cloud-drizzle' | 'cloud-rain' | 'cloud-lightning' | 'cloud-snow';
 }> = [
   {
     id: 'auto',
     label: 'Dynamischer Wechsel',
     shortLabel: 'Zyklus',
-    description: 'Natürlicher Wechsel zwischen Sonne, Wolken, Schauern und Dunst',
+    description: 'Natürlicher Wechsel zwischen Sonne, Wolken, Schauern und Dunst – im Winter mit Schnee statt Regen',
     iconType: 'sparkles',
   },
   {
@@ -85,6 +92,13 @@ export const WEATHER_OPTIONS: Array<{
     iconType: 'cloud-rain',
   },
   {
+    id: 'snow',
+    label: 'Leiser Schneefall',
+    shortLabel: 'Schnee',
+    description: 'Sanft fallende Flocken, kühles Licht und gedämpfte Stille',
+    iconType: 'cloud-snow',
+  },
+  {
     id: 'thunderstorm',
     label: 'Sommergewitter',
     shortLabel: 'Gewitter',
@@ -100,6 +114,10 @@ export function isWeatherRaining(weather: WeatherMode): boolean {
     weather === 'heavy-rain' ||
     weather === 'thunderstorm'
   );
+}
+
+export function isWeatherSnowing(weather: WeatherMode): boolean {
+  return weather === 'snow';
 }
 
 export function getRainDropMultiplier(weather: WeatherMode): number {
@@ -129,6 +147,8 @@ export function getWeatherFogDistances(weather: WeatherMode): { near: number; fa
       return { near: 24, far: 72 };
     case 'light-rain':
       return { near: 28, far: 78 };
+    case 'snow':
+      return { near: 16, far: 56 };
     case 'cloudy':
       return { near: 30, far: 82 };
     case 'clear':
@@ -291,6 +311,21 @@ const THUNDER_HORIZON = new THREE.Color('#687382');
 const THUNDER_HAZE = new THREE.Color('#586270');
 const THUNDER_HEMI_SKY = new THREE.Color('#5e6978');
 
+const SNOW_ZENITH = new THREE.Color('#8fa8bf');
+const SNOW_MID = new THREE.Color('#b9cbd8');
+const SNOW_HORIZON = new THREE.Color('#e3ebef');
+const SNOW_HAZE = new THREE.Color('#dbe6ea');
+const SNOW_HEMI_SKY = new THREE.Color('#cfdde8');
+const SNOW_HEMI_GROUND = new THREE.Color('#e8eef0');
+
+// Saison-Farben für die weiche Farbverschiebung je Jahreszeit.
+const SPRING_BLOSSOM_TINT = new THREE.Color('#f2d7dd');
+const SPRING_GREEN_TINT = new THREE.Color('#b9d9ae');
+const AUTUMN_TINT = new THREE.Color('#e8b07d');
+const AUTUMN_GROUND_TINT = new THREE.Color('#b98a5a');
+const WINTER_TINT = new THREE.Color('#c3d5e6');
+const WINTER_GROUND_TINT = new THREE.Color('#e6edf2');
+
 const CYCLE_DURATION_SEC = 200;
 const WEATHER_CYCLE_DURATION_SEC = 240;
 const CYCLE_STOPS: Array<{
@@ -327,6 +362,13 @@ export interface AtmosphereFrameState {
   cloudFactor: number;
   fogFactor: number;
   rainFactor: number;
+  /** Schneefall-Stärke 0..1 (nur Wetter 'snow'). */
+  snowFactor: number;
+  /** Saison-Faktoren des aktuellen Datums (siehe seasons.ts). */
+  blossomFactor: number;
+  autumnColorFactor: number;
+  leafFallFactor: number;
+  snowCoverFactor: number;
   rainbowFactor: number;
   lightningFlash: number;
 }
@@ -356,6 +398,11 @@ export function createAtmosphereFrameState(): AtmosphereFrameState {
     cloudFactor: 0,
     fogFactor: 0,
     rainFactor: 0,
+    snowFactor: 0,
+    blossomFactor: 0,
+    autumnColorFactor: 0,
+    leafFallFactor: 0,
+    snowCoverFactor: 0,
     rainbowFactor: 0,
     lightningFlash: 0,
   };
@@ -424,20 +471,24 @@ export function getEffectiveTimeOfDay(
 }
 
 /**
- * Reine Auflösung des Wetters: manuelle Modi bleiben unverändert,
- * `'auto'` folgt dem 240-s-Zyklus. `elapsedSec` kommt von
- * `getAtmosphereElapsedSec`.
+ * Auflösung des Wetters: manuelle Modi bleiben unverändert, `'auto'`
+ * folgt dem 240-s-Zyklus. `elapsedSec` kommt von
+ * `getAtmosphereElapsedSec`. Im Winter ersetzt Schnee die
+ * Regenphase (155–190 s); alle anderen Phasen bleiben gleich.
+ * `season` ist für Tests injizierbar und folgt sonst dem
+ * Kalenderdatum des Geräts (siehe `seasons.ts`).
  */
 export function getEffectiveWeatherMode(
   mode: WeatherMode,
   elapsedSec: number = 0,
+  season: Season = getCurrentSeason(),
 ): EffectiveWeatherMode {
   if (mode !== 'auto') return mode;
   const phaseSec = cycleElapsedSec(elapsedSec, WEATHER_CYCLE_DURATION_SEC);
   if (phaseSec < 75) return 'clear';
   if (phaseSec < 120) return 'cloudy';
   if (phaseSec < 155) return 'light-rain'; // soft sun shower with rainbow
-  if (phaseSec < 190) return 'rain';
+  if (phaseSec < 190) return season === 'winter' ? 'snow' : 'rain';
   if (phaseSec < 215) return 'foggy';
   return 'clear';
 }
@@ -464,6 +515,7 @@ export function getEffectiveAtmosphereModes(
     photoWeatherOverride?: WeatherMode | null;
   },
   elapsedSec: number = 0,
+  season: Season = getCurrentSeason(),
 ): EffectiveAtmosphereModes {
   const rawTimeOfDay = state.photoModeActive
     ? state.photoTimeOverride ?? state.timeOfDay
@@ -475,7 +527,7 @@ export function getEffectiveAtmosphereModes(
     rawTimeOfDay,
     rawWeatherMode,
     resolvedTimeOfDay: getEffectiveTimeOfDay(rawTimeOfDay, elapsedSec),
-    resolvedWeather: getEffectiveWeatherMode(rawWeatherMode, elapsedSec),
+    resolvedWeather: getEffectiveWeatherMode(rawWeatherMode, elapsedSec, season),
   };
 }
 
@@ -491,8 +543,13 @@ export function resolveAtmosphereFrame(
   elapsedSec: number,
   out: AtmosphereFrameState,
   areaId?: AreaId,
+  seasonState: SeasonState = getSeasonState(),
 ): void {
-  const resolvedWeather = getEffectiveWeatherMode(weatherMode, elapsedSec);
+  const resolvedWeather = getEffectiveWeatherMode(
+    weatherMode,
+    elapsedSec,
+    seasonState.season,
+  );
 
   if (timeMode === 'auto') {
     const phase =
@@ -543,7 +600,12 @@ export function resolveAtmosphereFrame(
   out.cloudFactor = 0;
   out.fogFactor = 0;
   out.rainFactor = 0;
+  out.snowFactor = 0;
   out.rainbowFactor = 0;
+  out.blossomFactor = seasonState.blossomFactor;
+  out.autumnColorFactor = seasonState.autumnColorFactor;
+  out.leafFallFactor = seasonState.leafFallFactor;
+  out.snowCoverFactor = seasonState.snowCoverFactor;
 
   const nightWeight = THREE.MathUtils.clamp(out.starIntensity, 0, 1);
 
@@ -621,6 +683,24 @@ export function resolveAtmosphereFrame(
     out.cloudFactor = 0.88;
     out.fogFactor = 0.55;
     out.rainbowFactor = 0.0;
+  } else if (resolvedWeather === 'snow') {
+    // Kühles, helles Winterlicht mit Nebel – aber kein Regen.
+    out.zenithColor.lerp(SNOW_ZENITH, 0.66 * (1 - nightWeight * 0.5));
+    out.midSkyColor.lerp(SNOW_MID, 0.7 * (1 - nightWeight * 0.5));
+    out.horizonColor.lerp(SNOW_HORIZON, 0.72 * (1 - nightWeight * 0.55));
+    out.groundHazeColor.lerp(SNOW_HAZE, 0.68 * (1 - nightWeight * 0.55));
+    out.hemiSkyColor.lerp(SNOW_HEMI_SKY, 0.6);
+    out.hemiGroundColor.lerp(SNOW_HEMI_GROUND, 0.45 * (1 - nightWeight * 0.6));
+    out.sunIntensity *= 0.55;
+    out.envIntensity *= 0.85;
+    out.starIntensity *= 0.08;
+    out.butterflyFactor = 0;
+    out.fireflyFactor *= 0.1;
+    out.rainFactor = 0;
+    out.snowFactor = 1.0;
+    out.cloudFactor = 0.72;
+    out.fogFactor = 0.45;
+    out.rainbowFactor = 0.0;
   } else if (resolvedWeather === 'thunderstorm') {
     out.zenithColor.lerp(THUNDER_ZENITH, 0.88 * (1 - nightWeight * 0.5));
     out.midSkyColor.lerp(THUNDER_MID, 0.9 * (1 - nightWeight * 0.5));
@@ -636,6 +716,51 @@ export function resolveAtmosphereFrame(
     out.cloudFactor = 0.96;
     out.fogFactor = 0.68;
     out.rainbowFactor = 0.0;
+  }
+
+  // Saisonale Farbverschiebung (siehe seasons.ts): Blüte im Frühling,
+  // warmes Laub im Herbst, kühles Schneelicht im Winter. Bewusst
+  // dezent und nachts abgeschwächt, damit Tageszeit/Wetter führen.
+  const seasonTintWeight = 1 - nightWeight * 0.65;
+  if (seasonState.blossomFactor > 0.01) {
+    out.horizonColor.lerp(
+      SPRING_BLOSSOM_TINT,
+      seasonState.blossomFactor * 0.16 * seasonTintWeight,
+    );
+    out.hemiGroundColor.lerp(
+      SPRING_GREEN_TINT,
+      seasonState.blossomFactor * 0.14 * seasonTintWeight,
+    );
+  }
+  if (seasonState.autumnColorFactor > 0.01) {
+    out.horizonColor.lerp(
+      AUTUMN_TINT,
+      seasonState.autumnColorFactor * 0.2 * seasonTintWeight,
+    );
+    out.groundHazeColor.lerp(
+      AUTUMN_TINT,
+      seasonState.autumnColorFactor * 0.12 * seasonTintWeight,
+    );
+    out.hemiGroundColor.lerp(
+      AUTUMN_GROUND_TINT,
+      seasonState.autumnColorFactor * 0.22 * seasonTintWeight,
+    );
+    out.butterflyFactor *= 1 - seasonState.autumnColorFactor * 0.5;
+  }
+  if (seasonState.snowCoverFactor > 0.01) {
+    out.zenithColor.lerp(
+      WINTER_TINT,
+      seasonState.snowCoverFactor * 0.14 * seasonTintWeight,
+    );
+    out.horizonColor.lerp(
+      WINTER_GROUND_TINT,
+      seasonState.snowCoverFactor * 0.16 * seasonTintWeight,
+    );
+    out.hemiGroundColor.lerp(
+      WINTER_GROUND_TINT,
+      seasonState.snowCoverFactor * 0.28 * seasonTintWeight,
+    );
+    out.butterflyFactor *= 1 - seasonState.snowCoverFactor * 0.85;
   }
 
   // Star Garden dreamy nocturnal moonlit sanctuary infusion

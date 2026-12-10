@@ -66,6 +66,11 @@ const MAX_RAIN_DROP_COUNT = 360;
 const MAX_RAIN_RIPPLE_COUNT = 40;
 const RAIN_AREA_HALF = 15.0;
 const RAIN_CEILING = 13.0;
+const MAX_SNOWFLAKE_COUNT = 420;
+const SNOW_AREA_HALF = 15.0;
+const SNOW_CEILING = 11.0;
+const MAX_FALLING_LEAF_COUNT = 90;
+const LEAF_AREA_HALF = 13.0;
 const MAX_GROUND_FOG_PUFFS = 36;
 const GROUND_FOG_FIELD_HALF = 16.0;
 
@@ -95,6 +100,26 @@ interface GroundFogPuffState {
   driftSpeed: number;
 }
 
+interface SnowflakeState {
+  x: number;
+  y: number;
+  z: number;
+  speed: number;
+  scale: number;
+  phase: number;
+  floorY: number;
+}
+
+interface FallingLeafState {
+  x: number;
+  y: number;
+  z: number;
+  speed: number;
+  phase: number;
+  rotSpeed: number;
+  floorY: number;
+}
+
 interface MoteState {
   x: number;
   y: number;
@@ -110,6 +135,10 @@ export function WeatherAtmosphere() {
   const rippleMeshRef = useRef<THREE.InstancedMesh>(null);
   const moteMeshRef = useRef<THREE.InstancedMesh>(null);
   const groundFogMeshRef = useRef<THREE.InstancedMesh>(null);
+  const snowMeshRef = useRef<THREE.InstancedMesh>(null);
+  const snowFadeRef = useRef(0);
+  const leafMeshRef = useRef<THREE.InstancedMesh>(null);
+  const leafFadeRef = useRef(0);
   const groundFogFadeRef = useRef(0);
   const atmosphereTarget = useMemo(() => createAtmosphereFrameState(), []);
   const fadeRef = useRef(0);
@@ -158,6 +187,30 @@ export function WeatherAtmosphere() {
       depthWrite: false,
     });
   }, []);
+
+  const snowGeometry = useMemo(() => new THREE.SphereGeometry(0.04, 6, 5), []);
+  const snowMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#ffffff',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      }),
+    [],
+  );
+  const leafGeometry = useMemo(() => new THREE.PlaneGeometry(0.16, 0.11), []);
+  const leafMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#ffffff',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    [],
+  );
 
   const groundFogGeometry = useMemo(
     () => new THREE.SphereGeometry(1, 12, 8),
@@ -243,6 +296,57 @@ export function WeatherAtmosphere() {
     return arr;
   }, []);
 
+  const snowflakes = useMemo<SnowflakeState[]>(() => {
+    const arr: SnowflakeState[] = [];
+    for (let i = 0; i < MAX_SNOWFLAKE_COUNT; i++) {
+      const x = (Math.random() - 0.5) * SNOW_AREA_HALF * 2;
+      const z = (Math.random() - 0.5) * SNOW_AREA_HALF * 2;
+      const floorY = getRainFloorY('first-meadow', x, z);
+      arr.push({
+        x,
+        y: floorY + Math.random() * SNOW_CEILING,
+        z,
+        speed: 0.55 + Math.random() * 0.6,
+        scale: 0.6 + Math.random() * 0.8,
+        phase: Math.random() * Math.PI * 2,
+        floorY,
+      });
+    }
+    return arr;
+  }, []);
+
+  const fallingLeaves = useMemo<FallingLeafState[]>(() => {
+    const arr: FallingLeafState[] = [];
+    for (let i = 0; i < MAX_FALLING_LEAF_COUNT; i++) {
+      const x = (Math.random() - 0.5) * LEAF_AREA_HALF * 2;
+      const z = (Math.random() - 0.5) * LEAF_AREA_HALF * 2;
+      const floorY = getRainFloorY('first-meadow', x, z);
+      arr.push({
+        x,
+        y: floorY + 0.4 + Math.random() * 5.5,
+        z,
+        speed: 0.35 + Math.random() * 0.35,
+        phase: Math.random() * Math.PI * 2,
+        rotSpeed: 0.8 + Math.random() * 1.6,
+        floorY,
+      });
+    }
+    return arr;
+  }, []);
+
+  // Herbstfarben der fallenden Blätter einmalig als Instanzfarben setzen.
+  useEffect(() => {
+    const mesh = leafMeshRef.current;
+    if (!mesh) return;
+    const palette = ['#d98a3d', '#c25e2e', '#e3b34e', '#a84f2a', '#cf7a35'];
+    const color = new THREE.Color();
+    for (let i = 0; i < MAX_FALLING_LEAF_COUNT; i++) {
+      color.set(palette[i % palette.length]);
+      mesh.setColorAt(i, color);
+    }
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }, []);
+
   useEffect(() => {
     return () => {
       thunderTimeoutsRef.current.forEach((id) => window.clearTimeout(id));
@@ -255,6 +359,10 @@ export function WeatherAtmosphere() {
       moteMaterial.dispose();
       groundFogGeometry.dispose();
       groundFogMaterial.dispose();
+      snowGeometry.dispose();
+      snowMaterial.dispose();
+      leafGeometry.dispose();
+      leafMaterial.dispose();
       weatherRuntimeState.lightningFlash = 0;
     };
   }, [
@@ -266,6 +374,10 @@ export function WeatherAtmosphere() {
     moteMaterial,
     groundFogGeometry,
     groundFogMaterial,
+    snowGeometry,
+    snowMaterial,
+    leafGeometry,
+    leafMaterial,
   ]);
 
   useFrame(({ clock }, rawDelta) => {
@@ -443,6 +555,125 @@ export function WeatherAtmosphere() {
       }
     }
 
+    // --- Schneefall: langsam, mit Winddrift, Feld folgt der Spielfigur ---
+    snowFadeRef.current = THREE.MathUtils.damp(
+      snowFadeRef.current,
+      resolvedWeather === 'snow' ? 1 : 0,
+      1.8,
+      delta,
+    );
+    const snowMesh = snowMeshRef.current;
+    if (snowMesh) {
+      const snowFade = snowFadeRef.current;
+      if (snowFade < 0.01) {
+        snowMesh.visible = false;
+      } else {
+        const activeFlakes = Math.floor(
+          MAX_SNOWFLAKE_COUNT * snowFade * densityFactor,
+        );
+        snowMesh.visible = activeFlakes > 0;
+        snowMesh.count = activeFlakes;
+        snowMaterial.opacity = 0.88 * snowFade;
+        const snowWind = getSharedWindState(resolvedWeather, atmosphereElapsed);
+        const centerX = characterMotionState.x;
+        const centerZ = characterMotionState.z;
+        for (let i = 0; i < activeFlakes; i++) {
+          const flake = snowflakes[i];
+          flake.y -= flake.speed * delta;
+          flake.x +=
+            (snowWind.vectorX * snowWind.strength * 0.55 +
+              Math.sin(elapsed * 0.9 + flake.phase) * 0.18) *
+            delta;
+          flake.z +=
+            (snowWind.vectorZ * snowWind.strength * 0.55 +
+              Math.cos(elapsed * 0.8 + flake.phase) * 0.15) *
+            delta;
+          flake.x = wrapFieldCoordinate(flake.x, centerX, SNOW_AREA_HALF);
+          flake.z = wrapFieldCoordinate(flake.z, centerZ, SNOW_AREA_HALF);
+          if (flake.y < flake.floorY) {
+            flake.x = centerX + (Math.random() - 0.5) * SNOW_AREA_HALF * 2;
+            flake.z = centerZ + (Math.random() - 0.5) * SNOW_AREA_HALF * 2;
+            flake.floorY = getRainFloorY(currentArea, flake.x, flake.z);
+            flake.y = flake.floorY + SNOW_CEILING * (0.6 + Math.random() * 0.5);
+          }
+          dummy.position.set(flake.x, flake.y, flake.z);
+          dummy.rotation.set(0, 0, 0);
+          // Kein Schnee in Innenräumen (Haus/Gewächshaus).
+          dummy.scale.setScalar(
+            isShelteredFromRain(currentArea, flake.x, flake.z)
+              ? 0.001
+              : flake.scale,
+          );
+          dummy.updateMatrix();
+          snowMesh.setMatrixAt(i, dummy.matrix);
+        }
+        snowMesh.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    // --- Fallende Blätter im Herbst (leafFallFactor aus seasons.ts) ---
+    const leafTarget =
+      THREE.MathUtils.clamp(
+        (atmosphereTarget.leafFallFactor - 0.25) / 0.75,
+        0,
+        1,
+      ) * (isRaining || resolvedWeather === 'snow' ? 0.15 : 1);
+    leafFadeRef.current = THREE.MathUtils.damp(
+      leafFadeRef.current,
+      leafTarget,
+      1.2,
+      delta,
+    );
+    const leafMesh = leafMeshRef.current;
+    if (leafMesh) {
+      const leafFade = leafFadeRef.current;
+      if (leafFade < 0.02) {
+        leafMesh.visible = false;
+      } else {
+        const activeLeaves = Math.floor(
+          MAX_FALLING_LEAF_COUNT * leafFade * densityFactor,
+        );
+        leafMesh.visible = activeLeaves > 0;
+        leafMesh.count = activeLeaves;
+        leafMaterial.opacity = 0.92 * Math.min(1, leafFade * 1.6);
+        const leafWind = getSharedWindState(resolvedWeather, atmosphereElapsed);
+        const centerX = characterMotionState.x;
+        const centerZ = characterMotionState.z;
+        for (let i = 0; i < activeLeaves; i++) {
+          const leaf = fallingLeaves[i];
+          leaf.y -= leaf.speed * delta;
+          leaf.x +=
+            (leafWind.vectorX * leafWind.strength * 0.7 +
+              Math.sin(elapsed * 1.6 + leaf.phase) * 0.35) *
+            delta;
+          leaf.z +=
+            (leafWind.vectorZ * leafWind.strength * 0.7 +
+              Math.cos(elapsed * 1.35 + leaf.phase) * 0.3) *
+            delta;
+          leaf.x = wrapFieldCoordinate(leaf.x, centerX, LEAF_AREA_HALF);
+          leaf.z = wrapFieldCoordinate(leaf.z, centerZ, LEAF_AREA_HALF);
+          if (leaf.y < leaf.floorY + 0.03) {
+            leaf.x = centerX + (Math.random() - 0.5) * LEAF_AREA_HALF * 2;
+            leaf.z = centerZ + (Math.random() - 0.5) * LEAF_AREA_HALF * 2;
+            leaf.floorY = getRainFloorY(currentArea, leaf.x, leaf.z);
+            leaf.y = leaf.floorY + 3.2 + Math.random() * 3.2;
+          }
+          dummy.position.set(leaf.x, leaf.y, leaf.z);
+          dummy.rotation.set(
+            elapsed * leaf.rotSpeed + leaf.phase,
+            leaf.phase + elapsed * 0.7,
+            Math.sin(elapsed * 1.9 + leaf.phase) * 0.8,
+          );
+          dummy.scale.setScalar(
+            isShelteredFromRain(currentArea, leaf.x, leaf.z) ? 0.001 : 1,
+          );
+          dummy.updateMatrix();
+          leafMesh.setMatrixAt(i, dummy.matrix);
+        }
+        leafMesh.instanceMatrix.needsUpdate = true;
+      }
+    }
+
     // --- Bodennebel: fogFactor steuert Dichte/Deckkraft der Schicht ---
     groundFogFadeRef.current = THREE.MathUtils.damp(
       groundFogFadeRef.current,
@@ -524,6 +755,7 @@ export function WeatherAtmosphere() {
         m.z = wrapFieldCoordinate(m.z, characterMotionState.z, 14);
 
         dummy.position.set(m.x, m.y, m.z);
+        dummy.rotation.set(0, 0, 0);
         dummy.scale.setScalar(0.7);
         dummy.updateMatrix();
         moteMeshRef.current.setMatrixAt(i, dummy.matrix);
@@ -549,6 +781,16 @@ export function WeatherAtmosphere() {
         args={[groundFogGeometry, groundFogMaterial, MAX_GROUND_FOG_PUFFS]}
         frustumCulled={false}
         renderOrder={3}
+      />
+      <instancedMesh
+        ref={snowMeshRef}
+        args={[snowGeometry, snowMaterial, MAX_SNOWFLAKE_COUNT]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={leafMeshRef}
+        args={[leafGeometry, leafMaterial, MAX_FALLING_LEAF_COUNT]}
+        frustumCulled={false}
       />
       <instancedMesh
         ref={moteMeshRef}

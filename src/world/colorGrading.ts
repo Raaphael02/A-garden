@@ -1,0 +1,155 @@
+import type {
+  EffectiveTimeOfDay,
+  EffectiveWeatherMode,
+} from './atmosphereCatalog';
+
+/**
+ * Parameter des dezenten Farbgradings (ShaderPass nach dem OutputPass,
+ * siehe PostProcessingEffects). Alle Werte sind bewusst klein gehalten:
+ * Das Grading soll die vorhandene Atmosphäre nur leicht formen, keinen
+ * eigenen Look darüberlegen.
+ *
+ * - `vignetteStrength`: Abdunkelung an den Bildrändern, 0 = aus.
+ * - `saturation`: 1 = unverändert.
+ * - `warmth`: -1 (kühl) bis +1 (warm); der Shader skaliert das auf
+ *   wenige Prozent Kanalverstärkung herunter.
+ * - `contrast`: 1 = unverändert.
+ */
+export interface ColorGradeParams {
+  vignetteStrength: number;
+  saturation: number;
+  warmth: number;
+  contrast: number;
+}
+
+const TIME_OF_DAY_BASE: Record<EffectiveTimeOfDay, ColorGradeParams> = {
+  // Frisches Morgenlicht: leicht warm, offene Ränder.
+  morning: {
+    vignetteStrength: 0.16,
+    saturation: 1.03,
+    warmth: 0.35,
+    contrast: 1.01,
+  },
+  // Tag bleibt fast neutral – Referenz, an der sich alles misst.
+  day: {
+    vignetteStrength: 0.12,
+    saturation: 1.02,
+    warmth: 0.08,
+    contrast: 1.0,
+  },
+  // Abendlicht darf am wärmsten und sattesten sein, aber nicht kippen.
+  golden: {
+    vignetteStrength: 0.2,
+    saturation: 1.06,
+    warmth: 0.65,
+    contrast: 1.02,
+  },
+  // Nacht: kühl, etwas entsättigt, stärkere Vignette für den Fokus
+  // auf Laternen/Glühwürmchen in der Bildmitte.
+  night: {
+    vignetteStrength: 0.26,
+    saturation: 0.94,
+    warmth: -0.3,
+    contrast: 1.03,
+  },
+};
+
+/**
+ * Wetter wirkt als Delta auf die Tageszeit-Basis: Bewölkung und Regen
+ * kühlen und entsättigen zunehmend, Nebel nimmt zusätzlich Kontrast.
+ */
+const WEATHER_DELTA: Record<EffectiveWeatherMode, ColorGradeParams> = {
+  clear: { vignetteStrength: 0, saturation: 0, warmth: 0, contrast: 0 },
+  cloudy: {
+    vignetteStrength: 0.02,
+    saturation: -0.05,
+    warmth: -0.12,
+    contrast: -0.01,
+  },
+  foggy: {
+    vignetteStrength: 0.05,
+    saturation: -0.09,
+    warmth: -0.18,
+    contrast: -0.03,
+  },
+  snow: {
+    vignetteStrength: 0.04,
+    saturation: -0.07,
+    warmth: -0.22,
+    contrast: -0.02,
+  },
+  'light-rain': {
+    vignetteStrength: 0.03,
+    saturation: -0.06,
+    warmth: -0.15,
+    contrast: -0.01,
+  },
+  rain: {
+    vignetteStrength: 0.04,
+    saturation: -0.09,
+    warmth: -0.22,
+    contrast: 0,
+  },
+  'heavy-rain': {
+    vignetteStrength: 0.06,
+    saturation: -0.12,
+    warmth: -0.28,
+    contrast: 0.01,
+  },
+  thunderstorm: {
+    vignetteStrength: 0.09,
+    saturation: -0.14,
+    warmth: -0.35,
+    contrast: 0.03,
+  },
+};
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * Reine Parameterfunktion: effektive Tageszeit + effektives Wetter
+ * (also nach Auflösung von `'auto'` und Foto-Overrides, siehe
+ * `getEffectiveAtmosphereModes`) → Grading-Parameter. Das Ergebnis ist
+ * immer in den dezenten Grenzen geklemmt, egal welche Kombination
+ * hereinkommt.
+ */
+export function getColorGradeParams(
+  timeOfDay: EffectiveTimeOfDay,
+  weather: EffectiveWeatherMode,
+): ColorGradeParams {
+  const base = TIME_OF_DAY_BASE[timeOfDay];
+  const delta = WEATHER_DELTA[weather];
+  return {
+    vignetteStrength: clamp(
+      base.vignetteStrength + delta.vignetteStrength,
+      0,
+      0.35,
+    ),
+    saturation: clamp(base.saturation + delta.saturation, 0.8, 1.1),
+    warmth: clamp(base.warmth + delta.warmth, -1, 1),
+    contrast: clamp(base.contrast + delta.contrast, 0.95, 1.06),
+  };
+}
+
+/**
+ * Lineare Interpolation zwischen zwei Parametersätzen (`t` wird auf
+ * [0, 1] geklemmt). PostProcessingEffects nutzt das mit einem
+ * exponentiellen Dämpfungsfaktor, damit Tageszeit-/Wetterwechsel im
+ * Auto-Zyklus weich überblenden statt zu springen.
+ */
+export function lerpColorGradeParams(
+  from: ColorGradeParams,
+  to: ColorGradeParams,
+  t: number,
+): ColorGradeParams {
+  const k = clamp(t, 0, 1);
+  return {
+    vignetteStrength:
+      from.vignetteStrength + (to.vignetteStrength - from.vignetteStrength) * k,
+    saturation: from.saturation + (to.saturation - from.saturation) * k,
+    warmth: from.warmth + (to.warmth - from.warmth) * k,
+    contrast: from.contrast + (to.contrast - from.contrast) * k,
+  };
+}

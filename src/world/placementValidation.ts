@@ -13,9 +13,9 @@ import {
   SECRET_GROVE_SPRING_RADIUS,
   SUNLIT_GLADE_OVERLOOK_CENTER,
   TREEHOUSE_OAK_POS,
-  WHISPERING_BROOK_BRIDGE_CENTER,
   WHISPERING_BROOK_BRIDGE_HALF_LEN,
   WHISPERING_BROOK_BRIDGE_HALF_W,
+  getWhisperingBrookBridgeLocal,
   WHISPERING_BROOK_WATERFALL_POOL,
 } from './terrainMath';
 import {
@@ -169,10 +169,11 @@ function checkAreaBasePlacement(
       return { valid: false, reason: 'prop' };
     }
   } else if (areaId === 'whispering-brook') {
+    const bridgeLocal = getWhisperingBrookBridgeLocal(x, z);
     if (
-      Math.abs(x - WHISPERING_BROOK_BRIDGE_CENTER.x) <
+      Math.abs(bridgeLocal.localX) <
         WHISPERING_BROOK_BRIDGE_HALF_LEN + 0.35 + radius &&
-      Math.abs(z - WHISPERING_BROOK_BRIDGE_CENTER.z) <
+      Math.abs(bridgeLocal.localZ) <
         WHISPERING_BROOK_BRIDGE_HALF_W + 0.35 + radius
     ) {
       return { valid: false, reason: 'path' };

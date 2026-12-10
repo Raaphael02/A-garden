@@ -8,6 +8,7 @@ import {
   getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
   isWeatherRaining,
+  isWeatherSnowing,
 } from './atmosphereCatalog';
 import {
   WHISPERING_BROOK_WATERFALL_POOL,
@@ -173,7 +174,8 @@ export function BrookWaterLife() {
       state,
       getAtmosphereElapsedSec(),
     );
-    const raining = isWeatherRaining(resolvedWeather);
+    const raining =
+      isWeatherRaining(resolvedWeather) || isWeatherSnowing(resolvedWeather);
     const critters = crittersRef.current;
 
     for (let i = 0; i < critters.length; i++) {

@@ -2,6 +2,7 @@ import { X } from 'lucide-react';
 import { useGameStore } from '../../state/useGameStore';
 import type { WorldLightingWarmth } from '../../storage/saveSchema';
 import { TIME_OF_DAY_OPTIONS, WEATHER_OPTIONS } from '../../world/atmosphereCatalog';
+import { SEASON_LABELS, getSeasonState } from '../../world/seasons';
 
 /** Licht & Tageszeit, Wetter und Außenlicht. */
 export function HudAtmospherePanel({ onClose }: { onClose: () => void }) {
@@ -68,6 +69,9 @@ export function HudAtmospherePanel({ onClose }: { onClose: () => void }) {
                 })}
               </div>
               <p className="mt-1.5 max-w-[300px] text-[11px] leading-snug text-[#4a5d51]">
+                Jahreszeit: {SEASON_LABELS[getSeasonState().season]} (nach Kalenderdatum)
+              </p>
+              <p className="mt-0.5 max-w-[300px] text-[11px] leading-snug text-[#4a5d51]">
                 {WEATHER_OPTIONS.find((w) => w.id === weatherMode)?.description ??
                   'Regen gießt alle Pflanzen auf der Wiese.'}
               </p>

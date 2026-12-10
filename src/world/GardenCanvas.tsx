@@ -42,6 +42,7 @@ import { CustomMomentsLayer } from './props/CustomMomentsLayer';
 import { MemorySpotsLayer } from './props/MemorySpotsLayer';
 import { SurprisesLayer } from './props/SurprisesLayer';
 import { WeatherAtmosphere } from './WeatherAtmosphere';
+import { AtmosphereGroundEffects } from './AtmosphereGroundEffects';
 import { OuterWorldScenery } from './OuterWorldScenery';
 import { GardenCharacter3D } from '../character/GardenCharacter3D';
 import { GardenPetsLayer } from './GardenPetsLayer';
@@ -50,6 +51,7 @@ import { AreaPortalsLayer } from './AreaPortalsLayer';
 import { TeleportWaystonesLayer } from './TeleportWaystonesLayer';
 import { HiddenEasterEggsLayer } from './props/HiddenEasterEggsLayer';
 import { HiddenSidePathsLayer } from './areas/HiddenSidePathsLayer';
+import { MagicDetailsLayer } from './MagicDetailsLayer';
 import { BotanicalGatherSpotsLayer } from './props/BotanicalGatherSpotsLayer';
 import { WorldThemedDecorAndInteractions } from './props/WorldThemedDecorAndInteractions';
 import { WorldAmbientThemedProps } from './props/WorldAmbientThemedProps';
@@ -176,6 +178,8 @@ function HerbVisualOverlay({
  *   AmbientSoundscapeController (single sound instance — remounting
  *   would risk doubled ambience), WeatherAtmosphere (particle/thunder
  *   continuity, sichtweitenabhängig around the player),
+ *   AtmosphereGroundEffects (ground-wetness state must survive area
+ *   changes so puddles linger after rain),
  *   GardenPetsLayer (ecosystem interval, breeding cooldown, pets that
  *   follow across areas), MeadowWildlife (bird-audio throttle and fauna
  *   state are area-aware internally), PlantingGhostRing and
@@ -333,6 +337,7 @@ export function GardenCanvas() {
           {currentArea === 'whispering-brook' && <BrookWaterLife />}
           <OuterWorldScenery areaId={currentArea} />
           <HiddenSidePathsLayer areaId={currentArea} />
+          <MagicDetailsLayer areaId={currentArea} />
           <AreaPortalsLayer />
           <TeleportWaystonesLayer />
           <MemorySpotsLayer />
@@ -354,6 +359,7 @@ export function GardenCanvas() {
         <MeadowWildlife />
         <AmbientFauna />
         <WeatherAtmosphere />
+        <AtmosphereGroundEffects />
         <AmbientSoundscapeController />
         <PlantingGhostRing hoverTargetRef={hoverTargetRef} />
         <WaterSplashEffects />

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { PaperBoatSaveRecord } from '../../storage/saveSchema';
 import {
   evalWhisperingBrookWaterfallCascade,
+  getWhisperingBrookBridgeWorldPoint,
   getWhisperingBrookWaterSurfaceY,
   projectToWhisperingBrookSpring,
   sampleWhisperingBrookWaterCurrent,
@@ -86,10 +87,14 @@ export interface BoatObstacleCircle {
 // so cliff backing rocks never create invisible barriers above the spillway lip.
 export const BROOK_BOAT_OBSTACLES: ReadonlyArray<BoatObstacleCircle> = [
   // Lower pool & brook obstacles (bridge pilings, outflow sill rocks, cliff wall, waterfall flanks)
-  { x: 1.15, z: -1.34, r: 0.34, layer: 'lower' },
-  { x: 1.15, z: 0.44, r: 0.34, layer: 'lower' },
-  { x: -1.15, z: -1.34, r: 0.34, layer: 'lower' },
-  { x: -1.15, z: 0.44, r: 0.34, layer: 'lower' },
+  // Bridge trestle pilings follow the rotated bridge footprint
+  // (local x = +/-1.15, local z = +/-0.89 in NewWorldRegionsScenery).
+  ...[-1.15, 1.15].flatMap((localX) =>
+    [-0.89, 0.89].map((localZ) => {
+      const pt = getWhisperingBrookBridgeWorldPoint(localX, localZ);
+      return { x: pt.x, z: pt.z, r: 0.34, layer: 'lower' as const };
+    }),
+  ),
   { x: 11.75, z: -10.55, r: 1.25, layer: 'lower' },
   { x: 15.35, z: -10.65, r: 1.38, layer: 'lower' },
   { x: 14.35, z: -7.2, r: 1.16, layer: 'lower' },

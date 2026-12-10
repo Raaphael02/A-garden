@@ -8,6 +8,7 @@ import {
   CloudFog,
   CloudLightning,
   CloudRain,
+  CloudSnow,
   Eye,
   EyeOff,
   Map as MapIcon,
@@ -60,13 +61,15 @@ export function HudHeader() {
             ? CloudDrizzle
             : weatherMode === 'rain' || weatherMode === 'heavy-rain'
               ? CloudRain
-              : weatherMode === 'auto'
-                ? Sparkles
-                : timeOfDay === 'night'
-                  ? Moon
-                  : timeOfDay === 'golden'
-                    ? Sunset
-                    : Sun;
+              : weatherMode === 'snow'
+                ? CloudSnow
+                : weatherMode === 'auto'
+                  ? Sparkles
+                  : timeOfDay === 'night'
+                    ? Moon
+                    : timeOfDay === 'golden'
+                      ? Sunset
+                      : Sun;
   const readyTasksCount = countReadyTasks(gardenSave);
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

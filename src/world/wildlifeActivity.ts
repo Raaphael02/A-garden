@@ -29,7 +29,10 @@ export function getDragonflyActivity(
           ? 0.85
           : 1;
   const byWeather =
-    weather === 'thunderstorm' || weather === 'heavy-rain' || weather === 'rain'
+    weather === 'thunderstorm' ||
+    weather === 'heavy-rain' ||
+    weather === 'rain' ||
+    weather === 'snow'
       ? 0
       : weather === 'light-rain'
         ? 0.25
@@ -63,7 +66,10 @@ export function getKoiActivity(
           : 1;
   let depthOffset =
     timeOfDay === 'night' ? -0.09 : timeOfDay === 'golden' ? 0.03 : 0;
-  if (weather === 'thunderstorm') {
+  if (weather === 'snow') {
+    speedFactor *= 0.6;
+    depthOffset -= 0.06;
+  } else if (weather === 'thunderstorm') {
     speedFactor *= 0.55;
     depthOffset -= 0.08;
   } else if (weather === 'heavy-rain') {
@@ -87,7 +93,7 @@ export function getFrogActivity(
   timeOfDay: EffectiveTimeOfDay,
   weather: EffectiveWeatherMode,
 ): FrogActivity {
-  if (weather === 'thunderstorm') {
+  if (weather === 'thunderstorm' || weather === 'snow') {
     return { croakFactor: 0, sheltered: true };
   }
   let croakFactor =
@@ -122,15 +128,17 @@ export function getFireflyActivity(
           ? 0.12
           : 0;
   const byWeather =
-    weather === 'thunderstorm' || weather === 'heavy-rain'
-      ? 0.05
-      : weather === 'rain'
-        ? 0.25
-        : weather === 'light-rain'
-          ? 0.5
-          : weather === 'foggy'
-            ? 0.6
-            : 1;
+    weather === 'snow'
+      ? 0
+      : weather === 'thunderstorm' || weather === 'heavy-rain'
+        ? 0.05
+        : weather === 'rain'
+          ? 0.25
+          : weather === 'light-rain'
+            ? 0.5
+            : weather === 'foggy'
+              ? 0.6
+              : 1;
   return clamp01(byTime * byWeather);
 }
 
@@ -151,7 +159,10 @@ export function getPollenMoteActivity(
           ? 0.85
           : 1;
   const byWeather =
-    weather === 'thunderstorm' || weather === 'heavy-rain' || weather === 'rain'
+    weather === 'thunderstorm' ||
+    weather === 'heavy-rain' ||
+    weather === 'rain' ||
+    weather === 'snow'
       ? 0
       : weather === 'light-rain'
         ? 0.2
@@ -178,7 +189,8 @@ export function getBeeActivity(
     weather === 'thunderstorm' ||
     weather === 'heavy-rain' ||
     weather === 'rain' ||
-    weather === 'light-rain'
+    weather === 'light-rain' ||
+    weather === 'snow'
       ? 0
       : weather === 'foggy'
         ? 0.3
@@ -214,7 +226,7 @@ export function getBatActivity(
   const byTime =
     timeOfDay === 'night' ? 1 : timeOfDay === 'golden' ? 0.8 : 0;
   const byWeather =
-    weather === 'thunderstorm' || weather === 'heavy-rain'
+    weather === 'thunderstorm' || weather === 'heavy-rain' || weather === 'snow'
       ? 0
       : weather === 'rain'
         ? 0.3
@@ -247,7 +259,7 @@ export function getSnailActivity(
   wetness: number,
   weather: EffectiveWeatherMode,
 ): number {
-  if (weather === 'thunderstorm' || weather === 'heavy-rain') return 0;
+  if (weather === 'thunderstorm' || weather === 'heavy-rain' || weather === 'snow') return 0;
   if (wetness < 0.25) return 0;
   return clamp01((wetness - 0.25) / 0.5);
 }
@@ -274,12 +286,14 @@ export function getSongbirdActivity(
       ? 0
       : weather === 'rain'
         ? 0.3
-        : weather === 'light-rain'
-          ? 0.55
-          : weather === 'foggy'
-            ? 0.7
-            : weather === 'cloudy'
-              ? 0.85
-              : 1;
+        : weather === 'snow'
+          ? 0.4
+          : weather === 'light-rain'
+            ? 0.55
+            : weather === 'foggy'
+              ? 0.7
+              : weather === 'cloudy'
+                ? 0.85
+                : 1;
   return clamp01(byTime * byWeather);
 }

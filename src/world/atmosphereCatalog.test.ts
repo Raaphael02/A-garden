@@ -5,10 +5,15 @@ import {
   getEffectiveAtmosphereModes,
   getEffectiveTimeOfDay,
   getEffectiveWeatherMode,
+  WEATHER_OPTIONS,
   getGroundFogOpacity,
   getGroundFogPuffCount,
+  getWeatherFogDistances,
+  isWeatherRaining,
+  isWeatherSnowing,
   resolveAtmosphereFrame,
 } from './atmosphereCatalog';
+import { getSeasonState } from './seasons';
 
 describe('getEffectiveTimeOfDay', () => {
   it('resolves the auto cycle at every phase boundary', () => {
@@ -46,27 +51,27 @@ describe('getEffectiveTimeOfDay', () => {
 
 describe('getEffectiveWeatherMode', () => {
   it('resolves the auto cycle at every phase boundary', () => {
-    // 240 s cycle: clear < 75, cloudy < 120, light-rain < 155,
-    // rain < 190, foggy < 215, then clear again.
-    expect(getEffectiveWeatherMode('auto', 0)).toBe('clear');
-    expect(getEffectiveWeatherMode('auto', 74.9)).toBe('clear');
-    expect(getEffectiveWeatherMode('auto', 75)).toBe('cloudy');
-    expect(getEffectiveWeatherMode('auto', 119.9)).toBe('cloudy');
-    expect(getEffectiveWeatherMode('auto', 120)).toBe('light-rain');
-    expect(getEffectiveWeatherMode('auto', 154.9)).toBe('light-rain');
-    expect(getEffectiveWeatherMode('auto', 155)).toBe('rain');
-    expect(getEffectiveWeatherMode('auto', 189.9)).toBe('rain');
-    expect(getEffectiveWeatherMode('auto', 190)).toBe('foggy');
-    expect(getEffectiveWeatherMode('auto', 214.9)).toBe('foggy');
-    expect(getEffectiveWeatherMode('auto', 215)).toBe('clear');
-    expect(getEffectiveWeatherMode('auto', 239.9)).toBe('clear');
+    // 240 s cycle (non-winter): clear < 75, cloudy < 120,
+    // light-rain < 155, rain < 190, foggy < 215, then clear again.
+    expect(getEffectiveWeatherMode('auto', 0, 'summer')).toBe('clear');
+    expect(getEffectiveWeatherMode('auto', 74.9, 'summer')).toBe('clear');
+    expect(getEffectiveWeatherMode('auto', 75, 'summer')).toBe('cloudy');
+    expect(getEffectiveWeatherMode('auto', 119.9, 'summer')).toBe('cloudy');
+    expect(getEffectiveWeatherMode('auto', 120, 'summer')).toBe('light-rain');
+    expect(getEffectiveWeatherMode('auto', 154.9, 'summer')).toBe('light-rain');
+    expect(getEffectiveWeatherMode('auto', 155, 'summer')).toBe('rain');
+    expect(getEffectiveWeatherMode('auto', 189.9, 'summer')).toBe('rain');
+    expect(getEffectiveWeatherMode('auto', 190, 'summer')).toBe('foggy');
+    expect(getEffectiveWeatherMode('auto', 214.9, 'summer')).toBe('foggy');
+    expect(getEffectiveWeatherMode('auto', 215, 'summer')).toBe('clear');
+    expect(getEffectiveWeatherMode('auto', 239.9, 'summer')).toBe('clear');
   });
 
   it('wraps around full cycles and negative elapsed times', () => {
-    expect(getEffectiveWeatherMode('auto', 240)).toBe('clear');
-    expect(getEffectiveWeatherMode('auto', 240 + 130)).toBe('light-rain');
-    expect(getEffectiveWeatherMode('auto', -70)).toBe('rain');
-    expect(getEffectiveWeatherMode('auto', -240 + 200)).toBe('foggy');
+    expect(getEffectiveWeatherMode('auto', 240, 'summer')).toBe('clear');
+    expect(getEffectiveWeatherMode('auto', 240 + 130, 'summer')).toBe('light-rain');
+    expect(getEffectiveWeatherMode('auto', -70, 'summer')).toBe('rain');
+    expect(getEffectiveWeatherMode('auto', -240 + 200, 'summer')).toBe('foggy');
   });
 
   it('leaves manual modes unchanged at any time', () => {
@@ -78,6 +83,7 @@ describe('getEffectiveWeatherMode', () => {
       'rain',
       'heavy-rain',
       'thunderstorm',
+      'snow',
     ] as const;
     for (const mode of modes) {
       expect(getEffectiveWeatherMode(mode, 0)).toBe(mode);
@@ -87,17 +93,84 @@ describe('getEffectiveWeatherMode', () => {
   });
 });
 
+describe('snow weather', () => {
+  it('replaces only the rain phase of the auto cycle in winter', () => {
+    expect(getEffectiveWeatherMode('auto', 74.9, 'winter')).toBe('clear');
+    expect(getEffectiveWeatherMode('auto', 120, 'winter')).toBe('light-rain');
+    expect(getEffectiveWeatherMode('auto', 155, 'winter')).toBe('snow');
+    expect(getEffectiveWeatherMode('auto', 189.9, 'winter')).toBe('snow');
+    expect(getEffectiveWeatherMode('auto', 190, 'winter')).toBe('foggy');
+    for (const season of ['spring', 'summer', 'autumn'] as const) {
+      expect(getEffectiveWeatherMode('auto', 170, season)).toBe('rain');
+    }
+  });
+
+  it('is offered as a manual option and is not rain', () => {
+    expect(WEATHER_OPTIONS.some((opt) => opt.id === 'snow')).toBe(true);
+    expect(isWeatherSnowing('snow')).toBe(true);
+    expect(isWeatherRaining('snow')).toBe(false);
+    expect(getWeatherFogDistances('snow').far).toBeLessThan(
+      getWeatherFogDistances('clear').far,
+    );
+  });
+
+  it('resolves to cool fog without rain in the atmosphere frame', () => {
+    const out = createAtmosphereFrameState();
+    const january = getSeasonState(new Date(2026, 0, 15));
+    resolveAtmosphereFrame('day', 'snow', 0, out, undefined, january);
+    expect(out.snowFactor).toBe(1);
+    expect(out.rainFactor).toBe(0);
+    expect(out.rainbowFactor).toBe(0);
+    expect(out.fogFactor).toBeCloseTo(0.45);
+    expect(out.butterflyFactor).toBe(0);
+    // Kühle Farben: Blauanteil des Zenits über dem Rotanteil.
+    expect(out.zenithColor.b).toBeGreaterThan(out.zenithColor.r);
+    expect(out.snowCoverFactor).toBeGreaterThan(0.8);
+  });
+});
+
+describe('seasonal atmosphere tint', () => {
+  it('copies season factors into the frame and shifts colours', () => {
+    const october = getSeasonState(new Date(2026, 9, 15));
+    const january = getSeasonState(new Date(2026, 0, 15));
+    const autumnFrame = createAtmosphereFrameState();
+    const winterFrame = createAtmosphereFrameState();
+    resolveAtmosphereFrame('day', 'clear', 0, autumnFrame, undefined, october);
+    resolveAtmosphereFrame('day', 'clear', 0, winterFrame, undefined, january);
+    expect(autumnFrame.autumnColorFactor).toBeGreaterThan(0.85);
+    expect(autumnFrame.leafFallFactor).toBeGreaterThan(0.85);
+    expect(winterFrame.snowCoverFactor).toBeGreaterThan(0.8);
+    // Herbst-Horizont wärmer (mehr Rot relativ zu Blau) als Winter.
+    expect(
+      autumnFrame.horizonColor.r - autumnFrame.horizonColor.b,
+    ).toBeGreaterThan(winterFrame.horizonColor.r - winterFrame.horizonColor.b);
+    // Winter-Bodenlicht heller/kühler als im Herbst.
+    expect(winterFrame.hemiGroundColor.b).toBeGreaterThan(
+      autumnFrame.hemiGroundColor.b,
+    );
+  });
+});
+
 describe('getEffectiveAtmosphereModes', () => {
   it('resolves auto time and weather while keeping the raw modes', () => {
     // 160 s: night in the time cycle, rain in the weather cycle.
     const modes = getEffectiveAtmosphereModes(
       { timeOfDay: 'auto', weatherMode: 'auto' },
       160,
+      'summer',
     );
     expect(modes.rawTimeOfDay).toBe('auto');
     expect(modes.rawWeatherMode).toBe('auto');
     expect(modes.resolvedTimeOfDay).toBe('night');
     expect(modes.resolvedWeather).toBe('rain');
+    // Dieselbe Phase im Winter: Schnee statt Regen.
+    expect(
+      getEffectiveAtmosphereModes(
+        { timeOfDay: 'auto', weatherMode: 'auto' },
+        160,
+        'winter',
+      ).resolvedWeather,
+    ).toBe('snow');
   });
 
   it('keeps manual modes as both raw and resolved values', () => {
@@ -168,6 +241,7 @@ describe('ground fog (fogFactor)', () => {
     expect(fogFor('heavy-rain')).toBeCloseTo(0.55);
     expect(fogFor('thunderstorm')).toBeCloseTo(0.68);
     expect(fogFor('foggy')).toBe(1);
+    expect(fogFor('snow')).toBeCloseTo(0.45);
   });
 
   it('maps fogFactor to a subtle, monotonic ground-fog opacity', () => {

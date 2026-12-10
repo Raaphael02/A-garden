@@ -2,6 +2,13 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
+import { playFootstepSound } from '../audio/gentleSounds';
+import {
+  countFootfallsBetween,
+  getFootstepSurface,
+  getFootstepVolume,
+  isFootstepAudible,
+} from '../audio/footstepLogic';
 import { getHerbEffectStrength, useGameStore } from '../state/useGameStore';
 import { getPortalsForArea } from '../world/areaConnections';
 import { evaluateAreaUnlock, getGardenArea } from '../world/areasCatalog';
@@ -181,6 +188,8 @@ export function GardenCharacter3D() {
   const blinkTimerRef = useRef(2.8);
   const blinkPhaseRef = useRef(0);
   const portalCooldownUntilRef = useRef(0);
+  const prevGaitPhaseRef = useRef(characterMotionState.gaitPhase);
+  const footstepFootRef = useRef<'left' | 'right'>('left');
   const lockedPortalHintAtRef = useRef(0);
 
   const geometries = useMemo(() => {
@@ -783,6 +792,41 @@ export function GardenCharacter3D() {
         const cadence = 3.2 + hSpeed * 1.45;
         characterMotionState.gaitPhase =
           (characterMotionState.gaitPhase + delta * cadence) % (Math.PI * 2);
+      }
+    }
+
+    // Schrittgeräusche: Fußaufsätze aus der gaitPhase (π/2, 3π/2),
+    // Untergrund aus Area/Position, Lautstärke aus dem Tempo.
+    {
+      const gaitPhase = characterMotionState.gaitPhase;
+      const footfalls = countFootfallsBetween(
+        prevGaitPhaseRef.current,
+        gaitPhase,
+      );
+      prevGaitPhaseRef.current = gaitPhase;
+      if (
+        footfalls > 0 &&
+        isFootstepAudible({
+          grounded: characterMotionState.grounded,
+          pose: characterMotionState.pose,
+          horizontalSpeed: characterMotionState.horizontalSpeed,
+        })
+      ) {
+        const surface = getFootstepSurface(
+          state.currentArea,
+          characterMotionState.x,
+          characterMotionState.z,
+          {
+            insideHouse: state.playerInsideGardenHouse,
+            y: characterMotionState.y,
+          },
+        );
+        const volume = getFootstepVolume(characterMotionState.horizontalSpeed);
+        for (let i = 0; i < footfalls; i++) {
+          playFootstepSound(surface, volume, footstepFootRef.current);
+          footstepFootRef.current =
+            footstepFootRef.current === 'left' ? 'right' : 'left';
+        }
       }
     }
 

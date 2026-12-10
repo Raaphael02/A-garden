@@ -40,6 +40,7 @@ const BASE_STRENGTH: Record<EffectiveWeatherMode, number> = {
   rain: 0.58,
   'heavy-rain': 0.85,
   thunderstorm: 1.18,
+  snow: 0.3,
 };
 
 export function getWindState(

@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   cloneProceduralTextureSet,
+  generateSurfaceBuffers,
+  resolveProceduralTextureAnisotropy,
+  type ProceduralSurfaceKind,
   type ProceduralTextureSet,
 } from './proceduralTextures';
 
@@ -44,5 +47,121 @@ describe('cloneProceduralTextureSet', () => {
     expect(clone.normalMap.repeat.y).toBe(2);
     expect(clone.normalMap.wrapS).toBe(THREE.RepeatWrapping);
     expect(clone.normalMap.wrapT).toBe(THREE.RepeatWrapping);
+  });
+});
+
+function mean(values: Float32Array): number {
+  let sum = 0;
+  for (const value of values) sum += value;
+  return sum / values.length;
+}
+
+function stdDev(values: Float32Array): number {
+  const avg = mean(values);
+  let sum = 0;
+  for (const value of values) sum += (value - avg) * (value - avg);
+  return Math.sqrt(sum / values.length);
+}
+
+describe.each(['earth', 'metal'] as ProceduralSurfaceKind[])(
+  'generateSurfaceBuffers(%s)',
+  (kind) => {
+    const buffers = generateSurfaceBuffers(kind);
+
+    it('produces square buffers with finite values in [0, 1]', () => {
+      expect(buffers.size).toBeGreaterThanOrEqual(256);
+      for (const field of [
+        buffers.height,
+        buffers.rough,
+        buffers.r,
+        buffers.g,
+        buffers.b,
+      ]) {
+        expect(field.length).toBe(buffers.size * buffers.size);
+        let min = Infinity;
+        let max = -Infinity;
+        for (const value of field) {
+          if (value < min) min = value;
+          if (value > max) max = value;
+        }
+        expect(Number.isFinite(min)).toBe(true);
+        expect(Number.isFinite(max)).toBe(true);
+        expect(min).toBeGreaterThanOrEqual(0);
+        expect(max).toBeLessThanOrEqual(1);
+      }
+    });
+
+    it('has real height relief (not a flat normal map)', () => {
+      expect(stdDev(buffers.height)).toBeGreaterThan(0.05);
+      expect(buffers.normalStrength).toBeGreaterThan(0);
+    });
+
+    it('tiles without a hard seam at the wrap edges', () => {
+      const { size, height } = buffers;
+      let edgeDiff = 0;
+      let innerDiff = 0;
+      for (let y = 0; y < size; y++) {
+        edgeDiff += Math.abs(height[y * size] - height[y * size + size - 1]);
+        innerDiff += Math.abs(height[y * size + 1] - height[y * size]);
+        edgeDiff += Math.abs(height[y] - height[(size - 1) * size + y]);
+        innerDiff += Math.abs(height[size + y] - height[y]);
+      }
+      // The wrap edge must not jump much more than a normal neighbour
+      // step inside the texture.
+      expect(edgeDiff).toBeLessThan(innerDiff * 3 + size * 0.02);
+    });
+
+    it('is deterministic for the same kind', () => {
+      const again = generateSurfaceBuffers(kind);
+      expect(again.height[123]).toBe(buffers.height[123]);
+      expect(again.r[456]).toBe(buffers.r[456]);
+      expect(again.rough[789]).toBe(buffers.rough[789]);
+    });
+  },
+);
+
+describe('earth/metal surface character', () => {
+  it('earth is warm-tinted (r > g > b) and rough like soil', () => {
+    const earth = generateSurfaceBuffers('earth');
+    expect(mean(earth.r)).toBeGreaterThan(mean(earth.g));
+    expect(mean(earth.g)).toBeGreaterThan(mean(earth.b));
+    expect(earth.roughMin).toBeGreaterThanOrEqual(0.8);
+    expect(earth.roughMax).toBeLessThanOrEqual(1);
+  });
+
+  it('metal is near-neutral and much smoother than earth', () => {
+    const metal = generateSurfaceBuffers('metal');
+    const earth = generateSurfaceBuffers('earth');
+    expect(Math.abs(mean(metal.r) - mean(metal.b))).toBeLessThan(0.06);
+    expect(metal.roughMax).toBeLessThan(earth.roughMin);
+    expect(metal.normalStrength).toBeLessThan(earth.normalStrength);
+  });
+});
+
+describe('resolveProceduralTextureAnisotropy', () => {
+  it('raises anisotropy on desktop, keeps the previous value elsewhere', () => {
+    expect(
+      resolveProceduralTextureAnisotropy({ isMobile: false, isSoftwareGl: false }),
+    ).toBe(8);
+    expect(
+      resolveProceduralTextureAnisotropy({ isMobile: true, isSoftwareGl: false }),
+    ).toBe(4);
+    expect(
+      resolveProceduralTextureAnisotropy({ isMobile: false, isSoftwareGl: true }),
+    ).toBe(4);
+    expect(
+      resolveProceduralTextureAnisotropy({ isMobile: true, isSoftwareGl: true }),
+    ).toBe(4);
+  });
+
+  it('clones keep the anisotropy of their source set', () => {
+    const shared = makeSet();
+    shared.map.anisotropy = 8;
+    shared.normalMap.anisotropy = 8;
+    shared.roughnessMap.anisotropy = 8;
+    const clone = cloneProceduralTextureSet(shared);
+    expect(clone.map.anisotropy).toBe(8);
+    expect(clone.normalMap.anisotropy).toBe(8);
+    expect(clone.roughnessMap.anisotropy).toBe(8);
   });
 });

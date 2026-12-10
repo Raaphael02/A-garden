@@ -438,7 +438,7 @@ function BlossomHead({
 export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
   const bank = useMemo(() => getFlowerGeometryBank(), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
-  const soilTex = useMemo(() => getProceduralTextureSet('meadow', 1, 1), []);
+  const soilTex = useMemo(() => getProceduralTextureSet('earth', 1, 1), []);
   const species = getPlantSpecies(plant.speciesId);
   const selectedPlantId = useGameStore((state) => state.selectedPlantId);
   const breedingSourcePlantId = useGameStore(
@@ -670,8 +670,10 @@ export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
                   ? '#645240'
                   : '#7f6c56'
           }
+          map={soilTex.map}
           normalMap={soilTex.normalMap}
           normalScale={SOIL_NORMAL_SCALE}
+          roughnessMap={soilTex.roughnessMap}
           roughness={THREE.MathUtils.lerp(0.95, 0.48, moistureRatio)}
           metalness={0.0}
         />

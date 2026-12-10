@@ -14,6 +14,7 @@ import {
   getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
   isWeatherRaining,
+  isWeatherSnowing,
   resolveAtmosphereFrame,
 } from './atmosphereCatalog';
 import {
@@ -622,7 +623,7 @@ export function MeadowWildlife() {
         cfg.habitat === 'pond'
           ? areaId === 'first-meadow'
           : areaId === 'whispering-brook';
-      if (isWeatherRaining(resolvedWeather) || !inHabitat) {
+      if (isWeatherRaining(resolvedWeather) || isWeatherSnowing(resolvedWeather) || !inHabitat) {
         group.visible = false;
         continue;
       }
