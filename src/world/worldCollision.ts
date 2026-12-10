@@ -428,7 +428,7 @@ function getInteractiveAreaCircles(areaId: AreaId): CircleCollider[] {
       circles.push({
         x: o.x,
         z: o.z,
-        radius: 0.38,
+        radius: o.colliderRadius ?? 0.38,
         height: 0.85,
         minActorY: o.absoluteY !== undefined ? o.absoluteY - 0.85 : undefined,
       });

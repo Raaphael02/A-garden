@@ -28,11 +28,15 @@ import { GREENHOUSE_RADIUS } from '../weatherShelter';
 import {
   getGreenhouseVentGlassGap,
   getHammockFabricLocalY,
+  GREENHOUSE_GLAZING_RING_ROT_Y,
   GREENHOUSE_GLASS_BOTTOM_Y,
   GREENHOUSE_GLASS_RADIUS,
   GREENHOUSE_GLASS_TOP_Y,
   GREENHOUSE_VENT_BOTTOM_Y,
   GREENHOUSE_VENT_TOP_Y,
+  GREENHOUSE_WALL_THETA_LENGTH,
+  GREENHOUSE_WALL_THETA_START,
+  isGreenhouseEntrancePhi,
   HAMMOCK_ANCHOR_LOCAL_Y,
   HAMMOCK_HALF_WIDTH,
   HAMMOCK_POS,
@@ -72,6 +76,10 @@ import {
   createTaperedBranchGeometry,
   getSoftGlowHaloTexture,
 } from '../organicGeometries';
+import {
+  ForgedLanternProp,
+  PergolaFrameProp,
+} from '../props/QualityProps';
 import {
   BookRow,
   CasementSash,
@@ -392,7 +400,6 @@ function EveningFieldScenery() {
   const pergolaRightY = useMemo(() => getAreaHeight('evening-field', 1.8, -3.8), []);
   const pergolaBaseY = Math.min(pergolaLeftY, pergolaRightY) - 0.04;
 
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
 
@@ -507,73 +514,10 @@ function EveningFieldScenery() {
     <group>
       {/* Romantic Wooden Pergola Archway (posts align with placementValidation at ±1.8, -3.8) */}
       <group position={[0, pergolaBaseY, -3.8]}>
-        {/* Left timber column + stone plinth */}
-        <mesh position={[-1.8, 0.12, 0]} castShadow receiveShadow>
-          <boxGeometry args={[0.38, 0.24, 0.38]} />
-          <meshStandardMaterial
-            color="#b4ac9c"
-            map={stoneTex.map}
-            normalMap={stoneTex.normalMap}
-            normalScale={SHARED_STONE_N}
-            roughness={0.9}
-          />
-        </mesh>
-        <mesh position={[-1.8, 1.35, 0]} castShadow receiveShadow>
-          <boxGeometry args={[0.2, 2.4, 0.2]} />
-          <meshStandardMaterial
-            color="#886448"
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            normalScale={SHARED_WOOD_N}
-            roughness={0.85}
-          />
-        </mesh>
-
-        {/* Right timber column + stone plinth */}
-        <mesh position={[1.8, 0.12, 0]} castShadow receiveShadow>
-          <boxGeometry args={[0.38, 0.24, 0.38]} />
-          <meshStandardMaterial
-            color="#b4ac9c"
-            map={stoneTex.map}
-            normalMap={stoneTex.normalMap}
-            normalScale={SHARED_STONE_N}
-            roughness={0.9}
-          />
-        </mesh>
-        <mesh position={[1.8, 1.35, 0]} castShadow receiveShadow>
-          <boxGeometry args={[0.2, 2.4, 0.2]} />
-          <meshStandardMaterial
-            color="#886448"
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            normalScale={SHARED_WOOD_N}
-            roughness={0.85}
-          />
-        </mesh>
-
-        {/* Overhead lintel & sculpted rafters */}
-        <mesh position={[0, 2.52, 0]} castShadow>
-          <boxGeometry args={[4.25, 0.18, 0.26]} />
-          <meshStandardMaterial
-            color="#7a593f"
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            normalScale={SHARED_WOOD_N}
-            roughness={0.84}
-          />
-        </mesh>
-        {[-1.4, -0.7, 0, 0.7, 1.4].map((rx, idx) => (
-          <mesh key={`rafter-${idx}`} position={[rx, 2.66, 0]} castShadow>
-            <boxGeometry args={[0.1, 0.1, 0.92]} />
-            <meshStandardMaterial
-              color="#8b674b"
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              normalScale={SHARED_WOOD_N}
-              roughness={0.85}
-            />
-          </mesh>
-        ))}
+        {/* Paket D: Gebälk mit Kapitellen, Kniebändern, Holznägeln und
+            gestuften Sparrenfüßen statt glatter Boxen (Pfostenmaße und
+            -positionen unverändert, Collider bei ±1.8) */}
+        <PergolaFrameProp />
 
         {/* Forged iron eyehooks on pergola column front faces below lintel */}
         {[-1.72, 1.72].map((hx, idx) => (
@@ -623,35 +567,20 @@ function EveningFieldScenery() {
           </mesh>
         ))}
 
-        {/* Two Hanging Pergola Lanterns */}
+        {/* Two Hanging Pergola Lanterns (Paket D: geschmiedete Laterne
+            mit Kerze statt Sechskant-Prisma; Lichtsteuerung unverändert) */}
         {[-1.15, 1.15].map((lx, idx) => (
           <group key={`pergola-lantern-${idx}`} position={[lx, 2.24, 0]}>
-            <mesh position={[0, 0.16, 0]}>
-              <cylinderGeometry args={[0.015, 0.015, 0.3, 6]} />
-              <meshStandardMaterial color="#3d3732" metalness={0.7} roughness={0.35} />
-            </mesh>
-            <mesh position={[0, -0.02, 0]}>
-              <cylinderGeometry args={[0.1, 0.08, 0.18, 6]} />
-              <meshStandardMaterial
-                ref={idx === 0 ? lanternGlassARef : lanternGlassBRef}
-                color="#fff3ce"
-                emissive="#ffca72"
-                emissiveIntensity={0.8}
-                roughness={0.25}
+            <ForgedLanternProp glassRef={idx === 0 ? lanternGlassARef : lanternGlassBRef}>
+              <pointLight
+                ref={idx === 0 ? lanternLightARef : lanternLightBRef}
+                position={[0, -0.05, 0.1]}
+                color="#ffd28a"
+                intensity={0.5}
+                distance={5.5}
+                decay={2}
               />
-            </mesh>
-            <mesh position={[0, 0.09, 0]}>
-              <coneGeometry args={[0.13, 0.09, 6]} />
-              <meshStandardMaterial color="#3d3732" metalness={0.65} roughness={0.4} />
-            </mesh>
-            <pointLight
-              ref={idx === 0 ? lanternLightARef : lanternLightBRef}
-              position={[0, -0.05, 0.1]}
-              color="#ffd28a"
-              intensity={0.5}
-              distance={5.5}
-              decay={2}
-            />
+            </ForgedLanternProp>
           </group>
         ))}
       </group>
@@ -938,8 +867,7 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
       const mullions: BoxTransform[] = [];
       for (let i = 0; i < 24; i++) {
         const angle = (i / 24) * Math.PI * 2;
-        const deg = ((angle * 180) / Math.PI) % 360;
-        if (deg > 62 && deg < 118) continue; // Südeingang
+        if (isGreenhouseEntrancePhi(angle)) continue; // Südeingang
         mullions.push({
           position: [Math.cos(angle) * (radius - 0.02), 1.98, Math.sin(angle) * (radius - 0.02)],
           rotation: [0, Math.PI / 2 - angle, 0],
@@ -971,8 +899,7 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
       const stones: BoxTransform[] = [];
       for (let i = 0; i < 44; i++) {
         const angle = (i / 44) * Math.PI * 2;
-        const deg = ((angle * 180) / Math.PI) % 360;
-        if (deg > 68 && deg < 112) continue;
+        if (isGreenhouseEntrancePhi(angle)) continue; // Südeingang
         for (let course = 0; course < 2; course++) {
           const a = angle + course * 0.07;
           stones.push({
@@ -1023,7 +950,9 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
 
   return (
     <group>
-      {/* Low octagonal sandstone plinth base with open south entrance gap */}
+      {/* Low octagonal sandstone plinth base with open south entrance gap.
+          Theta-Start aus placementGeometry: Zylinder-Theta != Phi,
+          sonst liegt die Lücke im Osten statt am Südeingang. */}
       <mesh position={[0, 0.16, 0]} receiveShadow castShadow>
         <cylinderGeometry
           args={[
@@ -1033,8 +962,8 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
             40,
             1,
             true,
-            (5 * Math.PI) / 8,
-            (7 * Math.PI) / 4,
+            GREENHOUSE_WALL_THETA_START,
+            GREENHOUSE_WALL_THETA_LENGTH,
           ]}
         />
         <meshStandardMaterial
@@ -1130,7 +1059,7 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
         <meshStandardMaterial color="#364a42" roughness={0.42} metalness={0.62} />
       </mesh>
       {[1.15, 1.98, 2.78].map((ringY, rIdx) => (
-        <group key={`gh-glazing-ring-${rIdx}`} rotation={[0, (-112.5 * Math.PI) / 180, 0]}>
+        <group key={`gh-glazing-ring-${rIdx}`} rotation={[0, GREENHOUSE_GLAZING_RING_ROT_Y, 0]}>
           <mesh position={[0, ringY, 0]} rotation={[Math.PI / 2, 0, 0]}>
             <torusGeometry args={[radius - 0.02, 0.032, 8, 64, (7 * Math.PI) / 4]} />
             <meshStandardMaterial color="#364a42" roughness={0.42} metalness={0.62} />
@@ -1162,8 +1091,8 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
           Fluegel in einer echten Oeffnung sitzt statt vor dem Glas. */}
       {(() => {
         const gap = getGreenhouseVentGlassGap();
-        const wallStart = (5 * Math.PI) / 8;
-        const wallLength = (7 * Math.PI) / 4;
+        const wallStart = GREENHOUSE_WALL_THETA_START;
+        const wallLength = GREENHOUSE_WALL_THETA_LENGTH;
         const bands: Array<{
           centerY: number;
           height: number;

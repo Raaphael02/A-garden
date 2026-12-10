@@ -180,6 +180,33 @@ export function getStarGardenBowlPositions(): {
   return { food: [food.x, food.z], water: [water.x, water.z] };
 }
 
+/**
+ * Sternengarten-Truhe westlich des Mondbeckens, Schlossseite (+Z lokal)
+ * zum Becken gedreht. Bis zu diesem Fix existierte im Code keine Truhe
+ * im Sternengarten (nur Baumhaus- und Dachbodentruhe); sie wird als
+ * katalogisiertes Openable (`open-sg-chest`, kind 'chest') gerendert,
+ * dessen Gruppenursprung auf der Geländehöhe liegt
+ * (resolvePropWorldY ohne absoluteY). Die Maße unten spiegeln das
+ * gemeinsame Truhenmodell (Korpus 0,76 × 0,42 × 0,46 m, Mitte y = 0,22),
+ * damit Unterkante und Collider ohne Browser prüfbar sind.
+ */
+export const STAR_GARDEN_CHEST_POS = { x: -4.35, z: -1.55 } as const;
+export const STAR_GARDEN_CHEST_ROT_Y = Math.atan2(
+  -STAR_GARDEN_CHEST_POS.x,
+  -STAR_GARDEN_CHEST_POS.z,
+);
+export const STAR_GARDEN_CHEST = {
+  halfWidth: 0.38,
+  /** inkl. Eisenbänder (0,485 m tief) */
+  halfDepth: 0.2425,
+  /** Korpusunterkante über dem Gruppenursprung (= Geländehöhe) */
+  bodyBottomLocalY: 0.01,
+  /** Oberkante des geschlossenen Deckels über dem Ursprung */
+  height: 0.53,
+  /** deckt die Grundfläche inkl. Ecken ab (Halbdiagonale ≈ 0,45 m) */
+  colliderRadius: 0.45,
+} as const;
+
 // ---------------------------------------------------------------------------
 // 6. Gewächshaus-Lüftungsklappe in der Glaswand
 // ---------------------------------------------------------------------------
@@ -190,6 +217,42 @@ export const GREENHOUSE_GLASS_BOTTOM_Y = 0.355;
 export const GREENHOUSE_GLASS_TOP_Y = 3.605;
 /** Horizontale Sprossenringe der Verglasung. */
 export const GREENHOUSE_GLAZING_RING_YS = [1.15, 1.98, 2.78] as const;
+
+/**
+ * Südeingang des Gewächshauses. Zwei Winkelkonventionen treffen hier
+ * aufeinander und wurden früher verwechselt (Lücke lag 90° versetzt
+ * im Osten statt im Süden):
+ * - Phi: x = r·cos(phi), z = r·sin(phi) — Tür, Weg, Säulen und
+ *   Sprossenpfosten rechnen so; Süden (+Z) ist phi = 90°.
+ * - Theta (Three.js CylinderGeometry): x = r·sin(theta),
+ *   z = r·cos(theta), also phi = 90° − theta; Süden ist theta = 0°.
+ * Die Eingangslücke ist 45° breit und wird von den Säulen bei
+ * phi = 67,5° und 112,5° flankiert. Als Zylinderwand (315°) beginnt
+ * sie deshalb bei theta = +22,5° — nicht bei 112,5°, was die Lücke
+ * auf phi = 0° (Osten, +X) legte, während Tür/Weg im Süden stehen.
+ */
+export const GREENHOUSE_ENTRANCE_PHI = Math.PI / 2;
+export const GREENHOUSE_ENTRANCE_HALF_ANGLE = Math.PI / 8;
+export const GREENHOUSE_WALL_THETA_START = Math.PI / 8;
+export const GREENHOUSE_WALL_THETA_LENGTH = (7 * Math.PI) / 4;
+/**
+ * rotY der Sprossenring-Gruppe (Torus-Bogen 315°): Die Bogenlücke
+ * liegt nach der X-Drehung des Torus bei phi = −22,5° und wird durch
+ * rotY = −112,5° auf phi = 90° (Süden) gedreht (phi' = phi − rotY).
+ */
+export const GREENHOUSE_GLAZING_RING_ROT_Y = (-112.5 * Math.PI) / 180;
+
+/** Phi (x = r·cos, z = r·sin) zu einem Zylinder-Theta. */
+export function greenhouseThetaToPhi(theta: number): number {
+  return Math.PI / 2 - theta;
+}
+
+/** Liegt phi in der Eingangslücke (Sprossen/Sockelsteine auslassen)? */
+export function isGreenhouseEntrancePhi(phi: number): boolean {
+  const deg = ((phi * 180) / Math.PI) % 360;
+  const normalized = deg < 0 ? deg + 360 : deg;
+  return Math.abs(normalized - 90) <= 22.5;
+}
 
 /**
  * Die Klappe sitzt in einem Verglasungsfeld der Nordwand: mittig
@@ -228,7 +291,14 @@ export function getGreenhouseVentGlassGap(): {
   thetaStart: number;
   thetaLength: number;
 } {
-  const centerTheta = Math.PI / 2 - GREENHOUSE_VENT_FIELD_ANGLE;
+  // Auf [0, 2π) normieren: 90° − 277,5° = −187,5° ist dieselbe
+  // Richtung wie 172,5°, lag aber außerhalb des Wandbereichs
+  // [thetaStart, thetaStart + 315°]. Die Glasband-Segmente links und
+  // rechts der Aussparung bekamen dadurch negative bzw. > 360° lange
+  // Theta-Längen und überdeckten Eingang und Klappe mit Glas.
+  const rawCenterTheta = Math.PI / 2 - GREENHOUSE_VENT_FIELD_ANGLE;
+  const centerTheta =
+    ((rawCenterTheta % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
   const halfAngle =
     GREENHOUSE_VENT_WIDTH / 2 / GREENHOUSE_GLASS_RADIUS + 0.004;
   return {

@@ -32,6 +32,13 @@ import {
   WORLD_PLAYABLE_RADIUS,
 } from './cameraPresets';
 import { cameraFovForAspect } from '../ui/responsiveLayout';
+import {
+  applyControlLimits,
+  houseFollowTarget,
+  readControlLimits,
+  shouldSnapCameraOnFloorChange,
+  TRANSITION_CONTROL_LIMITS,
+} from './atticCamera';
 
 interface GardenCameraProps {
   isSoftwareGl: boolean;
@@ -281,12 +288,12 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
         const houseGroundY =
           getFirstMeadowHeight(GARDEN_HOUSE_CENTER.x, GARDEN_HOUSE_CENTER.z) -
           0.04;
-        _goalTarget.set(
-          characterMotionState.x,
-          characterMotionState.y +
-            (initialState.gardenHouseFloor === 'attic' ? 0.82 : 0.96),
-          characterMotionState.z,
+        const initialTarget = houseFollowTarget(
+          characterMotionState,
+          initialState.gardenHouseFloor,
+          true,
         );
+        _goalTarget.set(initialTarget.x, initialTarget.y, initialTarget.z);
         findBestIndoorGardenHouseCameraPose(
           _goalTarget,
           characterMotionState.yaw,
@@ -410,6 +417,61 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
     }
     if (cameraMode !== 'character' || photoModeActive) return;
 
+    // Etagenwechsel: Die Figur teleportiert per Leiter, also Target
+    // und Kamera sofort auf die Figur bzw. eine geprüfte Innenpose
+    // der neuen Etage setzen. Ein Glide würde Target und Kamera
+    // durch die Geschossdecke ziehen und auf einen Punkt in der
+    // Geometrie schauen lassen.
+    if (
+      shouldSnapCameraOnFloorChange({
+        prevFloor,
+        nextFloor: gardenHouseFloor,
+        playerInsideHouse: playerInsideGardenHouse,
+        followMode: true,
+      })
+    ) {
+      const controls = controlsRef.current;
+      if (controls) {
+        const houseGroundY =
+          getFirstMeadowHeight(GARDEN_HOUSE_CENTER.x, GARDEN_HOUSE_CENTER.z) -
+          0.04;
+        const target = houseFollowTarget(
+          characterMotionState,
+          gardenHouseFloor,
+          true,
+        );
+        _goalTarget.set(target.x, target.y, target.z);
+        findBestIndoorGardenHouseCameraPose(
+          _goalTarget,
+          characterMotionState.yaw,
+          houseGroundY,
+          gardenHouseFloor,
+          _goalPosition,
+        );
+        clampCameraInsideGardenHouse(
+          _goalPosition,
+          houseGroundY,
+          gardenHouseFloor,
+        );
+        camera.position.copy(_goalPosition);
+        controls.target.copy(_goalTarget);
+        _prevFollowTargetPos.copy(_goalTarget);
+        followAnchorInitializedRef.current = true;
+        interiorGlideActiveRef.current = false;
+        exteriorExitGlideRef.current = false;
+        recenterActiveRef.current = false;
+        obstructionScaleRef.current = 1;
+        appliedObstructionScaleRef.current = 1;
+        // Grenzen kurz öffnen, damit controls.update() die geprüfte
+        // Pose nicht per Mindestdistanz/Polarwinkel wieder verzieht.
+        const savedLimits = readControlLimits(controls);
+        applyControlLimits(controls, TRANSITION_CONTROL_LIMITS);
+        controls.update();
+        applyControlLimits(controls, savedLimits);
+        return;
+      }
+    }
+
     if (playerInsideGardenHouse) {
       interiorGlideActiveRef.current = true;
       exteriorExitGlideRef.current = false;
@@ -420,7 +482,7 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
       exteriorExitGlideRef.current = true;
       recenterActiveRef.current = false;
     }
-  }, [playerInsideGardenHouse, gardenHouseFloor, cameraMode, photoModeActive]);
+  }, [playerInsideGardenHouse, gardenHouseFloor, cameraMode, photoModeActive, camera]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -526,16 +588,17 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
         );
       }
 
+      const followAnchor = houseFollowTarget(
+        characterMotionState,
+        state.gardenHouseFloor,
+        insideHouse,
+      );
       _followTargetPos.set(
-        characterMotionState.x,
-        characterMotionState.y +
-          (insideHouse
-            ? state.gardenHouseFloor === 'attic'
-              ? 0.82
-              : 0.96
-            : FOLLOW_TARGET_HEIGHT + skyGazeLiftRef.current) +
+        followAnchor.x,
+        followAnchor.y +
+          (insideHouse ? 0 : skyGazeLiftRef.current) +
           herbSwayY,
-        characterMotionState.z,
+        followAnchor.z,
       );
 
       if (interiorGlideActiveRef.current && insideHouse) {
@@ -821,7 +884,20 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
         characterVirtualInput.lookDeltaY = 0;
       }
 
+      const inCameraTransition =
+        interiorGlideActiveRef.current ||
+        exteriorExitGlideRef.current ||
+        recenterActiveRef.current;
+      const savedLimits = inCameraTransition
+        ? readControlLimits(controls)
+        : null;
+      if (savedLimits) {
+        applyControlLimits(controls, TRANSITION_CONTROL_LIMITS);
+      }
       controls.update();
+      if (savedLimits) {
+        applyControlLimits(controls, savedLimits);
+      }
 
       // Smoothly pull camera closer if solid walls, furniture, roof slopes, or terrain block sightline
       const rawObstruction = resolveCameraObstructionFraction(
@@ -852,7 +928,11 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
         appliedObstructionScaleRef.current = 1;
       }
 
-      if (insideHouse && !interiorGlideActiveRef.current) {
+      if (
+        insideHouse &&
+        (!interiorGlideActiveRef.current ||
+          isInsideGardenHouse(camera.position.x, camera.position.z, 0.08))
+      ) {
         clampCameraInsideGardenHouse(
           camera.position,
           houseGroundY,

@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type * as THREE from 'three';
 import {
+  createFirewoodStackGeometry,
   createLeafBladeGeometry,
+  createMeadowBirdNestGeometry,
+  createMeadowEggGeometry,
+  createMeadowFenceSegmentGeometry,
+  createMeadowFlowerClusterGeometry,
+  createMeadowMushroomCapGeometry,
+  createMeadowMushroomStemGeometry,
+  createShrubAccentClusterGeometry,
+  createTerracottaPotGeometry,
   createLeafShellGeometry,
   createOrganicBoulderGeometry,
   createOrganicFernGeometry,
@@ -248,5 +257,72 @@ describe('tapered branch with moss', () => {
     // Nordseite (lokal -Z) ist grüner als die Südseite
     expect(northGreen / northCount).toBeGreaterThan(southGreen / southCount + 0.05);
     branch.dispose();
+  });
+});
+
+describe('meadow replacement models (Paket E)', () => {
+  it('mushroom stem/cap keep old footprint, are seeded and painted', () => {
+    const stem = createMeadowMushroomStemGeometry(3.7);
+    const cap = createMeadowMushroomCapGeometry(3.7);
+    const capAgain = createMeadowMushroomCapGeometry(3.7);
+    const capOther = createMeadowMushroomCapGeometry(9.2);
+    const sb = bounds(stem);
+    const cb = bounds(cap);
+    expect(sb.maxY).toBeLessThan(0.13);
+    expect(sb.minY).toBeGreaterThan(-0.02);
+    expect(Math.max(Math.abs(sb.minX), sb.maxX)).toBeLessThan(0.075);
+    expect(cb.maxY).toBeLessThan(0.17);
+    expect(cb.minY).toBeGreaterThan(0.09);
+    expect(Math.max(Math.abs(cb.minX), cb.maxX)).toBeLessThan(0.075);
+    expect(stem.attributes.color).toBeDefined();
+    expect(cap.attributes.color).toBeDefined();
+    expect(positionArray(cap)).toEqual(positionArray(capAgain));
+    expect(positionArray(cap)).not.toEqual(positionArray(capOther));
+    [stem, cap, capAgain, capOther].forEach((g) => g.dispose());
+  });
+
+  it('fence, nest, egg, pot, flower cluster and firewood keep their footprint', () => {
+    const cases: Array<[THREE.BufferGeometry, number, number, number]> = [
+      // [geometry, max |x|, minY, maxY]
+      [createMeadowFenceSegmentGeometry(2.4), 0.88, -0.03, 0.78],
+      [createMeadowBirdNestGeometry(4.6), 0.25, -0.07, 0.1],
+      [createMeadowEggGeometry(7.1), 0.032, -0.04, 0.04],
+      [createTerracottaPotGeometry(3.3), 0.19, -0.17, 0.17],
+      [createMeadowFlowerClusterGeometry(5.5, '#e89ab0', 0.19), 0.26, -0.08, 0.26],
+      [createFirewoodStackGeometry(9.7), 0.25, -0.02, 0.58],
+    ];
+    for (const [geo, maxX, minY, maxY] of cases) {
+      const b = bounds(geo);
+      expect(Math.max(Math.abs(b.minX), b.maxX)).toBeLessThan(maxX);
+      expect(b.minY).toBeGreaterThan(minY);
+      expect(b.maxY).toBeLessThan(maxY);
+      expect(geo.attributes.color).toBeDefined();
+      expect(geo.attributes.position.count).toBeGreaterThan(100);
+      geo.dispose();
+    }
+  });
+
+  it('boulder carries moss vertex colours on top/north side', () => {
+    const geo = createOrganicBoulderGeometry(5.2, 0.46, 2);
+    const color = geo.attributes.color as THREE.BufferAttribute;
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    expect(color).toBeDefined();
+    let mossy = 0;
+    for (let i = 0; i < pos.count; i++) {
+      if (color.getY(i) > color.getX(i) + 0.04) mossy++;
+    }
+    expect(mossy).toBeGreaterThan(10);
+    geo.dispose();
+  });
+
+  it('shrub accents are buds with calyx, not plain spheres', () => {
+    const geo = createShrubAccentClusterGeometry(4.2);
+    const b = bounds(geo);
+    expect(b.maxY).toBeLessThan(0.7);
+    expect(Math.max(Math.abs(b.minX), b.maxX)).toBeLessThan(0.58);
+    expect(geo.attributes.color).toBeDefined();
+    // 11 Knospen + 55 Kelchblätter sind deutlich mehr als 11 Kugeln
+    expect(geo.attributes.position.count).toBeGreaterThan(900);
+    geo.dispose();
   });
 });

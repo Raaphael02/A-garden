@@ -37,7 +37,6 @@ import {
   InstancedBoxes,
   InstancedRidgeTiles,
   KneeBrace,
-  PlankDoor,
   Railing,
   RingHandle,
   ShutterPanel,
@@ -46,8 +45,17 @@ import {
   type BoxTransform,
 } from './architectureDetail';
 import { getProceduralTextureSet } from './proceduralTextures';
+import {
+  buildGardenHouseDoorLeafParts,
+  GARDEN_HOUSE_DOOR_GLASS,
+  GARDEN_HOUSE_DOOR_HANDLE,
+  GARDEN_HOUSE_DOOR_HINGE_YS,
+  GARDEN_HOUSE_DOOR_PIVOT_Z_OFFSET,
+  SOUTH_WINDOW_CURTAIN,
+} from './gardenHouseDoorCabinet';
 import { getFirstMeadowHeight } from './terrainMath';
 import { playGentleSurpriseSound } from '../audio/gentleSounds';
+import { TelescopeProp } from './props/TelescopeProp';
 
 const WALL_THEME_COLORS: Record<
   HouseWallTheme,
@@ -86,6 +94,108 @@ const ATTIC_MOTE_OFFSETS: ReadonlyArray<[number, number, number, number]> = [
   [-0.12, 1.28, 0.25, 5.0],
 ];
 
+/**
+ * Gartenhaus-Türblatt aus normalen Meshes (Planken, Friese, Riegel,
+ * echte Glasöffnung, Querleisten und Griffe auf beiden Seiten).
+ * Bewusst kein InstancedMesh und keine zustandsabhängige Farbe:
+ * Früher wechselte die Blattfarbe beim Öffnen, das instanzierte
+ * Planken-Mesh wurde dadurch neu aufgebaut, ohne dass seine
+ * Instanzmatrizen neu gesetzt wurden — übrig blieb eine 1x1x1-Kiste
+ * am Pivot und ein fehlendes Blatt.
+ */
+function GardenHouseDoorLeaf({ glassEmissive }: { glassEmissive: string }) {
+  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
+  const parts = useMemo(() => buildGardenHouseDoorLeafParts(), []);
+  const handle = GARDEN_HOUSE_DOOR_HANDLE;
+  return (
+    <group position={[0, 0, GARDEN_HOUSE_DOOR_PIVOT_Z_OFFSET]}>
+      {parts.map((part) => (
+        <mesh
+          key={part.name}
+          position={part.position}
+          castShadow
+          receiveShadow
+        >
+          <boxGeometry args={part.size} />
+          <meshStandardMaterial
+            color={part.side === 'core' ? '#6b4a30' : '#5d4029'}
+            map={woodTex.map}
+            normalMap={woodTex.normalMap}
+            roughness={0.8}
+          />
+        </mesh>
+      ))}
+      {/* Diagonalstrebe außen zwischen unterer und mittlerer Leiste */}
+      <mesh
+        position={[
+          GARDEN_HOUSE_DOOR_LEAF.width / 2,
+          0.4,
+          0.045,
+        ]}
+        rotation={[
+          0,
+          0,
+          Math.atan2(0.44, GARDEN_HOUSE_DOOR_LEAF.width - 0.1),
+        ]}
+        castShadow
+      >
+        <boxGeometry
+          args={[
+            Math.hypot(GARDEN_HOUSE_DOOR_LEAF.width - 0.1, 0.44),
+            0.09,
+            0.032,
+          ]}
+        />
+        <meshStandardMaterial
+          color="#5d4029"
+          map={woodTex.map}
+          normalMap={woodTex.normalMap}
+          roughness={0.8}
+        />
+      </mesh>
+      {/* Glas in der echten Öffnung; depthWrite aus, damit dahinter
+          nichts durchscheint bzw. falsch sortiert wird */}
+      <mesh
+        position={[
+          GARDEN_HOUSE_DOOR_GLASS.centerX,
+          GARDEN_HOUSE_DOOR_GLASS.centerY,
+          0,
+        ]}
+        renderOrder={2}
+      >
+        <boxGeometry
+          args={[
+            GARDEN_HOUSE_DOOR_GLASS.width,
+            GARDEN_HOUSE_DOOR_GLASS.height,
+            GARDEN_HOUSE_DOOR_GLASS.depth,
+          ]}
+        />
+        <meshPhysicalMaterial
+          color="#d7e6e2"
+          emissive={glassEmissive}
+          emissiveIntensity={0.3}
+          roughness={0.08}
+          clearcoat={1}
+          transparent
+          opacity={0.45}
+          depthWrite={false}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+      {/* Ringgriffe außen und innen */}
+      <RingHandle position={[handle.x, handle.y, handle.z]} radius={0.05} />
+      <group position={[handle.x, handle.y, -handle.z]} rotation={[0, Math.PI, 0]}>
+        <RingHandle position={[0, 0, 0]} radius={0.05} />
+      </group>
+      {/* Schlüsselschild außen */}
+      <mesh position={[handle.x, handle.y - 0.17, 0.068]} castShadow>
+        <boxGeometry args={[0.045, 0.09, 0.014]} />
+        <meshStandardMaterial color="#6e5a33" roughness={0.34} metalness={0.86} />
+      </mesh>
+    </group>
+  );
+}
+
 export function GardenHouseScene() {
   const doorPivotRef = useRef<THREE.Group>(null);
   const roofGroupRef = useRef<THREE.Group>(null);
@@ -114,7 +224,6 @@ export function GardenHouseScene() {
   const toggleGardenHouseWindows = useGameStore(
     (state) => state.toggleGardenHouseWindows,
   );
-  const gardenHouseDoorOpen = useGameStore((state) => state.gardenHouseDoorOpen);
   const gardenHouseFloor = useGameStore((state) => state.gardenHouseFloor);
   const houseInterior = useGameStore((state) => state.houseInterior);
   const setGardenHouseFloor = useGameStore((state) => state.setGardenHouseFloor);
@@ -1190,11 +1299,11 @@ export function GardenHouseScene() {
       </mesh>
 
       {/* Timber Door Jambs & Threshold */}
-      <mesh position={[doorLeftEdge - 0.01, GARDEN_HOUSE_FLOOR_LOCAL_Y + 0.86, wallZ]} castShadow>
+      <mesh position={[doorLeftEdge - 0.03, GARDEN_HOUSE_FLOOR_LOCAL_Y + 0.86, wallZ]} castShadow>
         <boxGeometry args={[0.06, GARDEN_HOUSE_DOOR_HEIGHT, wallT + 0.04]} />
         <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
       </mesh>
-      <mesh position={[doorRightEdge + 0.01, GARDEN_HOUSE_FLOOR_LOCAL_Y + 0.86, wallZ]} castShadow>
+      <mesh position={[doorRightEdge + 0.03, GARDEN_HOUSE_FLOOR_LOCAL_Y + 0.86, wallZ]} castShadow>
         <boxGeometry args={[0.06, GARDEN_HOUSE_DOOR_HEIGHT, wallT + 0.04]} />
         <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
       </mesh>
@@ -1319,16 +1428,22 @@ export function GardenHouseScene() {
       {/* Interactive Hinged Plank Entrance Door (Planken, Leisten, Beschläge) */}
       <group
         ref={doorPivotRef}
-        position={[GARDEN_HOUSE_DOOR_LEAF.pivotX, GARDEN_HOUSE_DOOR_LEAF.pivotY, wallZ]}
+        position={[
+          GARDEN_HOUSE_DOOR_LEAF.pivotX,
+          GARDEN_HOUSE_DOOR_LEAF.pivotY,
+          wallZ - GARDEN_HOUSE_DOOR_PIVOT_Z_OFFSET,
+        ]}
         onClick={handleDoorClick}
         {...pointerHandlers}
       >
-        <PlankDoor
-          width={GARDEN_HOUSE_DOOR_LEAF.width}
-          height={GARDEN_HOUSE_DOOR_LEAF.height}
-          color={gardenHouseDoorOpen ? '#7a5638' : '#6b4a30'}
-          glassEmissive={lightPalette.emissive}
-        />
+        <GardenHouseDoorLeaf glassEmissive={lightPalette.emissive} />
+        {/* Scharnierrollen exakt auf der Drehachse */}
+        {GARDEN_HOUSE_DOOR_HINGE_YS.map((hy) => (
+          <mesh key={`door-hinge-barrel-${hy}`} position={[0, hy, 0]} castShadow>
+            <cylinderGeometry args={[0.028, 0.028, 0.16, 10]} />
+            <meshStandardMaterial color="#3a3d40" roughness={0.42} metalness={0.82} />
+          </mesh>
+        ))}
       </group>
 
       {/* South Sunroom Double Window (Open 4-Bar Frame + Hinged Casements) */}
@@ -1371,10 +1486,48 @@ export function GardenHouseScene() {
         </group>
         {/* Leinen-Vorhänge innen, an den Seiten gerafft */}
         {[-1, 1].map((sd) => (
-          <group key={`curtain-s-${sd}`} position={[sd * 0.52, 0.06, -0.13]}>
+          <group
+            key={`curtain-s-${sd}`}
+            position={[sd * 0.52, 0.06, SOUTH_WINDOW_CURTAIN.zOffsetFromWallCenter]}
+          >
             <CurtainPanel width={0.24} height={0.8} color="#e7dcc6" />
           </group>
         ))}
+        {/* Vorhangstange mit Endknöpfen und Wandhaltern, an der die
+            Vorhänge hängen statt frei vor der Verkleidung zu schweben */}
+        <group
+          position={[
+            0,
+            SOUTH_WINDOW_CURTAIN.rodY - 1.56,
+            SOUTH_WINDOW_CURTAIN.zOffsetFromWallCenter,
+          ]}
+        >
+          <mesh rotation={[0, 0, Math.PI / 2]} castShadow>
+            <cylinderGeometry
+              args={[0.014, 0.014, SOUTH_WINDOW_CURTAIN.rodLength, 8]}
+            />
+            <meshStandardMaterial color="#6e5a33" roughness={0.36} metalness={0.84} />
+          </mesh>
+          {[-1, 1].map((sd) => (
+            <group key={`curtain-rod-end-${sd}`}>
+              <mesh
+                position={[sd * (SOUTH_WINDOW_CURTAIN.rodLength / 2 + 0.02), 0, 0]}
+                castShadow
+              >
+                <sphereGeometry args={[0.028, 10, 8]} />
+                <meshStandardMaterial color="#6e5a33" roughness={0.36} metalness={0.84} />
+              </mesh>
+              <mesh
+                position={[sd * 0.68, 0, 0.045]}
+                rotation={[Math.PI / 2, 0, 0]}
+                castShadow
+              >
+                <cylinderGeometry args={[0.01, 0.01, 0.09, 8]} />
+                <meshStandardMaterial color="#3a3d40" roughness={0.44} metalness={0.8} />
+              </mesh>
+            </group>
+          ))}
+        </group>
       </group>
       {/* Fensterläden Süd (an die Wand geklappt) */}
       {[-1, 1].map((sd) => (
@@ -1672,36 +1825,9 @@ export function GardenHouseScene() {
           }}
           {...pointerHandlers}
         >
-          {[0, 2.09, 4.18].map((ang, i) => (
-            <mesh
-              key={i}
-              position={[Math.cos(ang) * 0.12, 0.34, Math.sin(ang) * 0.12]}
-              rotation={[Math.sin(ang) * 0.22, 0, -Math.cos(ang) * 0.22]}
-              castShadow
-            >
-              <cylinderGeometry args={[0.016, 0.02, 0.72, 6]} />
-              <meshStandardMaterial color="#583c26" roughness={0.82} />
-            </mesh>
-          ))}
-          <mesh position={[0, 0.72, 0.06]} rotation={[-0.38, 0, 0]} castShadow>
-            <cylinderGeometry args={[0.055, 0.04, 0.56, 12]} />
-            <meshStandardMaterial color="#cda158" roughness={0.3} metalness={0.8} />
-          </mesh>
-          {/* Sucherfernrohr, Okular und Gabelmontierung */}
-          <mesh position={[0.075, 0.8, 0.1]} rotation={[-0.38, 0, 0]} castShadow>
-            <cylinderGeometry args={[0.016, 0.013, 0.3, 8]} />
-            <meshStandardMaterial color="#8a6f3f" roughness={0.32} metalness={0.82} />
-          </mesh>
-          <mesh position={[0, 0.6, -0.16]} rotation={[-0.38, 0, 0]}>
-            <cylinderGeometry args={[0.02, 0.026, 0.09, 8]} />
-            <meshStandardMaterial color="#3a3d40" roughness={0.4} metalness={0.8} />
-          </mesh>
-          {[-1, 1].map((sd) => (
-            <mesh key={`fork-${sd}`} position={[sd * 0.075, 0.62, 0]} castShadow>
-              <boxGeometry args={[0.025, 0.24, 0.05]} />
-              <meshStandardMaterial color="#583c26" roughness={0.8} />
-            </mesh>
-          ))}
+          {/* Hochwertiges Teleskop-Modell (Paket C); rotationY PI
+              erhaelt die bisherige Blickrichtung des Altmodells. */}
+          <TelescopeProp variant="attic" rotationY={Math.PI} />
         </group>
 
         {/* Old Gramophone / Music Crate on East Side */}

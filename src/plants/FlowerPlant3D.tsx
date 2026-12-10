@@ -762,6 +762,7 @@ export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
       {/* Soil Mound (gradually darkens and gains sheen with moisture level) */}
       <mesh geometry={bank.soilMound} receiveShadow castShadow>
         <meshStandardMaterial
+          vertexColors
           color={
             moistureRatio > 0.88
               ? '#36291e'
@@ -800,9 +801,13 @@ export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
           {/* Stage 1: Seed Pod & Emerging Tip */}
           {stage === 'seed' && (
             <group position={[0, 0.032, 0]}>
-              <mesh position={[0, 0.012, 0]} scale={[1.1, 0.8, 0.9]} castShadow>
-                <sphereGeometry args={[0.022, 8, 6]} />
-                <meshStandardMaterial color="#8c6745" roughness={0.88} />
+              <mesh
+                geometry={bank.seedPod}
+                position={[0, 0.012, 0]}
+                rotation={[0.4, 0.7, 0.25]}
+                castShadow
+              >
+                <meshStandardMaterial vertexColors color="#8c6745" roughness={0.88} />
               </mesh>
               <mesh
                 geometry={bank.sproutShoot}

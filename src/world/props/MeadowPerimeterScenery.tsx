@@ -30,11 +30,19 @@ import {
 import { ZoneStreamingSection } from '../areas/ZoneStreamingSection';
 import { FairyLightString } from './FairyLightString';
 import {
+  createFirewoodStackGeometry,
+  createMeadowBirdNestGeometry,
+  createMeadowEggGeometry,
+  createMeadowFenceSegmentGeometry,
+  createMeadowFlowerClusterGeometry,
+  createMeadowMushroomCapGeometry,
+  createMeadowMushroomStemGeometry,
   createOrganicBoulderGeometry,
   createOrganicShrubGeometry,
   createSculptedTreeCrownGeometry,
   createSculptedTreeTrunkGeometry,
   createShrubAccentClusterGeometry,
+  createTerracottaPotGeometry,
   type TreeSpeciesKind,
 } from '../organicGeometries';
 import { getProceduralTextureSet } from '../proceduralTextures';
@@ -51,36 +59,6 @@ import {
   MEADOW_HERO_TREE_POS,
   type MeadowTreeKind,
 } from './firstMeadowPropLayout';
-
-function createMushroomStemGeometry(): THREE.BufferGeometry {
-  const profile = [
-    new THREE.Vector2(0.0, 0.0),
-    new THREE.Vector2(0.022, 0.0),
-    new THREE.Vector2(0.017, 0.04),
-    new THREE.Vector2(0.013, 0.095),
-    new THREE.Vector2(0.016, 0.12),
-    new THREE.Vector2(0.0, 0.12),
-  ];
-  const geom = new THREE.LatheGeometry(profile, 10);
-  geom.computeVertexNormals();
-  geom.computeBoundingSphere();
-  return geom;
-}
-
-function createMushroomCapGeometry(): THREE.BufferGeometry {
-  const profile = [
-    new THREE.Vector2(0.0, 0.155),
-    new THREE.Vector2(0.028, 0.152),
-    new THREE.Vector2(0.052, 0.132),
-    new THREE.Vector2(0.062, 0.106),
-    new THREE.Vector2(0.022, 0.108),
-    new THREE.Vector2(0.0, 0.112),
-  ];
-  const geom = new THREE.LatheGeometry(profile, 12);
-  geom.computeVertexNormals();
-  geom.computeBoundingSphere();
-  return geom;
-}
 
 function getTreeColors(kind: MeadowTreeKind): { trunk: string; crown: string } {
   switch (kind) {
@@ -198,9 +176,9 @@ export function MeadowPerimeterScenery() {
   const crownRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const bushRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const bushDotRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
-  const mushroomStemsRef = useRef<THREE.InstancedMesh>(null);
-  const mushroomCapsRef = useRef<THREE.InstancedMesh>(null);
-  const rocksRef = useRef<THREE.InstancedMesh>(null);
+  const mushroomStemRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const mushroomCapRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const rockRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const atmosphereStateRef = useRef(createAtmosphereFrameState());
 
   const capabilities = useMemo(() => getGraphicsCapabilities(), []);
@@ -253,9 +231,47 @@ export function MeadowPerimeterScenery() {
     [bushBuckets, tier],
   );
   const bushDotsGeo = useMemo(() => createShrubAccentClusterGeometry(4.2), []);
-  const mushStemGeo = useMemo(() => createMushroomStemGeometry(), []);
-  const mushCapGeo = useMemo(() => createMushroomCapGeometry(), []);
-  const rockGeo = useMemo(() => createOrganicBoulderGeometry(5.2, 0.46), []);
+  // Zwei Pilz-Formvarianten (gebogener Stiel mit Ring/Lamellen,
+  // gewellter Hut mit Flocken) statt eines Lathe-Modells für alle
+  const mushroomGeos = useMemo(
+    () =>
+      [3.7, 9.2].map((seed) => ({
+        stem: createMeadowMushroomStemGeometry(seed),
+        cap: createMeadowMushroomCapGeometry(seed),
+      })),
+    [],
+  );
+  // Drei Felsvarianten mit Moos-Vertexfarben statt einer Form
+  const rockGeos = useMemo(
+    () =>
+      [5.2, 11.6, 17.9].map((seed) =>
+        createOrganicBoulderGeometry(seed, 0.46, tier === 'low' ? 2 : 3),
+      ),
+    [tier],
+  );
+  const fenceGeos = useMemo(
+    () => [2.4, 6.8].map((seed) => createMeadowFenceSegmentGeometry(seed)),
+    [],
+  );
+  const nestGeo = useMemo(() => createMeadowBirdNestGeometry(4.6), []);
+  const eggGeo = useMemo(() => createMeadowEggGeometry(7.1), []);
+  const potGeo = useMemo(() => createTerracottaPotGeometry(3.3), []);
+  const porchPlantGeos = useMemo(
+    () => [
+      createMeadowFlowerClusterGeometry(5.5, '#e89ab0', 0.19),
+      createMeadowFlowerClusterGeometry(8.9, '#f4d474', 0.19),
+    ],
+    [],
+  );
+  const wheelbarrowPlantGeos = useMemo(
+    () => [
+      createMeadowFlowerClusterGeometry(2.2, '#eb9fb2', 0.105),
+      createMeadowFlowerClusterGeometry(4.4, '#f6d57a', 0.105),
+      createMeadowFlowerClusterGeometry(6.6, '#cdb2ec', 0.105),
+    ],
+    [],
+  );
+  const firewoodGeo = useMemo(() => createFirewoodStackGeometry(9.7), []);
   const birdhouseGeos = useMemo(() => createWatertightBirdhouseGeometries(), []);
 
   const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
@@ -375,13 +391,6 @@ export function MeadowPerimeterScenery() {
     const bhPerchMat = new THREE.MeshStandardMaterial({ color: '#6e4f38', roughness: 0.84 });
     const bhRidgeMat = new THREE.MeshStandardMaterial({ color: '#4e3222', roughness: 0.78 });
 
-    const fencePostGeo = new THREE.CylinderGeometry(0.055, 0.068, 0.72, 7);
-    const fenceTopRailGeo = new THREE.BoxGeometry(1.68, 0.06, 0.055);
-    const fenceLowRailGeo = new THREE.BoxGeometry(1.68, 0.055, 0.05);
-    const fencePostMat = new THREE.MeshStandardMaterial({ color: '#6c4f39', roughness: 0.9 });
-    const fenceTopRailMat = new THREE.MeshStandardMaterial({ color: '#7d5d43', roughness: 0.86 });
-    const fenceLowRailMat = new THREE.MeshStandardMaterial({ color: '#75563e', roughness: 0.88 });
-
     return {
       lanternPedestalGeo,
       lanternPostGeo,
@@ -406,12 +415,6 @@ export function MeadowPerimeterScenery() {
       bhRoofMat,
       bhPerchMat,
       bhRidgeMat,
-      fencePostGeo,
-      fenceTopRailGeo,
-      fenceLowRailGeo,
-      fencePostMat,
-      fenceTopRailMat,
-      fenceLowRailMat,
     };
   }, [metalTex]);
 
@@ -605,54 +608,62 @@ export function MeadowPerimeterScenery() {
   }, [bushBuckets, bushGeos]);
 
   useEffect(() => {
-    const stems = mushroomStemsRef.current;
-    const caps = mushroomCapsRef.current;
-    if (!stems || !caps) return;
-
     const dummy = new THREE.Object3D();
     const stemTint = new THREE.Color('#efe4cf');
     const capTint = new THREE.Color();
-
-    mushroomInstances.forEach((m, idx) => {
-      dummy.position.set(m.x, m.y, m.z);
-      dummy.rotation.set(m.rotX, m.rotY, 0);
-      dummy.scale.setScalar(m.scale);
-      dummy.updateMatrix();
-
-      stems.setMatrixAt(idx, dummy.matrix);
-      stems.setColorAt(idx, stemTint);
-
-      caps.setMatrixAt(idx, dummy.matrix);
-      capTint.set(m.capColor);
-      caps.setColorAt(idx, capTint);
+    mushroomGeos.forEach((_, variant) => {
+      const stems = mushroomStemRefs.current[variant];
+      const caps = mushroomCapRefs.current[variant];
+      if (!stems || !caps) return;
+      let instanceIdx = 0;
+      mushroomInstances.forEach((m, idx) => {
+        if (idx % mushroomGeos.length !== variant) return;
+        dummy.position.set(m.x, m.y, m.z);
+        dummy.rotation.set(m.rotX, m.rotY, 0);
+        dummy.scale.setScalar(m.scale);
+        dummy.updateMatrix();
+        stems.setMatrixAt(instanceIdx, dummy.matrix);
+        stems.setColorAt(instanceIdx, stemTint);
+        caps.setMatrixAt(instanceIdx, dummy.matrix);
+        capTint.set(m.capColor);
+        caps.setColorAt(instanceIdx, capTint);
+        instanceIdx++;
+      });
+      stems.count = instanceIdx;
+      caps.count = instanceIdx;
+      stems.instanceMatrix.needsUpdate = true;
+      caps.instanceMatrix.needsUpdate = true;
+      if (stems.instanceColor) stems.instanceColor.needsUpdate = true;
+      if (caps.instanceColor) caps.instanceColor.needsUpdate = true;
+      stems.computeBoundingSphere();
+      caps.computeBoundingSphere();
     });
-
-    stems.instanceMatrix.needsUpdate = true;
-    caps.instanceMatrix.needsUpdate = true;
-    if (stems.instanceColor) stems.instanceColor.needsUpdate = true;
-    if (caps.instanceColor) caps.instanceColor.needsUpdate = true;
-    stems.computeBoundingSphere();
-    caps.computeBoundingSphere();
-  }, [mushroomInstances]);
+  }, [mushroomInstances, mushroomGeos]);
 
   useEffect(() => {
-    const mesh = rocksRef.current;
-    if (!mesh) return;
     const dummy = new THREE.Object3D();
     const tint = new THREE.Color();
-    rockInstances.forEach((r, idx) => {
-      dummy.position.set(r.x, r.y, r.z);
-      dummy.rotation.set(0.08, r.rotY, -0.06);
-      dummy.scale.setScalar(r.scale);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(idx, dummy.matrix);
-      tint.set(r.color);
-      mesh.setColorAt(idx, tint);
+    rockGeos.forEach((_, variant) => {
+      const mesh = rockRefs.current[variant];
+      if (!mesh) return;
+      let instanceIdx = 0;
+      rockInstances.forEach((r, idx) => {
+        if (idx % rockGeos.length !== variant) return;
+        dummy.position.set(r.x, r.y, r.z);
+        dummy.rotation.set(0.08, r.rotY, -0.06);
+        dummy.scale.setScalar(r.scale);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(instanceIdx, dummy.matrix);
+        tint.set(r.color);
+        mesh.setColorAt(instanceIdx, tint);
+        instanceIdx++;
+      });
+      mesh.count = instanceIdx;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
     });
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-  }, [rockInstances]);
+  }, [rockInstances, rockGeos]);
 
   useEffect(() => {
     return () => {
@@ -667,9 +678,18 @@ export function MeadowPerimeterScenery() {
   useEffect(() => {
     return () => {
       bushDotsGeo.dispose();
-      mushStemGeo.dispose();
-      mushCapGeo.dispose();
-      rockGeo.dispose();
+      mushroomGeos.forEach((geos) => {
+        geos.stem.dispose();
+        geos.cap.dispose();
+      });
+      rockGeos.forEach((geo) => geo.dispose());
+      fenceGeos.forEach((geo) => geo.dispose());
+      nestGeo.dispose();
+      eggGeo.dispose();
+      potGeo.dispose();
+      porchPlantGeos.forEach((geo) => geo.dispose());
+      wheelbarrowPlantGeos.forEach((geo) => geo.dispose());
+      firewoodGeo.dispose();
       birdhouseGeos.bodyGeo.dispose();
       birdhouseGeos.roofGeo.dispose();
       trunkMaterial.dispose();
@@ -680,9 +700,15 @@ export function MeadowPerimeterScenery() {
     };
   }, [
     bushDotsGeo,
-    mushStemGeo,
-    mushCapGeo,
-    rockGeo,
+    mushroomGeos,
+    rockGeos,
+    fenceGeos,
+    nestGeo,
+    eggGeo,
+    potGeo,
+    porchPlantGeos,
+    wheelbarrowPlantGeos,
+    firewoodGeo,
     birdhouseGeos,
     trunkMaterial,
     crownMaterial,
@@ -755,21 +781,30 @@ export function MeadowPerimeterScenery() {
         </group>
       ))}
 
-      {/* Instanced Woodland Mushroom Clusters */}
-      <instancedMesh
-        ref={mushroomStemsRef}
-        args={[mushStemGeo, undefined, mushroomInstances.length]}
-        castShadow
-      >
-        <meshStandardMaterial roughness={0.78} metalness={0.0} />
-      </instancedMesh>
-      <instancedMesh
-        ref={mushroomCapsRef}
-        args={[mushCapGeo, undefined, mushroomInstances.length]}
-        castShadow
-      >
-        <meshStandardMaterial roughness={0.58} metalness={0.02} />
-      </instancedMesh>
+      {/* Pilze in zwei Formvarianten: Stiel mit Ring/Lamellen,
+          gewellter Hut mit Flocken (Vertexfarben × Instanzfarbe) */}
+      {mushroomGeos.map((geos, variant) => (
+        <group key={`mushroom-variant-${variant}`}>
+          <instancedMesh
+            ref={(el) => {
+              mushroomStemRefs.current[variant] = el;
+            }}
+            args={[geos.stem, undefined, mushroomInstances.length]}
+            castShadow
+          >
+            <meshStandardMaterial vertexColors roughness={0.78} metalness={0.0} />
+          </instancedMesh>
+          <instancedMesh
+            ref={(el) => {
+              mushroomCapRefs.current[variant] = el;
+            }}
+            args={[geos.cap, undefined, mushroomInstances.length]}
+            castShadow
+          >
+            <meshStandardMaterial vertexColors roughness={0.58} metalness={0.02} />
+          </instancedMesh>
+        </group>
+      ))}
 
       {/* Cozy Garden Path & Porch Lanterns */}
       {FIRST_MEADOW_LANTERNS.map((lantern) => {
@@ -883,85 +918,90 @@ export function MeadowPerimeterScenery() {
         );
       })}
 
-      {/* Rustic Perimeter Split-Rail Border Segments */}
-      {FIRST_MEADOW_FENCES.map((seg) => {
+      {/* Zaunsegmente: verjüngte Pfosten mit Kappen, durchhängende
+          Riegel, Strebe und Stifte als gemergte Holzgeometrie */}
+      {FIRST_MEADOW_FENCES.map((seg, segIdx) => {
         const y = getFirstMeadowHeight(seg.x, seg.z) - 0.02;
         return (
-          <group
+          <mesh
             key={seg.id}
             position={[seg.x, y, seg.z]}
             rotation={[0, seg.rotY, 0]}
+            geometry={fenceGeos[segIdx % fenceGeos.length]}
+            castShadow
+            receiveShadow
           >
-            <mesh
-              position={[-0.75, 0.34, 0]}
-              geometry={sharedPropResources.fencePostGeo}
-              material={sharedPropResources.fencePostMat}
-              castShadow
-              receiveShadow
+            <meshStandardMaterial
+              vertexColors
+              color="#7d5d43"
+              map={woodTex.map}
+              normalMap={woodTex.normalMap}
+              roughnessMap={woodTex.roughnessMap}
+              aoMap={woodTex.aoMap}
+              aoMapIntensity={0.5}
+              roughness={0.88}
+              metalness={0.0}
             />
-            <mesh
-              position={[0.75, 0.34, 0]}
-              geometry={sharedPropResources.fencePostGeo}
-              material={sharedPropResources.fencePostMat}
-              castShadow
-              receiveShadow
-            />
-            <mesh
-              position={[0, 0.52, 0]}
-              geometry={sharedPropResources.fenceTopRailGeo}
-              material={sharedPropResources.fenceTopRailMat}
-              castShadow
-              receiveShadow
-            />
-            <mesh
-              position={[0, 0.28, 0]}
-              geometry={sharedPropResources.fenceLowRailGeo}
-              material={sharedPropResources.fenceLowRailMat}
-              castShadow
-              receiveShadow
-            />
-          </group>
+          </mesh>
         );
       })}
 
-      {/* Instanced Mossy Woodland Boulders */}
-      <instancedMesh
-        ref={rocksRef}
-        args={[rockGeo, undefined, rockInstances.length]}
-        castShadow
-        receiveShadow
-      >
-        <meshStandardMaterial
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          normalScale={stoneNormalScale}
-          roughnessMap={stoneTex.roughnessMap}
-          aoMap={stoneTex.aoMap}
-          aoMapIntensity={0.55}
-          roughness={0.9}
-          metalness={0.02}
-        />
-      </instancedMesh>
+      {/* Felsen in drei Formvarianten, facettiert-geglättet mit
+          Moos-Vertexfarben auf Ober-/Nordseite */}
+      {rockGeos.map((geo, variant) => (
+        <instancedMesh
+          key={`rock-variant-${variant}`}
+          ref={(el) => {
+            rockRefs.current[variant] = el;
+          }}
+          args={[geo, undefined, rockInstances.length]}
+          castShadow
+          receiveShadow
+        >
+          <meshStandardMaterial
+            vertexColors
+            map={stoneTex.map}
+            normalMap={stoneTex.normalMap}
+            normalScale={stoneNormalScale}
+            roughnessMap={stoneTex.roughnessMap}
+            aoMap={stoneTex.aoMap}
+            aoMapIntensity={0.55}
+            roughness={0.9}
+            metalness={0.02}
+          />
+        </instancedMesh>
+      ))}
 
-      {/* Cozy Bird Nests in Tree Forks */}
+      {/* Geflochtene Nester mit Zweigrand, Moosfutter und
+          gesprenkelten Eiern statt Torus/Scheibe/Kugeln */}
       {treeNests.map((nest) => (
         <group key={nest.id} position={[nest.x, nest.y, nest.z]}>
-          <mesh castShadow receiveShadow>
-            <torusGeometry args={[0.14, 0.045, 7, 14]} />
-            <meshStandardMaterial color="#75583a" roughness={0.95} />
-          </mesh>
-          <mesh position={[0, -0.02, 0]}>
-            <cylinderGeometry args={[0.13, 0.08, 0.05, 10]} />
-            <meshStandardMaterial color="#684c31" roughness={0.95} />
+          <mesh geometry={nestGeo} castShadow receiveShadow>
+            <meshStandardMaterial
+              vertexColors
+              color="#8a6a48"
+              map={barkTex.map}
+              normalMap={barkTex.normalMap}
+              normalScale={barkNormalScale}
+              roughnessMap={barkTex.roughnessMap}
+              aoMap={barkTex.aoMap}
+              aoMapIntensity={0.5}
+              roughness={0.95}
+            />
           </mesh>
           {[
             [-0.04, 0.015, 0.02],
             [0.045, 0.018, -0.02],
             [0, 0.012, -0.045],
           ].map(([ex, ey, ez], eIdx) => (
-            <mesh key={eIdx} position={[ex, ey, ez]} scale={[0.9, 1.25, 0.9]}>
-              <sphereGeometry args={[0.028, 8, 6]} />
-              <meshStandardMaterial color="#d8e7e4" roughness={0.42} />
+            <mesh
+              key={eIdx}
+              geometry={eggGeo}
+              position={[ex, ey, ez]}
+              rotation={[0.3, eIdx * 2.1, 0.18]}
+              scale={0.95}
+            >
+              <meshStandardMaterial vertexColors color="#d8e7e4" roughness={0.42} />
             </mesh>
           ))}
         </group>
@@ -1074,17 +1114,25 @@ export function MeadowPerimeterScenery() {
             <meshStandardMaterial color="#584333" roughness={0.94} />
           </mesh>
           {[
-            [-0.14, 0.52, 0.05, '#eb9fb2'],
-            [0.08, 0.54, -0.06, '#f6d57a'],
-            [0.14, 0.51, 0.08, '#739f61'],
-          ].map(([bx, by, bz, col], idx) => (
-            <mesh key={`wb-bloom-${idx}`} position={[bx as number, by as number, bz as number]} castShadow>
-              <icosahedronGeometry args={[0.095, 2]} />
+            [-0.14, 0.46, 0.05],
+            [0.08, 0.48, -0.06],
+            [0.14, 0.45, 0.08],
+          ].map(([bx, by, bz], idx) => (
+            <mesh
+              key={`wb-bloom-${idx}`}
+              geometry={wheelbarrowPlantGeos[idx]}
+              position={[bx, by, bz]}
+              castShadow
+              receiveShadow
+            >
               <meshStandardMaterial
-                color={col as string}
+                vertexColors
                 normalMap={foliageTex.normalMap}
                 normalScale={foliageNormalScale}
-                roughness={0.76}
+                roughnessMap={foliageTex.roughnessMap}
+                aoMap={foliageTex.aoMap}
+                aoMapIntensity={0.45}
+                roughness={0.8}
               />
             </mesh>
           ))}
@@ -1098,7 +1146,8 @@ export function MeadowPerimeterScenery() {
           </mesh>
         </group>
 
-        {/* Stacked Firewood Rack against East Cottage Wall */}
+        {/* Brennholzstapel: einzeln geschichtete Stämme mit
+            Jahresring-Enden und Rahmen statt Box-Block */}
         <group
           position={[
             -6.32,
@@ -1106,59 +1155,53 @@ export function MeadowPerimeterScenery() {
             -7.45,
           ]}
         >
-          <mesh position={[0, 0.28, 0]} castShadow receiveShadow>
-            <boxGeometry args={[0.36, 0.56, 0.92]} />
-            <meshStandardMaterial color="#5c422f" map={woodTex.map} roughness={0.92} />
+          <mesh geometry={firewoodGeo} castShadow receiveShadow>
+            <meshStandardMaterial
+              vertexColors
+              color="#a67c52"
+              map={barkTex.map}
+              normalMap={barkTex.normalMap}
+              normalScale={barkNormalScale}
+              roughnessMap={barkTex.roughnessMap}
+              aoMap={barkTex.aoMap}
+              aoMapIntensity={0.5}
+              roughness={0.9}
+            />
           </mesh>
-          {[0.14, 0.26, 0.38].map((ly, idx) => (
-            <mesh
-              key={`log-row-${idx}`}
-              position={[0.04, ly, (idx % 2 === 0 ? 1 : -1) * 0.16]}
-              rotation={[0, 0, Math.PI / 2]}
-              castShadow
-            >
-              <cylinderGeometry args={[0.065, 0.07, 0.38, 10]} />
-              <meshStandardMaterial
-                color="#a67c52"
-                map={barkTex.map}
-                normalMap={barkTex.normalMap}
-                normalScale={barkNormalScale}
-                roughness={0.88}
-              />
-            </mesh>
-          ))}
         </group>
 
-        {/* Terracotta Porch Flower Pots & Copper Watering Can */}
+        {/* Terrakottatöpfe mit Wulstrand/Untersetzer und
+            geschichteten Blumenclustern statt Zylinder + Kugeln */}
         {[
-          [-11.55, -4.35, '#e89ab0'],
-          [-7.55, -4.38, '#f4d474'],
-        ].map(([px, pz, col], idx) => (
+          [-11.55, -4.35],
+          [-7.55, -4.38],
+        ].map(([px, pz], idx) => (
           <group
             key={`porch-pot-${idx}`}
             position={[
-              px as number,
-              getFirstMeadowHeight(px as number, pz as number) - 0.02,
-              pz as number,
+              px,
+              getFirstMeadowHeight(px, pz) - 0.02,
+              pz,
             ]}
           >
-            <mesh position={[0, 0.16, 0]} castShadow receiveShadow>
-              <cylinderGeometry args={[0.17, 0.12, 0.32, 16]} />
-              <meshStandardMaterial color="#bc7352" roughness={0.82} />
+            <mesh geometry={potGeo} position={[0, 0.16, 0]} castShadow receiveShadow>
+              <meshStandardMaterial vertexColors color="#bc7352" roughness={0.82} />
             </mesh>
-            <mesh position={[0, 0.36, 0]} castShadow>
-              <icosahedronGeometry args={[0.18, 2]} />
+            <mesh
+              geometry={porchPlantGeos[idx]}
+              position={[0, 0.27, 0]}
+              castShadow
+              receiveShadow
+            >
               <meshStandardMaterial
-                color="#5b8e50"
-                map={foliageTex.map}
+                vertexColors
                 normalMap={foliageTex.normalMap}
                 normalScale={foliageNormalScale}
-                roughness={0.85}
+                roughnessMap={foliageTex.roughnessMap}
+                aoMap={foliageTex.aoMap}
+                aoMapIntensity={0.45}
+                roughness={0.82}
               />
-            </mesh>
-            <mesh position={[0.04, 0.48, 0.03]} castShadow>
-              <sphereGeometry args={[0.07, 10, 8]} />
-              <meshStandardMaterial color={col as string} roughness={0.62} />
             </mesh>
           </group>
         ))}
