@@ -164,7 +164,10 @@ export function InstancedBoxes({
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
-  }, [items]);
+    // geometry/material in den Deps: args-Wechsel (z. B. Tint) erzeugt ein
+    // neues InstancedMesh mit Identitätsmatrizen – ohne erneutes Setzen
+    // stünden alle Instanzen als 1×1×1-Kiste am Ursprung (Türblatt-Bug).
+  }, [items, geometry, material]);
 
   if (items.length === 0) return null;
   return (
@@ -327,7 +330,7 @@ export function InstancedRidgeTiles({ items }: { items: BoxTransform[] }) {
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
-  }, [items]);
+  }, [items, geometry, material]);
   if (items.length === 0) return null;
   return (
     <instancedMesh
@@ -540,6 +543,7 @@ export function GlassPane({
         clearcoatRoughness={0.08}
         envMapIntensity={1.5}
         transparent
+        depthWrite={false}
         opacity={opacity}
       />
     </mesh>

@@ -1,17 +1,114 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+
+/**
+ * Ersatzmodelle (Paket E): Erdhügel, Keimling, Knospe,
+ * Margeriten-Zentrum und Samen waren Kugel-/Kegel-Primitive und
+ * sind jetzt vollständig neue Geometrie. Grundmaße bleiben wie
+ * bisher, damit Wachstumsanimationen und Platzierung passen.
+ */
+function mergeFlowerParts(
+  parts: THREE.BufferGeometry[],
+): THREE.BufferGeometry {
+  const normalized = parts.map((part) =>
+    part.index ? part.toNonIndexed() : part,
+  );
+  const merged = mergeGeometries(normalized, false);
+  parts.forEach((part) => part.dispose());
+  normalized.forEach((part) => part.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function paintFlowerGeometry(
+  geo: THREE.BufferGeometry,
+  colorAt: (x: number, y: number, z: number) => [number, number, number],
+): THREE.BufferGeometry {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const [r, g, b] = colorAt(pos.getX(i), pos.getY(i), pos.getZ(i));
+    colors[i * 3] = r;
+    colors[i * 3 + 1] = g;
+    colors[i * 3 + 2] = b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
 
 function createSoilMoundGeometry(): THREE.BufferGeometry {
-  const geom = new THREE.SphereGeometry(0.14, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52);
-  const pos = geom.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const lump = 1 + 0.08 * Math.sin(x * 24 + z * 19);
-    pos.setXYZ(i, x * lump, y * 0.42 * lump, z * lump);
+  // Geschichteter Erdhügel: Ringprofil mit unregelmäßigem Rand,
+  // Rillen und einzelnen Erdklumpen statt glatter Kugelkappe.
+  // Radius ~0,14 m und Höhe ~0,06 m wie bisher.
+  const profile = [
+    new THREE.Vector2(0.0, 0.058),
+    new THREE.Vector2(0.045, 0.055),
+    new THREE.Vector2(0.085, 0.044),
+    new THREE.Vector2(0.115, 0.028),
+    new THREE.Vector2(0.136, 0.012),
+    new THREE.Vector2(0.144, 0.0),
+    new THREE.Vector2(0.13, -0.008),
+    new THREE.Vector2(0.0, -0.008),
+  ];
+  const mound = new THREE.LatheGeometry(profile, 28);
+  {
+    const pos = mound.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const r = Math.hypot(x, z);
+      const ang = Math.atan2(z, x);
+      const rim = Math.pow(r / 0.144, 2);
+      const lump =
+        1 +
+        rim * (0.07 * Math.sin(ang * 5 + 1.3) + 0.045 * Math.cos(ang * 9)) +
+        0.03 * Math.sin(x * 55 + z * 47);
+      const groove =
+        y > 0 ? 0.0035 * Math.sin(ang * 12 + r * 60) * rim : 0;
+      pos.setXYZ(i, x * lump, y + groove, z * lump);
+    }
+    mound.computeVertexNormals();
   }
-  geom.computeVertexNormals();
-  return geom;
+  paintFlowerGeometry(mound, (x, y, z) => {
+    const r = Math.hypot(x, z);
+    const shade =
+      THREE.MathUtils.lerp(1.08, 0.78, r / 0.144) *
+      (0.94 + 0.06 * Math.sin(x * 80 + z * 65));
+    return [shade, shade * 0.97, shade * 0.94];
+  });
+  const parts: THREE.BufferGeometry[] = [mound];
+
+  // Erdklumpen auf der Oberfläche
+  const clodSpots: Array<[number, number, number, number]> = [
+    [0.07, 0.036, 0.03, 0.02],
+    [-0.055, 0.04, 0.06, 0.016],
+    [0.02, 0.03, -0.085, 0.018],
+    [-0.095, 0.02, -0.035, 0.015],
+    [0.105, 0.016, -0.04, 0.014],
+    [-0.03, 0.048, -0.045, 0.013],
+  ];
+  clodSpots.forEach(([cx, cy, cz, cr], idx) => {
+    const clod = new THREE.IcosahedronGeometry(cr, 1);
+    const pos = clod.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const n =
+        1 + 0.22 * Math.sin(x * 160 + idx * 2.4) * Math.cos(z * 140 - idx);
+      pos.setXYZ(i, x * n * 1.15, y * n * 0.68, z * n * 0.95);
+    }
+    clod.computeVertexNormals();
+    paintFlowerGeometry(clod, (_x, y) => {
+      const shade = THREE.MathUtils.lerp(0.82, 1.14, (y / cr + 1) / 2);
+      return [shade, shade * 0.96, shade * 0.92];
+    });
+    clod.rotateY(idx * 1.37);
+    clod.translate(cx, cy, cz);
+    parts.push(clod);
+  });
+  return mergeFlowerParts(parts);
 }
 
 function createCurvedStemGeometry(height: number, bend: number): THREE.BufferGeometry {
@@ -322,8 +419,133 @@ function createHerbalBudGeometry(): THREE.BufferGeometry {
   return geom;
 }
 
+
+/**
+ * Keimling neu: gebogener Stiel mit zwei gegenüberstehenden
+ * Keimblättern und Triebknospe statt Kegel. Höhe ~0,085 m wie
+ * bisher, Ursprung am Boden.
+ */
+function createSproutShootGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const stemCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0.004, 0.03, 0.002),
+    new THREE.Vector3(0.001, 0.058, 0),
+  ]);
+  const stem = new THREE.TubeGeometry(stemCurve, 8, 0.006, 7, false);
+  stem.computeVertexNormals();
+  parts.push(stem);
+  for (const side of [0, Math.PI]) {
+    const cotyledon = createArchedLeafGeometry(0.062, 0.03);
+    cotyledon.rotateX(0.5);
+    cotyledon.rotateY(side + 0.35);
+    cotyledon.translate(0.001, 0.052, 0);
+    parts.push(cotyledon);
+  }
+  const tip = new THREE.SphereGeometry(0.009, 8, 6);
+  tip.scale(0.8, 1.5, 0.8);
+  tip.translate(0.001, 0.068, 0);
+  parts.push(tip);
+  return mergeFlowerParts(parts);
+}
+
+/**
+ * Geschlossene Knospe neu: sechs überlappende, gewölbte
+ * Blütenblätter, deren Spitzen zusammenlaufen, um einen
+ * gerippten Kern statt skalierter Kugel. Maße wie bisher:
+ * Breite ~0,075 m, Höhe ~0,13 m ab y≈-0,01.
+ */
+function createBudCapGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const core = new THREE.SphereGeometry(0.032, 12, 10);
+  {
+    const pos = core.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const ang = Math.atan2(z, x);
+      const rib = 1 + 0.06 * Math.sin(ang * 6);
+      const taper = y > 0 ? 1 - (y / 0.032) * 0.3 : 1;
+      pos.setXYZ(i, x * rib * taper, y * 1.7, z * rib * taper);
+    }
+    core.computeVertexNormals();
+  }
+  core.translate(0, 0.052, 0);
+  parts.push(core);
+  for (let i = 0; i < 6; i++) {
+    const petal = createTulipPetalGeometry();
+    petal.scale(0.62, 0.74, 0.62);
+    petal.rotateX(0.16);
+    petal.rotateY((i / 6) * Math.PI * 2 + 0.26);
+    petal.translate(
+      Math.sin((i / 6) * Math.PI * 2 + 0.26) * 0.014,
+      -0.004,
+      Math.cos((i / 6) * Math.PI * 2 + 0.26) * 0.014,
+    );
+    parts.push(petal);
+  }
+  return mergeFlowerParts(parts);
+}
+
+/**
+ * Margeriten-Zentrum neu: gewölbte Scheibe mit einzelnen
+ * Röhrenblüten in Spiralanordnung statt abgeflachter Kugel.
+ * Radius ~0,044 m wie bisher.
+ */
+function createDaisyCenterGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const domeProfile = [
+    new THREE.Vector2(0.0, 0.024),
+    new THREE.Vector2(0.02, 0.021),
+    new THREE.Vector2(0.036, 0.014),
+    new THREE.Vector2(0.044, 0.004),
+    new THREE.Vector2(0.042, -0.006),
+    new THREE.Vector2(0.0, -0.008),
+  ];
+  const dome = new THREE.LatheGeometry(domeProfile, 20);
+  dome.computeVertexNormals();
+  parts.push(dome);
+  for (let i = 0; i < 26; i++) {
+    const ang = i * 2.39996;
+    const dist = 0.036 * Math.sqrt((i + 0.5) / 26);
+    const floret = new THREE.SphereGeometry(0.0052, 6, 5);
+    floret.scale(0.85, 1.4, 0.85);
+    const domeY = 0.024 - Math.pow(dist / 0.044, 2) * 0.018;
+    floret.translate(Math.cos(ang) * dist, domeY, Math.sin(ang) * dist);
+    parts.push(floret);
+  }
+  return mergeFlowerParts(parts);
+}
+
+/**
+ * Samen neu: tropfenförmiger Körper mit Nahtrippe und
+ * Sprenkelung statt Kugel. Ersetzt die Inline-Kugel im
+ * Samen-Stadium von FlowerPlant3D.
+ */
+function createSeedPodGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(0.022, 14, 10);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const t = THREE.MathUtils.clamp((y / 0.022 + 1) / 2, 0, 1);
+    const taper = 1 - Math.pow(t, 2.4) * 0.45;
+    const seam = 1 + 0.05 * Math.exp(-Math.pow(x / 0.004, 2));
+    pos.setXYZ(i, x * taper * seam * 1.05, y * 1.18, z * taper * 0.88);
+  }
+  geo.computeVertexNormals();
+  return paintFlowerGeometry(geo, (x, y, z) => {
+    const speckle =
+      Math.sin(x * 620) * Math.cos(z * 540 + y * 300) > 0.55 ? 0.72 : 1.05;
+    return [speckle, speckle * 0.95, speckle * 0.88];
+  });
+}
+
 export interface FlowerGeometryBank {
   soilMound: THREE.BufferGeometry;
+  seedPod: THREE.BufferGeometry;
   sproutShoot: THREE.BufferGeometry;
   mainStem: THREE.BufferGeometry;
   tallStem: THREE.BufferGeometry;
@@ -349,15 +571,10 @@ let cachedBank: FlowerGeometryBank | null = null;
 export function getFlowerGeometryBank(): FlowerGeometryBank {
   if (cachedBank) return cachedBank;
 
-  const daisyCenter = new THREE.SphereGeometry(0.044, 14, 10);
-  daisyCenter.scale(1, 0.52, 1);
-
-  const budCap = new THREE.SphereGeometry(0.045, 12, 10);
-  budCap.scale(0.82, 1.45, 0.82);
-  budCap.translate(0, 0.055, 0);
-
-  const sproutShoot = new THREE.ConeGeometry(0.022, 0.085, 8);
-  sproutShoot.translate(0, 0.042, 0);
+  const daisyCenter = createDaisyCenterGeometry();
+  const budCap = createBudCapGeometry();
+  const sproutShoot = createSproutShootGeometry();
+  const seedPod = createSeedPodGeometry();
 
   const dewdrop = new THREE.SphereGeometry(0.012, 8, 6);
   dewdrop.scale(1, 0.72, 1);
@@ -366,6 +583,7 @@ export function getFlowerGeometryBank(): FlowerGeometryBank {
 
   cachedBank = {
     soilMound: createSoilMoundGeometry(),
+    seedPod,
     sproutShoot,
     mainStem: createCurvedStemGeometry(0.42, 0.028),
     tallStem: createCurvedStemGeometry(0.5, 0.022),

@@ -22,13 +22,13 @@ import {
 import {
   ColumnFluting,
   InstancedBoxes,
-  Railing,
   VoussoirArch,
   buildFoundationStoneLayout,
   buildMossSkirtLayout,
   currentArchitectureDetailTier,
   detailHash01,
 } from './architectureDetail';
+import { FallenLogsLayer, PavilionProp } from './props/QualityProps';
 import {
   getMonumentColliders,
   getMonumentVariant,
@@ -37,7 +37,6 @@ import {
 const N_BARK = new THREE.Vector2(0.85, 0.85);
 const N_FOLIAGE = new THREE.Vector2(0.45, 0.45);
 const N_STONE = new THREE.Vector2(0.78, 0.78);
-const N_WOOD = new THREE.Vector2(0.42, 0.42);
 
 interface BiomePalette {
   seed: number;
@@ -959,84 +958,22 @@ function DistantHillPavilion({
   x,
   z,
   rotY,
-  woodTex,
   roofColor,
 }: {
   areaId: AreaId;
   x: number;
   z: number;
   rotY: number;
-  woodTex: ReturnType<typeof getProceduralTextureSet>;
   roofColor: string;
 }) {
   const y = getAreaHeight(areaId, x, z) - 0.05;
   return (
     <ZoneStreamingSection centerX={x} centerZ={z} loadRadius={62}>
       <group position={[x, y, z]} rotation={[0, rotY, 0]}>
-        <mesh position={[0, 0.14, 0]} castShadow receiveShadow>
-          <cylinderGeometry args={[2.35, 2.55, 0.28, 8]} />
-          <meshStandardMaterial
-            color="#9a8d7a"
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            normalScale={N_WOOD}
-            roughness={0.88}
-          />
-        </mesh>
-        {[0, 1, 2, 3, 4, 5].map((i) => {
-          const ang = (i / 6) * Math.PI * 2;
-          return (
-            <mesh
-              key={`pav-post-${i}`}
-              position={[Math.cos(ang) * 1.85, 1.38, Math.sin(ang) * 1.85]}
-              castShadow
-            >
-              <cylinderGeometry args={[0.09, 0.11, 2.25, 8]} />
-              <meshStandardMaterial
-                color="#7c5b40"
-                map={woodTex.map}
-                normalMap={woodTex.normalMap}
-                normalScale={N_WOOD}
-                roughness={0.86}
-              />
-            </mesh>
-          );
-        })}
-        {/* Geländer zwischen den Pfosten (eine Seite als Eingang offen) */}
-        {[0, 1, 2, 3, 4].map((i) => {
-          const midAng = ((i + 0.5) / 6) * Math.PI * 2;
-          return (
-            <group
-              key={`pav-rail-${i}`}
-              position={[Math.cos(midAng) * 1.6, 0.28, Math.sin(midAng) * 1.6]}
-              rotation={[0, -midAng, 0]}
-            >
-              <Railing length={1.8} height={0.72} color="#7c5b40" tier={currentArchitectureDetailTier()} />
-            </group>
-          );
-        })}
-        <mesh position={[0, 2.95, 0]} castShadow>
-          <coneGeometry args={[2.55, 1.25, 8]} />
-          <meshStandardMaterial color={roofColor} roughness={0.78} />
-        </mesh>
-        {/* Laternenkette zur Dachunterseite (hing vorher frei) */}
-        <mesh position={[0, 2.52, 0]}>
-          <cylinderGeometry args={[0.014, 0.014, 0.42, 6]} />
-          <meshStandardMaterial color="#3c3730" roughness={0.45} metalness={0.7} />
-        </mesh>
-        <mesh position={[0, 2.36, 0]} castShadow>
-          <coneGeometry args={[0.2, 0.12, 10]} />
-          <meshStandardMaterial color="#4a3b2c" roughness={0.6} metalness={0.4} />
-        </mesh>
-        <mesh position={[0, 2.22, 0]}>
-          <sphereGeometry args={[0.16, 12, 10]} />
-          <meshStandardMaterial
-            color="#fff2cb"
-            emissive="#ffca6d"
-            emissiveIntensity={1.1}
-            roughness={0.25}
-          />
-        </mesh>
+        {/* Paket D: Plankendeck, gedrechselte Pfosten, Ringbalken,
+            Schindeldach und Schmiedelaterne statt Achteck-Scheibe,
+            glatter Zylinderpfosten und flachem Kegel */}
+        <PavilionProp roofColor={roofColor} />
       </group>
     </ZoneStreamingSection>
   );
@@ -1057,7 +994,6 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
 
   const trunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(41), []);
   const crownGeo = useMemo(() => createSculptedTreeCrownGeometry(43, 1.05), []);
@@ -1297,30 +1233,10 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         </instancedMesh>
       )}
 
-      {/* Mossy Fallen Logs along outer clearings */}
-      {outerData.fallenLogs.map((log, idx) => (
-        <group
-          key={`outer-log-${idx}`}
-          position={[log.x, log.y, log.z]}
-          rotation={[0, log.rotY, 0]}
-          scale={log.scale}
-        >
-          <mesh rotation={[0, 0, Math.PI / 2]} castShadow receiveShadow>
-            <cylinderGeometry args={[0.19, 0.23, 1.55, 10]} />
-            <meshStandardMaterial
-              color={log.color}
-              map={barkTex.map}
-              normalMap={barkTex.normalMap}
-              normalScale={N_BARK}
-              roughness={0.92}
-            />
-          </mesh>
-          <mesh position={[-0.22, 0.16, 0.04]} scale={[1.25, 0.36, 0.85]}>
-            <sphereGeometry args={[0.2, 8, 6]} />
-            <meshStandardMaterial color="#58844c" map={mossTex.map} roughness={0.95} />
-          </mesh>
-        </group>
-      ))}
+      {/* Mossy Fallen Logs (Paket D: verjüngte, gerippte Stämme mit
+          Schnittflächen, Wachstumsringen, Moos und Aststümpfen,
+          alle instanziert statt Zylinder+Kugel je Stamm) */}
+      <FallenLogsLayer logs={outerData.fallenLogs} />
 
       {/* Walkable Outer Horizon Landmarks */}
       <DistantMonument
@@ -1337,7 +1253,6 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         x={landmarkSetup.pavilion.x}
         z={landmarkSetup.pavilion.z}
         rotY={landmarkSetup.pavilion.rotY}
-        woodTex={woodTex}
         roofColor={landmarkSetup.pavilion.roof}
       />
     </group>

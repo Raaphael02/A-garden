@@ -15,6 +15,9 @@ import {
 import {
   GREENHOUSE_VENT_POS,
   GREENHOUSE_VENT_ROT_Y,
+  STAR_GARDEN_CHEST,
+  STAR_GARDEN_CHEST_POS,
+  STAR_GARDEN_CHEST_ROT_Y,
   HAMMOCK_POS,
   HAMMOCK_SEAT_YAW,
   HAMMOCK_SEAT_Y_OFFSET,
@@ -46,6 +49,8 @@ export interface InteractiveOpenableDef {
   kind: 'gate' | 'wicket-gate' | 'pasture-gate' | 'chest' | 'cabinet' | 'vent' | 'drawer';
   openLabel: string;
   closeLabel: string;
+  /** Kreis-Collider-Radius (Standard 0,38 m in worldCollision) */
+  colliderRadius?: number;
   /** World-space collider while closed (only for walkable gates) */
   closedCollider?: {
     halfWidth: number;
@@ -484,6 +489,24 @@ export const INTERACTIVE_OPENABLES: InteractiveOpenableDef[] = [
     inspectBody:
       'Ein frischer Waldduft strömt herein. Durch die geöffneten Läden blickst du direkt in das goldgrüne Kronendach der uralten Eiche.',
     absoluteY: TREEHOUSE_DECK_HEIGHT,
+  },
+  // Star Garden chest west of the moon basin (placementGeometry);
+  // no absoluteY -> group origin = terrain height, body bottom +0,01 m
+  {
+    id: 'open-sg-chest',
+    areaId: 'star-garden',
+    x: STAR_GARDEN_CHEST_POS.x,
+    z: STAR_GARDEN_CHEST_POS.z,
+    rotY: STAR_GARDEN_CHEST_ROT_Y,
+    title: 'Sternengarten-Truhe',
+    kind: 'chest',
+    openLabel: 'Truhe öffnen',
+    closeLabel: 'Truhe schließen',
+    inspectTitle: 'Sternenkarten der Sternenwächter',
+    inspectSubtitle: 'In der Truhe am Mondbecken',
+    inspectBody:
+      'Aufgerollte Karten zeigen Sternbilder, die es am echten Himmel nicht gibt – darunter „Vanessas Kranz“, sorgfältig in Silberstift nachgezogen.',
+    colliderRadius: STAR_GARDEN_CHEST.colliderRadius,
   },
   // Greenhouse seed drawers & side glass vent
   {

@@ -107,15 +107,86 @@ function createWildflowerBlossomGeometry(): THREE.BufferGeometry {
     sepal.translate(0, -0.006, 0);
     parts.push(tintGeometry(sepal, 0.45, 0.68, 0.4));
   }
-  const center = new THREE.SphereGeometry(0.021, 9, 7);
-  center.scale(1, 0.62, 1);
-  center.translate(0, 0.007, 0);
-  parts.push(tintGeometry(center, 0.98, 0.74, 0.36));
+  // Blütenzentrum als gewölbte Scheibe mit einzelnen Röhrenblüten
+  // (kleine Kuppeln) statt abgeflachter Kugel
+  const center = new THREE.SphereGeometry(0.02, 10, 7);
+  center.scale(1, 0.55, 1);
+  center.translate(0, 0.006, 0);
+  parts.push(tintGeometry(center, 0.9, 0.66, 0.3));
+  for (let i = 0; i < 9; i++) {
+    const ang = i * 2.39996;
+    const dist = i === 0 ? 0 : 0.007 + (i % 3) * 0.0045;
+    const floret = new THREE.SphereGeometry(0.0048, 6, 5);
+    floret.scale(0.85, 1.35, 0.85);
+    floret.translate(
+      Math.cos(ang) * dist,
+      0.015 - dist * 0.35,
+      Math.sin(ang) * dist,
+    );
+    parts.push(tintGeometry(floret, 1.05, 0.8, 0.38));
+  }
 
   const merged = mergeParts(parts);
   merged.translate(0.03, 0.285, 0.015);
   merged.computeBoundingSphere();
   return merged;
+}
+
+/** Vertexfarben per Funktion statt flachem Multiplikator. */
+function paintGeometryFn(
+  geo: THREE.BufferGeometry,
+  colorAt: (x: number, y: number, z: number) => [number, number, number],
+): THREE.BufferGeometry {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const [r, g, b] = colorAt(pos.getX(i), pos.getY(i), pos.getZ(i));
+    colors[i * 3] = r;
+    colors[i * 3 + 1] = g;
+    colors[i * 3 + 2] = b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
+/**
+ * Rohrkolben neu: verjüngtes Lathe-Profil mit feiner Ringstruktur
+ * (Samenhaare), Farbverlauf und spitz auslaufender Ähre statt
+ * Kapsel + Zylinder. Ursprung an der Kolbenbasis, Höhe ~0,3 m.
+ */
+function createCattailHeadGeometry(): THREE.BufferGeometry {
+  const profile = [
+    new THREE.Vector2(0.004, 0.0),
+    new THREE.Vector2(0.02, 0.012),
+    new THREE.Vector2(0.027, 0.05),
+    new THREE.Vector2(0.026, 0.11),
+    new THREE.Vector2(0.02, 0.155),
+    new THREE.Vector2(0.009, 0.175),
+    new THREE.Vector2(0.005, 0.22),
+    new THREE.Vector2(0.0035, 0.27),
+    new THREE.Vector2(0.0008, 0.305),
+  ];
+  const geo = new THREE.LatheGeometry(profile, 14);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const ang = Math.atan2(z, x);
+    // Feine Längs-/Ringstruktur des samtigen Kolbens
+    const fuzz =
+      y < 0.17
+        ? 1 + 0.045 * Math.sin(y * 260) + 0.03 * Math.sin(ang * 7 + y * 40)
+        : 1;
+    pos.setXYZ(i, x * fuzz, y, z * fuzz);
+  }
+  geo.computeVertexNormals();
+  return paintGeometryFn(geo, (_x, y) => {
+    if (y >= 0.175) return [0.66, 0.58, 0.4]; // strohige Ährenspitze
+    const t = THREE.MathUtils.clamp(y / 0.17, 0, 1);
+    const shade = THREE.MathUtils.lerp(0.34, 0.52, t);
+    return [shade, shade * 0.72, shade * 0.48];
+  });
 }
 
 function isBlockedPlacement(x: number, z: number): boolean {
@@ -178,12 +249,10 @@ function createPondReedGeometry(): THREE.BufferGeometry {
     parts.push(tintGeometry(stalk, 0.42, 0.6, 0.36));
 
     if (idx < 2) {
-      const head = new THREE.CapsuleGeometry(0.027, 0.14, 5, 8);
-      head.translate(ox + lean * h * 0.92, h * 0.9, oz);
-      parts.push(tintGeometry(head, 0.42, 0.3, 0.2));
-      const spike = new THREE.CylinderGeometry(0.003, 0.006, 0.12, 5);
-      spike.translate(ox + lean * h, h + 0.03, oz);
-      parts.push(tintGeometry(spike, 0.62, 0.55, 0.38));
+      const head = createCattailHeadGeometry();
+      head.rotateZ(-lean * 0.6);
+      head.translate(ox + lean * h * 0.9, h * 0.78, oz);
+      parts.push(head);
     }
   });
   // Lange Schilfblätter

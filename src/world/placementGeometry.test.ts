@@ -9,22 +9,31 @@ import {
   GARDEN_HOUSE_DOOR_LEAF,
   GARDEN_HOUSE_DOOR_OPEN_ANGLE,
   GARDEN_HOUSE_DOOR_OPENING,
+  benchLocalToWorld,
   getEaselFrontPlaneZ,
   getGardenHouseDoorSwingRadius,
   getGreenhouseVentGlassGap,
+  greenhouseThetaToPhi,
+  isGreenhouseEntrancePhi,
   getHammockFabricLocalY,
   getPulleyBasketLoweredBottomWorldY,
   getPulleyBasketLoweredLocalY,
   getPulleyBasketWorldXZ,
   getPulleyRopeLength,
   getStarGardenBowlPositions,
+  GREENHOUSE_ENTRANCE_HALF_ANGLE,
+  GREENHOUSE_ENTRANCE_PHI,
+  GREENHOUSE_GLAZING_RING_ROT_Y,
   GREENHOUSE_GLAZING_RING_YS,
   GREENHOUSE_GLASS_RADIUS,
   GREENHOUSE_VENT_BOTTOM_Y,
+  GREENHOUSE_VENT_FIELD_ANGLE,
   GREENHOUSE_VENT_POS,
   GREENHOUSE_VENT_ROT_Y,
   GREENHOUSE_VENT_TOP_Y,
   GREENHOUSE_VENT_WIDTH,
+  GREENHOUSE_WALL_THETA_LENGTH,
+  GREENHOUSE_WALL_THETA_START,
   HAMMOCK_FABRIC_CENTER_LOCAL_Y,
   HAMMOCK_HALF_WIDTH,
   HAMMOCK_POS,
@@ -40,6 +49,9 @@ import {
   STAR_GARDEN_BENCH_ROT_Y,
   STAR_GARDEN_BENCH_SEAT,
   STAR_GARDEN_BOWL_LOCAL,
+  STAR_GARDEN_CHEST,
+  STAR_GARDEN_CHEST_POS,
+  STAR_GARDEN_CHEST_ROT_Y,
 } from './placementGeometry';
 import { getAreaHeight, TREEHOUSE_DECK_HEIGHT } from './terrainMath';
 import {
@@ -52,7 +64,12 @@ import {
   INTERACTIVE_MECHANISMS,
   INTERACTIVE_OPENABLES,
   INTERACTIVE_SEATS,
+  resolvePropWorldY,
 } from './props/worldInteractionCatalog';
+import {
+  CHARACTER_COLLIDER_RADIUS,
+  resolveCharacterWorldCollision,
+} from './worldCollision';
 
 describe('1. Baumhaus-Korb senkt sich bis auf den Boden ab', () => {
   it('Korbunterkante in Endlage = Geländehöhe unter dem Ausleger', () => {
@@ -249,5 +266,135 @@ describe('14. Gartenhaustür: Blatt, Rahmen, Schwenkbereich', () => {
     // Öffnungswinkel unter 90 Grad + Reserve gegen Haustierkissen
     expect(GARDEN_HOUSE_DOOR_OPEN_ANGLE).toBeLessThan(Math.PI / 2);
     expect(GARDEN_HOUSE_DOOR_OPEN_ANGLE).toBeGreaterThan(1.35);
+  });
+});
+
+describe('Sterngarten-Truhe steht vollständig auf dem Gelände', () => {
+  it('Katalogeintrag nutzt Position/Drehung aus placementGeometry, ohne absoluteY', () => {
+    const chest = INTERACTIVE_OPENABLES.find((o) => o.id === 'open-sg-chest');
+    expect(chest).toBeDefined();
+    expect(chest!.areaId).toBe('star-garden');
+    expect(chest!.kind).toBe('chest');
+    expect(chest!.x).toBe(STAR_GARDEN_CHEST_POS.x);
+    expect(chest!.z).toBe(STAR_GARDEN_CHEST_POS.z);
+    expect(chest!.rotY).toBeCloseTo(STAR_GARDEN_CHEST_ROT_Y, 6);
+    expect(chest!.absoluteY).toBeUndefined();
+    expect(chest!.colliderRadius).toBe(STAR_GARDEN_CHEST.colliderRadius);
+  });
+
+  it('Unterkante liegt an Position und allen Ecken >= Geländehöhe', () => {
+    const groundY = getAreaHeight(
+      'star-garden',
+      STAR_GARDEN_CHEST_POS.x,
+      STAR_GARDEN_CHEST_POS.z,
+    );
+    const originY = resolvePropWorldY(
+      'star-garden',
+      STAR_GARDEN_CHEST_POS.x,
+      STAR_GARDEN_CHEST_POS.z,
+    );
+    const bottomY = originY + STAR_GARDEN_CHEST.bodyBottomLocalY;
+    expect(bottomY).toBeGreaterThanOrEqual(groundY);
+    expect(bottomY - groundY).toBeCloseTo(0.01, 6);
+    for (const lx of [-STAR_GARDEN_CHEST.halfWidth, STAR_GARDEN_CHEST.halfWidth]) {
+      for (const lz of [-STAR_GARDEN_CHEST.halfDepth, STAR_GARDEN_CHEST.halfDepth]) {
+        const corner = benchLocalToWorld(
+          STAR_GARDEN_CHEST_POS,
+          STAR_GARDEN_CHEST_ROT_Y,
+          { x: lx, z: lz },
+        );
+        expect(bottomY).toBeGreaterThanOrEqual(
+          getAreaHeight('star-garden', corner.x, corner.z),
+        );
+      }
+    }
+    // Nicht im Mondbecken (Rim-Collider r = 2,28) und nicht in der Bank
+    expect(
+      Math.hypot(STAR_GARDEN_CHEST_POS.x, STAR_GARDEN_CHEST_POS.z),
+    ).toBeGreaterThan(2.28 + STAR_GARDEN_CHEST.colliderRadius);
+    expect(
+      Math.hypot(
+        STAR_GARDEN_CHEST_POS.x - STAR_GARDEN_BENCH_POS.x,
+        STAR_GARDEN_CHEST_POS.z - STAR_GARDEN_BENCH_POS.z,
+      ),
+    ).toBeGreaterThan(0.82 + STAR_GARDEN_CHEST.colliderRadius);
+  });
+
+  it('Collider deckt die Grundfläche ab und schiebt die Figur heraus', () => {
+    const halfDiagonal = Math.hypot(
+      STAR_GARDEN_CHEST.halfWidth,
+      STAR_GARDEN_CHEST.halfDepth,
+    );
+    expect(STAR_GARDEN_CHEST.colliderRadius).toBeGreaterThanOrEqual(
+      halfDiagonal - 0.01,
+    );
+    const out = { x: 0, z: 0 };
+    resolveCharacterWorldCollision(
+      'star-garden',
+      STAR_GARDEN_CHEST_POS.x + 0.1,
+      STAR_GARDEN_CHEST_POS.z,
+      [],
+      out,
+    );
+    expect(
+      Math.hypot(out.x - STAR_GARDEN_CHEST_POS.x, out.z - STAR_GARDEN_CHEST_POS.z),
+    ).toBeGreaterThanOrEqual(
+      STAR_GARDEN_CHEST.colliderRadius + CHARACTER_COLLIDER_RADIUS - 0.02,
+    );
+  });
+});
+
+describe('6b. Gewächshaus-Südeingang: Glas-, Sprossen- und Türlücke deckungsgleich', () => {
+  const deg = (rad: number) => (rad * 180) / Math.PI;
+  const normDeg = (rad: number) => ((deg(rad) % 360) + 360) % 360;
+
+  it('Glaswand-/Sockellücke liegt bei phi = 90° (Süden), nicht im Osten', () => {
+    // Wandkanten als Phi: thetaStart -> 67,5°, thetaEnde -> 112,5°
+    expect(normDeg(greenhouseThetaToPhi(GREENHOUSE_WALL_THETA_START))).toBeCloseTo(67.5, 6);
+    expect(
+      normDeg(
+        greenhouseThetaToPhi(
+          GREENHOUSE_WALL_THETA_START + GREENHOUSE_WALL_THETA_LENGTH,
+        ),
+      ),
+    ).toBeCloseTo(112.5, 6);
+    // Lückenmitte = Eingangsmittelachse (Tür bei [0, r], phi = 90°)
+    expect(deg(GREENHOUSE_ENTRANCE_PHI)).toBeCloseTo(90, 6);
+    expect(deg(GREENHOUSE_ENTRANCE_HALF_ANGLE)).toBeCloseTo(22.5, 6);
+    expect(Math.cos(GREENHOUSE_ENTRANCE_PHI)).toBeCloseTo(0, 6);
+    expect(Math.sin(GREENHOUSE_ENTRANCE_PHI)).toBeCloseTo(1, 6);
+    // Säulen idx 1/2 (22,5° + idx·45°) flankieren die Lücke exakt
+    expect(22.5 + 1 * 45).toBeCloseTo(90 - 22.5, 6);
+    expect(22.5 + 2 * 45).toBeCloseTo(90 + 22.5, 6);
+  });
+
+  it('Sprossenpfosten und Sprossenringe lassen dieselbe Lücke frei', () => {
+    // 15°-Raster der Pfosten: 75/90/105 entfallen, 60/120 bleiben
+    for (const d of [75, 90, 105]) {
+      expect(isGreenhouseEntrancePhi((d * Math.PI) / 180)).toBe(true);
+    }
+    for (const d of [60, 120, 0, 180, 270]) {
+      expect(isGreenhouseEntrancePhi((d * Math.PI) / 180)).toBe(false);
+    }
+    // Torus-Bogenlücke bei phi = −22,5°, rotY dreht sie auf 90°
+    const ringGapCenterDeg = -22.5 - deg(GREENHOUSE_GLAZING_RING_ROT_Y);
+    expect(ringGapCenterDeg).toBeCloseTo(90, 6);
+  });
+
+  it('Klappen-Aussparung liegt normiert im Wandbereich, Segmente positiv', () => {
+    const gap = getGreenhouseVentGlassGap();
+    const wallEnd = GREENHOUSE_WALL_THETA_START + GREENHOUSE_WALL_THETA_LENGTH;
+    expect(gap.thetaStart).toBeGreaterThan(GREENHOUSE_WALL_THETA_START);
+    expect(gap.thetaStart + gap.thetaLength).toBeLessThan(wallEnd);
+    // Beide Glasband-Segmente links/rechts der Klappe haben echte Länge
+    expect(gap.thetaStart - GREENHOUSE_WALL_THETA_START).toBeGreaterThan(0);
+    expect(wallEnd - (gap.thetaStart + gap.thetaLength)).toBeGreaterThan(0);
+    // Aussparungsmitte zeigt auf das Klappenfeld (phi = 277,5°, Norden)
+    const gapCenterTheta = gap.thetaStart + gap.thetaLength / 2;
+    expect(normDeg(greenhouseThetaToPhi(gapCenterTheta))).toBeCloseTo(
+      normDeg(GREENHOUSE_VENT_FIELD_ANGLE),
+      6,
+    );
+    expect(isGreenhouseEntrancePhi(greenhouseThetaToPhi(gapCenterTheta))).toBe(false);
   });
 });

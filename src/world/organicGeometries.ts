@@ -579,9 +579,9 @@ export function createFallenLeafGeometry(seed = 1): THREE.BufferGeometry {
 }
 
 /**
- * Blüten-/Beeren-Tupfen auf Büschen: ungleich große Kügelchen in
- * organischer Verteilung mit Hell-Dunkel-Verlauf statt gleicher
- * Kugeln auf festen Punkten. Farbe kommt von der Instanz.
+ * Blüten-/Beeren-Tupfen auf Büschen: tropfenförmige, gerippte
+ * Knospen mit Kelchstern in organischer Verteilung statt
+ * gleicher Kugeln auf festen Punkten. Farbe kommt von der Instanz.
  */
 export function createShrubAccentClusterGeometry(
   seed = 1,
@@ -594,31 +594,51 @@ export function createShrubAccentClusterGeometry(
     const yDir = -0.15 + rand() * 1.1;
     const horiz = Math.sqrt(Math.max(0, 1 - yDir * yDir));
     const radius = 0.032 + rand() * 0.03;
-    const s = new THREE.SphereGeometry(radius, 7, 5);
-    const pos = s.attributes.position as THREE.BufferAttribute;
+    const cx = Math.cos(theta) * horiz * 0.47;
+    const cy = 0.31 + yDir * 0.25;
+    const cz = Math.sin(theta) * horiz * 0.45;
+    // Tropfenförmige Knospe/Beere mit fünf Längsrippen statt Kugel:
+    // unten breit, zur Spitze verjüngt, leicht nach außen geneigt.
+    const bud = new THREE.SphereGeometry(radius, 8, 6);
+    const pos = bud.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
     for (let v = 0; v < pos.count; v++) {
-      const shade = THREE.MathUtils.lerp(
-        0.78,
-        1.14,
-        THREE.MathUtils.clamp((pos.getY(v) / radius + 1) / 2, 0, 1),
-      );
+      const x = pos.getX(v);
+      const y = pos.getY(v);
+      const z = pos.getZ(v);
+      const t = THREE.MathUtils.clamp((y / radius + 1) / 2, 0, 1);
+      const ang = Math.atan2(z, x);
+      const rib = 1 + 0.07 * Math.sin(ang * 5 + seed);
+      const taper = 1 - Math.pow(t, 2.2) * 0.42;
+      pos.setXYZ(v, x * rib * taper, y * 1.22, z * rib * taper);
+      const shade = THREE.MathUtils.lerp(0.72, 1.16, t);
       colors[v * 3] = shade;
       colors[v * 3 + 1] = shade * 0.99;
       colors[v * 3 + 2] = shade * 0.98;
     }
-    s.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    s.scale(1, 0.88, 1);
-    s.translate(
-      Math.cos(theta) * horiz * 0.47,
-      0.31 + yDir * 0.25,
-      Math.sin(theta) * horiz * 0.45,
-    );
-    parts.push(s);
+    bud.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    bud.computeVertexNormals();
+    bud.rotateZ(Math.cos(theta) * 0.35);
+    bud.rotateX(-Math.sin(theta) * 0.35);
+    bud.translate(cx, cy, cz);
+    parts.push(bud);
+    // Kelchstern aus fünf kleinen Blättern unter jeder Knospe
+    for (let k = 0; k < 5; k++) {
+      const sepal = createLeafBladeGeometry(radius * 1.15, radius * 0.62);
+      const sc = sepal.attributes.color as THREE.BufferAttribute;
+      for (let v = 0; v < sc.count; v++) {
+        sc.setXYZ(v, sc.getX(v) * 0.42, sc.getY(v) * 0.5, sc.getZ(v) * 0.4);
+      }
+      sepal.rotateX(0.85);
+      sepal.rotateY((k / 5) * Math.PI * 2 + theta);
+      sepal.translate(cx, cy - radius * 1.05, cz);
+      parts.push(sepal);
+    }
   }
-  const merged = mergeGeometries(parts, false);
-  parts.forEach((p) => p.dispose());
-  smoothVertexNormals(merged);
+  const normalized = parts.map((part) => ensureNonIndexedUniform(part));
+  const merged = mergeGeometries(normalized, false);
+  parts.forEach((part) => part.dispose());
+  normalized.forEach((part) => part.dispose());
   merged.computeBoundingSphere();
   return merged;
 }
@@ -651,13 +671,41 @@ export function createOrganicBoulderGeometry(
       0.1 * Math.cos(ny * 3.5 + nx * 2.1 + s * 1.3);
     const strata = 0.055 * Math.sin(ny * 8.5 + nx * 3.0 + s * 0.5);
     const micro = 0.025 * Math.sin(nx * 14.0 + nz * 12.0 - ny * 9.0);
-    const disp = 1 + macro + strata + micro;
+    // Plateau-Facetten: tanh sättigt die Wölbung zu flachen
+    // Bruchflächen, die glatten Normalen runden die Kanten ab.
+    const facet =
+      0.05 * Math.tanh(2.4 * Math.sin(nx * 2.9 + s) * Math.cos(nz * 2.6 - s * 0.8));
+    const disp = 1 + macro + strata + micro + facet;
 
     // Slightly flatter underside for natural ground seating
     const yScale = ny < 0 ? 0.56 : 0.76;
     pos.setXYZ(i, x * disp * 1.08, y * disp * yScale, z * disp * 0.94);
   }
 
+  // Vertexfarben: Schichtbänder, dunkle Unterseite und Moos auf
+  // Oberseite/Nordseite (Multiplikatoren; ohne vertexColors im
+  // Material wirkungslos, Form und Maße bleiben gleich).
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const len = Math.hypot(x, y, z) || 1;
+    const ny = y / len;
+    const nz = z / len;
+    const strataShade = 0.9 + 0.1 * Math.sin(ny * 8.5 + (x / len) * 3.0 + s * 0.5);
+    const baseShade =
+      strataShade * THREE.MathUtils.lerp(0.72, 1.05, (ny + 1) / 2);
+    const moss =
+      smoothstep01((ny - 0.05) / 0.9) *
+      smoothstep01((-nz + 0.3) / 1.3) *
+      (0.55 + 0.45 * Math.sin(x * 9 + z * 7 + s));
+    const m = THREE.MathUtils.clamp(moss, 0, 1) * 0.85;
+    colors[i * 3] = baseShade * (1 - m * 0.4);
+    colors[i * 3 + 1] = baseShade * (1 - m * 0.04);
+    colors[i * 3 + 2] = baseShade * (1 - m * 0.36);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   smoothVertexNormals(geo);
   geo.computeBoundingSphere();
   return geo;
@@ -678,9 +726,27 @@ export function createOrganicPebbleGeometry(
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
-    const n = 1 + 0.11 * Math.sin(x * 16 + s) * Math.cos(z * 14 - s);
+    const n =
+      1 +
+      0.11 * Math.sin(x * 16 + s) * Math.cos(z * 14 - s) +
+      0.04 * Math.tanh(2.2 * Math.sin(x * 9 + s) * Math.cos(z * 8 - s));
     pos.setXYZ(i, x * n * 1.15, y * n * 0.62, z * n * 0.95);
   }
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const top = THREE.MathUtils.clamp(y / (radius * 0.62) * 0.5 + 0.5, 0, 1);
+    const moss =
+      smoothstep01((top - 0.45) / 0.55) *
+      smoothstep01((-z / (radius || 1) + 0.4) / 1.4) *
+      0.7;
+    const shade = THREE.MathUtils.lerp(0.78, 1.04, top);
+    colors[i * 3] = shade * (1 - moss * 0.38);
+    colors[i * 3 + 1] = shade * (1 - moss * 0.05);
+    colors[i * 3 + 2] = shade * (1 - moss * 0.34);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   smoothVertexNormals(geo);
   geo.computeBoundingSphere();
   return geo;
@@ -1407,6 +1473,668 @@ export function createOrganicMushroomGeometry(): THREE.BufferGeometry {
   geo.computeVertexNormals();
   geo.computeBoundingSphere();
   return geo;
+}
+
+/**
+ * --- Ersatzmodelle für die Wiesen-Hauptwelt (Paket E) ---
+ * Die folgenden Builder ersetzen die ältesten primitiven Modelle
+ * (Lathe-Pilze, Zylinder/Box-Zaun, Torus-Nest, Kugel-Büsche in
+ * Töpfen/Schubkarre, Box-Brennholz) durch vollständig neue
+ * Geometrie. Grundmaße und Standflächen bleiben wie bisher,
+ * damit Platzierungen und Kollisionen unverändert passen.
+ * Vertexfarben sind Multiplikatoren, sofern nicht anders vermerkt.
+ */
+
+type Rgb = readonly [number, number, number];
+
+function paintGeometry(
+  geo: THREE.BufferGeometry,
+  colorAt: (x: number, y: number, z: number) => Rgb,
+): THREE.BufferGeometry {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const [r, g, b] = colorAt(pos.getX(i), pos.getY(i), pos.getZ(i));
+    colors[i * 3] = r;
+    colors[i * 3 + 1] = g;
+    colors[i * 3 + 2] = b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
+function mergePaintedParts(
+  parts: THREE.BufferGeometry[],
+): THREE.BufferGeometry {
+  const normalized = parts.map((part) => ensureNonIndexedUniform(part));
+  const merged = mergeGeometries(normalized, false);
+  parts.forEach((part) => part.dispose());
+  normalized.forEach((part) => part.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/**
+ * Pilzstiel neu: leicht gebogener, verjüngter Stiel mit knolliger
+ * Basis (Volva), hängendem Ring und radial gerippten Lamellen
+ * unter dem Hut statt rotationssymmetrischem Lathe-Profil.
+ * Maße wie bisher: Höhe ~0,12 m, Lamellenradius ~0,055 m.
+ */
+export function createMeadowMushroomStemGeometry(
+  seed = 1,
+): THREE.BufferGeometry {
+  const rand = vegetationRandom(seed * 23 + 7);
+  const lean = (rand() * 2 - 1) * 0.01;
+  const parts: THREE.BufferGeometry[] = [
+    createTaperedBranchGeometry(
+      [
+        [0, -0.004, 0],
+        [lean * 0.4, 0.05, lean * 0.2],
+        [lean, 0.1, lean * 0.35],
+        [lean, 0.118, lean * 0.35],
+      ],
+      0.02,
+      0.0125,
+      { tubularSegments: 9, radialSegments: 9, ridgeAmplitude: 0.035, seed },
+    ),
+  ];
+
+  const volva = new THREE.SphereGeometry(0.027, 12, 8);
+  {
+    const pos = volva.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const ang = Math.atan2(z, x);
+      const lobe = 1 + 0.13 * Math.sin(ang * 4 + seed * 2);
+      pos.setXYZ(i, x * lobe, pos.getY(i) * 0.52, z * lobe);
+    }
+    volva.computeVertexNormals();
+  }
+  paintGeometry(volva, (_x, y) => {
+    const shade = THREE.MathUtils.lerp(0.78, 0.98, (y / 0.014 + 1) / 2);
+    return [shade, shade * 0.95, shade * 0.86];
+  });
+  volva.translate(0, 0.006, 0);
+  parts.push(volva);
+
+  const ringProfile = [
+    new THREE.Vector2(0.012, 0.09),
+    new THREE.Vector2(0.027, 0.083),
+    new THREE.Vector2(0.035, 0.072),
+    new THREE.Vector2(0.031, 0.067),
+    new THREE.Vector2(0.013, 0.078),
+  ];
+  const ring = new THREE.LatheGeometry(ringProfile, 18);
+  {
+    const pos = ring.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const r = Math.hypot(x, z);
+      const ang = Math.atan2(z, x);
+      pos.setY(i, pos.getY(i) + Math.sin(ang * 7 + seed) * 0.0028 * (r / 0.035));
+    }
+    ring.computeVertexNormals();
+  }
+  paintGeometry(ring, (x, _y, z) => {
+    const stripe = 0.86 + 0.1 * Math.sin(Math.atan2(z, x) * 18 + seed);
+    return [stripe, stripe * 0.94, stripe * 0.84];
+  });
+  ring.translate(lean * 0.9, 0, lean * 0.3);
+  parts.push(ring);
+
+  const gillProfile = [
+    new THREE.Vector2(0.004, 0.113),
+    new THREE.Vector2(0.02, 0.111),
+    new THREE.Vector2(0.04, 0.108),
+    new THREE.Vector2(0.054, 0.105),
+    new THREE.Vector2(0.055, 0.1),
+    new THREE.Vector2(0.04, 0.099),
+    new THREE.Vector2(0.02, 0.1),
+    new THREE.Vector2(0.004, 0.102),
+  ];
+  const gills = new THREE.LatheGeometry(gillProfile, 48);
+  {
+    const pos = gills.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const r = Math.hypot(x, z);
+      const ang = Math.atan2(z, x);
+      // Feine Radialrippen der Lamellen
+      pos.setY(i, pos.getY(i) + Math.sin(ang * 16) * 0.0013 * (r / 0.055));
+    }
+    gills.computeVertexNormals();
+  }
+  paintGeometry(gills, (x, _y, z) => {
+    const stripe = Math.sin(Math.atan2(z, x) * 16) > 0 ? 0.98 : 0.7;
+    return [stripe, stripe * 0.9, stripe * 0.76];
+  });
+  gills.translate(lean, 0, lean * 0.35);
+  parts.push(gills);
+
+  return mergePaintedParts(parts);
+}
+
+/**
+ * Pilzhut neu: asymmetrisch gewellter Hut mit unregelmäßigem Rand,
+ * Farbverlauf zur Kante und erhabenen hellen Flocken statt
+ * glattem Lathe-Dom. Maße wie bisher: Radius ~0,064 m, Oberkante
+ * ~0,16 m. Flocken sind helle Multiplikatoren auf der Hutfarbe.
+ */
+export function createMeadowMushroomCapGeometry(
+  seed = 1,
+): THREE.BufferGeometry {
+  const rand = vegetationRandom(seed * 29 + 3);
+  const phase = rand() * Math.PI * 2;
+  // Gleicher Lean wie der Stiel desselben Seeds, damit der Hut
+  // auf der gebogenen Stielspitze sitzt statt daneben.
+  const lean = (vegetationRandom(seed * 23 + 7)() * 2 - 1) * 0.01;
+  const profile = [
+    new THREE.Vector2(0.0, 0.16),
+    new THREE.Vector2(0.02, 0.157),
+    new THREE.Vector2(0.04, 0.148),
+    new THREE.Vector2(0.055, 0.134),
+    new THREE.Vector2(0.064, 0.118),
+    new THREE.Vector2(0.063, 0.108),
+    new THREE.Vector2(0.05, 0.104),
+    new THREE.Vector2(0.03, 0.105),
+    new THREE.Vector2(0.0, 0.108),
+  ];
+  const cap = new THREE.LatheGeometry(profile, 24);
+  {
+    const pos = cap.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const r = Math.hypot(x, z);
+      const ang = Math.atan2(z, x);
+      const rimFactor = Math.pow(r / 0.064, 2);
+      const wave =
+        1 +
+        rimFactor *
+          (0.035 * Math.sin(ang * 3 + phase) +
+            0.02 * Math.sin(ang * 7 - phase));
+      pos.setXYZ(
+        i,
+        x * wave * 1.02,
+        y + Math.sin(ang * 5 + phase) * 0.0032 * rimFactor,
+        z * wave * 0.98,
+      );
+    }
+    cap.computeVertexNormals();
+  }
+  paintGeometry(cap, (_x, y) => {
+    if (y < 0.11) return [0.78, 0.72, 0.64];
+    const shade = THREE.MathUtils.lerp(0.84, 1.1, (y - 0.108) / 0.052);
+    return [shade, shade * 0.98, shade * 0.96];
+  });
+  const parts: THREE.BufferGeometry[] = [cap];
+
+  const spotCount = 8;
+  for (let i = 0; i < spotCount; i++) {
+    const ang = rand() * Math.PI * 2;
+    const r = 0.014 + rand() * 0.036;
+    const spotRadius = 0.006 + rand() * 0.005;
+    const spot = new THREE.SphereGeometry(spotRadius, 8, 6);
+    paintGeometry(spot, () => [1.5, 1.42, 1.28]);
+    spot.scale(1, 0.3, 0.85);
+    spot.rotateY(ang);
+    const surfaceY = 0.16 - Math.pow(r / 0.064, 2) * 0.04;
+    spot.translate(Math.cos(ang) * r * 1.02, surfaceY + 0.001, Math.sin(ang) * r * 0.98);
+    parts.push(spot);
+  }
+  parts.forEach((part) => part.translate(lean, 0, lean * 0.35));
+  return mergePaintedParts(parts);
+}
+
+/**
+ * Rustikales Kantholz: verjüngte, leicht verdrehte Balken mit
+ * unregelmäßigem Querschnitt, Durchhang und Maserung/Knoten als
+ * Vertexfarben statt perfekter Box. Achse ist lokal +X.
+ */
+function createRusticTimberGeometry(
+  length: number,
+  thickness: number,
+  seed: number,
+  sag = 0,
+): THREE.BufferGeometry {
+  const rand = vegetationRandom(seed * 17 + length * 10);
+  const knotT = 0.25 + rand() * 0.5;
+  const geo = new THREE.BoxGeometry(length, thickness, thickness * 0.92, 10, 2, 2);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const t = x / length + 0.5;
+    const cross =
+      (1 + 0.055 * Math.sin(t * 19 + seed * 3)) *
+      (1 - 0.16 * Math.pow(Math.abs(t - 0.5) * 2, 6));
+    const twist = 0.07 * Math.sin(t * Math.PI * 1.4 + seed);
+    const cy = y * cross;
+    const cz = z * cross;
+    const ry = cy * Math.cos(twist) - cz * Math.sin(twist);
+    const rz = cy * Math.sin(twist) + cz * Math.cos(twist);
+    pos.setXYZ(i, x, ry - sag * Math.sin(t * Math.PI), rz);
+    const grain = 0.92 + 0.08 * Math.sin((y + z) * 160 + t * 7 + seed);
+    const knot =
+      1 -
+      0.38 *
+        Math.exp(-Math.pow((t - knotT) * 9, 2)) *
+        Math.exp(-Math.pow(Math.hypot(y, z) / (thickness * 0.5), 2));
+    const shade = grain * knot;
+    colors[i * 3] = shade * 1.0;
+    colors[i * 3 + 1] = shade * 0.96;
+    colors[i * 3 + 2] = shade * 0.9;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Zaunsegment neu: zwei verjüngte Pfosten mit Pyramidenkappen,
+ * durchhängende Riegel, Diagonalstrebe und Holzstifte als eine
+ * gemergte Geometrie statt Zylinderpfosten + Boxriegeln.
+ * Maße wie bisher: Pfosten bei x=±0,75, Riegel bei y=0,52/0,28.
+ */
+export function createMeadowFenceSegmentGeometry(
+  seed = 1,
+): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    const post = createRusticTimberGeometry(0.72, 0.105, seed + side * 2.3);
+    post.rotateZ(Math.PI / 2 + side * 0.018);
+    post.translate(side * 0.75, 0.34, 0);
+    parts.push(post);
+    const cap = new THREE.ConeGeometry(0.078, 0.075, 4);
+    paintGeometry(cap, () => [0.82, 0.78, 0.72]);
+    cap.rotateY(Math.PI / 4);
+    cap.scale(1, 1, 0.92);
+    cap.translate(side * 0.75 - side * 0.007, 0.725, 0);
+    parts.push(cap);
+  }
+  const topRail = createRusticTimberGeometry(1.68, 0.062, seed + 5.1, 0.02);
+  topRail.translate(0, 0.52, 0.055);
+  parts.push(topRail);
+  const lowRail = createRusticTimberGeometry(1.68, 0.056, seed + 7.7, 0.013);
+  lowRail.translate(0, 0.28, 0.055);
+  parts.push(lowRail);
+  const brace = createRusticTimberGeometry(1.42, 0.045, seed + 9.3);
+  brace.rotateZ(Math.atan2(0.24, 1.42));
+  brace.translate(0, 0.4, -0.052);
+  parts.push(brace);
+  for (const side of [-1, 1]) {
+    for (const railY of [0.52, 0.28]) {
+      const peg = new THREE.CylinderGeometry(0.016, 0.018, 0.17, 8);
+      paintGeometry(peg, () => [0.68, 0.62, 0.55]);
+      peg.rotateX(Math.PI / 2);
+      peg.translate(side * 0.75, railY - 0.012, 0.02);
+      parts.push(peg);
+    }
+  }
+  return mergePaintedParts(parts);
+}
+
+/**
+ * Vogelnest neu: geflochtene Schale mit Webstreifen, einzeln
+ * gewundenen Zweigen am Rand, abstehenden Halmen und Moosfutter
+ * statt Torus + Zylinderscheibe. Außenradius ~0,17 m wie bisher.
+ */
+export function createMeadowBirdNestGeometry(
+  seed = 1,
+): THREE.BufferGeometry {
+  const rand = vegetationRandom(seed * 31 + 5);
+  const profile = [
+    new THREE.Vector2(0.02, -0.055),
+    new THREE.Vector2(0.09, -0.05),
+    new THREE.Vector2(0.14, -0.02),
+    new THREE.Vector2(0.165, 0.025),
+    new THREE.Vector2(0.17, 0.045),
+    new THREE.Vector2(0.15, 0.05),
+    new THREE.Vector2(0.125, 0.02),
+    new THREE.Vector2(0.09, -0.005),
+    new THREE.Vector2(0.04, -0.012),
+    new THREE.Vector2(0.0, -0.012),
+  ];
+  const bowl = new THREE.LatheGeometry(profile, 22);
+  {
+    const pos = bowl.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const ang = Math.atan2(z, x);
+      const weave = 1 + 0.035 * Math.sin(ang * 14 + y * 90 + seed);
+      pos.setXYZ(i, x * weave, y + 0.004 * Math.sin(ang * 9 + seed), z * weave);
+    }
+    bowl.computeVertexNormals();
+  }
+  paintGeometry(bowl, (x, y, z) => {
+    const band = Math.sin(Math.atan2(z, x) * 14 + y * 90 + seed) > 0 ? 0.96 : 0.72;
+    return [band, band * 0.92, band * 0.82];
+  });
+  const parts: THREE.BufferGeometry[] = [bowl];
+
+  // Gewundene Zweige entlang des Rands
+  for (let i = 0; i < 15; i++) {
+    const a0 = rand() * Math.PI * 2;
+    const span = 1.1 + rand() * 0.9;
+    const radius = 0.145 + rand() * 0.028;
+    const baseY = 0.028 + rand() * 0.032;
+    const points: Array<[number, number, number]> = [];
+    for (let k = 0; k <= 3; k++) {
+      const a = a0 + (span * k) / 3;
+      const r = radius + Math.sin(k * 2.1 + i) * 0.008;
+      points.push([
+        Math.cos(a) * r,
+        baseY + Math.sin(k * 1.7 + i * 0.8) * 0.009,
+        Math.sin(a) * r,
+      ]);
+    }
+    parts.push(
+      createTaperedBranchGeometry(points, 0.011, 0.005, {
+        tubularSegments: 10,
+        radialSegments: 6,
+        ridgeAmplitude: 0.05,
+        seed: seed + i * 1.3,
+      }),
+    );
+  }
+  // Abstehende Halme
+  for (let i = 0; i < 6; i++) {
+    const a = rand() * Math.PI * 2;
+    const cos = Math.cos(a);
+    const sin = Math.sin(a);
+    parts.push(
+      createTaperedBranchGeometry(
+        [
+          [cos * 0.13, 0.03, sin * 0.13],
+          [cos * 0.19, 0.055 + rand() * 0.02, sin * 0.19],
+          [cos * 0.23, 0.045 + rand() * 0.03, sin * 0.23],
+        ],
+        0.006,
+        0.002,
+        { tubularSegments: 6, radialSegments: 5, seed: seed + 20 + i },
+      ),
+    );
+  }
+  const lining = createMossCushionGeometry(seed + 4);
+  lining.scale(0.4, 0.55, 0.4);
+  lining.translate(0, -0.008, 0);
+  parts.push(lining);
+  return mergePaintedParts(parts);
+}
+
+/**
+ * Ei neu: asymmetrisches Lathe-Profil (stumpfes/spitzes Ende)
+ * mit Sprenkelung als Vertexfarben statt skalierter Kugel.
+ */
+export function createMeadowEggGeometry(seed = 1): THREE.BufferGeometry {
+  const points: THREE.Vector2[] = [];
+  const steps = 10;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const r =
+      0.027 *
+      Math.pow(Math.sin(Math.PI * Math.pow(t, 0.82)), 0.72) *
+      (1 - 0.22 * t);
+    points.push(new THREE.Vector2(Math.max(0.0001, r), -0.036 + t * 0.072));
+  }
+  const geo = new THREE.LatheGeometry(points, 16);
+  paintGeometry(geo, (x, y, z) => {
+    const speckle =
+      Math.sin(x * 420 + seed * 9) * Math.cos(z * 380 - y * 300) > 0.72
+        ? 0.66
+        : 1.0;
+    return [speckle, speckle * 0.94, speckle * 0.88];
+  });
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * Terrakottatopf neu: gedrehtes Profil mit Wulstrand, gerippter
+ * Wand, Untersetzer und dunkler Erde statt offenem Zylinder.
+ * Maße wie bisher: Höhe ~0,32 m, oberer Radius ~0,175 m,
+ * Ursprung in der Mitte (Mesh-Position y=0,16 bleibt gültig).
+ */
+export function createTerracottaPotGeometry(
+  seed = 1,
+): THREE.BufferGeometry {
+  const profile = [
+    new THREE.Vector2(0.0, -0.145),
+    new THREE.Vector2(0.1, -0.145),
+    new THREE.Vector2(0.112, -0.13),
+    new THREE.Vector2(0.128, -0.02),
+    new THREE.Vector2(0.144, 0.085),
+    new THREE.Vector2(0.172, 0.1),
+    new THREE.Vector2(0.178, 0.145),
+    new THREE.Vector2(0.162, 0.16),
+    new THREE.Vector2(0.14, 0.146),
+    new THREE.Vector2(0.134, 0.1),
+    new THREE.Vector2(0.118, 0.086),
+    new THREE.Vector2(0.0, 0.086),
+  ];
+  const pot = new THREE.LatheGeometry(profile, 26);
+  {
+    const pos = pot.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const ang = Math.atan2(z, x);
+      const flute = y < 0.095 ? 1 + 0.014 * Math.sin(ang * 18 + seed) : 1;
+      const wobble = 1 + 0.006 * Math.sin(ang * 3 + seed * 2);
+      pos.setXYZ(i, x * flute * wobble, y, z * flute * wobble);
+    }
+    pot.computeVertexNormals();
+  }
+  paintGeometry(pot, (x, y, z) => {
+    const r = Math.hypot(x, z);
+    // Erdoberfläche im Inneren
+    if (y > 0.08 && y < 0.095 && r < 0.125) return [0.3, 0.24, 0.2];
+    const band = 0.9 + 0.1 * Math.sin(y * 95 + seed);
+    const shade = band * THREE.MathUtils.lerp(0.82, 1.06, (y + 0.16) / 0.32);
+    return [shade, shade * 0.97, shade * 0.94];
+  });
+  const saucerProfile = [
+    new THREE.Vector2(0.0, -0.16),
+    new THREE.Vector2(0.13, -0.16),
+    new THREE.Vector2(0.162, -0.138),
+    new THREE.Vector2(0.166, -0.126),
+    new THREE.Vector2(0.14, -0.132),
+    new THREE.Vector2(0.11, -0.142),
+    new THREE.Vector2(0.0, -0.142),
+  ];
+  const saucer = new THREE.LatheGeometry(saucerProfile, 26);
+  paintGeometry(saucer, () => [0.86, 0.83, 0.8]);
+  saucer.computeVertexNormals();
+  return mergePaintedParts([pot, saucer]);
+}
+
+/**
+ * Blumencluster neu (Topfpflanze/Schubkarre): geschichtete
+ * Blatt-Cluster mit Tiefenstaffelung, herabhängenden Blättern
+ * und einzelnen Blüten aus gebogenen Blütenblättern statt
+ * Icosahedron-Kugel. Echte Farben in den Vertexfarben
+ * (Materialfarbe bleibt Weiß), Blütenfarbe wird eingebacken.
+ * Ursprung an der Basis, `radius` ist der ungefähre Außenradius.
+ */
+export function createMeadowFlowerClusterGeometry(
+  seed = 1,
+  blossomColor = '#eb9fb2',
+  radius = 0.18,
+): THREE.BufferGeometry {
+  const rand = vegetationRandom(seed * 37 + 11);
+  const blossom = new THREE.Color(blossomColor);
+  const parts: THREE.BufferGeometry[] = [];
+  const greens = ['#3f6b38', '#4d7d42', '#5d8f4c', '#6da356'].map(
+    (c) => new THREE.Color(c),
+  );
+
+  const lobeSpecs: Array<[number, number, number, number, number]> = [
+    [0, 0.52, 0, 0.78, 0.1],
+    [0.52, 0.34, 0.2, 0.55, 0.55],
+    [-0.5, 0.36, 0.28, 0.52, 0.6],
+    [0.18, 0.32, -0.52, 0.54, 0.5],
+    [-0.3, 0.3, -0.42, 0.48, 0.7],
+    [0.05, 0.78, -0.08, 0.5, 0.95],
+  ];
+  lobeSpecs.forEach(([lx, ly, lz, ls, depth], idx) => {
+    const lobe = new THREE.IcosahedronGeometry(1, 2);
+    sculptFoliageLobe(lobe, seed + idx * 0.61, depth, rand());
+    const base = greens[Math.min(greens.length - 1, Math.floor(depth * greens.length))];
+    const existing = lobe.attributes.color as THREE.BufferAttribute;
+    for (let v = 0; v < existing.count; v++) {
+      existing.setXYZ(
+        v,
+        existing.getX(v) * base.r,
+        existing.getY(v) * base.g,
+        existing.getZ(v) * base.b,
+      );
+    }
+    lobe.rotateY(rand() * Math.PI * 2);
+    lobe.scale(radius * ls, radius * ls * 0.78, radius * ls);
+    lobe.translate(lx * radius, ly * radius, lz * radius);
+    parts.push(lobe);
+  });
+
+  // Herabhängende Blätter am Rand
+  for (let i = 0; i < 10; i++) {
+    const ang = (i / 10) * Math.PI * 2 + rand() * 0.4;
+    const leaf = createLeafBladeGeometry(radius * 0.72, radius * 0.34);
+    const base = greens[1 + (i % 3)];
+    const existing = leaf.attributes.color as THREE.BufferAttribute;
+    for (let v = 0; v < existing.count; v++) {
+      existing.setXYZ(
+        v,
+        existing.getX(v) * base.r,
+        existing.getY(v) * base.g,
+        existing.getZ(v) * base.b,
+      );
+    }
+    leaf.rotateX(-0.55 - rand() * 0.45);
+    leaf.rotateY(ang);
+    leaf.translate(
+      Math.cos(ang) * radius * 0.55,
+      radius * 0.42,
+      Math.sin(ang) * radius * 0.55,
+    );
+    parts.push(leaf);
+  }
+
+  // Einzelblüten aus gebogenen Blütenblättern mit warmem Zentrum
+  const blossomCount = 7;
+  for (let b = 0; b < blossomCount; b++) {
+    const ang = rand() * Math.PI * 2;
+    const dist = b === 0 ? 0 : radius * (0.35 + rand() * 0.45);
+    const bx = Math.cos(ang) * dist;
+    const bz = Math.sin(ang) * dist;
+    const by = radius * (0.95 - dist / radius * 0.35) + rand() * radius * 0.12;
+    const petalLen = radius * 0.3;
+    for (let p = 0; p < 6; p++) {
+      const petal = createLeafBladeGeometry(petalLen, petalLen * 0.72);
+      const existing = petal.attributes.color as THREE.BufferAttribute;
+      const tint = 0.88 + rand() * 0.2;
+      for (let v = 0; v < existing.count; v++) {
+        existing.setXYZ(
+          v,
+          existing.getX(v) * blossom.r * tint,
+          existing.getY(v) * blossom.g * tint,
+          existing.getZ(v) * blossom.b * tint,
+        );
+      }
+      petal.rotateX(-0.42 - rand() * 0.2);
+      petal.rotateY((p / 6) * Math.PI * 2 + rand() * 0.2);
+      petal.translate(bx, by, bz);
+      parts.push(petal);
+    }
+    const center = new THREE.SphereGeometry(petalLen * 0.3, 8, 6);
+    paintGeometry(center, () => [0.92, 0.7, 0.3]);
+    center.scale(1, 0.62, 1);
+    center.translate(bx, by + petalLen * 0.08, bz);
+    parts.push(center);
+  }
+  return mergePaintedParts(parts);
+}
+
+/**
+ * Brennholzstapel neu: einzeln geschichtete, leicht gebogene
+ * Stämme mit Jahresring-Endscheiben und Holzrahmen statt
+ * Box-Block mit drei Zylindern. Maße wie bisher (~0,36 × 0,56 ×
+ * 0,92 m), Ursprung am Boden.
+ */
+export function createFirewoodStackGeometry(
+  seed = 1,
+): THREE.BufferGeometry {
+  const rand = vegetationRandom(seed * 41 + 13);
+  const parts: THREE.BufferGeometry[] = [];
+  const rows: Array<[number, number[]]> = [
+    [0.075, [-0.34, -0.115, 0.115, 0.34]],
+    [0.205, [-0.23, 0, 0.23]],
+    [0.335, [-0.34, -0.115, 0.115, 0.34]],
+    [0.46, [-0.18, 0.05]],
+  ];
+  rows.forEach(([rowY, zs], rowIdx) => {
+    zs.forEach((z, logIdx) => {
+      const r = 0.062 + rand() * 0.012;
+      const bend = (rand() * 2 - 1) * 0.012;
+      const log = createTaperedBranchGeometry(
+        [
+          [-0.18, rowY, z],
+          [0, rowY + bend, z + (rand() * 2 - 1) * 0.008],
+          [0.18, rowY, z],
+        ],
+        r,
+        r * 0.92,
+        {
+          tubularSegments: 8,
+          radialSegments: 10,
+          ridgeAmplitude: 0.06,
+          ridgeCount: 9,
+          seed: seed + rowIdx * 3 + logIdx,
+          mossAmount: rowIdx === 0 ? 0.35 : 0.08,
+        },
+      );
+      parts.push(log);
+      // Jahresringe an beiden Enden
+      for (const side of [-1, 1]) {
+        const rings: Array<[number, Rgb]> = [
+          [r * 0.94, [1.32, 1.16, 0.94]],
+          [r * 0.62, [1.18, 1.0, 0.78]],
+          [r * 0.34, [1.36, 1.2, 0.98]],
+          [r * 0.14, [1.05, 0.88, 0.66]],
+        ];
+        rings.forEach(([ringR, rgb], ringIdx) => {
+          const disc = new THREE.CircleGeometry(ringR, 14);
+          paintGeometry(disc, () => rgb);
+          disc.rotateY(side > 0 ? Math.PI / 2 : -Math.PI / 2);
+          disc.translate(side * (0.181 + ringIdx * 0.0008), rowY, z);
+          parts.push(disc);
+        });
+      }
+    });
+  });
+  // Rahmen: Eckpfosten und Seitenriegel
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const post = createRusticTimberGeometry(0.56, 0.055, seed + sx * sz * 3);
+      post.rotateZ(Math.PI / 2);
+      post.translate(sx * 0.2, 0.28, sz * 0.44);
+      parts.push(post);
+    }
+    const rail = createRusticTimberGeometry(0.92, 0.045, seed + sx * 6, 0.008);
+    rail.rotateY(Math.PI / 2);
+    rail.translate(sx * 0.2, 0.53, 0);
+    parts.push(rail);
+  }
+  return mergePaintedParts(parts);
 }
 
 /**

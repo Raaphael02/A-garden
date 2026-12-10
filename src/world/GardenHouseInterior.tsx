@@ -16,6 +16,11 @@ import { HousePhotoWall } from './HousePhotoWall';
 import { GARDEN_HOUSE_COAT_STAND_LOCAL } from './placementGeometry';
 import { buildInteriorDetailLayout } from './houseInteriorDetail';
 import {
+  APOTHECARY_CABINET,
+  APOTHECARY_JARS,
+  buildHollowCarcass,
+} from './gardenHouseDoorCabinet';
+import {
   BookRow,
   Cushion,
   currentArchitectureDetailTier,
@@ -147,7 +152,7 @@ export function GardenHouseInterior() {
       );
     }
     if (cabinetLeftDoorRef.current) {
-      const targetRot = apothecaryOpen ? -1.42 : 0;
+      const targetRot = apothecaryOpen ? -APOTHECARY_CABINET.doorOpenAngle : 0;
       cabinetLeftDoorRef.current.rotation.y = THREE.MathUtils.lerp(
         cabinetLeftDoorRef.current.rotation.y,
         targetRot,
@@ -160,7 +165,7 @@ export function GardenHouseInterior() {
         0.55 + Math.sin(t * 7.3) * 0.06 + Math.sin(t * 13.7) * 0.04;
     }
     if (cabinetRightDoorRef.current) {
-      const targetRot = apothecaryOpen ? 1.42 : 0;
+      const targetRot = apothecaryOpen ? APOTHECARY_CABINET.doorOpenAngle : 0;
       cabinetRightDoorRef.current.rotation.y = THREE.MathUtils.lerp(
         cabinetRightDoorRef.current.rotation.y,
         targetRot,
@@ -694,18 +699,33 @@ export function GardenHouseInterior() {
       {/* ROOM 2 (NE): Arbeits- & Lesezimmer + Dachboden-Leiter */}
       {/* Tall Packed Bookshelf */}
       <group position={[1.22, 0, -1.82]}>
-        <mesh position={[0, 0.84, 0]} castShadow receiveShadow>
-          <boxGeometry args={[1.02, 1.68, 0.32]} />
-          <meshStandardMaterial
-            color="#684931"
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            normalScale={woodNormalScale}
-            roughness={0.82}
-          />
-        </mesh>
+        {/* Hohler Korpus statt massivem Kasten: Bücher stehen im
+            offenen Innenraum, nicht im Inneren eines Vollkörpers */}
+        {buildHollowCarcass({
+          width: 1.02,
+          height: 1.68,
+          depth: 0.32,
+          centerY: 0.84,
+          thickness: 0.04,
+        }).map((part) => (
+          <mesh
+            key={`bookshelf-${part.name}`}
+            position={part.position}
+            castShadow
+            receiveShadow
+          >
+            <boxGeometry args={part.size} />
+            <meshStandardMaterial
+              color={part.name === 'back' ? '#5d4029' : '#684931'}
+              map={woodTex.map}
+              normalMap={woodTex.normalMap}
+              normalScale={woodNormalScale}
+              roughness={0.82}
+            />
+          </mesh>
+        ))}
         {[0.42, 0.84, 1.26].map((sy, idx) => (
-          <mesh key={idx} position={[0, sy, 0.04]} castShadow>
+          <mesh key={idx} position={[0, sy, 0.01]} castShadow>
             <boxGeometry args={[0.94, 0.035, 0.26]} />
             <meshStandardMaterial
               color="#7a563a"
@@ -717,17 +737,17 @@ export function GardenHouseInterior() {
           </mesh>
         ))}
         {/* Dichte Bücherreihen auf allen Böden (instanziert) */}
-        <BookRow width={0.88} seed={11} tier={detailTier} position={[0, 1.28, 0.05]} />
-        <BookRow width={0.88} seed={47} tier={detailTier} position={[0, 0.86, 0.05]} />
-        <BookRow width={0.62} seed={83} tier={detailTier} position={[-0.13, 0.44, 0.05]} />
+        <BookRow width={0.88} seed={11} tier={detailTier} position={[0, 1.2775, 0.03]} />
+        <BookRow width={0.88} seed={47} tier={detailTier} position={[0, 0.8575, 0.03]} />
+        <BookRow width={0.62} seed={83} tier={detailTier} position={[-0.13, 0.4375, 0.03]} />
         {/* Liegender Stapel + Buchstütze unten rechts */}
         {[0, 1, 2].map((i) => (
-          <mesh key={`stack-${i}`} position={[0.33, 0.465 + i * 0.045, 0.05]} rotation={[0, (i - 1) * 0.14, 0]} castShadow>
+          <mesh key={`stack-${i}`} position={[0.33, 0.4575 + i * 0.045, 0.03]} rotation={[0, (i - 1) * 0.14, 0]} castShadow>
             <boxGeometry args={[0.24, 0.04, 0.17]} />
             <meshStandardMaterial color={BOOK_COLORS[i + 2]} normalMap={textileTex.normalMap} normalScale={textileNormalScale} roughness={0.82} />
           </mesh>
         ))}
-        <mesh position={[0.18, 0.52, 0.05]} castShadow>
+        <mesh position={[0.18, 0.5175, 0.03]} castShadow>
           <boxGeometry args={[0.025, 0.16, 0.18]} />
           <meshStandardMaterial color="#8a6f3f" roughness={0.32} metalness={0.82} />
         </mesh>
@@ -1123,77 +1143,135 @@ export function GardenHouseInterior() {
         </group>
       </group>
 
-      {/* Herbal Apothecary Cabinet along Sunroom North Divider */}
+      {/* Herbal Apothecary Cabinet along Sunroom North Divider.
+          Hohler Korpus: Früher war der Schrank ein massiver Kasten,
+          Böden und Gläser steckten in seinem Inneren — nach dem
+          Öffnen der Türen sah man nur die massive Frontfläche. */}
       <group
         position={[1.82, 0, 0.24]}
         onClick={handleZoneClick(() => toggleOpenedWorldObject('open-gh-cabinet'))}
         {...pointerHandlers}
       >
-        <mesh position={[0, 0.56, 0]} castShadow receiveShadow>
-          <boxGeometry args={[0.62, 1.12, 0.24]} />
-          <meshStandardMaterial
-            color="#65462f"
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            normalScale={woodNormalScale}
-            roughness={0.8}
-          />
-        </mesh>
-        {/* Shelf & Apothecary Jars inside */}
-        <mesh position={[0, 0.58, 0.02]}>
-          <boxGeometry args={[0.56, 0.03, 0.19]} />
-          <meshStandardMaterial color="#7d583a" roughness={0.76} />
-        </mesh>
-        {[
-          [-0.17, 0.67, '#b58de0'],
-          [0, 0.67, '#8bc48a'],
-          [0.17, 0.67, '#f2cf72'],
-          [-0.12, 0.34, '#d98a8a'],
-          [0.12, 0.34, '#92c7b8'],
-        ].map(([jx, jy, jcol], idx) => (
-          <mesh key={idx} position={[jx as number, jy as number, 0.03]}>
-            <cylinderGeometry args={[0.038, 0.042, 0.12, 10]} />
-            <meshStandardMaterial color={jcol as string} roughness={0.32} />
+        {buildHollowCarcass({
+          width: APOTHECARY_CABINET.width,
+          height: APOTHECARY_CABINET.height,
+          depth: APOTHECARY_CABINET.depth,
+          centerY: APOTHECARY_CABINET.centerY,
+          thickness: APOTHECARY_CABINET.thickness,
+        }).map((part) => (
+          <mesh
+            key={`cabinet-${part.name}`}
+            position={part.position}
+            castShadow
+            receiveShadow
+          >
+            <boxGeometry args={part.size} />
+            <meshStandardMaterial
+              color={part.name === 'back' ? '#7d583a' : '#65462f'}
+              map={woodTex.map}
+              normalMap={woodTex.normalMap}
+              normalScale={woodNormalScale}
+              roughness={0.8}
+            />
           </mesh>
         ))}
-        {/* Gesims, Sockel, Gefäßdeckel und Etiketten */}
+        {/* Regalböden, bündig an der Rückwand, Front hinter den Türen */}
+        {APOTHECARY_CABINET.shelfTopYs.map((topY) => (
+          <mesh
+            key={`cabinet-shelf-${topY}`}
+            position={[
+              0,
+              topY - APOTHECARY_CABINET.shelfThickness / 2,
+              -0.0025,
+            ]}
+            castShadow
+            receiveShadow
+          >
+            <boxGeometry
+              args={[0.55, APOTHECARY_CABINET.shelfThickness, 0.185]}
+            />
+            <meshStandardMaterial color="#7d583a" roughness={0.76} />
+          </mesh>
+        ))}
+        {/* Apotheker-Gläser stehen auf Boden bzw. Regalböden */}
+        {APOTHECARY_JARS.map(([jx, standY, jcol], idx) => (
+          <group key={`cabinet-jar-${idx}`} position={[jx, standY, APOTHECARY_CABINET.jarZ]}>
+            <mesh position={[0, APOTHECARY_CABINET.jarHeight / 2, 0]} castShadow>
+              <cylinderGeometry
+                args={[
+                  APOTHECARY_CABINET.jarRadius - 0.004,
+                  APOTHECARY_CABINET.jarRadius,
+                  APOTHECARY_CABINET.jarHeight,
+                  10,
+                ]}
+              />
+              <meshStandardMaterial color={jcol} roughness={0.32} />
+            </mesh>
+            <mesh position={[0, APOTHECARY_CABINET.jarHeight + 0.012, 0]} castShadow>
+              <cylinderGeometry args={[0.04, 0.04, 0.024, 10]} />
+              <meshStandardMaterial color="#533722" roughness={0.7} />
+            </mesh>
+          </group>
+        ))}
+        {/* Gesims und Sockel, ohne koplanare Flächen zu den Türen */}
         <mesh position={[0, 1.15, 0]} castShadow>
           <boxGeometry args={[0.68, 0.06, 0.3]} />
           <meshStandardMaterial color="#533722" map={woodTex.map} roughness={0.8} />
         </mesh>
-        <mesh position={[0, 0.035, 0]} castShadow>
-          <boxGeometry args={[0.66, 0.07, 0.28]} />
+        <mesh position={[0, 0.03, 0]} castShadow>
+          <boxGeometry args={[0.66, 0.06, 0.28]} />
           <meshStandardMaterial color="#533722" map={woodTex.map} roughness={0.82} />
         </mesh>
-        {/* Hinged Left & Right Doors */}
-        <group ref={cabinetLeftDoorRef} position={[-0.29, 0.56, 0.125]}>
-          <mesh position={[0.14, 0, 0]} castShadow>
-            <boxGeometry args={[0.28, 0.98, 0.025]} />
-            <meshStandardMaterial color="#7b563a" map={woodTex.map} roughness={0.76} />
-          </mesh>
-          <mesh position={[0.14, 0.18, 0.018]} receiveShadow>
-            <boxGeometry args={[0.19, 0.5, 0.012]} />
-            <meshStandardMaterial color="#8a6544" map={woodTex.map} roughness={0.78} />
-          </mesh>
-          <mesh position={[0.24, 0, 0.02]}>
-            <sphereGeometry args={[0.016, 8, 8]} />
-            <meshStandardMaterial color="#cca252" roughness={0.3} metalness={0.82} />
-          </mesh>
-        </group>
-        <group ref={cabinetRightDoorRef} position={[0.29, 0.56, 0.125]}>
-          <mesh position={[-0.14, 0, 0]} castShadow>
-            <boxGeometry args={[0.28, 0.98, 0.025]} />
-            <meshStandardMaterial color="#7b563a" map={woodTex.map} roughness={0.76} />
-          </mesh>
-          <mesh position={[-0.14, 0.18, 0.018]} receiveShadow>
-            <boxGeometry args={[0.19, 0.5, 0.012]} />
-            <meshStandardMaterial color="#8a6544" map={woodTex.map} roughness={0.78} />
-          </mesh>
-          <mesh position={[-0.24, 0, 0.02]}>
-            <sphereGeometry args={[0.016, 8, 8]} />
-            <meshStandardMaterial color="#cca252" roughness={0.3} metalness={0.82} />
-          </mesh>
-        </group>
+        {/* Scharniertüren: Achse vor der Korpusfront, damit die
+            Türkante beim Schwingen nie in den Korpus läuft */}
+        {([-1, 1] as const).map((sd) => (
+          <group
+            key={`cabinet-door-${sd}`}
+            ref={sd < 0 ? cabinetLeftDoorRef : cabinetRightDoorRef}
+            position={[
+              sd * APOTHECARY_CABINET.doorPivotX,
+              APOTHECARY_CABINET.centerY,
+              APOTHECARY_CABINET.doorPivotZ,
+            ]}
+          >
+            <mesh
+              position={[-sd * (APOTHECARY_CABINET.doorPanelWidth / 2), 0, 0]}
+              castShadow
+              receiveShadow
+            >
+              <boxGeometry
+                args={[
+                  APOTHECARY_CABINET.doorPanelWidth,
+                  APOTHECARY_CABINET.doorPanelHeight,
+                  APOTHECARY_CABINET.doorPanelThickness,
+                ]}
+              />
+              <meshStandardMaterial color="#7b563a" map={woodTex.map} roughness={0.76} />
+            </mesh>
+            {/* Füllung außen und innen, jeweils stolzer als das Blatt */}
+            {[0.018, -0.018].map((pz) => (
+              <mesh
+                key={`cabinet-door-panel-${sd}-${pz}`}
+                position={[-sd * (APOTHECARY_CABINET.doorPanelWidth / 2), 0.1, pz]}
+                receiveShadow
+              >
+                <boxGeometry args={[0.19, 0.62, 0.012]} />
+                <meshStandardMaterial color="#8a6544" map={woodTex.map} roughness={0.78} />
+              </mesh>
+            ))}
+            <mesh
+              position={[
+                -sd * (APOTHECARY_CABINET.doorPanelWidth - 0.045),
+                0,
+                0.032,
+              ]}
+              castShadow
+            >
+              <sphereGeometry args={[0.016, 8, 8]} />
+              <meshStandardMaterial color="#cca252" roughness={0.3} metalness={0.82} />
+            </mesh>
+          </group>
+        ))}
       </group>
 
       {/* Wooden Storage Chest along East Sunroom Wall */}

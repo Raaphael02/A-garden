@@ -61,6 +61,8 @@ import { getRuinWeathering } from '../monumentRuins';
 import { SprayMistParticles } from './SprayMistParticles';
 import { SPRAY_MIST_NOZZLE_X, SPRAY_MIST_NOZZLE_Y } from './sprayMist';
 import { SpringSourceProp } from './SpringSourceProp';
+import { TelescopeProp } from './TelescopeProp';
+import type { TelescopeVariant } from './telescopePropSpec';
 import {
   ColumnFluting,
   currentArchitectureDetailTier,
@@ -2494,61 +2496,21 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
   });
 
   if (def.kind === 'telescope' || def.kind === 'spyglass' || def.kind === 'binoculars') {
-    const isTelescope = def.kind === 'telescope';
+    // Hochwertiges Teleskop-Modell (Paket C) statt der alten
+    // Zylinder-Modelle. Blickrichtungen: Sternwarten-Teleskop wie
+    // bisher nach Nordwest zum Himmel, Ausguckrohr nach Osten ueber
+    // die Baumkronen, Panorama-Fernglas nach Nordost ins Tal.
+    const variant: TelescopeVariant =
+      def.kind === 'telescope'
+        ? 'observatory'
+        : def.kind === 'spyglass'
+          ? 'spyglass'
+          : 'panorama';
+    const rotationY =
+      def.kind === 'telescope' ? -2.49 : def.kind === 'spyglass' ? Math.PI / 2 : 2.36;
     return (
       <group position={[def.x, y, def.z]} onClick={onInspect} {...POINTER_HANDLERS}>
-        <mesh position={[0, isTelescope ? 0.32 : 0.45, 0]} castShadow receiveShadow>
-          <cylinderGeometry
-            args={[isTelescope ? 0.24 : 0.06, isTelescope ? 0.32 : 0.09, isTelescope ? 0.64 : 0.9, 12]}
-          />
-          <meshStandardMaterial
-            color={isTelescope ? '#9aa5b2' : '#58412d'}
-            map={isTelescope ? stoneTex.map : woodTex.map}
-            roughness={0.78}
-          />
-        </mesh>
-        <group position={[0, isTelescope ? 0.88 : 0.96, 0]} rotation={[-0.48, 0.65, 0]}>
-          <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
-            <cylinderGeometry
-              args={[isTelescope ? 0.052 : 0.036, isTelescope ? 0.085 : 0.052, isTelescope ? 0.72 : 0.42, 14]}
-            />
-            <meshStandardMaterial color="#d2aa58" roughness={0.26} metalness={0.86} />
-          </mesh>
-          <mesh position={[0, 0, isTelescope ? -0.36 : -0.21]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[isTelescope ? 0.072 : 0.044, isTelescope ? 0.072 : 0.044, 0.03, 14]} />
-            <meshPhysicalMaterial
-              color="#9fdfff"
-              emissive="#7bc7ff"
-              emissiveIntensity={0.65}
-              roughness={0.08}
-              clearcoat={1}
-              envMapIntensity={1.4}
-            />
-          </mesh>
-          {/* Tubusringe + Okular */}
-          {[-0.18, 0.12].map((rz, i) => (
-            <mesh key={`tube-ring-${i}`} position={[0, 0, rz]} rotation={[Math.PI / 2, 0, 0]}>
-              <torusGeometry args={[isTelescope ? 0.07 : 0.046, 0.012, 8, 18]} />
-              <meshStandardMaterial color="#8a6f3f" roughness={0.3} metalness={0.85} />
-            </mesh>
-          ))}
-          <mesh position={[0, 0, isTelescope ? 0.4 : 0.25]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.02, 0.026, 0.08, 10]} />
-            <meshStandardMaterial color="#3a3d40" roughness={0.4} metalness={0.8} />
-          </mesh>
-        </group>
-        {/* Dreifuß / Säulenfuß-Verstrebung */}
-        {[0, 2.09, 4.19].map((a, i) => (
-          <mesh
-            key={`tripod-${i}`}
-            position={[Math.cos(a) * 0.2, 0.3, Math.sin(a) * 0.2]}
-            rotation={[Math.sin(a) * 0.32, 0, -Math.cos(a) * 0.32]}
-            castShadow
-          >
-            <cylinderGeometry args={[0.02, 0.026, 0.68, 8]} />
-            <meshStandardMaterial color="#58412d" map={woodTex.map} roughness={0.84} />
-          </mesh>
-        ))}
+        <TelescopeProp variant={variant} rotationY={rotationY} />
       </group>
     );
   }

@@ -25,6 +25,16 @@ import {
   type BoxTransform,
 } from '../architectureDetail';
 import {
+  AmphoraProp,
+  CattailField,
+  HangingPlanterProp,
+  LavenderDryingRackProp,
+  MushroomProp,
+  OwlTotemProp,
+  TerracottaPotProp,
+  WheelbarrowProp,
+} from './QualityProps';
+import {
   MEMORY_FOREST_RUIN,
   SECRET_GROVE_RUINS,
   SUNLIT_GLADE_WALLS,
@@ -163,7 +173,6 @@ function InstancedAreaTufts({ areaId }: { areaId: AreaId }) {
 export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
   const detailTier = useMemo(() => currentArchitectureDetailTier(), []);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
   const rockGeo = useMemo(() => createOrganicBoulderGeometry(513), []);
   const crystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.11, 0.36), []);
 
@@ -197,22 +206,11 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
             ]}
             rotation={[0, FIRST_MEADOW_EAST_WHEELBARROW.rotY, 0]}
           >
-            <mesh position={[0, 0.32, 0]} castShadow receiveShadow>
-              <boxGeometry args={[0.58, 0.28, 0.85]} />
-              <meshStandardMaterial color="#7b583a" map={woodTex.map} roughness={0.84} />
-            </mesh>
-            <mesh position={[0, 0.16, -0.52]} rotation={[0, 0, Math.PI / 2]} castShadow>
-              <cylinderGeometry args={[0.16, 0.16, 0.06, 14]} />
-              <meshStandardMaterial color="#464442" roughness={0.6} metalness={0.5} />
-            </mesh>
-            <mesh position={[0, 0.44, 0.08]}>
-              <sphereGeometry args={[0.22, 10, 8]} />
-              <meshStandardMaterial color="#597d49" roughness={0.9} />
-            </mesh>
-            <mesh position={[0.52, 0.14, 0.15]} castShadow>
-              <cylinderGeometry args={[0.15, 0.11, 0.26, 12]} />
-              <meshStandardMaterial color="#b36846" roughness={0.82} />
-            </mesh>
+            {/* Paket D: Latten-Schubkarre mit Speichenrad statt Box+Scheibe */}
+            <WheelbarrowProp />
+            <group position={[0.52, 0, 0.15]}>
+              <TerracottaPotProp />
+            </group>
           </group>
         </group>
       )}
@@ -284,15 +282,9 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
             [-0.6, 0.42, 0.09],
             [1.34, 0.3, 0.1],
           ].map(([mx, mz, ms], i) => (
-            <group key={i} position={[mx, 0, mz]}>
-              <mesh position={[0, ms * 0.5, 0]} castShadow>
-                <cylinderGeometry args={[ms * 0.32, ms * 0.42, ms, 7]} />
-                <meshStandardMaterial color="#e2d7c2" roughness={0.9} />
-              </mesh>
-              <mesh position={[0, ms + 0.02, 0]} castShadow>
-                <coneGeometry args={[ms * 0.95, ms * 0.7, 9]} />
-                <meshStandardMaterial color="#a85f4a" roughness={0.82} />
-              </mesh>
+            <group key={i} position={[mx, 0, mz]} rotation={[0, i * 2.1, 0]}>
+              {/* Paket D: Lathe-Pilz mit Lamellenrand, Ring und Punkten */}
+              <MushroomProp scale={ms / 0.12} />
             </group>
           ))}
         </group>
@@ -302,35 +294,16 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
       {areaId === 'evening-field' && (
         <group>
           <group position={[6.8, getAreaHeight('evening-field', 6.8, -4.6), -4.6]} rotation={[0, -0.45, 0]}>
-            <mesh position={[-0.55, 0.56, 0]} castShadow>
-              <cylinderGeometry args={[0.035, 0.045, 1.12, 8]} />
-              <meshStandardMaterial color="#704f35" map={woodTex.map} roughness={0.84} />
-            </mesh>
-            <mesh position={[0.55, 0.56, 0]} castShadow>
-              <cylinderGeometry args={[0.035, 0.045, 1.12, 8]} />
-              <meshStandardMaterial color="#704f35" map={woodTex.map} roughness={0.84} />
-            </mesh>
-            <mesh position={[0, 1.04, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
-              <cylinderGeometry args={[0.028, 0.028, 1.24, 8]} />
-              <meshStandardMaterial color="#7d5a3d" map={woodTex.map} roughness={0.84} />
-            </mesh>
-            {[-0.36, -0.12, 0.12, 0.36].map((bx, idx) => (
-              <mesh key={idx} position={[bx, 0.86, 0]} castShadow>
-                <coneGeometry args={[0.075, 0.32, 8]} />
-                <meshStandardMaterial color="#9c7fc4" roughness={0.86} />
-              </mesh>
-            ))}
+            {/* Paket D: Trockengestell mit Streben, Steinfüßen, echten Bündeln */}
+            <LavenderDryingRackProp />
           </group>
-          {/* Terracotta Amphorae beside Pergola */}
+          {/* Terracotta Amphorae beside Pergola (Paket D: Lathe-Amphoren
+              mit Henkeln statt glatter Zylinder, Maße = Collider) */}
           <group position={[-2.5, getAreaHeight('evening-field', -2.5, -4.2), -4.2]}>
-            <mesh position={[0, 0.28, 0]} castShadow>
-              <cylinderGeometry args={[0.14, 0.12, 0.56, 14]} />
-              <meshStandardMaterial color="#b46b4b" roughness={0.8} />
-            </mesh>
-            <mesh position={[0.32, 0.21, 0.14]} castShadow>
-              <cylinderGeometry args={[0.11, 0.09, 0.42, 12]} />
-              <meshStandardMaterial color="#a65f40" roughness={0.82} />
-            </mesh>
+            <AmphoraProp height={0.56} color="#b46b4b" />
+            <group position={[0.32, 0, 0.14]} rotation={[0, 0.7, 0]}>
+              <AmphoraProp height={0.42} color="#a65f40" />
+            </group>
           </group>
         </group>
       )}
@@ -343,18 +316,8 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
             [2.48, -2.48],
           ].map(([hx, hz], idx) => (
             <group key={idx} position={[hx, TREEHOUSE_DECK_HEIGHT + 1.65, hz]}>
-              <mesh position={[0, 0.22, 0]}>
-                <cylinderGeometry args={[0.012, 0.012, 0.44, 6]} />
-                <meshStandardMaterial color="#b39a74" roughness={0.9} />
-              </mesh>
-              <mesh castShadow>
-                <cylinderGeometry args={[0.18, 0.11, 0.2, 12]} />
-                <meshStandardMaterial color="#9e7448" roughness={0.86} />
-              </mesh>
-              <mesh position={[0, 0.08, 0]}>
-                <sphereGeometry args={[0.2, 10, 8]} />
-                <meshStandardMaterial color="#588a4f" roughness={0.86} />
-              </mesh>
+              {/* Paket D: geflochtener Korb, 3 Seile, echter Farn */}
+              <HangingPlanterProp />
             </group>
           ))}
           <group
@@ -364,10 +327,8 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
               TREEHOUSE_OAK_POS.z + 0.8,
             ]}
           >
-            <mesh position={[0, 0.48, 0]} castShadow receiveShadow>
-              <cylinderGeometry args={[0.12, 0.15, 0.96, 10]} />
-              <meshStandardMaterial color="#6e4d32" map={woodTex.map} roughness={0.86} />
-            </mesh>
+            {/* Paket D: geschnitzte Eule auf dem Pfosten (alt: nur Pfosten) */}
+            <OwlTotemProp />
           </group>
         </group>
       )}
@@ -566,10 +527,11 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
           );
         })}
 
-      {/* 9. Whispering Brook: Tall Riverside Cattail Reeds along stream bends & pool */}
+      {/* 9. Whispering Brook: Rohrkolben mit Blättern, alle Cluster
+          instanziert (Paket D, alt: 54 Einzel-Zylinder) */}
       {areaId === 'whispering-brook' && (
-        <group>
-          {[
+        <CattailField
+          clusters={[
             { x: -14.4, z: getWhisperingBrookStreamCenterZ(-14.4) - 1.55 },
             { x: -7.2, z: getWhisperingBrookStreamCenterZ(-7.2) + 1.52 },
             { x: -3.9, z: getWhisperingBrookStreamCenterZ(-3.9) - 1.58 },
@@ -579,26 +541,12 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
             { x: 10.04, z: -4.64 },
             { x: 14.75, z: -8.01 },
             { x: 11.2, z: -13.15 },
-          ].map((pos, idx) => {
-            const ry = getAreaHeight('whispering-brook', pos.x, pos.z) - 0.04;
-            return (
-              <group key={idx} position={[pos.x, ry, pos.z]}>
-                {[-0.14, 0, 0.14].map((ox, cIdx) => (
-                  <group key={cIdx} position={[ox, 0, (cIdx - 1) * 0.08]}>
-                    <mesh position={[0, 0.45, 0]} castShadow>
-                      <cylinderGeometry args={[0.012, 0.018, 0.9, 6]} />
-                      <meshStandardMaterial color="#58824c" roughness={0.86} />
-                    </mesh>
-                    <mesh position={[0, 0.78, 0]}>
-                      <cylinderGeometry args={[0.03, 0.03, 0.22, 8]} />
-                      <meshStandardMaterial color="#5e3e28" roughness={0.94} />
-                    </mesh>
-                  </group>
-                ))}
-              </group>
-            );
-          })}
-        </group>
+          ].map((pos) => ({
+            x: pos.x,
+            y: getAreaHeight('whispering-brook', pos.x, pos.z) - 0.04,
+            z: pos.z,
+          }))}
+        />
       )}
     </group>
   );
