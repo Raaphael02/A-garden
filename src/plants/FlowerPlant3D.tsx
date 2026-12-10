@@ -9,6 +9,7 @@ import { getPlantSpecies, type PlantMorphology } from './plantCatalog';
 import { getAtmosphereElapsedSec } from '../world/atmosphereCatalog';
 import { getProceduralTextureSet } from '../world/proceduralTextures';
 import { resolveWindForStoreState } from '../world/windSystem';
+import { plantSwayFromWind, sampleWindField } from '../ecosystem/windField';
 
 const LEAF_NORMAL_SCALE = new THREE.Vector2(0.32, 0.32);
 const PETAL_NORMAL_SCALE = new THREE.Vector2(0.16, 0.16);
@@ -540,27 +541,22 @@ export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
     }
 
     if (swayGroupRef.current) {
-      // Multi-harmonic natural wind with gusts and gentle torsion
-      const gust =
-        Math.sin(t * 0.38 + windPhase * 0.4) * 0.35 +
-        Math.cos(t * 0.88 + windPhase * 0.7) * 0.2;
+      // Räumliches Windfeld: Böenfronten wandern über die Fläche, jede
+      // Pflanze schwingt mit ortsabhängiger Phase statt synchron.
       const wind = resolveWindForStoreState(
         useGameStore.getState(),
         getAtmosphereElapsedSec(),
       );
-      const totalAmp =
-        (0.046 + Math.max(0, gust) * 0.038) *
-        stemHeightScale *
-        wind.swayMultiplier;
-      // Leichte Dauerneigung in Windrichtung plus Schwingen darum.
-      swayGroupRef.current.rotation.z =
-        Math.sin(t * 1.38 + windPhase) * totalAmp +
-        wind.vectorX * wind.strength * 0.035;
-      swayGroupRef.current.rotation.x =
-        Math.cos(t * 1.05 + windPhase * 0.7) * (totalAmp * 0.72) -
-        wind.vectorZ * wind.strength * 0.035;
-      swayGroupRef.current.rotation.y =
-        Math.sin(t * 0.65 + windPhase) * (totalAmp * 0.22);
+      const localWind = sampleWindField(
+        wind,
+        plant.position[0],
+        plant.position[2],
+        t,
+      );
+      const sway = plantSwayFromWind(localWind, t, 0.65, stemHeightScale);
+      swayGroupRef.current.rotation.z = sway.tiltZ;
+      swayGroupRef.current.rotation.x = sway.tiltX;
+      swayGroupRef.current.rotation.y = sway.twistY;
     }
 
     if (blossomGroupRef.current && !isLodHiddenRef.current) {

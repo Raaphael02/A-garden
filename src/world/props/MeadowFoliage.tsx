@@ -3,9 +3,15 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { getGraphicsCapabilities } from '../../core/graphics';
+import {
+  getGraphicsCapabilities,
+  resolveGraphicsQualityProfile,
+} from '../../core/graphics';
 import { useGameStore } from '../../state/useGameStore';
-import { createOrganicGrassClusterGeometry } from '../organicGeometries';
+import {
+  createOrganicGrassClusterGeometry,
+  smoothVertexNormals,
+} from '../organicGeometries';
 import { getProceduralTextureSet } from '../proceduralTextures';
 import { getAtmosphereElapsedSec } from '../atmosphereCatalog';
 import { getFirstMeadowHeight, getNormalizedPondDistance } from '../terrainMath';
@@ -65,7 +71,7 @@ function createMossCushionGeometry(): THREE.BufferGeometry {
     const n = 1 + 0.15 * Math.sin(x * 11 + z * 9);
     pos.setXYZ(i, x * n * 1.15, (y < 0 ? 0 : y * 0.22) * n, z * n * 0.95);
   }
-  geo.computeVertexNormals();
+  smoothVertexNormals(geo);
   geo.computeBoundingSphere();
   return geo;
 }
@@ -149,7 +155,10 @@ function createPondReedGeometry(): THREE.BufferGeometry {
 export function MeadowFoliage() {
   const capabilities = useMemo(() => getGraphicsCapabilities(), []);
   const highQuality = useGameStore((state) => state.highQuality);
-  const denseFoliage = highQuality && !capabilities.isMobile;
+  const qualityProfile = resolveGraphicsQualityProfile(
+    capabilities,
+    highQuality,
+  );
 
   const grassRef = useRef<THREE.InstancedMesh>(null);
   const stemRef = useRef<THREE.InstancedMesh>(null);
@@ -164,7 +173,13 @@ export function MeadowFoliage() {
     value: new THREE.Vector2(-1, 0),
   });
 
-  const grassGeo = useMemo(() => createOrganicGrassClusterGeometry(), []);
+  const grassGeo = useMemo(
+    () =>
+      createOrganicGrassClusterGeometry(
+        qualityProfile.grassBladesPerCluster,
+      ),
+    [qualityProfile.grassBladesPerCluster],
+  );
   const stemGeo = useMemo(() => createWildflowerStemGeometry(), []);
   const blossomGeo = useMemo(() => createWildflowerBlossomGeometry(), []);
   const reedGeo = useMemo(() => createPondReedGeometry(), []);
@@ -306,6 +321,8 @@ export function MeadowFoliage() {
         normalMap: mossTex.normalMap,
         normalScale: mossNormalScale,
         roughnessMap: mossTex.roughnessMap,
+        aoMap: mossTex.aoMap,
+        aoMapIntensity: 0.65,
         roughness: 0.94,
         metalness: 0.0,
       }),
@@ -352,7 +369,7 @@ export function MeadowFoliage() {
     ];
 
     let attempts = 0;
-    while (items.length < 1650 && attempts < 6800) {
+    while (items.length < 2000 && attempts < 8400) {
       attempts++;
       let x: number;
       let z: number;
@@ -421,7 +438,7 @@ export function MeadowFoliage() {
     ];
 
     let attempts = 0;
-    while (items.length < 340 && attempts < 3800) {
+    while (items.length < 420 && attempts < 4700) {
       attempts++;
       let x: number;
       let z: number;
@@ -576,21 +593,23 @@ export function MeadowFoliage() {
   useEffect(() => {
     const mesh = grassRef.current;
     if (!mesh) return;
-    mesh.count = denseFoliage
-      ? grassPlacements.length
-      : Math.min(grassPlacements.length, 1050);
-  }, [denseFoliage, grassPlacements.length]);
+    // Nur die hohe Stufe zeichnet die volle (erhöhte) Dichte;
+    // medium/low bleiben bei ca. der bisherigen Instanzzahl.
+    mesh.count = Math.floor(
+      grassPlacements.length * qualityProfile.vegetationDensityScale,
+    );
+  }, [qualityProfile.vegetationDensityScale, grassPlacements.length]);
 
   useEffect(() => {
     const stems = stemRef.current;
     const blossoms = blossomRef.current;
     if (!stems || !blossoms) return;
-    const count = denseFoliage
-      ? wildflowerPlacements.length
-      : Math.min(wildflowerPlacements.length, 230);
+    const count = Math.floor(
+      wildflowerPlacements.length * qualityProfile.vegetationDensityScale,
+    );
     stems.count = count;
     blossoms.count = count;
-  }, [denseFoliage, wildflowerPlacements.length]);
+  }, [qualityProfile.vegetationDensityScale, wildflowerPlacements.length]);
 
   useEffect(() => {
     const stems = stemRef.current;

@@ -8,7 +8,7 @@ import {
 } from '../audio/gentleSounds';
 import { characterMotionState } from '../character/characterState';
 import { useGameStore } from '../state/useGameStore';
-import type { AreaId } from '../storage/saveSchema';
+import type { AreaId, PlantInstanceRecord } from '../storage/saveSchema';
 import {
   createAtmosphereFrameState,
   getAtmosphereElapsedSec,
@@ -402,6 +402,15 @@ export function MeadowWildlife() {
   const dragonflyActivityRef = useRef(1);
   const lastGlobalBirdAudioRef = useRef(-10);
   const initializedAreaRef = useRef<AreaId | null>(null);
+  // Pflanzen des Gebiets ändern sich nur mit dem (immutablen)
+  // Pflanzen-Array — Referenz-Cache statt filter() pro Frame.
+  const areaPlantsCacheRef = useRef<{
+    plants: PlantInstanceRecord[];
+    areaId: AreaId;
+    areaPlants: PlantInstanceRecord[];
+  } | null>(null);
+  // Wiederverwendetes Set statt Allokation pro Frame.
+  const occupiedPerchesRef = useRef<Set<number>>(new Set());
 
   const birdStatesRef = useRef<BirdRuntimeState[]>(
     MEADOW_BIRD_SEEDS.map((seed, idx) => ({
@@ -559,7 +568,20 @@ export function MeadowWildlife() {
       delta,
     );
 
-    const areaPlants = gardenSave.plants.filter((p) => p.areaId === areaId);
+    let areaPlantsCache = areaPlantsCacheRef.current;
+    if (
+      !areaPlantsCache ||
+      areaPlantsCache.plants !== gardenSave.plants ||
+      areaPlantsCache.areaId !== areaId
+    ) {
+      areaPlantsCache = {
+        plants: gardenSave.plants,
+        areaId,
+        areaPlants: gardenSave.plants.filter((p) => p.areaId === areaId),
+      };
+      areaPlantsCacheRef.current = areaPlantsCache;
+    }
+    const areaPlants = areaPlantsCache.areaPlants;
     const bScale = butterflyScaleRef.current;
 
     // 1. Butterflies drifting gently between terrain & planted flowers
@@ -757,7 +779,8 @@ export function MeadowWildlife() {
             : 1.0;
 
     const birdStates = birdStatesRef.current;
-    const occupiedPerches = new Set<number>();
+    const occupiedPerches = occupiedPerchesRef.current;
+    occupiedPerches.clear();
     for (let i = 0; i < birdStates.length; i++) {
       const b = birdStates[i];
       if (b.mode === 'perched' && b.perchIndex >= 0) {

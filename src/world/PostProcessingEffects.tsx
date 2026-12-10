@@ -14,7 +14,8 @@ import {
 } from './atmosphereCatalog';
 import {
   getColorGradeParams,
-  lerpColorGradeParams,
+  getColorGradeParamsInto,
+  lerpColorGradeParamsInto,
   type ColorGradeParams,
 } from './colorGrading';
 
@@ -95,9 +96,30 @@ function currentColorGradeTarget(): ColorGradeParams {
   return getColorGradeParams(modes.resolvedTimeOfDay, modes.resolvedWeather);
 }
 
+// Wiederverwendetes Ziel-Objekt für den Frame-Pfad (keine Allokation
+// pro Frame); wird nur synchron gelesen.
+const gradeTargetScratch: ColorGradeParams = {
+  vignetteStrength: 0,
+  saturation: 1,
+  warmth: 0,
+  contrast: 1,
+};
+
+function writeCurrentColorGradeTarget(out: ColorGradeParams): void {
+  const modes = getEffectiveAtmosphereModes(
+    useGameStore.getState(),
+    getAtmosphereElapsedSec(),
+  );
+  getColorGradeParamsInto(modes.resolvedTimeOfDay, modes.resolvedWeather, out);
+}
+
 interface PostProcessingEffectsProps {
   enabled: boolean;
   isMobile: boolean;
+  /** MSAA-Samples des Render-Targets (Qualitätsprofil, core/graphics). */
+  samples?: number;
+  /** Composer-Auflösungsskalierung (Qualitätsprofil). */
+  resolutionScale?: number;
 }
 
 /**
@@ -115,8 +137,11 @@ interface PostProcessingEffectsProps {
 export function PostProcessingEffects({
   enabled,
   isMobile,
+  samples,
+  resolutionScale,
 }: PostProcessingEffectsProps) {
   const { gl, scene, camera, size } = useThree();
+  const viewportDpr = useThree((state) => state.viewport.dpr);
   const currentArea = useGameStore((state) => state.currentArea);
 
   const composerBundle = useMemo(() => {
@@ -125,13 +150,13 @@ export function PostProcessingEffects({
     const rendererSize = gl.getSize(new THREE.Vector2());
     const w = Math.max(2, rendererSize.x || 800);
     const h = Math.max(2, rendererSize.y || 600);
-    const scale = isMobile ? 0.72 : 1;
+    const scale = resolutionScale ?? (isMobile ? 0.72 : 1);
     const width = Math.max(2, Math.floor(w * scale));
     const height = Math.max(2, Math.floor(h * scale));
 
     const renderTarget = new THREE.WebGLRenderTarget(width, height, {
       type: THREE.HalfFloatType,
-      samples: isMobile ? 0 : 2,
+      samples: samples ?? (isMobile ? 0 : 2),
     });
     const composer = new EffectComposer(gl, renderTarget);
     composer.setPixelRatio(Math.min(gl.getPixelRatio(), isMobile ? 1.25 : 1.75));
@@ -166,10 +191,17 @@ export function PostProcessingEffects({
     // below keeps it in sync, so recreating the composer on resize (by
     // depending on `size`) would be wasteful.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, gl, scene, camera, isMobile]);
+  }, [enabled, gl, scene, camera, isMobile, samples, resolutionScale]);
 
   useEffect(() => {
     if (!composerBundle) return;
+    // Adaptive DPR (AdaptiveDprController) ändert nur viewport.dpr,
+    // nicht die CSS-Größe. Ohne diese Synchronisation bliebe das
+    // Composer-Render-Target auf der Start-PixelRatio und die
+    // Absenkung würde im Bloom-Pfad die Szene gar nicht entlasten.
+    composerBundle.composer.setPixelRatio(
+      Math.min(viewportDpr, isMobile ? 1.25 : 1.75),
+    );
     composerBundle.composer.setSize(size.width, size.height);
     composerBundle.bloomPass.resolution.set(
       Math.max(2, Math.floor(size.width * 0.5)),
@@ -177,7 +209,7 @@ export function PostProcessingEffects({
     );
     composerBundle.gradePass.uniforms.uAspect.value =
       size.height > 0 ? size.width / size.height : 1;
-  }, [composerBundle, size.width, size.height]);
+  }, [composerBundle, size.width, size.height, viewportDpr, isMobile]);
 
   useEffect(() => {
     if (!composerBundle) return;
@@ -208,10 +240,12 @@ export function PostProcessingEffects({
       // weich überblenden statt zu springen.
       const delta = Math.min(rawDelta, 0.1);
       const blend = 1 - Math.exp(-delta * 1.8);
-      composerBundle.gradeParams = lerpColorGradeParams(
+      writeCurrentColorGradeTarget(gradeTargetScratch);
+      lerpColorGradeParamsInto(
         composerBundle.gradeParams,
-        currentColorGradeTarget(),
+        gradeTargetScratch,
         blend,
+        composerBundle.gradeParams,
       );
       applyColorGradeParams(composerBundle.gradePass, composerBundle.gradeParams);
       composerBundle.composer.render();

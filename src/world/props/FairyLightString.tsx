@@ -5,10 +5,9 @@ import * as THREE from 'three';
 import { useGameStore } from '../../state/useGameStore';
 import type { WorldLightingWarmth } from '../../storage/saveSchema';
 import {
-  createAtmosphereFrameState,
   getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
-  resolveAtmosphereFrame,
+  getLanternGlowFactor,
 } from '../atmosphereCatalog';
 import { resolveWindForStoreState } from '../windSystem';
 
@@ -37,7 +36,6 @@ export function FairyLightString({
 }: FairyLightStringProps) {
   const bulbsRef = useRef<THREE.InstancedMesh>(null);
   const socketsRef = useRef<THREE.InstancedMesh>(null);
-  const atmosphereState = useMemo(() => createAtmosphereFrameState(), []);
 
   // Pre-allocated scratch helpers for zero GC inside useFrame
   const _dummy = useMemo(() => new THREE.Object3D(), []);
@@ -217,11 +215,10 @@ export function FairyLightString({
     const elapsed = clock.getElapsedTime();
     const storeState = useGameStore.getState();
     const atmosphereElapsed = getAtmosphereElapsedSec();
-    const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
+    const { rawTimeOfDay } = getEffectiveAtmosphereModes(
       storeState,
       atmosphereElapsed,
     );
-    resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, atmosphereElapsed, atmosphereState);
 
     const lightingCfg = storeState.worldLighting;
     const isEnabled = lightingCfg?.fairyLightsOn ?? true;
@@ -229,7 +226,10 @@ export function FairyLightString({
     const warmthKey = lightingCfg?.outdoorWarmth ?? 'amber';
     const palette = WARMTH_COLORS[warmthKey] ?? WARMTH_COLORS.amber;
 
-    const glow = Math.max(0.25, atmosphereState.lanternGlowFactor);
+    const glow = Math.max(
+      0.25,
+      getLanternGlowFactor(rawTimeOfDay, atmosphereElapsed),
+    );
     const twinkle = 0.92 + Math.sin(elapsed * 2.1 + start[0] * 1.3) * 0.08;
 
     _color.set(palette.base);

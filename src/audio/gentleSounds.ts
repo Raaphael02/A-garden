@@ -11,6 +11,10 @@ import {
   isWeatherSnowing,
 } from '../world/atmosphereCatalog';
 import type { FootstepSurface } from './footstepLogic';
+import {
+  getBlendedAcousticProfile,
+  getDistanceAttenuation,
+} from './acousticSimulation';
 import type { CompanionPetType } from '../storage/personalContentSchema';
 import {
   getWhisperingBrookChannelMetrics,
@@ -28,6 +32,13 @@ let cottageFilterNode: BiquadFilterNode | null = null;
 let herbalFilterNode: BiquadFilterNode | null = null;
 let musicBus: GainNode | null = null;
 let natureBus: GainNode | null = null;
+// Akustik-Simulation: Raumfilter + Faltungshall (acousticSimulation.ts)
+let acousticFilterNode: BiquadFilterNode | null = null;
+let reverbNode: ConvolverNode | null = null;
+let reverbWetGain: GainNode | null = null;
+let acousticUnderwater = 0;
+let acousticDream = 0;
+let lastImpulseKey = '';
 
 let ambientMusicEnabled = true;
 let ambientNatureEnabled = true;
@@ -88,10 +99,10 @@ function computeSpatialWaterTargets(
       (y - 0.85) * 0.7,
       z - (WHISPERING_BROOK_WATERFALL_POOL.z - 0.5),
     );
-    const wfFactor = 1 - smoothstepAudio(2.6, 20.5, wfDist);
+    const wfFactor = getDistanceAttenuation(wfDist, 2.6, 20.5).gain;
     return {
       brook: 0.0001 + brookFactor * 0.036,
-      waterfall: 0.0001 + wfFactor * wfFactor * 0.056,
+      waterfall: 0.0001 + wfFactor * 0.085,
     };
   }
 
@@ -100,14 +111,14 @@ function computeSpatialWaterTargets(
       x - SECRET_GROVE_SPRING_CENTER.x,
       z - SECRET_GROVE_SPRING_CENTER.z,
     );
-    const factor = 1 - smoothstepAudio(1.4, 10.5, springDist);
-    return { brook: 0.0001 + factor * 0.022, waterfall: 0.0001 };
+    const factor = getDistanceAttenuation(springDist, 1.4, 10.5).gain;
+    return { brook: 0.0001 + factor * 0.034, waterfall: 0.0001 };
   }
 
   if (areaId === 'first-meadow') {
     const pondDist = Math.hypot(x - POND_CENTER.x, z - POND_CENTER.z);
-    const factor = 1 - smoothstepAudio(2.8, 10.5, pondDist);
-    return { brook: 0.0001 + factor * 0.012, waterfall: 0.0001 };
+    const factor = getDistanceAttenuation(pondDist, 2.8, 10.5).gain;
+    return { brook: 0.0001 + factor * 0.02, waterfall: 0.0001 };
   }
 
   return { brook: 0.0001, waterfall: 0.0001 };
@@ -142,7 +153,22 @@ function initAudioGraph(ctx: AudioContext): void {
   cottageFilterNode.type = 'lowpass';
   cottageFilterNode.frequency.setValueAtTime(22000, ctx.currentTime);
   cottageFilterNode.Q.setValueAtTime(0.7, ctx.currentTime);
-  cottageFilterNode.connect(masterGain);
+
+  // Raumakustik: Dry über Raumfilter, Wet über Faltungshall.
+  acousticFilterNode = ctx.createBiquadFilter();
+  acousticFilterNode.type = 'lowpass';
+  acousticFilterNode.frequency.setValueAtTime(18000, ctx.currentTime);
+  acousticFilterNode.Q.setValueAtTime(0.5, ctx.currentTime);
+  cottageFilterNode.connect(acousticFilterNode);
+  acousticFilterNode.connect(masterGain);
+  reverbNode = ctx.createConvolver();
+  reverbWetGain = ctx.createGain();
+  reverbWetGain.gain.setValueAtTime(0.05, ctx.currentTime);
+  acousticFilterNode.connect(reverbNode);
+  reverbNode.connect(reverbWetGain);
+  reverbWetGain.connect(masterGain);
+  lastImpulseKey = '';
+  applyAcousticEnvironment();
 
   // Subtle warm dreamy filter during optional herbal relaxation state
   herbalFilterNode = ctx.createBiquadFilter();
@@ -170,6 +196,72 @@ export function setHerbalAudioModulation(intensity: number): void {
     herbalFilterNode.frequency.setTargetAtTime(cutoff, now, 0.75);
     herbalFilterNode.Q.setTargetAtTime(0.75 + clamped * 1.4, now, 0.75);
   }
+}
+
+function createImpulseResponse(
+  ctx: AudioContext,
+  durationSec: number,
+): AudioBuffer {
+  const rate = ctx.sampleRate;
+  const length = Math.max(1, Math.floor(rate * durationSec));
+  const buffer = ctx.createBuffer(2, length, rate);
+  for (let channel = 0; channel < 2; channel++) {
+    const data = buffer.getChannelData(channel);
+    for (let i = 0; i < length; i++) {
+      const decay = Math.pow(1 - i / length, 2.6);
+      data[i] = (Math.random() * 2 - 1) * decay;
+    }
+  }
+  return buffer;
+}
+
+/** Raumprofil (Gebiet/Haus/Unterwasser/Traum) auf Filter+ Hall anwenden. */
+function applyAcousticEnvironment(): void {
+  if (!sharedAudioCtx || !acousticFilterNode) return;
+  const profile = getBlendedAcousticProfile(activeArea, {
+    insideHouse: activeInsideHouse,
+    underwaterImmersion: acousticUnderwater,
+    dreamStrength: acousticDream,
+  });
+  const now = sharedAudioCtx.currentTime;
+  acousticFilterNode.frequency.setTargetAtTime(profile.lowpassHz, now, 0.6);
+  if (reverbWetGain) {
+    reverbWetGain.gain.setTargetAtTime(profile.wetMix * 0.55, now, 0.6);
+  }
+  // Impulsantwort nur bei grober Profiländerung neu erzeugen.
+  const impulseKey = `${profile.roomType}|${Math.round(profile.reverbTimeSec * 5)}`;
+  if (reverbNode && impulseKey !== lastImpulseKey) {
+    lastImpulseKey = impulseKey;
+    try {
+      reverbNode.buffer = createImpulseResponse(
+        sharedAudioCtx,
+        Math.min(3.2, Math.max(0.3, profile.reverbTimeSec)),
+      );
+    } catch {
+      // Hall ist optional; Dry-Signal läuft unverändert weiter.
+    }
+  }
+}
+
+/**
+ * Unterwasser-Eintauchung / Traumstärke (0..1) aus der Szene –
+ * dämpft Höhen und erhöht den Hall weich (acousticSimulation).
+ */
+export function setAcousticModulation(
+  underwaterImmersion: number,
+  dreamStrength: number,
+): void {
+  const nextUnderwater = THREE_CLAMP_AUDIO(underwaterImmersion, 0, 1);
+  const nextDream = THREE_CLAMP_AUDIO(dreamStrength, 0, 1);
+  if (
+    Math.abs(nextUnderwater - acousticUnderwater) < 0.02 &&
+    Math.abs(nextDream - acousticDream) < 0.02
+  ) {
+    return;
+  }
+  acousticUnderwater = nextUnderwater;
+  acousticDream = nextDream;
+  applyAcousticEnvironment();
 }
 
 export function isAmbientMusicEnabled(): boolean {
@@ -562,6 +654,7 @@ export function updateAmbientSoundscape(params: {
   if (ctx && ctx.state === 'running') {
     startContinuousNoiseLayers(ctx);
     updateNatureAmbiance();
+    applyAcousticEnvironment();
   }
 
   if (!isAudioRunning) {

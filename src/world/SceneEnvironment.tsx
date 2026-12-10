@@ -25,11 +25,15 @@ const WARMTH_EMERALD_TINT = new THREE.Color('#c8eedc');
 interface SceneEnvironmentProps {
   shadowsEnabled: boolean;
   shadowMapSize?: number;
+  shadowRadius?: number;
+  shadowNormalBias?: number;
 }
 
 export function SceneEnvironment({
   shadowsEnabled,
   shadowMapSize = 2048,
+  shadowRadius = 3.2,
+  shadowNormalBias = 0.024,
 }: SceneEnvironmentProps) {
   const { gl, scene } = useThree();
   const targetRef = useMemo(() => createAtmosphereFrameState(), []);
@@ -209,7 +213,7 @@ export function SceneEnvironment({
         castShadow={shadowsEnabled}
         shadow-mapSize-width={shadowMapSize}
         shadow-mapSize-height={shadowMapSize}
-        shadow-radius={3.2}
+        shadow-radius={shadowRadius}
         shadow-camera-near={1}
         shadow-camera-far={64}
         shadow-camera-left={-20}
@@ -217,7 +221,7 @@ export function SceneEnvironment({
         shadow-camera-top={20}
         shadow-camera-bottom={-20}
         shadow-bias={-0.00025}
-        shadow-normalBias={0.024}
+        shadow-normalBias={shadowNormalBias}
       />
 
       {/* Subtle rim light for organic depth */}

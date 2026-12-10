@@ -135,26 +135,30 @@ export function getRainDropMultiplier(weather: WeatherMode): number {
   }
 }
 
-export function getWeatherFogDistances(weather: WeatherMode): { near: number; far: number } {
-  switch (weather) {
-    case 'foggy':
-      return { near: 6, far: 40 };
-    case 'thunderstorm':
-      return { near: 14, far: 54 };
-    case 'heavy-rain':
-      return { near: 18, far: 60 };
-    case 'rain':
-      return { near: 24, far: 72 };
-    case 'light-rain':
-      return { near: 28, far: 78 };
-    case 'snow':
-      return { near: 16, far: 56 };
-    case 'cloudy':
-      return { near: 30, far: 82 };
-    case 'clear':
-    default:
-      return { near: 34, far: 92 };
-  }
+const WEATHER_FOG_DISTANCES: Record<
+  WeatherMode,
+  { near: number; far: number }
+> = {
+  foggy: { near: 6, far: 40 },
+  thunderstorm: { near: 14, far: 54 },
+  'heavy-rain': { near: 18, far: 60 },
+  rain: { near: 24, far: 72 },
+  'light-rain': { near: 28, far: 78 },
+  snow: { near: 16, far: 56 },
+  cloudy: { near: 30, far: 82 },
+  clear: { near: 34, far: 92 },
+  auto: { near: 34, far: 92 },
+};
+
+/**
+ * Fog-Distanzen pro Wetter. Gibt ein geteiltes Konstanten-Objekt
+ * zurück (Frame-Pfad in SceneEnvironment) — nicht mutieren.
+ */
+export function getWeatherFogDistances(weather: WeatherMode): {
+  near: number;
+  far: number;
+} {
+  return WEATHER_FOG_DISTANCES[weather] ?? WEATHER_FOG_DISTANCES.clear;
 }
 
 /**
@@ -325,6 +329,15 @@ const AUTUMN_TINT = new THREE.Color('#e8b07d');
 const AUTUMN_GROUND_TINT = new THREE.Color('#b98a5a');
 const WINTER_TINT = new THREE.Color('#c3d5e6');
 const WINTER_GROUND_TINT = new THREE.Color('#e6edf2');
+const STAR_GARDEN_ZENITH = new THREE.Color('#0c1529');
+const STAR_GARDEN_MID = new THREE.Color('#192b4c');
+const STAR_GARDEN_HORIZON = new THREE.Color('#253b5a');
+const STAR_GARDEN_HEMI_SKY = new THREE.Color('#5f83bd');
+const STAR_GARDEN_HEMI_GROUND = new THREE.Color('#233238');
+const STAR_GARDEN_SUN = new THREE.Color('#c2dcff');
+const STAR_GARDEN_SUN_GLOW = new THREE.Color('#e4f0ff');
+const STAR_GARDEN_RIM = new THREE.Color('#86aef0');
+const LIGHTNING_FLASH_COLOR = new THREE.Color('#eaf4ff');
 
 const CYCLE_DURATION_SEC = 200;
 const WEATHER_CYCLE_DURATION_SEC = 240;
@@ -506,29 +519,77 @@ export interface EffectiveAtmosphereModes {
   resolvedWeather: EffectiveWeatherMode;
 }
 
+type AtmosphereModeState = {
+  timeOfDay: TimeOfDayMode;
+  weatherMode: WeatherMode;
+  photoModeActive?: boolean;
+  photoTimeOverride?: TimeOfDayMode | null;
+  photoWeatherOverride?: WeatherMode | null;
+};
+
 export function getEffectiveAtmosphereModes(
-  state: {
-    timeOfDay: TimeOfDayMode;
-    weatherMode: WeatherMode;
-    photoModeActive?: boolean;
-    photoTimeOverride?: TimeOfDayMode | null;
-    photoWeatherOverride?: WeatherMode | null;
-  },
+  state: AtmosphereModeState,
   elapsedSec: number = 0,
   season: Season = getCurrentSeason(),
 ): EffectiveAtmosphereModes {
-  const rawTimeOfDay = state.photoModeActive
+  return resolveEffectiveAtmosphereModes(state, elapsedSec, {
+    rawTimeOfDay: 'auto',
+    rawWeatherMode: 'auto',
+    resolvedTimeOfDay: 'day',
+    resolvedWeather: 'clear',
+  }, season);
+}
+
+/**
+ * Wie {@link getEffectiveAtmosphereModes}, schreibt aber in `out`
+ * statt zu allokieren — für heiße Frame-Pfade, die das Ergebnis nur
+ * synchron lesen (z. B. Wind-Auflösung pro Pflanze und Frame).
+ */
+export function resolveEffectiveAtmosphereModes(
+  state: AtmosphereModeState,
+  elapsedSec: number,
+  out: EffectiveAtmosphereModes,
+  season: Season = getCurrentSeason(),
+): EffectiveAtmosphereModes {
+  out.rawTimeOfDay = state.photoModeActive
     ? state.photoTimeOverride ?? state.timeOfDay
     : state.timeOfDay;
-  const rawWeatherMode = state.photoModeActive
+  out.rawWeatherMode = state.photoModeActive
     ? state.photoWeatherOverride ?? state.weatherMode
     : state.weatherMode;
-  return {
-    rawTimeOfDay,
-    rawWeatherMode,
-    resolvedTimeOfDay: getEffectiveTimeOfDay(rawTimeOfDay, elapsedSec),
-    resolvedWeather: getEffectiveWeatherMode(rawWeatherMode, elapsedSec, season),
-  };
+  out.resolvedTimeOfDay = getEffectiveTimeOfDay(out.rawTimeOfDay, elapsedSec);
+  out.resolvedWeather = getEffectiveWeatherMode(
+    out.rawWeatherMode,
+    elapsedSec,
+    season,
+  );
+  return out;
+}
+
+/**
+ * Nur der Laternen-Glow-Faktor, ohne die volle Frame-Interpolation.
+ * Laternen und Lichterketten (potenziell viele Instanzen) brauchen
+ * ausschließlich diesen Wert; `resolveAtmosphereFrame` pro Instanz
+ * und Frame würde dafür zehn Farb-Lerps plus Saison-/Wetterlogik
+ * rechnen. Der Wert entspricht exakt dem `lanternGlowFactor` der
+ * vollen Auflösung (Preset-Interpolation, im Sternengarten auf
+ * mindestens 1,42 angehoben; Wetter/Saison ändern ihn nicht).
+ */
+export function getLanternGlowFactor(
+  timeMode: TimeOfDayMode,
+  elapsedSec: number,
+  areaId?: AreaId,
+): number {
+  let glow: number;
+  if (timeMode === 'auto') {
+    const phase =
+      cycleElapsedSec(elapsedSec, CYCLE_DURATION_SEC) / CYCLE_DURATION_SEC;
+    const { a, b, t } = getCycleSegment(phase);
+    glow = THREE.MathUtils.lerp(a.lanternGlowFactor, b.lanternGlowFactor, t);
+  } else {
+    glow = PRESETS[timeMode].lanternGlowFactor;
+  }
+  return areaId === 'star-garden' ? Math.max(glow, 1.42) : glow;
 }
 
 /**
@@ -767,15 +828,15 @@ export function resolveAtmosphereFrame(
   if (areaId === 'star-garden') {
     const nightPreset = PRESETS.night;
     const starMoodBlend = out.starIntensity > 0.7 ? 0.55 : 0.84;
-    out.zenithColor.lerp(new THREE.Color('#0c1529'), starMoodBlend);
-    out.midSkyColor.lerp(new THREE.Color('#192b4c'), starMoodBlend);
-    out.horizonColor.lerp(new THREE.Color('#253b5a'), starMoodBlend * 0.94);
+    out.zenithColor.lerp(STAR_GARDEN_ZENITH, starMoodBlend);
+    out.midSkyColor.lerp(STAR_GARDEN_MID, starMoodBlend);
+    out.horizonColor.lerp(STAR_GARDEN_HORIZON, starMoodBlend * 0.94);
     out.groundHazeColor.lerp(nightPreset.groundHaze, starMoodBlend * 0.92);
-    out.hemiSkyColor.lerp(new THREE.Color('#5f83bd'), starMoodBlend * 0.82);
-    out.hemiGroundColor.lerp(new THREE.Color('#233238'), starMoodBlend * 0.8);
-    out.sunColor.lerp(new THREE.Color('#c2dcff'), starMoodBlend * 0.85);
-    out.sunGlowColor.lerp(new THREE.Color('#e4f0ff'), starMoodBlend * 0.9);
-    out.rimColor.lerp(new THREE.Color('#86aef0'), 0.72);
+    out.hemiSkyColor.lerp(STAR_GARDEN_HEMI_SKY, starMoodBlend * 0.82);
+    out.hemiGroundColor.lerp(STAR_GARDEN_HEMI_GROUND, starMoodBlend * 0.8);
+    out.sunColor.lerp(STAR_GARDEN_SUN, starMoodBlend * 0.85);
+    out.sunGlowColor.lerp(STAR_GARDEN_SUN_GLOW, starMoodBlend * 0.9);
+    out.rimColor.lerp(STAR_GARDEN_RIM, 0.72);
     out.sunIntensity = THREE.MathUtils.lerp(out.sunIntensity, 0.74, starMoodBlend * 0.7);
     out.hemiIntensity = THREE.MathUtils.lerp(out.hemiIntensity, 0.68, starMoodBlend * 0.65);
     out.rimIntensity = Math.max(out.rimIntensity, 0.52);
@@ -793,11 +854,10 @@ export function resolveAtmosphereFrame(
 
   // Momentary lightning flash boost during thunderstorm
   if (out.lightningFlash > 0.01) {
-    const flashCol = new THREE.Color('#eaf4ff');
-    out.horizonColor.lerp(flashCol, out.lightningFlash * 0.85);
-    out.midSkyColor.lerp(flashCol, out.lightningFlash * 0.88);
-    out.zenithColor.lerp(flashCol, out.lightningFlash * 0.92);
-    out.hemiSkyColor.lerp(flashCol, out.lightningFlash * 0.9);
+    out.horizonColor.lerp(LIGHTNING_FLASH_COLOR, out.lightningFlash * 0.85);
+    out.midSkyColor.lerp(LIGHTNING_FLASH_COLOR, out.lightningFlash * 0.88);
+    out.zenithColor.lerp(LIGHTNING_FLASH_COLOR, out.lightningFlash * 0.92);
+    out.hemiSkyColor.lerp(LIGHTNING_FLASH_COLOR, out.lightningFlash * 0.9);
     out.sunIntensity += out.lightningFlash * 2.8;
     out.hemiIntensity += out.lightningFlash * 1.6;
   }

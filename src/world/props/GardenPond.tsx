@@ -8,6 +8,7 @@ import {
   getEffectiveAtmosphereModes,
 } from '../atmosphereCatalog';
 import { getFrogActivity, getKoiActivity } from '../wildlifeActivity';
+import { getSharedUnderwaterImmersion } from '../specialContents';
 import { characterMotionState } from '../../character/characterState';
 import { useGameStore } from '../../state/useGameStore';
 import {
@@ -15,6 +16,7 @@ import {
   disposeProceduralTextureSet,
   getProceduralTextureSet,
 } from '../proceduralTextures';
+import { smoothVertexNormals } from '../organicGeometries';
 import {
   getFirstMeadowHeight,
   getPondContourScale,
@@ -106,7 +108,7 @@ function createRiverStoneGeometry(): THREE.BufferGeometry {
     pos.setXYZ(i, vx * n, vy * yScale * n, vz * 0.88 * n);
   }
 
-  geom.computeVertexNormals();
+  smoothVertexNormals(geom);
   geom.computeBoundingSphere();
   return geom;
 }
@@ -366,6 +368,10 @@ export function GardenPond() {
       clearcoatRoughness: 0.05,
       ior: 1.333,
       reflectivity: 0.94,
+      // Stärkere Umgebungsreflexion auf der Wasserfläche (Sky/Env),
+      // ohne die Tiefen-/Fresnel-Tönung im Shader zu verändern.
+      envMapIntensity: 1.35,
+      specularIntensity: 1.0,
       transparent: true,
       opacity: 0.91,
     });
@@ -421,7 +427,7 @@ export function GardenPond() {
 
         float shoreFoam = smoothstep(0.89, 0.985, radial) * (0.55 + 0.45 * sin(vPondUv.x * 44.0 + uTime * 1.6));
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.94, 0.92), shoreFoam * 0.24);
-        diffuseColor.a = mix(0.93, 0.7, smoothstep(0.88, 1.0, radial));
+        diffuseColor.a = mix(0.93, 0.7, smoothstep(0.88, 1.0, radial)) * opacity;
         `,
       );
     };
@@ -608,6 +614,9 @@ export function GardenPond() {
     if (waterMeshRef.current) {
       waterMeshRef.current.position.y = pondWaterY;
     }
+    // Unterwasser-Ansicht: tiefe Kamera über dem Teich macht die
+    // Oberfläche klarer und gibt Pflanzen/Fischen darunter frei.
+    waterMaterial.opacity = 1 - getSharedUnderwaterImmersion() * 0.52;
 
     lilyGroupRefs.current.forEach((group, idx) => {
       if (!group) return;
@@ -785,6 +794,8 @@ export function GardenPond() {
           normalMap={stoneTex.normalMap}
           normalScale={stoneNormalScale}
           roughnessMap={stoneTex.roughnessMap}
+          aoMap={stoneTex.aoMap}
+          aoMapIntensity={0.6}
           roughness={0.84}
           metalness={0.04}
         />

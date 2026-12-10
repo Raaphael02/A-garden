@@ -86,6 +86,8 @@ export interface PlantInstanceRecord {
   plantedAt: number;
   lastWateredAt: number;
   moisture?: number; // 0.0 -> 1.0 persistent soil moisture level
+  /** Optionaler Nährstoffvorrat 0..1 (Myzelnetzwerk); fehlt in alten Saves. */
+  soilNutrients?: number;
   lastHarvestedAt?: number;
   growthProgress: number; // 0.0 -> 1.0
   traits: PlantGeneticTraits;
@@ -222,6 +224,8 @@ export interface GardenSaveData {
   discoveredEasterEggIds?: string[];
   /** Entdeckte Inspectable-Geheimnisse (früher nur flüchtiger Store). */
   discoveredSecretFeatureIds?: string[];
+  /** Entdeckte Archäologie-Fundorte (fehlt in alten Spielständen). */
+  discoveredArchaeologyIds?: string[];
   unlockedMemoryIds: string[];
   visitedAreaIds?: AreaId[];
   triggeredSurpriseIds?: string[];
@@ -274,6 +278,7 @@ export function createDefaultGardenSaveData(now = Date.now()): GardenSaveData {
     discoveredSpeciesIds: [],
     discoveredEasterEggIds: [],
     discoveredSecretFeatureIds: [],
+    discoveredArchaeologyIds: [],
     unlockedMemoryIds: [],
     visitedAreaIds: ['first-meadow'],
     triggeredSurpriseIds: [],
@@ -541,6 +546,9 @@ export function normalizeGardenSaveData(raw: unknown): GardenSaveData {
     ),
     discoveredSecretFeatureIds: normalizeStringIdList(
       candidate.discoveredSecretFeatureIds,
+    ),
+    discoveredArchaeologyIds: normalizeStringIdList(
+      candidate.discoveredArchaeologyIds,
     ),
     unlockedMemoryIds: Array.isArray(candidate.unlockedMemoryIds)
       ? candidate.unlockedMemoryIds.filter((id) => typeof id === 'string')

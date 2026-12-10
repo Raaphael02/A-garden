@@ -10,6 +10,111 @@ function ensureNonIndexedUniform(geo: THREE.BufferGeometry): THREE.BufferGeometr
   return nonIndexed;
 }
 
+
+/**
+ * Glatte Vertex-Normalen für nicht-indizierte Geometrien.
+ *
+ * `IcosahedronGeometry` und `mergeGeometries(toNonIndexed())` liefern
+ * duplizierte Vertices pro Dreieck; `computeVertexNormals()` erzeugt
+ * darauf reine Facetten-Normalen – genau der Low-Poly-Look, den die
+ * organischen Formen vermeiden sollen. Hier werden die flächen-
+ * gewichteten Normalen aller Dreiecke gemittelt, die sich eine
+ * Position teilen (UV-Nähte bleiben erhalten, weil nur die Normalen,
+ * nicht die Vertices verschmolzen werden). Positionen ändern sich
+ * nicht, Kollisionen/Spielstände sind also unberührt.
+ */
+export function smoothVertexNormals(
+  geometry: THREE.BufferGeometry,
+): THREE.BufferGeometry {
+  const pos = geometry.attributes.position as THREE.BufferAttribute;
+  const index = geometry.index;
+  const triCount = index ? index.count / 3 : pos.count / 3;
+  const sums = new Map<string, [number, number, number]>();
+  const keyOf = (i: number) =>
+    `${Math.round(pos.getX(i) * 1e5)},${Math.round(pos.getY(i) * 1e5)},${Math.round(pos.getZ(i) * 1e5)}`;
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const cb = new THREE.Vector3();
+  const ab = new THREE.Vector3();
+  for (let t = 0; t < triCount; t++) {
+    const i0 = index ? index.getX(t * 3) : t * 3;
+    const i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+    a.fromBufferAttribute(pos, i0);
+    b.fromBufferAttribute(pos, i1);
+    c.fromBufferAttribute(pos, i2);
+    cb.subVectors(c, b);
+    ab.subVectors(a, b);
+    cb.cross(ab); // flächengewichtet (2 * Dreiecksfläche)
+    for (const i of [i0, i1, i2]) {
+      const key = keyOf(i);
+      const sum = sums.get(key);
+      if (sum) {
+        sum[0] += cb.x; sum[1] += cb.y; sum[2] += cb.z;
+      } else {
+        sums.set(key, [cb.x, cb.y, cb.z]);
+      }
+    }
+  }
+  const normals = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const sum = sums.get(keyOf(i)) ?? [0, 1, 0];
+    const len = Math.hypot(sum[0], sum[1], sum[2]) || 1;
+    normals[i * 3] = sum[0] / len;
+    normals[i * 3 + 1] = sum[1] / len;
+    normals[i * 3 + 2] = sum[2] / len;
+  }
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  return geometry;
+}
+
+export type VegetationLodLevel = 'near' | 'mid' | 'far';
+
+/**
+ * Distanz-LOD für Vegetation/Modelle als wiederverwendbarer Helfer.
+ * Schwellen je Qualitätsstufe (siehe core/graphics.ts): Auf `low`
+ * wird früher vereinfacht, auf `high` bleibt Detail länger stehen.
+ * Reine Funktion, damit Aufrufer (Instancing-Buckets, THREE.LOD)
+ * sie ohne Szenen-Setup testen können.
+ */
+export function resolveVegetationLod(
+  distance: number,
+  tier: 'low' | 'medium' | 'high' = 'high',
+): VegetationLodLevel {
+  if (!Number.isFinite(distance)) return 'far';
+  const [nearMax, midMax] =
+    tier === 'high' ? [18, 38] : tier === 'medium' ? [14, 30] : [10, 22];
+  if (distance <= nearMax) return 'near';
+  if (distance <= midMax) return 'mid';
+  return 'far';
+}
+
+export interface VegetationLodDetail {
+  /** Icosahedron-Detail für Kronen/Felsen/Büsche. */
+  icosahedronDetail: number;
+  grassBladesPerCluster: number;
+  fernFronds: number;
+  castShadow: boolean;
+}
+
+export function vegetationLodDetail(
+  level: VegetationLodLevel,
+): VegetationLodDetail {
+  switch (level) {
+    case 'near':
+      return { icosahedronDetail: 3, grassBladesPerCluster: 7, fernFronds: 8, castShadow: true };
+    case 'mid':
+      return { icosahedronDetail: 2, grassBladesPerCluster: 5, fernFronds: 6, castShadow: true };
+    case 'far':
+      return { icosahedronDetail: 1, grassBladesPerCluster: 3, fernFronds: 4, castShadow: false };
+  }
+}
+
+function clampDetail(detail: number, max = 4): number {
+  return THREE.MathUtils.clamp(Math.round(detail), 0, max);
+}
+
 /**
  * Natural weathered organic boulder (high subdivision + multi-octave strata displacement).
  * Zero low-poly faceted look.
@@ -17,8 +122,9 @@ function ensureNonIndexedUniform(geo: THREE.BufferGeometry): THREE.BufferGeometr
 export function createOrganicBoulderGeometry(
   seed = 1,
   radius = 0.44,
+  detail = 3,
 ): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(radius, 3);
+  const geo = new THREE.IcosahedronGeometry(radius, clampDetail(detail));
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const s = seed * 1.73;
 
@@ -44,7 +150,7 @@ export function createOrganicBoulderGeometry(
     pos.setXYZ(i, x * disp * 1.08, y * disp * yScale, z * disp * 0.94);
   }
 
-  geo.computeVertexNormals();
+  smoothVertexNormals(geo);
   geo.computeBoundingSphere();
   return geo;
 }
@@ -55,8 +161,9 @@ export function createOrganicBoulderGeometry(
 export function createOrganicPebbleGeometry(
   seed = 1,
   radius = 0.16,
+  detail = 2,
 ): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(radius, 2);
+  const geo = new THREE.IcosahedronGeometry(radius, clampDetail(detail));
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const s = seed * 2.1;
   for (let i = 0; i < pos.count; i++) {
@@ -66,7 +173,7 @@ export function createOrganicPebbleGeometry(
     const n = 1 + 0.11 * Math.sin(x * 16 + s) * Math.cos(z * 14 - s);
     pos.setXYZ(i, x * n * 1.15, y * n * 0.62, z * n * 0.95);
   }
-  geo.computeVertexNormals();
+  smoothVertexNormals(geo);
   geo.computeBoundingSphere();
   return geo;
 }
@@ -78,8 +185,9 @@ export function createOrganicPebbleGeometry(
  */
 export function createRiverSteppingStoneGeometry(
   seed = 1,
+  detail = 3,
 ): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(1.0, 3);
+  const geo = new THREE.IcosahedronGeometry(1.0, clampDetail(detail));
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const s = seed * 1.91;
 
@@ -124,7 +232,7 @@ export function createRiverSteppingStoneGeometry(
     );
   }
 
-  geo.computeVertexNormals();
+  smoothVertexNormals(geo);
   geo.computeBoundingSphere();
   return geo;
 }
@@ -152,11 +260,20 @@ export function createSculptedTreeTrunkGeometry(seed = 1): THREE.BufferGeometry 
     const radius = THREE.MathUtils.lerp(0.24, 0.095, t) * flare;
     for (let j = 0; j < 11; j++) {
       const idx = i * 11 + j;
+      const ox = pos.getX(idx) - c.x;
+      const oy = pos.getY(idx) - c.y;
+      const oz = pos.getZ(idx) - c.z;
+      // Längsrippen der Rinde: Radius wellt sich um den Umfang und
+      // wandert langsam mit der Höhe, statt ein perfekter Zylinder
+      // zu bleiben. Amplitude klein genug, dass Silhouette/Kollision
+      // (Stammradius) praktisch gleich bleiben.
+      const ridge =
+        1 + 0.045 * Math.sin(Math.atan2(oz, ox) * 7 + t * 9 + seed * 1.7);
       pos.setXYZ(
         idx,
-        c.x + (pos.getX(idx) - c.x) * radius,
-        c.y + (pos.getY(idx) - c.y) * radius,
-        c.z + (pos.getZ(idx) - c.z) * radius,
+        c.x + ox * radius * ridge,
+        c.y + oy * radius,
+        c.z + oz * radius * ridge,
       );
     }
   }
@@ -218,7 +335,7 @@ export function createSculptedTreeTrunkGeometry(seed = 1): THREE.BufferGeometry 
   const merged = mergeGeometries(normalized, false);
   parts.forEach((p) => p.dispose());
   normalized.forEach((p) => p.dispose());
-  merged.computeVertexNormals();
+  smoothVertexNormals(merged);
   merged.computeBoundingSphere();
   return merged;
 }
@@ -229,6 +346,7 @@ export function createSculptedTreeTrunkGeometry(seed = 1): THREE.BufferGeometry 
 export function createSculptedTreeCrownGeometry(
   seed = 1,
   canopyScale = 1,
+  detail = 2,
 ): THREE.BufferGeometry {
   const lobes: Array<{ pos: [number, number, number]; scale: [number, number, number] }> = [
     { pos: [0, 3.45, 0], scale: [1.18, 0.94, 1.16] },
@@ -242,7 +360,7 @@ export function createSculptedTreeCrownGeometry(
   ];
 
   const parts = lobes.map((l, idx) => {
-    const g = new THREE.IcosahedronGeometry(1, 2);
+    const g = new THREE.IcosahedronGeometry(1, clampDetail(detail, 3));
     const pos = g.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
 
@@ -279,7 +397,7 @@ export function createSculptedTreeCrownGeometry(
 
   const merged = mergeGeometries(parts, false);
   parts.forEach((p) => p.dispose());
-  merged.computeVertexNormals();
+  smoothVertexNormals(merged);
   merged.computeBoundingSphere();
   return merged;
 }
@@ -292,7 +410,7 @@ export function createOrganicFoliageLobeGeometry(
   radius = 1,
   detail = 3,
 ): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(radius, detail);
+  const geo = new THREE.IcosahedronGeometry(radius, clampDetail(detail));
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
 
@@ -321,7 +439,7 @@ export function createOrganicFoliageLobeGeometry(
   }
 
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.computeVertexNormals();
+  smoothVertexNormals(geo);
   geo.computeBoundingSphere();
   return geo;
 }
@@ -329,7 +447,7 @@ export function createOrganicFoliageLobeGeometry(
 /**
  * Organic multi-cluster garden shrub.
  */
-export function createOrganicShrubGeometry(seed = 1): THREE.BufferGeometry {
+export function createOrganicShrubGeometry(seed = 1, detail = 2): THREE.BufferGeometry {
   const puffs: Array<{ pos: [number, number, number]; scale: [number, number, number] }> = [
     { pos: [0, 0.31, 0], scale: [0.54, 0.4, 0.52] },
     { pos: [-0.32, 0.24, 0.16], scale: [0.39, 0.3, 0.37] },
@@ -338,7 +456,7 @@ export function createOrganicShrubGeometry(seed = 1): THREE.BufferGeometry {
     { pos: [-0.14, 0.27, -0.29], scale: [0.37, 0.29, 0.35] },
   ];
   const parts = puffs.map((p, idx) => {
-    const g = new THREE.IcosahedronGeometry(1, 2);
+    const g = new THREE.IcosahedronGeometry(1, clampDetail(detail, 3));
     const pos = g.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) {
@@ -364,7 +482,7 @@ export function createOrganicShrubGeometry(seed = 1): THREE.BufferGeometry {
 
   const merged = mergeGeometries(parts, false);
   parts.forEach((p) => p.dispose());
-  merged.computeVertexNormals();
+  smoothVertexNormals(merged);
   merged.computeBoundingSphere();
   return merged;
 }
@@ -372,7 +490,7 @@ export function createOrganicShrubGeometry(seed = 1): THREE.BufferGeometry {
 /**
  * Multi-blade natural grass cluster with varied heights, curvature, and root-to-tip shading.
  */
-export function createOrganicGrassClusterGeometry(): THREE.BufferGeometry {
+export function createOrganicGrassClusterGeometry(bladeCount = 5): THREE.BufferGeometry {
   const blades: THREE.BufferGeometry[] = [];
   const specs = [
     { angle: 0.0, h: 0.34, w: 0.052, bend: 0.08, dist: 0.02 },
@@ -380,7 +498,11 @@ export function createOrganicGrassClusterGeometry(): THREE.BufferGeometry {
     { angle: 2.55, h: 0.37, w: 0.05, bend: 0.095, dist: 0.026 },
     { angle: 3.9, h: 0.24, w: 0.045, bend: 0.055, dist: 0.034 },
     { angle: 5.15, h: 0.31, w: 0.048, bend: 0.075, dist: 0.028 },
-  ];
+    { angle: 0.72, h: 0.26, w: 0.042, bend: 0.06, dist: 0.04 },
+    { angle: 2.05, h: 0.33, w: 0.046, bend: 0.085, dist: 0.018 },
+    { angle: 3.35, h: 0.29, w: 0.044, bend: 0.07, dist: 0.038 },
+    { angle: 4.65, h: 0.35, w: 0.047, bend: 0.09, dist: 0.022 },
+  ].slice(0, THREE.MathUtils.clamp(Math.round(bladeCount), 3, 9));
 
   const rootColor = new THREE.Color('#4c723b');
   const tipColor = new THREE.Color('#a4cc76');
@@ -421,9 +543,9 @@ export function createOrganicGrassClusterGeometry(): THREE.BufferGeometry {
 /**
  * Arched woodland fern rosette (6 curved tapered fronds, zero cone primitives).
  */
-export function createOrganicFernGeometry(): THREE.BufferGeometry {
+export function createOrganicFernGeometry(frondCount = 6): THREE.BufferGeometry {
   const fronds: THREE.BufferGeometry[] = [];
-  const count = 6;
+  const count = THREE.MathUtils.clamp(Math.round(frondCount), 4, 10);
   for (let f = 0; f < count; f++) {
     const ang = (f / count) * Math.PI * 2 + (f % 2) * 0.14;
     const len = f % 2 === 0 ? 0.44 : 0.36;
@@ -499,7 +621,7 @@ export function createLavenderClusterGeometry(): THREE.BufferGeometry {
   const merged = mergeGeometries(normalized, false);
   parts.forEach((p) => p.dispose());
   normalized.forEach((p) => p.dispose());
-  merged.computeVertexNormals();
+  smoothVertexNormals(merged);
   merged.computeBoundingSphere();
   return merged;
 }
@@ -536,7 +658,7 @@ export function createWildflowerSprayGeometry(): THREE.BufferGeometry {
   const merged = mergeGeometries(normalized, false);
   parts.forEach((p) => p.dispose());
   normalized.forEach((p) => p.dispose());
-  merged.computeVertexNormals();
+  smoothVertexNormals(merged);
   merged.computeBoundingSphere();
   return merged;
 }

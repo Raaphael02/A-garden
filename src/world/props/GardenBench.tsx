@@ -140,6 +140,8 @@ export function GardenBench() {
           normalMap={ironTex.normalMap}
           normalScale={ironNormalScale}
           roughnessMap={ironTex.roughnessMap}
+          aoMap={ironTex.aoMap}
+          aoMapIntensity={0.55}
           roughness={0.9}
           metalness={0.76}
         />
@@ -151,6 +153,8 @@ export function GardenBench() {
           normalMap={ironTex.normalMap}
           normalScale={ironNormalScale}
           roughnessMap={ironTex.roughnessMap}
+          aoMap={ironTex.aoMap}
+          aoMapIntensity={0.55}
           roughness={0.9}
           metalness={0.76}
         />
@@ -178,6 +182,8 @@ export function GardenBench() {
             normalMap={woodTex.normalMap}
             normalScale={woodNormalScale}
             roughnessMap={woodTex.roughnessMap}
+            aoMap={woodTex.aoMap}
+            aoMapIntensity={0.55}
             roughness={0.82}
             metalness={0.02}
           />
@@ -200,6 +206,8 @@ export function GardenBench() {
             normalMap={woodTex.normalMap}
             normalScale={woodNormalScale}
             roughnessMap={woodTex.roughnessMap}
+            aoMap={woodTex.aoMap}
+            aoMapIntensity={0.55}
             roughness={0.8}
             metalness={0.02}
           />

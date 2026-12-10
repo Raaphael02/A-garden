@@ -210,6 +210,21 @@ describe('advancePlantGrowth', () => {
     expect(greenhouse.growthProgress).toBeCloseTo(meadow.growthProgress * 1.35);
   });
 
+  it('slows growth inside the star-garden time distortion', () => {
+    const core = advancePlantGrowth(
+      makePlant({ moisture: 0.5, areaId: 'star-garden', position: [0, 0, 0] }),
+      NOW,
+      NOW + 10_000,
+    );
+    const edge = advancePlantGrowth(
+      makePlant({ moisture: 0.5, areaId: 'star-garden', position: [20, 0, 0] }),
+      NOW,
+      NOW + 10_000,
+    );
+    // Kernfaktor 0.35 gegenüber unverzerrtem Rand (gleicher Gebietsbonus).
+    expect(core.growthProgress).toBeCloseTo(edge.growthProgress * 0.35, 5);
+  });
+
   it('is deterministic for identical inputs', () => {
     const plant = makePlant({ moisture: 0.4, growthProgress: 0.3 });
     const a = advancePlantGrowth(plant, NOW, NOW + 30 * 60_000, 'auto');

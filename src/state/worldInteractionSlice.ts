@@ -31,6 +31,11 @@ import {
   setPaperBoatHeldRuntime,
   snapshotPaperBoatRuntimes,
 } from '../world/props/paperBoatState';
+import {
+  getArchaeologyProgress,
+  getArchaeologySite,
+  recordArchaeologyDiscovery,
+} from '../world/archaeology';
 import type {
   GameState,
   GameStateSlice,
@@ -488,6 +493,16 @@ export const createWorldInteractionSlice: GameStateSlice<
           ? [...prev.discoveredSecretFeatures, def.id]
           : prev.discoveredSecretFeatures;
       const secretChanged = nextFound !== prev.discoveredSecretFeatures;
+      // Archäologie: eigener persistenter Fortschritt neben den Secrets.
+      const archaeologySite = getArchaeologySite(def.id);
+      const prevArchaeologyIds = prev.gardenSave.discoveredArchaeologyIds ?? [];
+      const nextArchaeologyIds = archaeologySite
+        ? recordArchaeologyDiscovery(prevArchaeologyIds, def.id)
+        : prevArchaeologyIds;
+      const archaeologyChanged = nextArchaeologyIds !== prevArchaeologyIds;
+      const archaeologyProgress = archaeologySite
+        ? getArchaeologyProgress(nextArchaeologyIds)
+        : null;
       return {
         inspectedFeature: {
           id: def.id,
@@ -499,11 +514,12 @@ export const createWorldInteractionSlice: GameStateSlice<
         discoveredSecretFeatures: nextFound,
         // Geheimnisse leben im Spielstand (und damit im Backup),
         // der Store-Wert ist nur der reaktive Spiegel.
-        ...(secretChanged
+        ...(secretChanged || archaeologyChanged
           ? {
               gardenSave: {
                 ...prev.gardenSave,
                 discoveredSecretFeatureIds: nextFound,
+                discoveredArchaeologyIds: nextArchaeologyIds,
                 updatedAt: Date.now(),
               },
               saveRevision: prev.saveRevision + 1,
@@ -511,9 +527,13 @@ export const createWorldInteractionSlice: GameStateSlice<
           : {}),
         worldInteractionRevision: prev.worldInteractionRevision + 1,
         actionFeedback:
-          def.isSecret && !alreadyFound
-            ? `Verborgener Ort entdeckt: ${def.title}!`
-            : def.title,
+          archaeologySite && archaeologyChanged && archaeologyProgress
+            ? archaeologyProgress.complete
+              ? `Archäologie vollständig: ${def.title} (${archaeologyProgress.found}/${archaeologyProgress.total}) – die Geschichte des Gartens ist erzählt!`
+              : `Fundstück entdeckt: ${def.title} (${archaeologyProgress.found}/${archaeologyProgress.total}, Kapitel „${archaeologySite.chapterTitle}“)`
+            : def.isSecret && !alreadyFound
+              ? `Verborgener Ort entdeckt: ${def.title}!`
+              : def.title,
       };
     });
   },

@@ -553,6 +553,8 @@ export function MeadowPerimeterScenery() {
           normalMap={barkTex.normalMap}
           normalScale={barkNormalScale}
           roughnessMap={barkTex.roughnessMap}
+          aoMap={barkTex.aoMap}
+          aoMapIntensity={0.55}
           roughness={0.92}
           metalness={0.0}
         />
@@ -571,6 +573,8 @@ export function MeadowPerimeterScenery() {
           normalMap={foliageTex.normalMap}
           normalScale={foliageNormalScale}
           roughnessMap={foliageTex.roughnessMap}
+          aoMap={foliageTex.aoMap}
+          aoMapIntensity={0.55}
           roughness={0.82}
           sheen={0.28}
           sheenColor={canopySheenColor}
@@ -785,6 +789,8 @@ export function MeadowPerimeterScenery() {
           normalMap={stoneTex.normalMap}
           normalScale={stoneNormalScale}
           roughnessMap={stoneTex.roughnessMap}
+          aoMap={stoneTex.aoMap}
+          aoMapIntensity={0.55}
           roughness={0.9}
           metalness={0.02}
         />

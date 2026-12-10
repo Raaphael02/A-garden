@@ -6,11 +6,23 @@ import {
 import { gameRandom, type RandomSource } from '../core/random';
 import type { PlantInstanceRecord } from '../storage/saveSchema';
 import { getGardenArea } from '../world/areasCatalog';
+import { getTimeDistortionFactor } from '../world/specialContents';
 import {
   getAtmosphereElapsedSec,
   getEffectiveWeatherMode,
   type WeatherMode,
 } from '../world/atmosphereCatalog';
+import {
+  buildMyceliumNetwork,
+  myceliumSupport,
+  stepMyceliumNetwork,
+  type MyceliumNode,
+} from '../ecosystem/myceliumNetwork';
+import {
+  soilDryingFactor,
+  soilRainGainFactor,
+  soilTypeForArea,
+} from '../ecosystem/soilWater';
 
 export const WATERED_DURATION_MS = 180_000; // Legacy fallback duration
 export const WATERED_GROWTH_MULTIPLIER = 2.25;
@@ -252,7 +264,16 @@ export function advancePlantGrowth(
   const idealMax = species?.idealMoistureRange[1] ?? 0.8;
   const lossPerMin = species?.moistureLossPerMin ?? 0.2;
   const bloomDurationSec = species?.bloomDurationSec ?? 60;
-  const areaMultiplier = getGardenArea(plant.areaId).growthMultiplier;
+  // Zeitverzerrung im Sternengarten-Kern verlangsamt auch das Wachstum
+  // (lokaler Faktor aus specialContents, sonst 1).
+  const areaMultiplier =
+    getGardenArea(plant.areaId).growthMultiplier *
+    getTimeDistortionFactor(plant.areaId, plant.position[0], plant.position[2]);
+  // Boden der Fläche moduliert Regenaufnahme/Trocknung (Wiese = loam = 1,
+  // bisheriges Verhalten; Sand trocknet schneller, Torf hält Feuchte).
+  const soilType = soilTypeForArea(plant.areaId);
+  const soilRainGain = soilRainGainFactor(soilType);
+  const soilDrying = soilDryingFactor(soilType);
 
   let moisture = getPlantMoistureRatio(plant, fromTimeMs);
   let progress = plant.growthProgress;
@@ -278,16 +299,22 @@ export function advancePlantGrowth(
     const prevM = moisture;
     if (dyn.gainPerMin > 0) {
       if (moisture < dyn.rainCap) {
-        moisture = Math.min(dyn.rainCap, moisture + dyn.gainPerMin * dtMin);
+        moisture = Math.min(
+          dyn.rainCap,
+          moisture + dyn.gainPerMin * soilRainGain * dtMin,
+        );
       } else {
         // Soil is already wetter than this rain level's equilibrium: gently settle toward cap
         moisture = Math.max(
           dyn.rainCap,
-          moisture - lossPerMin * 0.15 * dtMin,
+          moisture - lossPerMin * 0.15 * soilDrying * dtMin,
         );
       }
     } else {
-      moisture = Math.max(0, moisture - lossPerMin * dyn.dryMultiplier * dtMin);
+      moisture = Math.max(
+        0,
+        moisture - lossPerMin * dyn.dryMultiplier * soilDrying * dtMin,
+      );
     }
 
     if (progress < 1 && bloomDurationSec > 0) {
@@ -342,6 +369,93 @@ export interface GrowthTickSummary {
   stageTransitioned: boolean;
 }
 
+/** Standard-Nährstoffvorrat für Pflanzen aus Saves ohne `soilNutrients`. */
+export const DEFAULT_SOIL_NUTRIENTS = 0.55;
+
+/**
+ * Myzel-Austausch zwischen benachbarten Pflanzen derselben Fläche:
+ * Überschuss an Wasser/Nährstoffen fließt zu trockenen Nachbarn
+ * (Reserve-/Ziel-Kappen in `stepMyceliumNetwork`), angeschlossene
+ * Pflanzen bekommen einen kleinen Wachstums-Bonus. Das optionale
+ * Save-Feld `soilNutrients` wird nur geschrieben, wenn sich der Wert
+ * tatsächlich ändert – alte Spielstände bleiben unverändert lesbar.
+ * Gibt bei keiner Änderung das Eingabe-Array identisch zurück.
+ */
+export function applyMyceliumExchange(
+  plants: PlantInstanceRecord[],
+  dtSec: number,
+  nowMs: number,
+): PlantInstanceRecord[] {
+  if (plants.length < 2 || !Number.isFinite(dtSec) || dtSec <= 0) {
+    return plants;
+  }
+  const nodes: MyceliumNode[] = plants.map((plant) => {
+    const species = getPlantSpecies(plant.speciesId);
+    const idealMin = species?.idealMoistureRange[0] ?? 0.35;
+    const idealMax = species?.idealMoistureRange[1] ?? 0.8;
+    return {
+      id: plant.id,
+      areaId: plant.areaId,
+      x: plant.position[0],
+      z: plant.position[2],
+      moisture: getPlantMoistureRatio(plant, nowMs),
+      nutrients: clamp01(plant.soilNutrients ?? DEFAULT_SOIL_NUTRIENTS),
+      targetMoisture: (idealMin + idealMax) / 2,
+      reserveMoisture: idealMin * 0.75,
+    };
+  });
+  const edges = buildMyceliumNetwork(nodes);
+  if (edges.length === 0) return plants;
+
+  const transferDtSec = Math.min(dtSec, 3600);
+  const { nodes: exchanged } = stepMyceliumNetwork(nodes, edges, transferDtSec);
+  const exchangedById = new Map(exchanged.map((node) => [node.id, node]));
+  const bonusDtSec = Math.min(dtSec, 300);
+
+  let anyChanged = false;
+  const updated = plants.map((plant, index) => {
+    const before = nodes[index];
+    const after = exchangedById.get(plant.id);
+    if (!after) return plant;
+    const moistureDelta = after.moisture - before.moisture;
+    const nutrientDelta = after.nutrients - before.nutrients;
+
+    let progress = plant.growthProgress;
+    if (progress < 1) {
+      const support = myceliumSupport(plant.id, exchanged, edges);
+      if (support.growthFactor > 1) {
+        const bloomDurationSec =
+          getPlantSpecies(plant.speciesId)?.bloomDurationSec ?? 60;
+        progress = Math.min(
+          1,
+          progress +
+            (bonusDtSec * BASE_GROWTH_MULTIPLIER * (support.growthFactor - 1)) /
+              Math.max(1, bloomDurationSec),
+        );
+      }
+    }
+
+    const moistureChanged = Math.abs(moistureDelta) >= 0.0005;
+    const nutrientsChanged = Math.abs(nutrientDelta) >= 0.0005;
+    const progressChanged = progress !== plant.growthProgress;
+    if (!moistureChanged && !nutrientsChanged && !progressChanged) {
+      return plant;
+    }
+    anyChanged = true;
+    return {
+      ...plant,
+      growthProgress: progress,
+      ...(moistureChanged
+        ? { moisture: Number(clamp01(after.moisture).toFixed(4)) }
+        : {}),
+      ...(nutrientsChanged
+        ? { soilNutrients: Number(clamp01(after.nutrients).toFixed(4)) }
+        : {}),
+    };
+  });
+  return anyChanged ? updated : plants;
+}
+
 export function advanceAllPlants(
   plants: PlantInstanceRecord[],
   fromTimeMs: number,
@@ -352,18 +466,27 @@ export function advanceAllPlants(
     return { plants, changed: false, stageTransitioned: false };
   }
 
+  const individuallyAdvanced = plants.map((plant) =>
+    advancePlantGrowth(plant, fromTimeMs, toTimeMs, weatherMode),
+  );
+  const updated = applyMyceliumExchange(
+    individuallyAdvanced,
+    (toTimeMs - fromTimeMs) / 1000,
+    toTimeMs,
+  );
+
   let changed = false;
   let stageTransitioned = false;
-
-  const updated = plants.map((plant) => {
-    const next = advancePlantGrowth(plant, fromTimeMs, toTimeMs, weatherMode);
-    if (next !== plant) {
+  updated.forEach((next, index) => {
+    if (next !== plants[index]) {
       changed = true;
-      if (getGrowthStage(next.growthProgress) !== getGrowthStage(plant.growthProgress)) {
+      if (
+        getGrowthStage(next.growthProgress) !==
+        getGrowthStage(plants[index].growthProgress)
+      ) {
         stageTransitioned = true;
       }
     }
-    return next;
   });
 
   return {

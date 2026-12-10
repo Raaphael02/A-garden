@@ -19,6 +19,7 @@ interface OverlaySnapshot {
   geometries: number;
   textures: number;
   programs: number;
+  dpr: number;
   hasSample: boolean;
   profilerLines: string[];
 }
@@ -32,6 +33,7 @@ function takeSnapshot(): OverlaySnapshot {
     geometries: perfStats.geometries,
     textures: perfStats.textures,
     programs: perfStats.programs,
+    dpr: perfStats.dpr,
     hasSample: perfStats.updatedAt > 0,
     profilerLines: [...profilerStats.entries()].map(
       ([id, aggregate]) =>
@@ -82,6 +84,7 @@ export function PerfOverlay() {
       geometries: snapshot.geometries,
       textures: snapshot.textures,
       programs: snapshot.programs,
+      dpr: Number(snapshot.dpr.toFixed(3)),
       userAgent: navigator.userAgent,
       devicePixelRatio: window.devicePixelRatio,
       viewport: [window.innerWidth, window.innerHeight],
@@ -107,6 +110,7 @@ export function PerfOverlay() {
         ['Geometrien', String(snapshot.geometries)],
         ['Texturen', String(snapshot.textures)],
         ['Programme', String(snapshot.programs)],
+        ['DPR (adaptiv)', snapshot.dpr.toFixed(3)],
       ]
     : [['Gebiet', currentArea]];
 

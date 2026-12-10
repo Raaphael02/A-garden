@@ -2097,6 +2097,107 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
     );
   }
 
+  // Archäologie-Ruinen (world/archaeology.ts): verwitterter Stein,
+  // Moos und eine dezente Fund-Markierung statt Leuchtsäule.
+  if (
+    def.kind === 'ruin-column' ||
+    def.kind === 'ruin-arch' ||
+    def.kind === 'ruin-tablet' ||
+    def.kind === 'ruin-mosaic'
+  ) {
+    const stoneMat = (
+      <meshStandardMaterial
+        color="#9a958a"
+        map={stoneTex.map}
+        normalMap={stoneTex.normalMap}
+        normalScale={STONE_N}
+        roughness={0.94}
+      />
+    );
+    return (
+      <group position={[def.x, y, def.z]} onClick={onInspect} {...POINTER_HANDLERS}>
+        {/* Moosige Basis / Fundamentreste */}
+        <mesh position={[0, 0.05, 0]} receiveShadow>
+          <cylinderGeometry args={[0.52, 0.62, 0.1, 14]} />
+          <meshStandardMaterial color="#7d8474" map={stoneTex.map} roughness={0.96} />
+        </mesh>
+        {def.kind === 'ruin-column' && (
+          <group rotation={[0.04, 0.4, 0.06]}>
+            <mesh position={[0, 0.42, 0]} castShadow receiveShadow>
+              <cylinderGeometry args={[0.17, 0.21, 0.68, 14]} />
+              {stoneMat}
+            </mesh>
+            <mesh position={[0, 0.8, 0]} castShadow>
+              <cylinderGeometry args={[0.24, 0.19, 0.1, 14]} />
+              {stoneMat}
+            </mesh>
+            {/* Abgebrochenes Säulenstück daneben */}
+            <mesh position={[0.42, 0.14, 0.18]} rotation={[Math.PI / 2, 0, 0.5]} castShadow>
+              <cylinderGeometry args={[0.15, 0.15, 0.42, 12]} />
+              {stoneMat}
+            </mesh>
+          </group>
+        )}
+        {def.kind === 'ruin-arch' && (
+          <group rotation={[0, -0.35, 0]}>
+            <mesh position={[-0.34, 0.38, 0]} rotation={[0, 0, 0.05]} castShadow receiveShadow>
+              <boxGeometry args={[0.24, 0.76, 0.3]} />
+              {stoneMat}
+            </mesh>
+            <mesh position={[0.36, 0.26, 0]} rotation={[0, 0, -0.09]} castShadow receiveShadow>
+              <boxGeometry args={[0.24, 0.52, 0.3]} />
+              {stoneMat}
+            </mesh>
+            <mesh position={[0.02, 0.82, 0]} rotation={[0, 0, -0.14]} castShadow>
+              <boxGeometry args={[0.95, 0.2, 0.32]} />
+              {stoneMat}
+            </mesh>
+          </group>
+        )}
+        {def.kind === 'ruin-tablet' && (
+          <group rotation={[-0.16, 0.3, 0.03]}>
+            <mesh position={[0, 0.42, 0]} castShadow receiveShadow>
+              <boxGeometry args={[0.52, 0.72, 0.09]} />
+              {stoneMat}
+            </mesh>
+            {/* Eingravierte Zeilen als dunkle Rillen */}
+            {[0.58, 0.44, 0.3].map((lineY) => (
+              <mesh key={lineY} position={[0, lineY, 0.048]}>
+                <boxGeometry args={[0.36, 0.025, 0.006]} />
+                <meshStandardMaterial color="#5d594f" roughness={0.95} />
+              </mesh>
+            ))}
+          </group>
+        )}
+        {def.kind === 'ruin-mosaic' && (
+          <group>
+            <mesh position={[0, 0.09, 0]} receiveShadow>
+              <cylinderGeometry args={[0.46, 0.5, 0.08, 18]} />
+              {stoneMat}
+            </mesh>
+            {Array.from({ length: 10 }, (_, i) => {
+              const a = (i / 10) * Math.PI * 2;
+              const r = 0.14 + (i % 3) * 0.11;
+              return (
+                <mesh
+                  key={i}
+                  position={[Math.cos(a) * r, 0.14, Math.sin(a) * r]}
+                  scale={[1, 0.35, 1]}
+                >
+                  <sphereGeometry args={[0.055, 10, 8]} />
+                  <meshStandardMaterial
+                    color={i % 3 === 0 ? '#7d94b8' : i % 3 === 1 ? '#c9c2b2' : '#8fae94'}
+                    roughness={0.6}
+                  />
+                </mesh>
+              );
+            })}
+          </group>
+        )}
+      </group>
+    );
+  }
+
   // Signpost / Ranger post
   return (
     <group position={[def.x, y, def.z]} onClick={onInspect} {...POINTER_HANDLERS}>

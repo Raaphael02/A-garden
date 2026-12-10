@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { getProceduralTextureSet } from '../proceduralTextures';
+import { smoothVertexNormals } from '../organicGeometries';
 import { getFirstMeadowHeight, getFirstMeadowNormal } from '../terrainMath';
 
 function createPathRibbonGeometry(
@@ -121,7 +122,7 @@ function createPathPebbleGeometry(): THREE.BufferGeometry {
     const bump = 1 + 0.14 * Math.sin(vx * 24 + vz * 19);
     pos.setXYZ(i, vx * 1.15 * bump, vy * 0.52 * bump, vz * 0.92 * bump);
   }
-  geom.computeVertexNormals();
+  smoothVertexNormals(geom);
   geom.computeBoundingSphere();
   return geom;
 }
@@ -206,6 +207,8 @@ export function GardenPath() {
       normalMap: earthTex.normalMap,
       normalScale: earthNormalScale,
       roughnessMap: earthTex.roughnessMap,
+      aoMap: earthTex.aoMap,
+      aoMapIntensity: 0.5,
       roughness: 0.96,
       metalness: 0.0,
       polygonOffset: true,
@@ -466,6 +469,8 @@ export function GardenPath() {
           normalMap={stoneTex.normalMap}
           normalScale={stoneNormalScale}
           roughnessMap={stoneTex.roughnessMap}
+          aoMap={stoneTex.aoMap}
+          aoMapIntensity={0.55}
           roughness={0.88}
           metalness={0.02}
         />

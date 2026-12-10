@@ -1,5 +1,6 @@
 import {
-  getEffectiveAtmosphereModes,
+  resolveEffectiveAtmosphereModes,
+  type EffectiveAtmosphereModes,
   type EffectiveWeatherMode,
 } from './atmosphereCatalog';
 
@@ -95,10 +96,23 @@ export function getSharedWindState(
  * Windzustand direkt aus dem Store-Zustand (löst `auto`/Foto-Override
  * über dieselbe Atmosphären-Uhr auf wie alle anderen Verbraucher).
  */
+// Nur synchron gelesen, daher als geteiltes Scratch-Objekt sicher:
+// Diese Funktion läuft pro Pflanze/Baum und Frame.
+const modesScratch: EffectiveAtmosphereModes = {
+  rawTimeOfDay: 'auto',
+  rawWeatherMode: 'auto',
+  resolvedTimeOfDay: 'day',
+  resolvedWeather: 'clear',
+};
+
 export function resolveWindForStoreState(
-  state: Parameters<typeof getEffectiveAtmosphereModes>[0],
+  state: Parameters<typeof resolveEffectiveAtmosphereModes>[0],
   elapsedSec: number,
 ): WindState {
-  const { resolvedWeather } = getEffectiveAtmosphereModes(state, elapsedSec);
+  const { resolvedWeather } = resolveEffectiveAtmosphereModes(
+    state,
+    elapsedSec,
+    modesScratch,
+  );
   return getSharedWindState(resolvedWeather, elapsedSec);
 }

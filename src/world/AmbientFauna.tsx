@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { playOwlHootSound } from '../audio/gentleSounds';
 import { characterMotionState } from '../character/characterState';
 import { useGameStore } from '../state/useGameStore';
+import type { PlantInstanceRecord } from '../storage/saveSchema';
 import {
   getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
@@ -74,6 +75,15 @@ export function AmbientFauna() {
   const owlFadeRef = useRef(0);
   const wetnessRef = useRef(0);
   const owlCallTimerRef = useRef(9);
+  // Bienen-Anker (blühende Pflanzen des Gebiets, Lavendel bevorzugt)
+  // ändern sich nur mit dem Pflanzen-Array; Store-Updates sind
+  // immutabel, daher ist die Array-Referenz ein exakter Cache-Schlüssel
+  // statt zwei filter()-Allokationen pro Frame.
+  const beeAnchorCacheRef = useRef<{
+    plants: PlantInstanceRecord[];
+    areaId: string;
+    anchors: PlantInstanceRecord[];
+  } | null>(null);
 
   const beeBodyGeo = useMemo(() => {
     const geo = new THREE.SphereGeometry(0.032, 10, 8);
@@ -141,15 +151,29 @@ export function AmbientFauna() {
     );
     const beeFade = beeFadeRef.current;
     if (beeFade > 0.02) {
-      const areaPlants = state.gardenSave.plants.filter(
-        (p) => p.areaId === areaId && p.growthProgress > 0.55,
-      );
-      const lavender = areaPlants.filter(
-        (p) =>
-          p.speciesId === 'forest-lavender' ||
-          p.speciesId === 'lavender-haze',
-      );
-      const anchors = lavender.length > 0 ? lavender : areaPlants;
+      const plants = state.gardenSave.plants;
+      let anchorCache = beeAnchorCacheRef.current;
+      if (
+        !anchorCache ||
+        anchorCache.plants !== plants ||
+        anchorCache.areaId !== areaId
+      ) {
+        const areaPlants = plants.filter(
+          (p) => p.areaId === areaId && p.growthProgress > 0.55,
+        );
+        const lavender = areaPlants.filter(
+          (p) =>
+            p.speciesId === 'forest-lavender' ||
+            p.speciesId === 'lavender-haze',
+        );
+        anchorCache = {
+          plants,
+          areaId,
+          anchors: lavender.length > 0 ? lavender : areaPlants,
+        };
+        beeAnchorCacheRef.current = anchorCache;
+      }
+      const anchors = anchorCache.anchors;
       for (let i = 0; i < BEE_COUNT; i++) {
         const group = beeRefs.current[i];
         if (!group) continue;

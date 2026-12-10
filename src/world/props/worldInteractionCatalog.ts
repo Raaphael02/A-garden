@@ -1,4 +1,5 @@
 import type { AreaId } from '../../storage/saveSchema';
+import { ARCHAEOLOGY_SITES } from '../archaeology';
 import {
   getAreaHeight,
   getWhisperingBrookStreamCenterZ,
@@ -171,7 +172,11 @@ export interface InteractiveInspectableDef {
     | 'easel'
     | 'binoculars'
     | 'waterfall-grotto'
-    | 'house-drawer-note';
+    | 'house-drawer-note'
+    | 'ruin-column'
+    | 'ruin-arch'
+    | 'ruin-tablet'
+    | 'ruin-mosaic';
   opensTelescopeModal?: boolean;
   isSecret?: boolean;
   radius?: number;
@@ -1284,6 +1289,24 @@ export const INTERACTIVE_INSPECTABLES: InteractiveInspectableDef[] = [
     isSecret: true,
     colliderRadius: 0.55,
   },
+  // Archäologie-Fundorte (Daten/Geschichten in world/archaeology.ts,
+  // Fortschritt in GardenSaveData.discoveredArchaeologyIds)
+  ...ARCHAEOLOGY_SITES.map(
+    (site): InteractiveInspectableDef => ({
+      id: site.id,
+      areaId: site.areaId,
+      x: site.x,
+      z: site.z,
+      title: site.title,
+      actionLabel: 'Fundort untersuchen',
+      subtitle: `${site.subtitle} · ${site.era}`,
+      body: site.body,
+      loreTag: 'Archäologie',
+      kind: site.variant,
+      isSecret: true,
+      colliderRadius: site.colliderRadius,
+    }),
+  ),
 ];
 
 export function resolvePropWorldY(
