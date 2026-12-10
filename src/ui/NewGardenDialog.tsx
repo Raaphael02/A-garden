@@ -73,7 +73,7 @@ export function NewGardenDialog() {
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-end justify-center bg-[#1c2820]/50 sm:items-center sm:p-4"
+      className="fixed inset-0 z-40 modal-safe-padding flex items-end justify-center bg-[#1c2820]/50 sm:items-center"
       onClick={handleClose}
     >
       <section

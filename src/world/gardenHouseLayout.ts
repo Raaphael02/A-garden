@@ -126,8 +126,9 @@ export const GARDEN_HOUSE_FURNITURE_OBBS: HouseOrientedBoxCollider[] = [
   // South-West Wing – Eingang & Haustierecke
   // 5. Braided pet cushion & water bowl
   localToWorldObb(-2.06, 1.05, 0.28, 0.3, 0),
-  // 6. Coat stand & foyer bench
-  localToWorldObb(-2.14, 1.74, 0.24, 0.22, 0),
+  // 6. Coat stand east of the door (outside the door swing radius;
+  // mirrored in placementGeometry GARDEN_HOUSE_COAT_STAND_LOCAL)
+  localToWorldObb(-0.52, 1.8, 0.24, 0.22, 0),
 
   // North-East Wing – Arbeits- & Lesezimmer
   // 7. Wooden attic ladder base
@@ -338,7 +339,7 @@ export const GARDEN_HOUSE_GROUND_CAMERA_BOXES: HouseCameraBoxCollider[] = [
     maxLocalY: GARDEN_HOUSE_FLOOR_LOCAL_Y + 0.96,
   },
   {
-    ...localToWorldObb(-2.14, 1.74, 0.22, 0.22),
+    ...localToWorldObb(-0.52, 1.8, 0.22, 0.22),
     minLocalY: GARDEN_HOUSE_FLOOR_LOCAL_Y,
     maxLocalY: GARDEN_HOUSE_FLOOR_LOCAL_Y + 1.56,
   },

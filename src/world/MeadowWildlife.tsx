@@ -1445,6 +1445,8 @@ export function MeadowWildlife() {
                 normalMap={furTex.normalMap}
                 normalScale={BIRD_FEATHER_N}
                 roughnessMap={furTex.roughnessMap}
+                aoMap={furTex.aoMap}
+                aoMapIntensity={0.45}
                 roughness={0.74}
                 sheen={0.34}
                 sheenRoughness={0.75}

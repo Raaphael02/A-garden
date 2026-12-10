@@ -14,13 +14,18 @@ import {
   WATER_LEVEL_BASIN_SCALE,
   getScaledWaterLevelOffset,
 } from '../waterLevel';
+import {
+  STAR_GARDEN_BENCH_POS,
+  STAR_GARDEN_BENCH_ROT_Y,
+} from '../placementGeometry';
 
 const STAR_STONE_N = new THREE.Vector2(0.7, 0.7);
 const STAR_FOLIAGE_N = new THREE.Vector2(0.45, 0.45);
 const STAR_TEXTILE_N = new THREE.Vector2(0.35, 0.35);
 
-export const STAR_GARDEN_BENCH_POS = { x: -3.3, z: -2.5 };
-export const STAR_GARDEN_BENCH_ROT_Y = Math.atan2(3.3, 2.5); // Faces center moon basin
+// Bankposition/-ausrichtung kommen aus placementGeometry (dort hängen
+// auch die Napfpositionen unter der Bank); Re-Export für Bestandskonsumenten.
+export { STAR_GARDEN_BENCH_POS, STAR_GARDEN_BENCH_ROT_Y };
 
 export function getStarGardenBenchSitSpot() {
   const benchY = getAreaHeight('star-garden', STAR_GARDEN_BENCH_POS.x, STAR_GARDEN_BENCH_POS.z);

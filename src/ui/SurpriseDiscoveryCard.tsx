@@ -36,7 +36,7 @@ export function SurpriseDiscoveryCard({
     : null;
 
   return (
-    <article className="pointer-events-auto relative z-30 flex w-[calc(100vw-1.75rem)] max-w-md landscape:max-h-[58vh] overflow-y-auto flex-col gap-3 rounded-2xl border border-[#c99b4d]/35 bg-[#fbf8f1] p-4 shadow-md">
+    <article className="pointer-events-auto relative z-30 flex hud-context-panel w-full max-w-md flex-col gap-3 rounded-2xl border border-[#c99b4d]/35 bg-[#fbf8f1] p-4 shadow-md">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-2.5 min-w-0 flex-1">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f3e6cb] text-[#8c6021]">

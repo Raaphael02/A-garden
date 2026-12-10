@@ -11,6 +11,9 @@ import {
   getEffectiveAtmosphereModes,
   resolveAtmosphereFrame,
 } from '../atmosphereCatalog';
+import {
+  lanternEmissiveIntensity,
+} from '../lightingCalibration';
 import { FairyLightString } from '../props/FairyLightString';
 import {
   getAreaHeight,
@@ -138,6 +141,8 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
         normalMap: foliageTex.normalMap,
         normalScale: DECOR_FOLIAGE_N,
         roughnessMap: foliageTex.roughnessMap,
+        aoMap: foliageTex.aoMap,
+        aoMapIntensity: 0.45,
         roughness: 0.8,
         metalness: 0.0,
         side: THREE.DoubleSide,
@@ -163,6 +168,8 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
         normalMap: stoneTex.normalMap,
         normalScale: DECOR_STONE_N,
         roughnessMap: stoneTex.roughnessMap,
+        aoMap: stoneTex.aoMap,
+        aoMapIntensity: 0.45,
         roughness: 0.9,
         metalness: 0.03,
       }),
@@ -186,6 +193,8 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
         normalMap: mossTex.normalMap,
         normalScale: DECOR_MOSS_N,
         roughnessMap: mossTex.roughnessMap,
+        aoMap: mossTex.aoMap,
+        aoMapIntensity: 0.45,
         roughness: 0.94,
       }),
     [mossTex],
@@ -693,7 +702,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     );
     resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, elapsed, atmosphereState);
     const glow = Math.max(0.28, atmosphereState.lanternGlowFactor);
-    sharedPropResources.lanternGlassMat.emissiveIntensity = 0.48 + glow * 1.45;
+    sharedPropResources.lanternGlassMat.emissiveIntensity = lanternEmissiveIntensity(glow);
   });
 
   if (areaId === 'first-meadow') return null;
@@ -1171,6 +1180,8 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
                   normalMap={stoneTex.normalMap}
                   normalScale={DECOR_STONE_N}
                   roughnessMap={stoneTex.roughnessMap}
+                  aoMap={stoneTex.aoMap}
+                  aoMapIntensity={0.45}
                   roughness={0.86}
                 />
               </mesh>
@@ -1192,6 +1203,8 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
                     normalMap={mossTex.normalMap}
                     normalScale={DECOR_MOSS_N}
                     roughnessMap={mossTex.roughnessMap}
+                    aoMap={mossTex.aoMap}
+                    aoMapIntensity={0.45}
                     roughness={0.93}
                   />
                 </mesh>

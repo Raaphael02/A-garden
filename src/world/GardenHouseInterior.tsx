@@ -13,6 +13,8 @@ import {
 import { getProceduralTextureSet } from './proceduralTextures';
 import { getFirstMeadowHeight } from './terrainMath';
 import { HousePhotoWall } from './HousePhotoWall';
+import { GARDEN_HOUSE_COAT_STAND_LOCAL } from './placementGeometry';
+import { buildInteriorDetailLayout } from './houseInteriorDetail';
 import {
   BookRow,
   Cushion,
@@ -85,6 +87,13 @@ export function GardenHouseInterior() {
   const textileNormalScale = useMemo(() => new THREE.Vector2(0.32, 0.32), []);
   const stoneNormalScale = useMemo(() => new THREE.Vector2(0.6, 0.6), []);
   const detailTier = useMemo(() => currentArchitectureDetailTier(), []);
+  // Punkt 13: instanzierte Detail-Lage (Deckenbalken, Vertäfelung,
+  // Regale, Bordüren) — wenige Draw-Calls, keine Frame-Allokationen.
+  const detailLayout = useMemo(
+    () => buildInteriorDetailLayout(detailTier),
+    [detailTier],
+  );
+  const hearthLightRef = useRef<THREE.PointLight>(null);
   // Dielenfugen + versetzte Stoßfugen des Holzfußbodens (instanziert)
   const floorSeams = useMemo<BoxTransform[]>(() => {
     const items: BoxTransform[] = [];
@@ -145,6 +154,11 @@ export function GardenHouseInterior() {
         alpha,
       );
     }
+    if (hearthLightRef.current) {
+      const t = performance.now() * 0.001;
+      hearthLightRef.current.intensity =
+        0.55 + Math.sin(t * 7.3) * 0.06 + Math.sin(t * 13.7) * 0.04;
+    }
     if (cabinetRightDoorRef.current) {
       const targetRot = apothecaryOpen ? 1.42 : 0;
       cabinetRightDoorRef.current.rotation.y = THREE.MathUtils.lerp(
@@ -189,6 +203,8 @@ export function GardenHouseInterior() {
           normalMap={floorWoodTex.normalMap}
           normalScale={woodNormalScale}
           roughnessMap={floorWoodTex.roughnessMap}
+          aoMap={floorWoodTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.76}
         />
       </mesh>
@@ -197,7 +213,10 @@ export function GardenHouseInterior() {
       {/* Sockelleisten rundum (Wandanschluss ohne Fuge) */}
       {[
         { pos: [0, 0.055, -GARDEN_HOUSE_INTERIOR_HALF_D + 0.02] as const, size: [GARDEN_HOUSE_INTERIOR_HALF_W * 2, 0.11, 0.035] as const },
-        { pos: [0, 0.055, GARDEN_HOUSE_INTERIOR_HALF_D - 0.02] as const, size: [GARDEN_HOUSE_INTERIOR_HALF_W * 2, 0.11, 0.035] as const },
+        // Suedwand: Sockelleiste endet beidseits der Tueroeffnung
+        // (x -1,79..-0,81), statt als Kasten durch den Durchgang zu laufen
+        { pos: [-2.115, 0.055, GARDEN_HOUSE_INTERIOR_HALF_D - 0.02] as const, size: [0.59, 0.11, 0.035] as const },
+        { pos: [0.815, 0.055, GARDEN_HOUSE_INTERIOR_HALF_D - 0.02] as const, size: [3.19, 0.11, 0.035] as const },
         { pos: [-GARDEN_HOUSE_INTERIOR_HALF_W + 0.02, 0.055, 0] as const, size: [0.035, 0.11, GARDEN_HOUSE_INTERIOR_HALF_D * 2] as const },
         { pos: [GARDEN_HOUSE_INTERIOR_HALF_W - 0.02, 0.055, 0] as const, size: [0.035, 0.11, GARDEN_HOUSE_INTERIOR_HALF_D * 2] as const },
       ].map((skirt, i) => (
@@ -489,6 +508,8 @@ export function GardenHouseInterior() {
             normalMap={stoneTex.normalMap}
             normalScale={stoneNormalScale}
             roughnessMap={stoneTex.roughnessMap}
+            aoMap={stoneTex.aoMap}
+            aoMapIntensity={0.45}
             roughness={0.92}
           />
         </mesh>
@@ -1230,8 +1251,9 @@ export function GardenHouseInterior() {
         />
       </mesh>
 
-      {/* Coat & Straw Hat Stand */}
-      <group position={[-2.14, 0, 1.74]}>
+      {/* Garderobenstaender oestlich der Tuer (frueher westlich mitten
+          im Schwenkbereich des Tuerblatts) */}
+      <group position={[GARDEN_HOUSE_COAT_STAND_LOCAL.x, 0, GARDEN_HOUSE_COAT_STAND_LOCAL.z]}>
         <mesh position={[0, 0.04, 0]} castShadow>
           <cylinderGeometry args={[0.18, 0.22, 0.07, 12]} />
           <meshStandardMaterial
@@ -1314,6 +1336,59 @@ export function GardenHouseInterior() {
         <mesh position={[0.16, 0.062, 0.28]} rotation={[-Math.PI / 2, 0, 0]}>
           <circleGeometry args={[0.065, 12]} />
           <meshStandardMaterial color="#679ea3" roughness={0.18} />
+        </mesh>
+      </group>
+
+
+      {/* Punkt 13: Detail-Lage (instanziert je Material) */}
+      <InstancedBoxes items={detailLayout.timber} surface="wood" tint="#e9e2d4" roughness={0.82} />
+      <InstancedBoxes items={detailLayout.textile} surface="plaster" tint="#e9e2d4" roughness={0.94} castShadow={false} />
+      <InstancedBoxes items={detailLayout.ceramic} surface="plaster" tint="#e9e2d4" roughness={0.42} />
+      <InstancedBoxes items={detailLayout.metal} surface="metal" tint="#c9c2b2" roughness={0.42} metalness={0.72} />
+      <InstancedBoxes items={detailLayout.paper} surface="plaster" tint="#e9e2d4" roughness={0.88} castShadow={false} />
+      <InstancedBoxes items={detailLayout.stone} surface="stone" tint="#e9e2d4" roughness={0.92} />
+
+      {/* Pendelleuchte über dem Teetisch, am Deckenbalken verankert */}
+      <group position={[-1.18, 0, 0.12]}>
+        <mesh position={[0, 1.88, 0]}>
+          <cylinderGeometry args={[0.008, 0.008, 0.38, 6]} />
+          <meshStandardMaterial color="#3a3d40" roughness={0.45} metalness={0.7} />
+        </mesh>
+        <mesh position={[0, 1.66, 0]} castShadow>
+          <coneGeometry args={[0.17, 0.16, 16, 1, true]} />
+          <meshStandardMaterial color="#7d5a3d" map={woodTex.map} roughness={0.6} metalness={0.25} side={THREE.DoubleSide} />
+        </mesh>
+        <mesh position={[0, 1.6, 0]}>
+          <sphereGeometry args={[0.045, 10, 8]} />
+          <meshStandardMaterial color="#fff3d1" emissive={lampEmissive} emissiveIntensity={1.2} roughness={0.3} />
+        </mesh>
+        <pointLight position={[0, 1.52, 0]} color={lampEmissive} intensity={0.4} distance={3.2} decay={1.9} />
+      </group>
+
+      {/* Kamin-Glutlicht (flackernd) + warmes Fensterlicht Süd */}
+      <pointLight
+        ref={hearthLightRef}
+        position={[-0.44, 0.55, -1.42]}
+        color="#ff9a4d"
+        intensity={0.55}
+        distance={2.8}
+        decay={2}
+      />
+      <pointLight position={[1.15, 1.3, 1.72]} color="#ffe3b3" intensity={0.32} distance={3.4} decay={1.9} />
+
+      {/* Messingkessel auf der Herdplatte */}
+      <group position={[-0.44, 0.185, -1.52]}>
+        <mesh position={[0, 0.07, 0]} scale={[1, 0.82, 1]} castShadow>
+          <sphereGeometry args={[0.085, 14, 10]} />
+          <meshStandardMaterial color="#b08d4f" roughness={0.32} metalness={0.85} envMapIntensity={0.9} />
+        </mesh>
+        <mesh position={[0.09, 0.09, 0]} rotation={[0, 0, -0.7]} castShadow>
+          <cylinderGeometry args={[0.014, 0.02, 0.1, 8]} />
+          <meshStandardMaterial color="#8a6f3f" roughness={0.35} metalness={0.85} />
+        </mesh>
+        <mesh position={[0, 0.15, 0]} rotation={[0, 0, 0]}>
+          <torusGeometry args={[0.055, 0.009, 6, 14, Math.PI]} />
+          <meshStandardMaterial color="#3a3d40" roughness={0.42} metalness={0.8} />
         </mesh>
       </group>
 

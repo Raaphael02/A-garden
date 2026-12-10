@@ -42,4 +42,27 @@ describe('resolveGraphicsQualityProfile', () => {
     expect(high.shadowNormalBias).toBeGreaterThan(0);
     expect(high.shadowMapSize).toBe(desktop.shadowMapSize);
   });
+
+  it('uses a tighter, character-following shadow frustum than the old +-20m', () => {
+    for (const caps of [desktop, mobile, software]) {
+      const p = resolveGraphicsQualityProfile(caps, true);
+      expect(p.shadowCameraExtent).toBeLessThan(20);
+      expect(p.shadowCameraExtent).toBeGreaterThanOrEqual(14);
+    }
+    // Mobile texels get finer without a bigger map.
+    const m = resolveGraphicsQualityProfile(mobile, true);
+    expect((2 * m.shadowCameraExtent) / m.shadowMapSize).toBeLessThan(
+      40 / 1024,
+    );
+  });
+
+  it('strengthens contact shadows where real shadows are absent', () => {
+    const low = resolveGraphicsQualityProfile(desktop, false);
+    const medium = resolveGraphicsQualityProfile(mobile, true);
+    const high = resolveGraphicsQualityProfile(desktop, true);
+    expect(low.contactShadowOpacity).toBeGreaterThan(medium.contactShadowOpacity);
+    expect(medium.contactShadowOpacity).toBeGreaterThan(high.contactShadowOpacity);
+    expect(high.contactShadowOpacity).toBeGreaterThan(0.15);
+    expect(low.contactShadowOpacity).toBeLessThan(0.55);
+  });
 });

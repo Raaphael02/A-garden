@@ -17,6 +17,18 @@ import {
 } from '../terrainMath';
 import { FIRST_MEADOW_EAST_WHEELBARROW } from './firstMeadowPropLayout';
 import { GARDEN_HOUSE_CENTER } from '../gardenHouseLayout';
+import {
+  ColumnFluting,
+  currentArchitectureDetailTier,
+  detailHash01,
+  InstancedBoxes,
+  type BoxTransform,
+} from '../architectureDetail';
+import {
+  MEMORY_FOREST_RUIN,
+  SECRET_GROVE_RUINS,
+  SUNLIT_GLADE_WALLS,
+} from '../monumentRuins';
 
 const STONE_N = new THREE.Vector2(0.7, 0.7);
 const FOLIAGE_N = new THREE.Vector2(0.45, 0.45);
@@ -149,6 +161,7 @@ function InstancedAreaTufts({ areaId }: { areaId: AreaId }) {
 }
 
 export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
+  const detailTier = useMemo(() => currentArchitectureDetailTier(), []);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
   const rockGeo = useMemo(() => createOrganicBoulderGeometry(513), []);
@@ -204,23 +217,84 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
         </group>
       )}
 
-      {/* 2. Memory Forest: Ancient Mossy Stone Ruin Arch & Woodland Fungi */}
+      {/* 2. Memory Forest: eingestürztes Ruinen-Tor — ein Pfeiler
+          gebrochen, Sturz am Boden, Pilze und Efeu (Punkt 9) */}
       {areaId === 'memory-forest' && (
-        <group>
-          <group position={[-8.8, getAreaHeight('memory-forest', -8.8, 0.2), 0.2]} rotation={[0, 0.72, 0]}>
-            <mesh position={[-1.05, 0.95, 0]} castShadow receiveShadow>
-              <boxGeometry args={[0.42, 1.9, 0.42]} />
-              <meshStandardMaterial color="#68736a" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.92} />
-            </mesh>
-            <mesh position={[1.05, 0.82, 0]} castShadow receiveShadow>
-              <boxGeometry args={[0.42, 1.65, 0.42]} />
-              <meshStandardMaterial color="#68736a" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.92} />
-            </mesh>
-            <mesh position={[0, 1.92, 0]} rotation={[0, 0, 0.06]} castShadow>
-              <boxGeometry args={[2.55, 0.34, 0.46]} />
-              <meshStandardMaterial color="#5d685f" map={stoneTex.map} roughness={0.94} />
+        <group
+          position={[
+            MEMORY_FOREST_RUIN.x,
+            getAreaHeight('memory-forest', MEMORY_FOREST_RUIN.x, MEMORY_FOREST_RUIN.z),
+            MEMORY_FOREST_RUIN.z,
+          ]}
+          rotation={[0, MEMORY_FOREST_RUIN.rotY, 0]}
+        >
+          {/* Hoher Pfeiler aus Quaderlagen mit Kapitell */}
+          <group position={[-MEMORY_FOREST_RUIN.pierOffset, 0, 0]}>
+            {[0.32, 0.95, 1.55].map((cy, i) => (
+              <mesh key={i} position={[i % 2 === 0 ? 0.015 : -0.015, cy, 0]} castShadow receiveShadow>
+                <boxGeometry args={[0.42, 0.62, 0.42]} />
+                <meshStandardMaterial color={i % 2 === 0 ? '#68736a' : '#5d685f'} map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.92} />
+              </mesh>
+            ))}
+            <mesh position={[0, 1.92, 0]} rotation={[0, 0.06, 0.03]} castShadow>
+              <boxGeometry args={[0.56, 0.14, 0.56]} />
+              <meshStandardMaterial color="#778275" map={stoneTex.map} roughness={0.92} />
             </mesh>
           </group>
+          {/* Gebrochener Pfeiler: nur zwei Lagen + schiefer Bruchstein */}
+          <group position={[MEMORY_FOREST_RUIN.pierOffset, 0, 0]} rotation={[0, 0, -0.04]}>
+            {[0.26, 0.76].map((cy, i) => (
+              <mesh key={i} position={[i % 2 === 0 ? -0.012 : 0.012, cy, 0]} castShadow receiveShadow>
+                <boxGeometry args={[0.42, 0.5, 0.42]} />
+                <meshStandardMaterial color="#626e63" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.94} />
+              </mesh>
+            ))}
+            <mesh position={[0.06, 1.06, 0.03]} rotation={[0.12, 0.4, 0.18]} castShadow>
+              <boxGeometry args={[0.34, 0.16, 0.36]} />
+              <meshStandardMaterial color="#778275" map={stoneTex.map} roughness={0.94} />
+            </mesh>
+          </group>
+          {/* Gefallener Sturzbalken vor dem Tor (eigener Collider) */}
+          <mesh
+            position={[MEMORY_FOREST_RUIN.fallenLintel.lx, 0.17, MEMORY_FOREST_RUIN.fallenLintel.lz]}
+            rotation={[0.05, 0.42, 0.03]}
+            castShadow
+            receiveShadow
+          >
+            <boxGeometry args={[1.7, 0.34, 0.46]} />
+            <meshStandardMaterial color="#5d685f" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.94} />
+          </mesh>
+          <mesh position={[-0.3, 0.37, 0.78]} scale={[1.6, 0.35, 0.8]}>
+            <sphereGeometry args={[0.22, 8, 6]} />
+            <meshStandardMaterial color="#52703f" roughness={0.96} />
+          </mesh>
+          {/* Efeu am hohen Pfeiler + Pilzgruppe am Fuß */}
+          {[
+            [-1.28, 1.5, 0.16],
+            [-1.22, 1.05, 0.2],
+            [-0.86, 0.6, 0.18],
+          ].map(([vx, vy, vz], i) => (
+            <mesh key={i} position={[vx, vy, vz]} scale={[0.8, 1.1, 0.5]}>
+              <sphereGeometry args={[0.17, 8, 6]} />
+              <meshStandardMaterial color="#4d6e42" roughness={0.96} />
+            </mesh>
+          ))}
+          {[
+            [-0.72, 0.34, 0.12],
+            [-0.6, 0.42, 0.09],
+            [1.34, 0.3, 0.1],
+          ].map(([mx, mz, ms], i) => (
+            <group key={i} position={[mx, 0, mz]}>
+              <mesh position={[0, ms * 0.5, 0]} castShadow>
+                <cylinderGeometry args={[ms * 0.32, ms * 0.42, ms, 7]} />
+                <meshStandardMaterial color="#e2d7c2" roughness={0.9} />
+              </mesh>
+              <mesh position={[0, ms + 0.02, 0]} castShadow>
+                <coneGeometry args={[ms * 0.95, ms * 0.7, 9]} />
+                <meshStandardMaterial color="#a85f4a" roughness={0.82} />
+              </mesh>
+            </group>
+          ))}
         </group>
       )}
 
@@ -352,58 +426,145 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
         </group>
       )}
 
-      {/* 7. Secret Grove: Overgrown Ruin Pillars & Luminous Crystal Clusters */}
+      {/* 7. Secret Grove: zwei verschiedene Ruinen — kannelierte
+          Bruchsäule vs. quadratischer Nischenpfeiler (Punkt 9) */}
       {areaId === 'secret-grove' && (
         <group>
-          {[
-            [-7.8, 1.4, 2.1],
-            [7.9, -1.6, 1.75],
-          ].map(([rx, rz, h], idx) => (
-            <group key={idx} position={[rx, getAreaHeight('secret-grove', rx, rz), rz]}>
-              <mesh position={[0, h / 2, 0]} castShadow receiveShadow>
-                <cylinderGeometry args={[0.24, 0.3, h, 10]} />
-                <meshStandardMaterial color="#6b7a74" map={stoneTex.map} roughness={0.9} />
-              </mesh>
-              <mesh position={[0.18, 0.28, 0.16]} geometry={crystalGeo}>
-                <meshPhysicalMaterial
-                  color="#9af0d8"
-                  emissive="#58d6b8"
-                  emissiveIntensity={1.05}
-                  roughness={0.14}
-                  clearcoat={1}
-                />
-              </mesh>
+          {SECRET_GROVE_RUINS.map((ruin) => (
+            <group
+              key={ruin.kind}
+              position={[ruin.x, getAreaHeight('secret-grove', ruin.x, ruin.z), ruin.z]}
+            >
+              {ruin.kind === 'fluted-column' ? (
+                <group>
+                  <mesh position={[0, 0.1, 0]} castShadow receiveShadow>
+                    <cylinderGeometry args={[0.34, 0.4, 0.2, 14]} />
+                    <meshStandardMaterial color="#6b7a74" map={stoneTex.map} roughness={0.9} />
+                  </mesh>
+                  <mesh position={[0, 0.2 + (ruin.height - 0.2) / 2, 0]} castShadow receiveShadow>
+                    <cylinderGeometry args={[0.23, 0.29, ruin.height - 0.2, 14]} />
+                    <meshStandardMaterial color="#74847a" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.9} />
+                  </mesh>
+                  <group position={[0, ruin.height / 2 + 0.1, 0]}>
+                    <ColumnFluting radius={0.27} height={ruin.height - 0.3} tier={detailTier} />
+                  </group>
+                  {/* Schief abgebrochene Trommel obenauf */}
+                  <mesh position={[0.05, ruin.height + 0.08, 0.02]} rotation={[0.16, 0.3, 0.22]} castShadow>
+                    <cylinderGeometry args={[0.2, 0.22, 0.24, 12]} />
+                    <meshStandardMaterial color="#66756c" map={stoneTex.map} roughness={0.92} />
+                  </mesh>
+                  {/* Kapitell-Fragment am Fuß */}
+                  <mesh position={[0.48, 0.12, 0.3]} rotation={[0.4, 0.8, 0.2]} castShadow receiveShadow>
+                    <boxGeometry args={[0.42, 0.16, 0.42]} />
+                    <meshStandardMaterial color="#7d8b80" map={stoneTex.map} roughness={0.92} />
+                  </mesh>
+                </group>
+              ) : (
+                <group rotation={[0, 0.5, 0]}>
+                  {/* Quadratischer Pfeiler aus Lagen mit Rundbogen-Nische */}
+                  {[0.26, 0.72, 1.18].map((cy, i) => (
+                    <mesh key={i} position={[i % 2 === 0 ? 0.012 : -0.012, cy, 0]} castShadow receiveShadow>
+                      <boxGeometry args={[0.56, 0.45, 0.56]} />
+                      <meshStandardMaterial color={i % 2 === 0 ? '#7a8478' : '#6d7a6e'} map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.92} />
+                    </mesh>
+                  ))}
+                  <mesh position={[0, ruin.height + 0.05, 0]} rotation={[0, 0.04, 0.02]} castShadow>
+                    <boxGeometry args={[0.68, 0.12, 0.68]} />
+                    <meshStandardMaterial color="#87917f" map={stoneTex.map} roughness={0.92} />
+                  </mesh>
+                  <mesh position={[0, ruin.height + 0.14, 0]} scale={[1.4, 0.3, 1.4]}>
+                    <sphereGeometry args={[0.24, 8, 6]} />
+                    <meshStandardMaterial color="#52703f" roughness={0.96} />
+                  </mesh>
+                  {/* Nische: dunkle Vertiefung + Bogenrahmen + Kristall darin */}
+                  <mesh position={[0, 0.95, 0.27]}>
+                    <boxGeometry args={[0.3, 0.52, 0.05]} />
+                    <meshStandardMaterial color="#39423c" roughness={0.97} />
+                  </mesh>
+                  <mesh position={[0, 1.21, 0.28]} rotation={[0, 0, 0]}>
+                    <torusGeometry args={[0.16, 0.035, 7, 14, Math.PI]} />
+                    <meshStandardMaterial color="#87917f" map={stoneTex.map} roughness={0.92} />
+                  </mesh>
+                  <mesh position={[0, 0.92, 0.3]} geometry={crystalGeo} scale={0.85}>
+                    <meshPhysicalMaterial
+                      color="#9af0d8"
+                      emissive="#58d6b8"
+                      emissiveIntensity={1.05}
+                      roughness={0.14}
+                      clearcoat={1}
+                    />
+                  </mesh>
+                </group>
+              )}
+              {ruin.kind === 'fluted-column' && (
+                <mesh position={[0.2, 0.3, 0.18]} geometry={crystalGeo}>
+                  <meshPhysicalMaterial
+                    color="#9af0d8"
+                    emissive="#58d6b8"
+                    emissiveIntensity={1.05}
+                    roughness={0.14}
+                    clearcoat={1}
+                  />
+                </mesh>
+              )}
             </group>
           ))}
         </group>
       )}
 
-      {/* 8. Sunlit Glade: Dry-Stone Meadow Wall Segments */}
-      {areaId === 'sunlit-glade' && (
-        <group>
-          {[
-            [6.8, -2.9, 0.42],
-            [3.6, -1.9, 0.42],
-          ].map(([wx, wz, rot], idx) => (
+      {/* 8. Sunlit Glade: zwei Trockenmauern — mit Decksteinen vs.
+          teilweise eingestürzt (Punkt 9) */}
+      {areaId === 'sunlit-glade' &&
+        SUNLIT_GLADE_WALLS.map((wall) => {
+          const courses = Math.round(wall.height / 0.145);
+          const stones: BoxTransform[] = [];
+          for (let row = 0; row < courses; row++) {
+            const offset = row % 2 === 0 ? 0 : 0.16;
+            for (let i = 0; i < 6; i++) {
+              const sx = -0.8 + i * 0.32 + offset;
+              if (sx > 0.88) continue;
+              // Eingestürzte Mauer: obere Lage lückenhaft
+              if (wall.kind === 'collapsed' && row === courses - 1 && i % 2 === 1) continue;
+              stones.push({
+                position: [sx, 0.075 + row * 0.145, (detailHash01(row * 31 + i * 7) - 0.5) * 0.03],
+                rotation: [0, (detailHash01(row * 17 + i * 11) - 0.5) * 0.06, 0],
+                scale: [0.3, 0.135, 0.4],
+                color: ['#a8a296', '#97917f', '#b0aa9c', '#8f8c82'][(row + i) % 4],
+              });
+            }
+          }
+          if (wall.kind === 'coped') {
+            for (let i = 0; i < 6; i++) {
+              stones.push({
+                position: [-0.8 + i * 0.32, wall.height + 0.05, 0],
+                rotation: [0, 0, i % 2 === 0 ? 0.1 : -0.1],
+                scale: [0.3, 0.09, 0.46],
+                color: '#b5b0a2',
+              });
+            }
+          }
+          return (
             <group
-              key={idx}
-              position={[wx, getAreaHeight('sunlit-glade', wx, wz), wz]}
-              rotation={[0, rot, 0]}
+              key={wall.kind}
+              position={[wall.x, getAreaHeight('sunlit-glade', wall.x, wall.z), wall.z]}
+              rotation={[0, wall.rotY, 0]}
             >
-              <mesh position={[0, 0.28, 0]} castShadow receiveShadow>
-                <boxGeometry args={[1.9, 0.56, 0.42]} />
-                <meshStandardMaterial
-                  color="#9d9b8f"
-                  map={stoneTex.map}
-                  normalMap={stoneTex.normalMap}
-                  normalScale={STONE_N}
-                  roughness={0.92}
-                />
-              </mesh>
+              <InstancedBoxes items={stones} surface="stone" tint="#c9c2b2" roughness={0.94} />
+              {wall.kind === 'collapsed' && (
+                <>
+                  <mesh position={[0.55, 0.09, 0.42]} rotation={[0.3, 0.7, 0.15]} castShadow receiveShadow>
+                    <boxGeometry args={[0.32, 0.16, 0.3]} />
+                    <meshStandardMaterial color="#97917f" map={stoneTex.map} roughness={0.94} />
+                  </mesh>
+                  <mesh position={[-0.3, wall.height + 0.02, 0]} scale={[1.8, 0.3, 1]}>
+                    <sphereGeometry args={[0.2, 8, 6]} />
+                    <meshStandardMaterial color="#5d7d4a" roughness={0.96} />
+                  </mesh>
+                </>
+              )}
             </group>
-          ))}
-        </group>
-      )}
+          );
+        })}
 
       {/* 9. Whispering Brook: Tall Riverside Cattail Reeds along stream bends & pool */}
       {areaId === 'whispering-brook' && (

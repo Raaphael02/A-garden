@@ -70,6 +70,7 @@ export function AmbientSoundscapeController() {
       characterMotionState.z,
       characterMotionState.y,
       playerInsideGardenHouse,
+      characterMotionState.yaw,
     );
   }, [
     currentArea,
@@ -95,6 +96,8 @@ export function AmbientSoundscapeController() {
 
   useEffect(() => {
     const waterTimer = window.setInterval(() => {
+      // Im Hintergrund ist Audio suspendiert; keine Arbeit nötig.
+      if (document.hidden) return;
       const state = useGameStore.getState();
       updateSpatialWaterAudio(
         state.currentArea,
@@ -102,6 +105,7 @@ export function AmbientSoundscapeController() {
         characterMotionState.z,
         characterMotionState.y,
         state.playerInsideGardenHouse,
+        characterMotionState.yaw,
       );
       // Akustik: Traum der Quelllichtung + Unterwasser-Ansicht des
       // Teichs dämpfen Höhen und erhöhen den Hall (acousticSimulation).
@@ -157,6 +161,7 @@ export function AmbientSoundscapeController() {
         characterMotionState.z,
         characterMotionState.y,
         state.playerInsideGardenHouse,
+        characterMotionState.yaw,
       );
       window.removeEventListener('pointerdown', handleFirstGesture);
       window.removeEventListener('keydown', handleFirstGesture);

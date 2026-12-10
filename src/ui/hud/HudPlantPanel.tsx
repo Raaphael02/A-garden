@@ -39,7 +39,7 @@ export function HudPlantPanel() {
     <>
             {/* Selected Plant Inspection, Watering, Seed Harvesting & Crossbreeding Card */}
             {selectedPlant && selectedSpecies && selectedStage && activeTool !== 'edit' && (
-              <div className="pointer-events-auto relative z-30 flex w-[calc(100vw-1.75rem)] max-w-md landscape:max-h-[58vh] overflow-y-auto flex-col gap-2.5 rounded-2xl border border-[#26332b]/15 bg-[#f6f4ee]/98 px-3.5 py-3 shadow-md backdrop-blur-sm">
+              <div className="pointer-events-auto relative z-30 flex hud-context-panel w-full max-w-md flex-col gap-2.5 rounded-2xl border border-[#26332b]/15 bg-[#f6f4ee]/98 px-3.5 py-3 shadow-md backdrop-blur-sm">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">

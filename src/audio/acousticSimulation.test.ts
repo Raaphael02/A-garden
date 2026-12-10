@@ -5,6 +5,7 @@ import {
   getDistanceAttenuation,
   getOcclusionFactor,
   getSpatialAudio,
+  getStereoPan,
   resolveAcousticRoomType,
 } from './acousticSimulation';
 
@@ -77,5 +78,17 @@ describe('occlusion', () => {
     expect(blocked.gain).toBeLessThan(open.gain);
     expect(blocked.lowpassHz).toBeLessThan(open.lowpassHz);
     expect(blocked.occlusion).toBeGreaterThan(0);
+  });
+});
+
+describe('stereo pan', () => {
+  it('Quelle voraus = Mitte, rechts = positiv, links = negativ', () => {
+    // yaw=0: Figur blickt nach +Z, rechts ist -X.
+    expect(getStereoPan(0, 5, 0, 0, 0)).toBeCloseTo(0);
+    expect(getStereoPan(-5, 0, 0, 0, 0)).toBeCloseTo(1);
+    expect(getStereoPan(5, 0, 0, 0, 0)).toBeCloseTo(-1);
+    // Hinter der Figur gedämpft.
+    expect(Math.abs(getStereoPan(-5, -5, 0, 0, 0))).toBeLessThan(0.6);
+    expect(getStereoPan(0, 0, 0, 0, 0)).toBe(0);
   });
 });

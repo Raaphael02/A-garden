@@ -812,6 +812,8 @@ export function GardenPond() {
           normalMap={foliageTex.normalMap}
           normalScale={foliageNormalScale}
           roughnessMap={foliageTex.roughnessMap}
+          aoMap={foliageTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.76}
           metalness={0.02}
         />
@@ -834,6 +836,8 @@ export function GardenPond() {
               normalMap={foliageTex.normalMap}
               normalScale={foliageNormalScale}
               roughnessMap={foliageTex.roughnessMap}
+              aoMap={foliageTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.54}
               clearcoat={0.26}
               clearcoatRoughness={0.34}

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { characterMotionState } from '../character/characterState';
 import { getHerbEffectStrength, useGameStore } from '../state/useGameStore';
 import {
   createAtmosphereFrameState,
@@ -15,6 +16,7 @@ import { SKY_HORIZON_HEX } from './SkyDome';
 import {
   outdoorBrightnessEnvScale,
   outdoorBrightnessLightScale,
+  snapShadowAnchor,
 } from './lightingCalibration';
 import { weatherRuntimeState } from './WeatherAtmosphere';
 
@@ -31,6 +33,8 @@ interface SceneEnvironmentProps {
   shadowMapSize?: number;
   shadowRadius?: number;
   shadowNormalBias?: number;
+  /** Halbe Kantenlänge des Schatten-Frustums (graphics.ts). */
+  shadowCameraExtent?: number;
 }
 
 export function SceneEnvironment({
@@ -38,6 +42,7 @@ export function SceneEnvironment({
   shadowMapSize = 2048,
   shadowRadius = 3.2,
   shadowNormalBias = 0.024,
+  shadowCameraExtent = 16,
 }: SceneEnvironmentProps) {
   const { gl, scene } = useThree();
   const targetRef = useMemo(() => createAtmosphereFrameState(), []);
@@ -47,6 +52,9 @@ export function SceneEnvironment({
   const hemiRef = useRef<THREE.HemisphereLight>(null);
   const keyLightRef = useRef<THREE.DirectionalLight>(null);
   const rimLightRef = useRef<THREE.DirectionalLight>(null);
+  // Geglätteter Sonnen-Offset (wie früher die Positions-Lerp), damit
+  // manuelle Tageszeitwechsel die Lichtrichtung nicht springen lassen.
+  const sunOffsetRef = useRef(new THREE.Vector3(14, 20, 12));
 
   useEffect(() => {
     const pmremGenerator = new THREE.PMREMGenerator(gl);
@@ -179,7 +187,31 @@ export function SceneEnvironment({
     }
 
     if (keyLightRef.current) {
-      keyLightRef.current.position.lerp(targetRef.sunPosition, blend);
+      // Schatten-Frustum folgt der Spielfigur (auf Texel gesnappt,
+      // damit Kanten nicht schwimmen). Engerer Frustum bei gleicher
+      // Map-Größe = deutlich schärfere Bodenschatten in der Nähe,
+      // wo man sie sieht; ferne Kulissen verlieren nur ihren
+      // (kaum sichtbaren) Cast-Schatten, nicht ihre Bodenhaftung
+      // (Kontaktschatten/AO bleiben).
+      const anchorX = snapShadowAnchor(
+        characterMotionState.x,
+        shadowCameraExtent,
+        shadowMapSize,
+      );
+      const anchorZ = snapShadowAnchor(
+        characterMotionState.z,
+        shadowCameraExtent,
+        shadowMapSize,
+      );
+      const light = keyLightRef.current;
+      sunOffsetRef.current.lerp(targetRef.sunPosition, blend);
+      light.target.position.set(anchorX, 0, anchorZ);
+      light.target.updateMatrixWorld();
+      light.position.set(
+        anchorX + sunOffsetRef.current.x,
+        sunOffsetRef.current.y,
+        anchorZ + sunOffsetRef.current.z,
+      );
       keyLightRef.current.color.lerp(targetRef.sunColor, blend);
       // Blitz-Boost steckt bereits in targetRef (atmosphereCatalog);
       // hier nicht noch einmal addieren (früher +3,4 obendrauf).
@@ -226,10 +258,10 @@ export function SceneEnvironment({
         shadow-radius={shadowRadius}
         shadow-camera-near={1}
         shadow-camera-far={64}
-        shadow-camera-left={-20}
-        shadow-camera-right={20}
-        shadow-camera-top={20}
-        shadow-camera-bottom={-20}
+        shadow-camera-left={-shadowCameraExtent}
+        shadow-camera-right={shadowCameraExtent}
+        shadow-camera-top={shadowCameraExtent}
+        shadow-camera-bottom={-shadowCameraExtent}
         shadow-bias={-0.00025}
         shadow-normalBias={shadowNormalBias}
       />

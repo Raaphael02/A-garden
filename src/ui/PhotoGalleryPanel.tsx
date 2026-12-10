@@ -140,7 +140,7 @@ export function PhotoGalleryPanel() {
           role="dialog"
           aria-modal="true"
           aria-label="Fotoansicht"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          className="fixed inset-0 z-50 modal-safe-padding flex items-center justify-center bg-black/75"
           onClick={() => setPreviewPhoto(null)}
         >
           <div

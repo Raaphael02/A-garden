@@ -47,6 +47,7 @@ import {
   type PupilShape,
 } from './animalDetail';
 import { getGraphicsCapabilities } from '../core/graphics';
+import { ContactShadowDisc } from './ContactShadow';
 import {
   POND_CENTER,
   WHISPERING_BROOK_WATERFALL_POOL,
@@ -1155,9 +1156,22 @@ export function GardenPet3D({
 
   const coatVariant = companion.coatVariant ?? 0;
   const tint = (c: string) => tintCoatColor(c, individualSeed);
+  // Kontaktschatten-Radius je Art (Standfläche + etwas Auslauf).
+  const contactRadius =
+    companion.type === 'dog'
+      ? 0.34
+      : companion.type === 'hedgehog'
+        ? 0.17
+        : companion.type === 'duck'
+          ? 0.24
+          : 0.27;
 
   return (
     <group ref={groupRef} position={initialPosition} onClick={handlePetClick}>
+      {/* Bodenkontakt: Gruppe sitzt auf Bodenhöhe, der Körper federt
+          darüber – der Blob bleibt am Boden und verankert das Tier,
+          auch wenn die Shadow-Map zu grob ist oder Schatten aus sind. */}
+      <ContactShadowDisc radius={contactRadius} stretchZ={1.25} />
       <mesh visible={false}>
         <sphereGeometry args={[0.52, 8, 8]} />
         <meshBasicMaterial />
@@ -1577,6 +1591,8 @@ function RabbitMesh({
           normalMap={furTex.normalMap}
           normalScale={PET_FUR_NORMAL_SCALE}
           roughnessMap={furTex.roughnessMap}
+          aoMap={furTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.86}
           sheen={0.42}
           sheenRoughness={0.78}
@@ -1624,6 +1640,8 @@ function RabbitMesh({
             normalMap={furTex.normalMap}
             normalScale={PET_FUR_NORMAL_SCALE}
             roughnessMap={furTex.roughnessMap}
+            aoMap={furTex.aoMap}
+            aoMapIntensity={0.45}
             roughness={0.86}
             sheen={0.42}
             sheenRoughness={0.78}
@@ -1733,6 +1751,8 @@ function CatMesh({
           normalMap={furTex.normalMap}
           normalScale={PET_FUR_NORMAL_SCALE}
           roughnessMap={furTex.roughnessMap}
+          aoMap={furTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.76}
           sheen={0.4}
           sheenRoughness={0.72}
@@ -1796,6 +1816,8 @@ function CatMesh({
             normalMap={furTex.normalMap}
             normalScale={PET_FUR_NORMAL_SCALE}
             roughnessMap={furTex.roughnessMap}
+            aoMap={furTex.aoMap}
+            aoMapIntensity={0.45}
             roughness={0.76}
             sheen={0.4}
           />
@@ -1908,6 +1930,8 @@ function DogMesh({
           normalMap={furTex.normalMap}
           normalScale={PET_FUR_NORMAL_SCALE}
           roughnessMap={furTex.roughnessMap}
+          aoMap={furTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.82}
           sheen={0.38}
           sheenRoughness={0.76}
@@ -1965,6 +1989,8 @@ function DogMesh({
             normalMap={furTex.normalMap}
             normalScale={PET_FUR_NORMAL_SCALE}
             roughnessMap={furTex.roughnessMap}
+            aoMap={furTex.aoMap}
+            aoMapIntensity={0.45}
             roughness={0.82}
             sheen={0.38}
           />
@@ -2054,6 +2080,8 @@ function HedgehogMesh({
           normalMap={furTex.normalMap}
           normalScale={PET_SPIKE_NORMAL_SCALE}
           roughnessMap={furTex.roughnessMap}
+          aoMap={furTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.94}
         />
       </mesh>
@@ -2132,6 +2160,8 @@ function DuckMesh({
           normalMap={furTex.normalMap}
           normalScale={PET_FUR_NORMAL_SCALE}
           roughnessMap={furTex.roughnessMap}
+          aoMap={furTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.72}
           sheen={0.36}
         />

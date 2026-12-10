@@ -69,6 +69,11 @@ import {
 import { getExpandedAreaDynamicColliders } from './areas/expandedAreaPropLayout';
 import { getHiddenSidePathColliders } from './hiddenSidePaths';
 import { getOuterWorldColliders } from './OuterWorldScenery';
+import {
+  MEMORY_FOREST_RUIN,
+  SECRET_GROVE_RUINS,
+  SUNLIT_GLADE_WALLS,
+} from './monumentRuins';
 import { useGameStore } from '../state/useGameStore';
 import {
   INTERACTIVE_GATHER_SPOTS,
@@ -441,12 +446,32 @@ function getInteractiveAreaCircles(areaId: AreaId): CircleCollider[] {
 // (ruin arch pillars, amphorae, owl totem, crystal outcrops, ruin
 // pillars). Hanging planters and thin reeds stay walk-through on purpose.
 const AMBIENT_PROP_CIRCLES: Partial<Record<AreaId, CircleCollider[]>> = {
-  'memory-forest': [-1.05, 1.05].map((localX) => ({
-    x: -8.8 + localX * Math.cos(0.72),
-    z: 0.2 - localX * Math.sin(0.72),
-    radius: 0.3,
-    height: 1.9,
-  })),
+  // Eingestürztes Tor: beide Pfeiler + gefallener Sturz (monumentRuins)
+  'memory-forest': [
+    ...[-MEMORY_FOREST_RUIN.pierOffset, MEMORY_FOREST_RUIN.pierOffset].map(
+      (localX) => ({
+        x: MEMORY_FOREST_RUIN.x + localX * Math.cos(MEMORY_FOREST_RUIN.rotY),
+        z: MEMORY_FOREST_RUIN.z - localX * Math.sin(MEMORY_FOREST_RUIN.rotY),
+        radius: MEMORY_FOREST_RUIN.pierRadius,
+        height:
+          localX < 0
+            ? MEMORY_FOREST_RUIN.tallPierHeight
+            : MEMORY_FOREST_RUIN.brokenPierHeight,
+      }),
+    ),
+    {
+      x:
+        MEMORY_FOREST_RUIN.x +
+        MEMORY_FOREST_RUIN.fallenLintel.lx * Math.cos(MEMORY_FOREST_RUIN.rotY) +
+        MEMORY_FOREST_RUIN.fallenLintel.lz * Math.sin(MEMORY_FOREST_RUIN.rotY),
+      z:
+        MEMORY_FOREST_RUIN.z -
+        MEMORY_FOREST_RUIN.fallenLintel.lx * Math.sin(MEMORY_FOREST_RUIN.rotY) +
+        MEMORY_FOREST_RUIN.fallenLintel.lz * Math.cos(MEMORY_FOREST_RUIN.rotY),
+      radius: MEMORY_FOREST_RUIN.fallenLintel.radius,
+      height: MEMORY_FOREST_RUIN.fallenLintel.height,
+    },
+  ],
   'evening-field': [
     { x: -2.5, z: -4.2, radius: 0.2, height: 0.56 },
     { x: -2.18, z: -4.06, radius: 0.16, height: 0.42 },
@@ -471,16 +496,23 @@ const AMBIENT_PROP_CIRCLES: Partial<Record<AreaId, CircleCollider[]>> = {
     [-1.6, -7.8],
     [2.2, 7.6],
   ].map(([x, z]) => ({ x, z, radius: 0.42, height: 0.55 })),
-  'secret-grove': [
-    { x: -7.8, z: 1.4, radius: 0.34, height: 2.1 },
-    { x: 7.9, z: -1.6, radius: 0.34, height: 1.75 },
-  ],
+  'secret-grove': SECRET_GROVE_RUINS.map((ruin) => ({
+    x: ruin.x,
+    z: ruin.z,
+    radius: ruin.radius,
+    height: ruin.height,
+  })),
 };
 
-const SUNLIT_GLADE_WALL_OBBS: OrientedBoxCollider[] = [
-  { x: 6.8, z: -2.9, halfWidth: 0.95, halfDepth: 0.21, rotY: 0.42 },
-  { x: 3.6, z: -1.9, halfWidth: 0.95, halfDepth: 0.21, rotY: 0.42 },
-];
+const SUNLIT_GLADE_WALL_OBBS: OrientedBoxCollider[] = SUNLIT_GLADE_WALLS.map(
+  (wall) => ({
+    x: wall.x,
+    z: wall.z,
+    halfWidth: 0.95,
+    halfDepth: 0.21,
+    rotY: wall.rotY,
+  }),
+);
 
 function getStaticAreaCircles(areaId: AreaId): CircleCollider[] {
   const interactive = [

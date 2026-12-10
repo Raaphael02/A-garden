@@ -25,6 +25,11 @@ import {
 import { FIRST_MEADOW_GLADE_BRIDGE } from '../world/props/firstMeadowPropLayout';
 import { createOrigamiPaperBoatGeometry } from '../world/organicGeometries';
 import { getPaperBoatSpec } from '../world/props/paperBoatState';
+import {
+  getContactShadowTexture,
+  useContactShadowOpacity,
+} from '../world/ContactShadow';
+import { airborneContactShadow } from '../world/contactShadow';
 import { getProceduralTextureSet } from '../world/proceduralTextures';
 import { resolveCharacterWorldCollision } from '../world/worldCollision';
 import {
@@ -238,6 +243,11 @@ export function GardenCharacter3D() {
   const currentArea = useGameStore((state) => state.currentArea);
   const activeTool = useGameStore((state) => state.activeTool);
   const heldPaperBoatId = useGameStore((state) => state.heldPaperBoatId);
+  const contactShadowOpacity = useContactShadowOpacity();
+  const contactShadowOpacityRef = useRef(contactShadowOpacity);
+  useEffect(() => {
+    contactShadowOpacityRef.current = contactShadowOpacity;
+  }, [contactShadowOpacity]);
 
   const keysRef = useRef<Record<string, boolean>>({});
   const rootRef = useRef<THREE.Group>(null);
@@ -334,6 +344,8 @@ export function GardenCharacter3D() {
       normalMap: textileTex.normalMap,
       normalScale: new THREE.Vector2(0.32, 0.32),
       roughnessMap: textileTex.roughnessMap,
+      aoMap: textileTex.aoMap,
+      aoMapIntensity: 0.45,
       roughness: 0.86,
       sheen: 0.55,
       sheenRoughness: 0.82,
@@ -344,6 +356,8 @@ export function GardenCharacter3D() {
       normalMap: textileTex.normalMap,
       normalScale: new THREE.Vector2(0.22, 0.22),
       roughnessMap: textileTex.roughnessMap,
+      aoMap: textileTex.aoMap,
+      aoMapIntensity: 0.45,
       roughness: 0.78,
       sheen: 0.42,
       sheenRoughness: 0.75,
@@ -354,6 +368,8 @@ export function GardenCharacter3D() {
       normalMap: textileTex.normalMap,
       normalScale: new THREE.Vector2(0.28, 0.28),
       roughnessMap: textileTex.roughnessMap,
+      aoMap: textileTex.aoMap,
+      aoMapIntensity: 0.45,
       roughness: 0.84,
       sheen: 0.45,
       sheenRoughness: 0.8,
@@ -365,6 +381,8 @@ export function GardenCharacter3D() {
       normalMap: textileTex.normalMap,
       normalScale: new THREE.Vector2(0.26, 0.26),
       roughnessMap: textileTex.roughnessMap,
+      aoMap: textileTex.aoMap,
+      aoMapIntensity: 0.45,
       roughness: 0.85,
       sheen: 0.35,
       sheenColor: new THREE.Color('#aac8ad'),
@@ -375,6 +393,8 @@ export function GardenCharacter3D() {
       normalMap: textileTex.normalMap,
       normalScale: new THREE.Vector2(0.22, 0.22),
       roughnessMap: textileTex.roughnessMap,
+      aoMap: textileTex.aoMap,
+      aoMapIntensity: 0.45,
       roughness: 0.84,
       sheen: 0.24,
       sheenColor: new THREE.Color('#779683'),
@@ -384,6 +404,8 @@ export function GardenCharacter3D() {
       normalMap: furTex.normalMap,
       normalScale: new THREE.Vector2(0.26, 0.26),
       roughnessMap: furTex.roughnessMap,
+      aoMap: furTex.aoMap,
+      aoMapIntensity: 0.45,
       roughness: 0.56,
       metalness: 0.05,
     });
@@ -398,6 +420,8 @@ export function GardenCharacter3D() {
       normalMap: furTex.normalMap,
       normalScale: new THREE.Vector2(0.24, 0.24),
       roughnessMap: furTex.roughnessMap,
+      aoMap: furTex.aoMap,
+      aoMapIntensity: 0.45,
       roughness: 0.72,
       sheen: 0.45,
       sheenRoughness: 0.6,
@@ -408,6 +432,8 @@ export function GardenCharacter3D() {
       normalMap: furTex.normalMap,
       normalScale: new THREE.Vector2(0.24, 0.24),
       roughnessMap: furTex.roughnessMap,
+      aoMap: furTex.aoMap,
+      aoMapIntensity: 0.45,
       roughness: 0.76,
       sheen: 0.38,
       sheenColor: new THREE.Color('#84604c'),
@@ -454,11 +480,15 @@ export function GardenCharacter3D() {
       transparent: true,
       opacity: 0.72,
     });
+    // Weicher Blob statt harter Kreisscheibe (Kontaktschatten-System).
     const shadow = new THREE.MeshBasicMaterial({
-      color: '#253328',
+      map: getContactShadowTexture(),
       transparent: true,
       opacity: 0.28,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     const herbRoll = new THREE.MeshStandardMaterial({
       color: '#f2e8cf',
@@ -1344,9 +1374,13 @@ export function GardenCharacter3D() {
     if (shadowRef.current) {
       const airHeight = Math.max(0, characterMotionState.y - groundY);
       shadowRef.current.position.y = groundY - characterMotionState.y + 0.018;
-      const s = THREE.MathUtils.clamp(1 - airHeight * 0.28, 0.55, 1.0);
-      shadowRef.current.scale.setScalar(s);
-      materials.shadow.opacity = 0.28 * s * (1 - sleepBlend * 0.78);
+      const air = airborneContactShadow(airHeight);
+      // Leicht elliptisch (Standfläche ist länger als breit).
+      shadowRef.current.scale.set(air.scale, air.scale * 1.18, 1);
+      materials.shadow.opacity =
+        contactShadowOpacityRef.current *
+        air.opacityFactor *
+        (1 - sleepBlend * 0.78);
     }
 
     const isConsuming = characterMotionState.consumeTimer > 0 && sleepBlend < 0.35;
@@ -1398,14 +1432,15 @@ export function GardenCharacter3D() {
       ]}
       rotation={[0, characterMotionState.yaw, 0]}
     >
-      {/* Grounded contact shadow disc */}
+      {/* Weicher Kontaktschatten (Blob-Textur, kein harter Kreisrand) */}
       <mesh
         ref={shadowRef}
         position={[0, 0.018, 0]}
         rotation={[-Math.PI / 2, 0, 0]}
         material={materials.shadow}
+        renderOrder={1}
       >
-        <circleGeometry args={[0.29, 24]} />
+        <planeGeometry args={[0.66, 0.66]} />
       </mesh>
 
       {/* Articulated character body (bottom pivot at 0) */}

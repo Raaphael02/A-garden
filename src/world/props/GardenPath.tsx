@@ -130,9 +130,11 @@ function createPathPebbleGeometry(): THREE.BufferGeometry {
 export function GardenPath() {
   const stonesRef = useRef<THREE.InstancedMesh>(null);
   const pebblesRef = useRef<THREE.InstancedMesh>(null);
-  const earthTex = useMemo(() => getProceduralTextureSet('earth', 2, 2), []);
+  // Kies mit sandigen Fugen statt Erd-Textur: Steinchen-Relief +
+  // AO in den Fugen, Vertex-Farben geben den Gras-Übergang.
+  const earthTex = useMemo(() => getProceduralTextureSet('gravel', 2, 2), []);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  const earthNormalScale = useMemo(() => new THREE.Vector2(0.65, 0.65), []);
+  const earthNormalScale = useMemo(() => new THREE.Vector2(0.55, 0.55), []);
   const stoneNormalScale = useMemo(() => new THREE.Vector2(0.58, 0.58), []);
 
   const mainCurve = useMemo(

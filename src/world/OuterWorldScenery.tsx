@@ -20,12 +20,19 @@ import {
   createWildflowerSprayGeometry,
 } from './organicGeometries';
 import {
+  ColumnFluting,
   InstancedBoxes,
   Railing,
+  VoussoirArch,
   buildFoundationStoneLayout,
   buildMossSkirtLayout,
   currentArchitectureDetailTier,
+  detailHash01,
 } from './architectureDetail';
+import {
+  getMonumentColliders,
+  getMonumentVariant,
+} from './monumentRuins';
 
 const N_BARK = new THREE.Vector2(0.85, 0.85);
 const N_FOLIAGE = new THREE.Vector2(0.45, 0.45);
@@ -508,22 +515,15 @@ export function getOuterWorldColliders(areaId: AreaId): OuterColliderCircle[] {
     colliders.push({ x: l.x, z: l.z, radius: 0.48 * l.scale, height: 0.42 });
   }
 
-  // DistantStoneRuinArch left & right masonry columns (opening underneath remains walkable)
-  const archCos = Math.cos(lm.arch.rotY);
-  const archSin = Math.sin(lm.arch.rotY);
+  // Fern-Monument: Collider je Bauform aus monumentRuins (dieselbe
+  // Spezifikation wie das Rendering, Öffnungen bleiben begehbar).
   colliders.push(
-    {
-      x: lm.arch.x - 1.45 * archCos,
-      z: lm.arch.z + 1.45 * archSin,
-      radius: 0.38,
-      height: 2.1,
-    },
-    {
-      x: lm.arch.x + 1.45 * archCos,
-      z: lm.arch.z - 1.45 * archSin,
-      radius: 0.38,
-      height: 2.1,
-    },
+    ...getMonumentColliders(
+      getMonumentVariant(areaId, lm.arch.x, lm.arch.z),
+      lm.arch.x,
+      lm.arch.z,
+      lm.arch.rotY,
+    ),
   );
 
   // DistantHillPavilion 6 timber corner posts
@@ -545,7 +545,12 @@ export function getOuterWorldColliders(areaId: AreaId): OuterColliderCircle[] {
   return colliders;
 }
 
-function DistantStoneRuinArch({
+/**
+ * Fern-Monument je Welt (Punkt 5): 5 echte Bauformen statt immer
+ * desselben Bogens. Auswahl deterministisch je Standort
+ * (monumentRuins.getMonumentVariant), Collider aus derselben Spec.
+ */
+function DistantMonument({
   areaId,
   x,
   z,
@@ -564,113 +569,386 @@ function DistantStoneRuinArch({
 }) {
   const y = getAreaHeight(areaId, x, z) - 0.08;
   const detailTier = useMemo(() => currentArchitectureDetailTier(), []);
-  const ruinFoundation = useMemo(
-    () =>
-      [-1.45, 1.45].flatMap((px) =>
-        buildFoundationStoneLayout({
-          halfW: 0.29,
-          halfD: 0.29,
-          baseY: -0.04,
-          tier: detailTier,
-        }).map((stone) => ({
-          ...stone,
-          position: [
-            stone.position[0] + px,
-            stone.position[1],
-            stone.position[2],
-          ] as [number, number, number],
-        })),
-      ),
-    [detailTier],
-  );
-  const ruinMoss = useMemo(
-    () =>
-      [-1.45, 1.45].flatMap((px) =>
-        buildMossSkirtLayout({
-          halfW: 0.29,
-          halfD: 0.29,
-          baseY: 0,
-          tier: detailTier,
-        }).map((patch) => ({
-          ...patch,
-          position: [
-            patch.position[0] + px,
-            patch.position[1],
-            patch.position[2],
-          ] as [number, number, number],
-        })),
-      ),
-    [detailTier],
-  );
+  const variant = getMonumentVariant(areaId, x, z);
   const crystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.14, 0.34), []);
   useEffect(() => () => crystalGeo.dispose(), [crystalGeo]);
+
+  const stoneMat = (color: string) => (
+    <meshStandardMaterial
+      color={color}
+      map={stoneTex.map}
+      normalMap={stoneTex.normalMap}
+      normalScale={N_STONE}
+      roughness={0.92}
+    />
+  );
+  const mossMat = (
+    <meshStandardMaterial
+      color="#5d894f"
+      map={mossTex.map}
+      normalMap={mossTex.normalMap}
+      roughness={0.95}
+    />
+  );
+  const crystal = (pos: [number, number, number], s = 1) => (
+    <mesh position={pos} geometry={crystalGeo} scale={s}>
+      <meshPhysicalMaterial
+        color="#eaf6ff"
+        emissive={crystalColor}
+        emissiveIntensity={0.85}
+        roughness={0.14}
+        clearcoat={0.9}
+      />
+    </mesh>
+  );
+  // Fundamentsteine + Moossaum um den Sockel (instanziert, tier-abhängig)
+  const plinthDetail = useMemo(() => {
+    const half = variant === 'ruin-arch' ? 1.75 : 1.35;
+    return {
+      foundation: buildFoundationStoneLayout({
+        halfW: half,
+        halfD: half,
+        baseY: -0.04,
+        tier: detailTier,
+      }),
+      moss: buildMossSkirtLayout({
+        halfW: half,
+        halfD: half,
+        baseY: 0,
+        tier: detailTier,
+      }),
+    };
+  }, [variant, detailTier]);
 
   return (
     <ZoneStreamingSection centerX={x} centerZ={z} loadRadius={58}>
       <group position={[x, y, z]} rotation={[0, rotY, 0]}>
-        <mesh position={[-1.45, 0.95, 0]} castShadow receiveShadow>
-          <boxGeometry args={[0.58, 1.9, 0.58]} />
-          <meshStandardMaterial
-            color="#9e9b90"
-            map={stoneTex.map}
-            normalMap={stoneTex.normalMap}
-            normalScale={N_STONE}
-            roughness={0.92}
-          />
-        </mesh>
-        <mesh position={[1.45, 0.95, 0]} castShadow receiveShadow>
-          <boxGeometry args={[0.58, 1.9, 0.58]} />
-          <meshStandardMaterial
-            color="#97958b"
-            map={stoneTex.map}
-            normalMap={stoneTex.normalMap}
-            normalScale={N_STONE}
-            roughness={0.92}
-          />
-        </mesh>
-        {/* Kapitellplatten auf den Pfeilern + Fundament/Moos */}
-        {[-1.45, 1.45].map((px, idx) => (
-          <mesh key={`ruin-capital-${idx}`} position={[px, 1.94, 0]} castShadow receiveShadow>
-            <boxGeometry args={[0.74, 0.12, 0.74]} />
-            <meshStandardMaterial
-              color="#a8a49a"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
-              normalScale={N_STONE}
-              roughness={0.9}
-            />
-          </mesh>
-        ))}
-        <InstancedBoxes items={ruinFoundation} surface="stone" tint="#a8a296" roughness={0.94} />
-        <InstancedBoxes items={ruinMoss} surface="moss" tint="#7d9a66" roughness={0.96} castShadow={false} />
-        <mesh position={[0, 2.02, 0]} castShadow receiveShadow>
-          <boxGeometry args={[3.8, 0.38, 0.66]} />
-          <meshStandardMaterial
-            color="#a4a094"
-            map={stoneTex.map}
-            normalMap={stoneTex.normalMap}
-            normalScale={N_STONE}
-            roughness={0.9}
-          />
-        </mesh>
-        <mesh position={[-0.65, 2.26, 0.06]} receiveShadow>
-          <boxGeometry args={[1.4, 0.14, 0.52]} />
-          <meshStandardMaterial
-            color="#5d894f"
-            map={mossTex.map}
-            normalMap={mossTex.normalMap}
-            roughness={0.95}
-          />
-        </mesh>
-        <mesh position={[0, 2.38, 0]} geometry={crystalGeo}>
-          <meshPhysicalMaterial
-            color="#eaf6ff"
-            emissive={crystalColor}
-            emissiveIntensity={0.85}
-            roughness={0.14}
-            clearcoat={0.9}
-          />
-        </mesh>
+        <InstancedBoxes items={plinthDetail.foundation} surface="stone" tint="#a8a296" roughness={0.94} />
+        <InstancedBoxes items={plinthDetail.moss} surface="moss" tint="#7d9a66" roughness={0.96} castShadow={false} />
+
+        {variant === 'obelisk' && (
+          <group>
+            {/* Dreistufiger quadratischer Sockel + Postament */}
+            {[2.6, 2.1, 1.6].map((w, i) => (
+              <mesh key={i} position={[0, 0.08 + i * 0.16, 0]} castShadow receiveShadow>
+                <boxGeometry args={[w, 0.16, w]} />
+                {stoneMat(i % 2 === 0 ? '#9e9b90' : '#a8a49a')}
+              </mesh>
+            ))}
+            <mesh position={[0, 0.72, 0]} castShadow receiveShadow>
+              <boxGeometry args={[0.95, 0.52, 0.95]} />
+              {stoneMat('#97958b')}
+            </mesh>
+            {/* Verjüngter Vierkant-Schaft mit Bronze-Bändern und Glyphen */}
+            <mesh position={[0, 1.98, 0]} rotation={[0, Math.PI / 4, 0]} castShadow receiveShadow>
+              <cylinderGeometry args={[0.3, 0.44, 2.0, 4]} />
+              {stoneMat('#a49f92')}
+            </mesh>
+            {[1.35, 1.95, 2.55].map((by, i) => (
+              <mesh key={i} position={[0, by, 0]} castShadow>
+                <boxGeometry args={[0.6 - i * 0.07, 0.055, 0.6 - i * 0.07]} />
+                <meshStandardMaterial color="#8a6f3f" roughness={0.35} metalness={0.8} />
+              </mesh>
+            ))}
+            {[1.15, 1.6, 2.05, 2.5].map((gy, i) => (
+              <mesh key={i} position={[0, gy, 0.315 - i * 0.028]}>
+                <boxGeometry args={[0.16, 0.2, 0.015]} />
+                <meshStandardMaterial color="#5d594f" roughness={0.95} />
+              </mesh>
+            ))}
+            {/* Vergoldetes Pyramidion + Kristallspitze */}
+            <mesh position={[0, 3.19, 0]} rotation={[0, Math.PI / 4, 0]} castShadow>
+              <coneGeometry args={[0.3, 0.42, 4]} />
+              <meshStandardMaterial color="#c9a24f" roughness={0.3} metalness={0.85} />
+            </mesh>
+            {crystal([0, 3.52, 0], 0.8)}
+            {/* Eckpoller mit Kugelkappen */}
+            {[-1.08, 1.08].map((px) =>
+              [-1.08, 1.08].map((pz) => (
+                <group key={`${px}-${pz}`} position={[px, 0, pz]}>
+                  <mesh position={[0, 0.28, 0]} castShadow receiveShadow>
+                    <cylinderGeometry args={[0.1, 0.13, 0.56, 10]} />
+                    {stoneMat('#8f8c82')}
+                  </mesh>
+                  <mesh position={[0, 0.62, 0]} castShadow>
+                    <sphereGeometry args={[0.11, 10, 8]} />
+                    {stoneMat('#a8a49a')}
+                  </mesh>
+                </group>
+              )),
+            )}
+          </group>
+        )}
+
+        {variant === 'stone-circle' && (
+          <group>
+            {/* Altarplatte mit Kristall in der begehbaren Mitte */}
+            <mesh position={[0, 0.12, 0]} castShadow receiveShadow>
+              <boxGeometry args={[0.95, 0.24, 0.62]} />
+              {stoneMat('#8f8c82')}
+            </mesh>
+            <mesh position={[0, 0.27, 0]} receiveShadow>
+              <boxGeometry args={[0.8, 0.06, 0.5]} />
+              {mossMat}
+            </mesh>
+            {crystal([0, 0.48, 0], 1.1)}
+            {/* 8 Ringsteine unterschiedlicher Höhe/Neigung, Eingang bei +Z */}
+            {[1.85, 1.85, 1.35, 1.6, 1.25, 1.85, 1.85, 1.45].map((h, i) => {
+              const idx = i + 1;
+              const a = (idx / 9) * Math.PI * 2 + Math.PI / 2;
+              const px = Math.cos(a) * 1.55;
+              const pz = Math.sin(a) * 1.55;
+              const tilt = (detailHash01(900 + idx * 31) - 0.5) * 0.09;
+              return (
+                <group key={idx} position={[px, 0, pz]} rotation={[0, Math.PI / 2 - a, tilt]}>
+                  <mesh position={[0, h / 2 - 0.05, 0]} castShadow receiveShadow>
+                    <boxGeometry args={[0.56, h, 0.34]} />
+                    {stoneMat(idx % 2 === 0 ? '#8a8d84' : '#979a8e')}
+                  </mesh>
+                  <mesh position={[0.05, h * 0.55, 0.18]} scale={[1.3, 0.7, 0.35]}>
+                    <sphereGeometry args={[0.16, 8, 6]} />
+                    {mossMat}
+                  </mesh>
+                </group>
+              );
+            })}
+            {/* Zwei Decksteine (Trilithen) über Steinpaaren */}
+            {[1.5, 6.5].map((mid) => {
+              const a = (mid / 9) * Math.PI * 2 + Math.PI / 2;
+              return (
+                <mesh
+                  key={mid}
+                  position={[Math.cos(a) * 1.55, 1.92, Math.sin(a) * 1.55]}
+                  rotation={[0, Math.PI / 2 - a, 0.02]}
+                  castShadow
+                  receiveShadow
+                >
+                  <boxGeometry args={[1.35, 0.24, 0.42]} />
+                  {stoneMat('#a09d92')}
+                </mesh>
+              );
+            })}
+          </group>
+        )}
+
+        {variant === 'guardian-statue' && (
+          <group>
+            {/* Runde Stufen + quadratischer Sockel */}
+            <mesh position={[0, 0.09, 0]} castShadow receiveShadow>
+              <cylinderGeometry args={[1.28, 1.38, 0.18, 18]} />
+              {stoneMat('#9e9b90')}
+            </mesh>
+            <mesh position={[0, 0.26, 0]} castShadow receiveShadow>
+              <cylinderGeometry args={[1.02, 1.1, 0.16, 18]} />
+              {stoneMat('#a8a49a')}
+            </mesh>
+            <mesh position={[0, 0.68, 0]} castShadow receiveShadow>
+              <boxGeometry args={[0.92, 0.68, 0.92]} />
+              {stoneMat('#97958b')}
+            </mesh>
+            <mesh position={[0, 1.05, 0]} castShadow>
+              <boxGeometry args={[1.04, 0.08, 1.04]} />
+              {stoneMat('#a8a49a')}
+            </mesh>
+            {/* Wächter-Eule: Körper, Kopf, Ohrbüschel, Flügel, Schwanz */}
+            <mesh position={[0, 1.55, 0]} scale={[0.85, 1.15, 0.78]} castShadow receiveShadow>
+              <sphereGeometry args={[0.46, 18, 14]} />
+              {stoneMat('#8d948a')}
+            </mesh>
+            <mesh position={[0, 1.42, 0.3]} scale={[0.62, 0.85, 0.4]} castShadow>
+              <sphereGeometry args={[0.4, 14, 10]} />
+              {stoneMat('#a9b0a2')}
+            </mesh>
+            <mesh position={[0, 2.18, 0.02]} castShadow receiveShadow>
+              <sphereGeometry args={[0.31, 18, 14]} />
+              {stoneMat('#939b8f')}
+            </mesh>
+            {[-1, 1].map((sd) => (
+              <group key={sd}>
+                <mesh position={[sd * 0.2, 2.48, 0]} rotation={[0, 0, -sd * 0.35]} castShadow>
+                  <coneGeometry args={[0.09, 0.3, 8]} />
+                  {stoneMat('#7e877c')}
+                </mesh>
+                <mesh position={[sd * 0.13, 2.22, 0.28]}>
+                  <sphereGeometry args={[0.055, 10, 8]} />
+                  <meshStandardMaterial
+                    color="#fff2cb"
+                    emissive={crystalColor}
+                    emissiveIntensity={1.1}
+                    roughness={0.25}
+                  />
+                </mesh>
+                <mesh
+                  position={[sd * 0.44, 1.5, -0.05]}
+                  rotation={[0.15, 0, sd * 0.5]}
+                  scale={[0.32, 1, 0.55]}
+                  castShadow
+                >
+                  <sphereGeometry args={[0.42, 12, 10]} />
+                  {stoneMat('#7e877c')}
+                </mesh>
+                <mesh position={[sd * 0.16, 1.12, 0.22]} castShadow>
+                  <cylinderGeometry args={[0.05, 0.06, 0.1, 8]} />
+                  <meshStandardMaterial color="#8a6f3f" roughness={0.4} metalness={0.75} />
+                </mesh>
+              </group>
+            ))}
+            <mesh position={[0, 2.1, 0.32]} rotation={[Math.PI / 2.4, 0, 0]} castShadow>
+              <coneGeometry args={[0.07, 0.16, 8]} />
+              <meshStandardMaterial color="#8a6f3f" roughness={0.4} metalness={0.75} />
+            </mesh>
+            <mesh position={[0, 1.22, -0.42]} rotation={[0.5, 0, 0]} castShadow>
+              <boxGeometry args={[0.34, 0.5, 0.09]} />
+              {stoneMat('#7e877c')}
+            </mesh>
+            {crystal([0, 1.28, 0.42], 0.7)}
+            {/* Seitenurnen mit Moosbepflanzung */}
+            {[-1.18, 1.18].map((px) => (
+              <group key={px} position={[px, 0, 0.38]}>
+                <mesh position={[0, 0.3, 0]} castShadow receiveShadow>
+                  <cylinderGeometry args={[0.24, 0.15, 0.6, 12]} />
+                  {stoneMat('#8f8c82')}
+                </mesh>
+                <mesh position={[0, 0.62, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+                  <torusGeometry args={[0.23, 0.04, 8, 18]} />
+                  {stoneMat('#a8a49a')}
+                </mesh>
+                <mesh position={[0, 0.72, 0]} scale={[1, 0.55, 1]}>
+                  <sphereGeometry args={[0.22, 10, 8]} />
+                  {mossMat}
+                </mesh>
+              </group>
+            ))}
+          </group>
+        )}
+
+        {variant === 'fountain-columns' && (
+          <group>
+            {/* Becken mit Randwulst und Wasserspiegel */}
+            <mesh position={[0, 0.36, 0]} castShadow receiveShadow>
+              <cylinderGeometry args={[1.14, 1.22, 0.72, 20]} />
+              {stoneMat('#97958b')}
+            </mesh>
+            <mesh position={[0, 0.74, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+              <torusGeometry args={[1.08, 0.09, 10, 28]} />
+              {stoneMat('#a8a49a')}
+            </mesh>
+            <mesh position={[0, 0.68, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <circleGeometry args={[1.0, 24]} />
+              <meshPhysicalMaterial
+                color="#7fc4c9"
+                emissive={crystalColor}
+                emissiveIntensity={0.18}
+                roughness={0.12}
+                clearcoat={0.9}
+                transparent
+                opacity={0.88}
+              />
+            </mesh>
+            {/* Mittelsäule, obere Schale, Kristall und Wasserfäden */}
+            <mesh position={[0, 1.05, 0]} castShadow>
+              <cylinderGeometry args={[0.15, 0.22, 0.85, 12]} />
+              {stoneMat('#8f8c82')}
+            </mesh>
+            <mesh position={[0, 1.55, 0]} castShadow>
+              <cylinderGeometry args={[0.5, 0.28, 0.2, 16]} />
+              {stoneMat('#a09d92')}
+            </mesh>
+            {crystal([0, 1.85, 0], 1)}
+            {[0, 1, 2, 3].map((i) => (
+              <group key={i} rotation={[0, (i / 4) * Math.PI * 2 + Math.PI / 4, 0]}>
+                <mesh position={[0.68, 1.18, 0]} rotation={[0, 0, 0.42]}>
+                  <cylinderGeometry args={[0.016, 0.022, 0.85, 6]} />
+                  <meshPhysicalMaterial
+                    color="#a8dde2"
+                    roughness={0.1}
+                    transparent
+                    opacity={0.65}
+                  />
+                </mesh>
+              </group>
+            ))}
+            {/* Vier Ecksäulen (eine gebrochen) + Gebälk auf zwei Seiten */}
+            {[-1.42, 1.42].map((px) =>
+              [-1.42, 1.42].map((pz) => {
+                const broken = px > 0 && pz > 0;
+                const shaftH = broken ? 0.82 : 1.68;
+                return (
+                  <group key={`${px}-${pz}`} position={[px, 0, pz]}>
+                    <mesh position={[0, 0.09, 0]} castShadow receiveShadow>
+                      <boxGeometry args={[0.42, 0.18, 0.42]} />
+                      {stoneMat('#8f8c82')}
+                    </mesh>
+                    <mesh position={[0, 0.18 + shaftH / 2, 0]} castShadow receiveShadow>
+                      <cylinderGeometry args={[0.14, 0.17, shaftH, 12]} />
+                      {stoneMat('#a09d92')}
+                    </mesh>
+                    <group position={[0, 0.18 + shaftH / 2, 0]}>
+                      <ColumnFluting radius={0.16} height={shaftH - 0.06} tier={detailTier} />
+                    </group>
+                    {!broken && (
+                      <mesh position={[0, 1.93, 0]} castShadow>
+                        <boxGeometry args={[0.44, 0.14, 0.44]} />
+                        {stoneMat('#a8a49a')}
+                      </mesh>
+                    )}
+                  </group>
+                );
+              }),
+            )}
+            <mesh position={[0, 2.08, -1.42]} castShadow receiveShadow>
+              <boxGeometry args={[3.28, 0.18, 0.4]} />
+              {stoneMat('#97958b')}
+            </mesh>
+            <mesh position={[-1.42, 2.08, 0]} castShadow receiveShadow>
+              <boxGeometry args={[0.4, 0.18, 3.28]} />
+              {stoneMat('#8f8c82')}
+            </mesh>
+            <mesh position={[-0.5, 2.2, -1.42]} receiveShadow>
+              <boxGeometry args={[1.5, 0.07, 0.34]} />
+              {mossMat}
+            </mesh>
+          </group>
+        )}
+
+        {variant === 'ruin-arch' && (
+          <group>
+            {/* Pfeiler aus Quaderlagen, Kapitelle, Keilsteinbogen */}
+            {[-1.45, 1.45].map((px, side) => (
+              <group key={side} position={[px, 0, 0]}>
+                {[0.32, 0.95, 1.58].map((cy, i) => (
+                  <mesh
+                    key={i}
+                    position={[i % 2 === 0 ? 0.015 : -0.015, cy, 0]}
+                    rotation={[0, (i - 1) * 0.02, side === 0 ? 0.01 : -0.02]}
+                    castShadow
+                    receiveShadow
+                  >
+                    <boxGeometry args={[0.58, 0.62, 0.58]} />
+                    {stoneMat(i % 2 === 0 ? '#9e9b90' : '#8f8c82')}
+                  </mesh>
+                ))}
+                <mesh position={[0, 1.95, 0]} castShadow receiveShadow>
+                  <boxGeometry args={[0.76, 0.14, 0.76]} />
+                  {stoneMat('#a8a49a')}
+                </mesh>
+                <mesh position={[0.18, 0.55, 0.3]} scale={[1.1, 0.7, 0.4]}>
+                  <sphereGeometry args={[0.2, 8, 6]} />
+                  {mossMat}
+                </mesh>
+              </group>
+            ))}
+            <group position={[0, 2.02, 0]}>
+              <VoussoirArch radius={1.45} depth={0.52} color="#9a958a" tier={detailTier} />
+            </group>
+            {crystal([0, 3.62, 0], 1)}
+            {/* Gefallener Bogenstein neben dem Eingang */}
+            <mesh position={[0.85, 0.14, 0.85]} rotation={[0.3, 0.7, 0.15]} castShadow receiveShadow>
+              <boxGeometry args={[0.5, 0.28, 0.44]} />
+              {stoneMat('#8a877d')}
+            </mesh>
+          </group>
+        )}
       </group>
     </ZoneStreamingSection>
   );
@@ -922,6 +1200,8 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
           normalMap={barkTex.normalMap}
           normalScale={N_BARK}
           roughnessMap={barkTex.roughnessMap}
+          aoMap={barkTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.92}
         />
       </instancedMesh>
@@ -937,6 +1217,8 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
           normalMap={foliageTex.normalMap}
           normalScale={N_FOLIAGE}
           roughnessMap={foliageTex.roughnessMap}
+          aoMap={foliageTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.82}
           sheen={0.28}
           sheenColor="#cbe8a0"
@@ -980,6 +1262,8 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
           normalMap={stoneTex.normalMap}
           normalScale={N_STONE}
           roughnessMap={stoneTex.roughnessMap}
+          aoMap={stoneTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.9}
         />
       </instancedMesh>
@@ -1039,7 +1323,7 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
       ))}
 
       {/* Walkable Outer Horizon Landmarks */}
-      <DistantStoneRuinArch
+      <DistantMonument
         areaId={areaId}
         x={landmarkSetup.arch.x}
         z={landmarkSetup.arch.z}

@@ -34,9 +34,37 @@ import {
   type InteractiveSeatDef,
 } from './worldInteractionCatalog';
 import { getCurrentWaterLevelOffset } from '../waterLevel';
+import { getAreaHeight } from '../terrainMath';
+import {
+  EASEL_CANVAS,
+  EASEL_CANVAS_TILT,
+  EASEL_FRONT_FEET,
+  EASEL_FRONT_TOPS,
+  EASEL_REAR_FOOT,
+  EASEL_REAR_TOP,
+  EASEL_ROT_Y,
+  getEaselFrontPlaneZ,
+  getPulleyBasketLoweredLocalY,
+  getPulleyRopeLength,
+  GREENHOUSE_VENT_CENTER_Y,
+  GREENHOUSE_VENT_HEIGHT,
+  GREENHOUSE_VENT_OPEN_ANGLE,
+  GREENHOUSE_VENT_WIDTH,
+  PULLEY_BASKET_OFFSET_X,
+  PULLEY_BASKET_RAISED_LOCAL_Y,
+  PULLEY_BASKET_RING_LOCAL_Y,
+  PULLEY_WHEEL_LOCAL_Y,
+  PULLEY_WHEEL_RADIUS,
+} from '../placementGeometry';
+import { getArchaeologySite } from '../archaeology';
+import { getRuinWeathering } from '../monumentRuins';
+import { SprayMistParticles } from './SprayMistParticles';
+import { SPRAY_MIST_NOZZLE_X, SPRAY_MIST_NOZZLE_Y } from './sprayMist';
+import { SpringSourceProp } from './SpringSourceProp';
 import {
   ColumnFluting,
   currentArchitectureDetailTier,
+  detailHash01,
   InstancedBoxes,
   RingHandle,
   StrapHinge,
@@ -58,6 +86,28 @@ const POINTER_HANDLERS = {
     document.body.style.cursor = 'auto';
   },
 };
+
+type Vec3Tuple = [number, number, number];
+
+/** Position/Quaternion/Laenge eines Zylinders zwischen zwei Punkten. */
+function beamBetween(a: Vec3Tuple, b: Vec3Tuple) {
+  const dir = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const length = dir.length();
+  const quaternion = new THREE.Quaternion().setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0),
+    dir.clone().normalize(),
+  );
+  return {
+    position: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2] as Vec3Tuple,
+    quaternion: [quaternion.x, quaternion.y, quaternion.z, quaternion.w] as [
+      number,
+      number,
+      number,
+      number,
+    ],
+    length,
+  };
+}
 
 function isClickAllowedAtElevation(
   propY: number,
@@ -318,7 +368,11 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
       );
     }
     if (lidRef.current) {
-      const targetLid = isOpen ? -1.02 : 0;
+      // Gewaechshausklappe oeffnet als Oberlicht ~37 Grad nach aussen,
+      // Truhendeckel klappt weiter auf.
+      const openAngle =
+        def.kind === 'vent' ? GREENHOUSE_VENT_OPEN_ANGLE : 1.02;
+      const targetLid = isOpen ? -openAngle : 0;
       lidRef.current.rotation.x = THREE.MathUtils.damp(
         lidRef.current.rotation.x,
         targetLid,
@@ -529,6 +583,13 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
   }
 
   if (def.kind === 'vent') {
+    // Lueftungsklappe als Oberlicht in der Glaswand: fester Rahmen im
+    // Verglasungsfeld (die Glaswand ist dort ausgespart, siehe
+    // GreenhouseScenery), oben angeschlagener Glasfluegel mit
+    // Scharnieren und Ausstellarm. Keine massive Rueckplatte mehr.
+    const frameColor = '#364a42';
+    const halfW = GREENHOUSE_VENT_WIDTH / 2;
+    const halfH = GREENHOUSE_VENT_HEIGHT / 2;
     return (
       <group
         position={[def.x, y, def.z]}
@@ -536,44 +597,87 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
         onClick={makeClickHandler(() => toggleOpenedWorldObject(def.id))}
         {...POINTER_HANDLERS}
       >
-        <mesh position={[0, 1.35, 0]} castShadow>
-          <boxGeometry args={[1.05, 0.85, 0.08]} />
-          <meshStandardMaterial color="#465b4c" roughness={0.48} metalness={0.55} />
-        </mesh>
-        {/* Rahmenprofil, Fensterbank und Scharniere der Gewächshaus-Luke */}
-        {[-0.5, 0.5].map((px, i) => (
-          <mesh key={`vent-stile-${i}`} position={[px, 1.35, 0.045]} castShadow>
-            <boxGeometry args={[0.06, 0.9, 0.06]} />
-            <meshStandardMaterial color="#3d4f42" roughness={0.46} metalness={0.55} />
+        {/* Fester Rahmen in der Glasflaeche */}
+        {[-1, 1].map((sd) => (
+          <mesh
+            key={`vent-jamb-${sd}`}
+            position={[sd * (halfW - 0.02), GREENHOUSE_VENT_CENTER_Y, 0]}
+            castShadow
+          >
+            <boxGeometry args={[0.1, GREENHOUSE_VENT_HEIGHT, 0.07]} />
+            <meshStandardMaterial color={frameColor} roughness={0.45} metalness={0.6} />
           </mesh>
         ))}
-        <mesh position={[0, 0.9, 0.07]} castShadow>
-          <boxGeometry args={[1.14, 0.06, 0.16]} />
-          <meshStandardMaterial color="#3d4f42" roughness={0.46} metalness={0.55} />
+        <mesh position={[0, GREENHOUSE_VENT_CENTER_Y + halfH - 0.03, 0]} castShadow>
+          <boxGeometry args={[GREENHOUSE_VENT_WIDTH + 0.08, 0.06, 0.07]} />
+          <meshStandardMaterial color={frameColor} roughness={0.45} metalness={0.6} />
         </mesh>
-        <group ref={lidRef} position={[0, 1.72, 0.02]}>
-          <mesh position={[0, -0.36, 0.02]}>
-            <boxGeometry args={[0.92, 0.7, 0.035]} />
+        {/* Untere Rahmenleiste mit Tropfkante nach aussen */}
+        <mesh position={[0, GREENHOUSE_VENT_CENTER_Y - halfH + 0.03, 0.015]} castShadow>
+          <boxGeometry args={[GREENHOUSE_VENT_WIDTH + 0.08, 0.06, 0.1]} />
+          <meshStandardMaterial color={frameColor} roughness={0.45} metalness={0.6} />
+        </mesh>
+        {/* Scharniere an der Oberkante */}
+        {[-0.32, 0.32].map((hx, i) => (
+          <mesh
+            key={`vent-hinge-${i}`}
+            position={[hx, GREENHOUSE_VENT_CENTER_Y + halfH - 0.03, 0.045]}
+            rotation={[0, 0, Math.PI / 2]}
+            castShadow
+          >
+            <cylinderGeometry args={[0.02, 0.02, 0.12, 8]} />
+            <meshStandardMaterial color="#2f3236" roughness={0.4} metalness={0.82} />
+          </mesh>
+        ))}
+        {/* Glasfluegel, oben angeschlagen, oeffnet nach aussen (+Z) */}
+        <group
+          ref={lidRef}
+          position={[0, GREENHOUSE_VENT_CENTER_Y + halfH - 0.06, 0.01]}
+        >
+          <mesh position={[0, -(halfH - 0.06), 0]}>
+            <boxGeometry
+              args={[GREENHOUSE_VENT_WIDTH - 0.14, GREENHOUSE_VENT_HEIGHT - 0.14, 0.018]}
+            />
             <meshPhysicalMaterial
               color="#d9efe9"
               roughness={0.08}
               clearcoat={1}
               envMapIntensity={1.4}
               transparent
-              opacity={0.48}
+              opacity={0.42}
+              side={THREE.DoubleSide}
             />
           </mesh>
-          {/* Sprossen + Griff der Luke */}
-          <mesh position={[0, -0.36, 0.045]}>
-            <boxGeometry args={[0.04, 0.7, 0.03]} />
-            <meshStandardMaterial color="#465b4c" roughness={0.46} metalness={0.55} />
+          {/* Fluegelrahmen + Mittelsprosse */}
+          {[-1, 1].map((sd) => (
+            <mesh
+              key={`vent-sash-v-${sd}`}
+              position={[sd * (halfW - 0.075), -(halfH - 0.06), 0]}
+              castShadow
+            >
+              <boxGeometry args={[0.045, GREENHOUSE_VENT_HEIGHT - 0.1, 0.04]} />
+              <meshStandardMaterial color={frameColor} roughness={0.45} metalness={0.6} />
+            </mesh>
+          ))}
+          <mesh position={[0, -(GREENHOUSE_VENT_HEIGHT - 0.12), 0]} castShadow>
+            <boxGeometry args={[GREENHOUSE_VENT_WIDTH - 0.1, 0.045, 0.04]} />
+            <meshStandardMaterial color={frameColor} roughness={0.45} metalness={0.6} />
           </mesh>
-          <mesh position={[0, -0.36, 0.045]}>
-            <boxGeometry args={[0.92, 0.04, 0.03]} />
-            <meshStandardMaterial color="#465b4c" roughness={0.46} metalness={0.55} />
+          <mesh position={[0, -0.025, 0]} castShadow>
+            <boxGeometry args={[GREENHOUSE_VENT_WIDTH - 0.1, 0.045, 0.04]} />
+            <meshStandardMaterial color={frameColor} roughness={0.45} metalness={0.6} />
           </mesh>
-          <mesh position={[0, -0.68, 0.07]} rotation={[0, 0, Math.PI / 2]} castShadow>
-            <cylinderGeometry args={[0.014, 0.014, 0.2, 8]} />
+          <mesh position={[0, -(halfH - 0.06), 0.012]}>
+            <boxGeometry args={[0.035, GREENHOUSE_VENT_HEIGHT - 0.14, 0.03]} />
+            <meshStandardMaterial color={frameColor} roughness={0.45} metalness={0.6} />
+          </mesh>
+          {/* Griff an der Unterkante innen */}
+          <mesh
+            position={[0, -(GREENHOUSE_VENT_HEIGHT - 0.16), -0.045]}
+            rotation={[0, 0, Math.PI / 2]}
+            castShadow
+          >
+            <cylinderGeometry args={[0.013, 0.013, 0.2, 8]} />
             <meshStandardMaterial color="#33363a" roughness={0.42} metalness={0.8} />
           </mesh>
         </group>
@@ -656,6 +760,8 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
   const animGroupRef = useRef<THREE.Group>(null);
   const wheelRef = useRef<THREE.Group>(null);
   const pulleyBasketRef = useRef<THREE.Group>(null);
+  const pulleyRopeRef = useRef<THREE.Mesh>(null);
+  const pulleyWheelRef = useRef<THREE.Group>(null);
   const mistRingRef = useRef<THREE.Mesh>(null);
   const waterSplashRef = useRef<THREE.Group>(null);
   const waterSpillRef = useRef<THREE.Group>(null);
@@ -800,13 +906,30 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
       }
     }
     if (pulleyBasketRef.current && def.kind === 'pulley-hoist') {
-      const targetY = isActive ? -0.85 : 0.45;
+      // Endlage unten = Korbunterkante auf dem Gelaende unter dem
+      // Ausleger (placementGeometry), oben = eingeholt am Gelaender.
+      const targetY = isActive
+        ? getPulleyBasketLoweredLocalY()
+        : PULLEY_BASKET_RAISED_LOCAL_Y;
       pulleyBasketRef.current.position.y = THREE.MathUtils.damp(
         pulleyBasketRef.current.position.y,
         targetY,
-        4.5,
+        2.2,
         dt,
       );
+      const basketY = pulleyBasketRef.current.position.y;
+      // Seil folgt der Korblage: von der Rollenunterseite bis zum
+      // Aufhaengering, ohne abzureissen oder durchzuhaengen.
+      if (pulleyRopeRef.current) {
+        const ropeLength = getPulleyRopeLength(basketY);
+        pulleyRopeRef.current.scale.y = ropeLength;
+        pulleyRopeRef.current.position.y =
+          basketY + PULLEY_BASKET_RING_LOCAL_Y + ropeLength / 2;
+      }
+      if (pulleyWheelRef.current) {
+        pulleyWheelRef.current.rotation.z =
+          (PULLEY_BASKET_RAISED_LOCAL_Y - basketY) / PULLEY_WHEEL_RADIUS;
+      }
     }
     if (mistRingRef.current) {
       if (isActive) {
@@ -914,33 +1037,130 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
   }
 
   if (def.kind === 'pulley-hoist') {
+    // Seilwinde am Deck: Mast + Ausleger, Rolle ueber dem Korb. Der Korb
+    // senkt sich bis auf das Gelaende unter dem Ausleger ab (Endlage aus
+    // placementGeometry); das Seil wird in useFrame auf die jeweilige
+    // Korblage skaliert.
+    const bridleRopes = [0, 1, 2].map((i) => {
+      const a = (i / 3) * Math.PI * 2 + 0.5;
+      return beamBetween(
+        [Math.cos(a) * 0.19, 0.1, Math.sin(a) * 0.19],
+        [0, PULLEY_BASKET_RING_LOCAL_Y, 0],
+      );
+    });
     return (
       <group
         position={[def.x, y, def.z]}
         onClick={makeClickHandler(() => triggerWorldMechanism(def.id))}
         {...POINTER_HANDLERS}
       >
+        {/* Mastfuss + Mast, auf dem Deck verankert */}
+        <mesh position={[0, 0.05, 0]} castShadow receiveShadow>
+          <cylinderGeometry args={[0.13, 0.16, 0.1, 12]} />
+          <meshStandardMaterial color="#5c412c" map={woodTex.map} roughness={0.86} />
+        </mesh>
         <mesh position={[0, 0.72, 0]} castShadow>
           <cylinderGeometry args={[0.045, 0.055, 1.45, 10]} />
           <meshStandardMaterial color="#63452d" map={woodTex.map} roughness={0.84} />
         </mesh>
+        {/* Ausleger bis ueber den Korb + Diagonalstrebe zum Mast */}
         <mesh position={[0.28, 1.38, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
           <cylinderGeometry args={[0.038, 0.042, 0.65, 10]} />
           <meshStandardMaterial color="#6e4d33" map={woodTex.map} roughness={0.82} />
         </mesh>
-        <mesh position={[0.52, 1.28, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-          <cylinderGeometry args={[0.11, 0.11, 0.05, 14]} />
-          <meshStandardMaterial color="#4a392d" roughness={0.6} metalness={0.5} />
+        {(() => {
+          const brace = beamBetween([0, 0.95, 0], [0.44, 1.36, 0]);
+          return (
+            <mesh position={brace.position} quaternion={brace.quaternion} castShadow>
+              <cylinderGeometry args={[0.022, 0.026, brace.length, 8]} />
+              <meshStandardMaterial color="#6e4d33" map={woodTex.map} roughness={0.82} />
+            </mesh>
+          );
+        })()}
+        {/* Winden-Trommel mit Kurbel am Mast */}
+        <group position={[0, 0.62, 0.09]} rotation={[Math.PI / 2, 0, 0]}>
+          <mesh castShadow>
+            <cylinderGeometry args={[0.07, 0.07, 0.12, 12]} />
+            <meshStandardMaterial color="#7a5638" map={woodTex.map} roughness={0.8} />
+          </mesh>
+          <mesh position={[0.09, 0.05, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
+            <cylinderGeometry args={[0.014, 0.014, 0.12, 8]} />
+            <meshStandardMaterial color="#3a3d40" roughness={0.42} metalness={0.8} />
+          </mesh>
+        </group>
+        {/* Rolle (dreht sich mit dem Seilweg) */}
+        <group
+          ref={pulleyWheelRef}
+          position={[PULLEY_BASKET_OFFSET_X, PULLEY_WHEEL_LOCAL_Y, 0]}
+        >
+          <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
+            <cylinderGeometry
+              args={[PULLEY_WHEEL_RADIUS, PULLEY_WHEEL_RADIUS, 0.05, 16]}
+            />
+            <meshStandardMaterial color="#4a392d" roughness={0.6} metalness={0.5} />
+          </mesh>
+          <mesh position={[0, 0, 0.03]}>
+            <boxGeometry args={[0.16, 0.03, 0.012]} />
+            <meshStandardMaterial color="#2f3236" roughness={0.4} metalness={0.82} />
+          </mesh>
+        </group>
+        {/* Hauptseil: Einheitszylinder, Laenge/Position folgen dem Korb */}
+        <mesh
+          ref={pulleyRopeRef}
+          position={[
+            PULLEY_BASKET_OFFSET_X,
+            PULLEY_BASKET_RAISED_LOCAL_Y +
+              PULLEY_BASKET_RING_LOCAL_Y +
+              getPulleyRopeLength(PULLEY_BASKET_RAISED_LOCAL_Y) / 2,
+            0,
+          ]}
+          scale={[1, getPulleyRopeLength(PULLEY_BASKET_RAISED_LOCAL_Y), 1]}
+        >
+          <cylinderGeometry args={[0.011, 0.011, 1, 6]} />
+          <meshStandardMaterial color="#bfa780" roughness={0.92} />
         </mesh>
-        <group ref={pulleyBasketRef} position={[0.52, 0.45, 0]}>
-          <mesh position={[0, 0.45, 0]}>
-            <cylinderGeometry args={[0.01, 0.01, 0.9, 6]} />
-            <meshStandardMaterial color="#bfa780" roughness={0.92} />
+        {/* Korb mit flachem Boden, Randring, Bridle-Seilen und Inhalt */}
+        <group
+          ref={pulleyBasketRef}
+          position={[PULLEY_BASKET_OFFSET_X, PULLEY_BASKET_RAISED_LOCAL_Y, 0]}
+        >
+          {bridleRopes.map((rope, i) => (
+            <mesh key={`bridle-${i}`} position={rope.position} quaternion={rope.quaternion}>
+              <cylinderGeometry args={[0.008, 0.008, rope.length, 5]} />
+              <meshStandardMaterial color="#bfa780" roughness={0.92} />
+            </mesh>
+          ))}
+          <mesh position={[0, PULLEY_BASKET_RING_LOCAL_Y, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.035, 0.009, 6, 14]} />
+            <meshStandardMaterial color="#3a3d40" roughness={0.42} metalness={0.8} />
           </mesh>
           <mesh position={[0, 0, 0]} castShadow>
-            <cylinderGeometry args={[0.2, 0.14, 0.24, 12]} />
-            <meshStandardMaterial color="#a67c4e" map={woodTex.map} roughness={0.86} />
+            <cylinderGeometry args={[0.2, 0.14, 0.24, 14, 1, true]} />
+            <meshStandardMaterial
+              color="#a67c4e"
+              map={woodTex.map}
+              roughness={0.86}
+              side={THREE.DoubleSide}
+            />
           </mesh>
+          <mesh position={[0, -0.11, 0]} castShadow receiveShadow>
+            <cylinderGeometry args={[0.145, 0.145, 0.02, 14]} />
+            <meshStandardMaterial color="#8a6544" map={woodTex.map} roughness={0.88} />
+          </mesh>
+          <mesh position={[0, 0.12, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+            <torusGeometry args={[0.2, 0.018, 8, 20]} />
+            <meshStandardMaterial color="#7a5638" map={woodTex.map} roughness={0.84} />
+          </mesh>
+          {[
+            [-0.07, 0.1, 0.03, '#b5533c'],
+            [0.06, 0.11, -0.04, '#c96f4a'],
+            [0.01, 0.13, 0.08, '#8a9a5b'],
+          ].map(([px, py, pz, col], i) => (
+            <mesh key={`basket-load-${i}`} position={[px as number, py as number, pz as number]} castShadow>
+              <sphereGeometry args={[0.055, 10, 8]} />
+              <meshStandardMaterial color={col as string} roughness={0.7} />
+            </mesh>
+          ))}
         </group>
       </group>
     );
@@ -997,10 +1217,21 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         onClick={makeClickHandler(() => triggerWorldMechanism(def.id))}
         {...POINTER_HANDLERS}
       >
-        <mesh position={[0, 0.52, 0]} castShadow>
-          <cylinderGeometry args={[0.045, 0.055, 1.04, 10]} />
+        <mesh position={[0, 0.84, 0]} castShadow>
+          <cylinderGeometry args={[0.045, 0.055, 1.68, 10]} />
           <meshStandardMaterial color="#b38847" roughness={0.32} metalness={0.82} />
         </mesh>
+        {/* Düsenleiste über den Orchideen: Quelle des Sprühnebels */}
+        <mesh position={[0, SPRAY_MIST_NOZZLE_Y + 0.07, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
+          <cylinderGeometry args={[0.032, 0.032, 1.72, 10]} />
+          <meshStandardMaterial color="#b38847" roughness={0.3} metalness={0.85} />
+        </mesh>
+        {SPRAY_MIST_NOZZLE_X.map((nx) => (
+          <mesh key={`mist-nozzle-${nx}`} position={[nx, SPRAY_MIST_NOZZLE_Y + 0.02, 0]} rotation={[Math.PI, 0, 0]}>
+            <coneGeometry args={[0.035, 0.09, 10]} />
+            <meshStandardMaterial color="#c99b4f" roughness={0.28} metalness={0.88} />
+          </mesh>
+        ))}
         <group ref={animGroupRef} position={[0, 0.92, 0.08]}>
           <mesh>
             <torusGeometry args={[0.16, 0.024, 10, 20]} />
@@ -1015,17 +1246,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
             <meshStandardMaterial color="#c99b4f" roughness={0.28} metalness={0.85} />
           </mesh>
         </group>
-        {isActive && (
-          <sprite position={[0, 1.24, 0]} scale={[1.85, 1.25, 1]}>
-            <spriteMaterial
-              map={haloTex}
-              color="#d9f4ff"
-              transparent
-              opacity={0.38}
-              depthWrite={false}
-            />
-          </sprite>
-        )}
+        <SprayMistParticles active={isActive} />
       </group>
     );
   }
@@ -1718,6 +1939,18 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
     );
   }
 
+  if (def.kind === 'moon-well') {
+    return (
+      <SpringSourceProp
+        def={def}
+        groundY={y}
+        isActive={isActive}
+        onClick={makeClickHandler(() => triggerWorldMechanism(def.id))}
+        pointerHandlers={POINTER_HANDLERS}
+      />
+    );
+  }
+
   // Moon-well, moon-fountain, water-touch shoreline marker
   return (
     <group
@@ -1766,7 +1999,6 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 1), []);
   const boatRef = useRef<THREE.Group>(null);
-  const hammockRef = useRef<THREE.Group>(null);
 
   const y = useMemo(
     () => resolvePropWorldY(def.areaId, def.seatX, def.seatZ, { absoluteY: def.absoluteY }),
@@ -1778,9 +2010,6 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
     if (boatRef.current) {
       boatRef.current.position.y = Math.sin(t * 1.45) * 0.025;
       boatRef.current.rotation.z = Math.sin(t * 1.1) * 0.032;
-    }
-    if (hammockRef.current) {
-      hammockRef.current.rotation.z = Math.sin(t * 1.15) * 0.055;
     }
   });
 
@@ -1886,39 +2115,16 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
   }
 
   if (def.kind === 'hammock') {
+    // Die Matte selbst rendert die Baumhaus-Szenerie (eine einzige
+    // Konstruktion mit Pfosten/Kollisionen). Hier nur der unsichtbare
+    // Klickbereich ueber der Liegeflaeche, damit kein zweites,
+    // quer stehendes Duplikat entsteht.
     return (
       <group position={[def.seatX, y, def.seatZ]} onClick={handleSit} {...POINTER_HANDLERS}>
-        <mesh position={[-0.95, 0.65, 0]} castShadow>
-          <cylinderGeometry args={[0.05, 0.065, 1.3, 10]} />
-          <meshStandardMaterial color="#5c412c" map={woodTex.map} roughness={0.84} />
+        <mesh position={[0, 0.5, 0]} visible={false}>
+          <boxGeometry args={[0.8, 0.7, 1.5]} />
+          <meshBasicMaterial />
         </mesh>
-        <mesh position={[0.95, 0.65, 0]} castShadow>
-          <cylinderGeometry args={[0.05, 0.065, 1.3, 10]} />
-          <meshStandardMaterial color="#5c412c" map={woodTex.map} roughness={0.84} />
-        </mesh>
-        {/* Abspannseile und Spreizstäbe der Hängematte */}
-        {[-1, 1].map((sd) => (
-          <group key={`hammock-rope-${sd}`}>
-            <mesh position={[sd * 0.82, 0.78, 0]} rotation={[0, 0, sd * 1.15]} castShadow>
-              <cylinderGeometry args={[0.012, 0.012, 0.42, 6]} />
-              <meshStandardMaterial color="#a68a64" roughness={0.9} />
-            </mesh>
-            <mesh position={[sd * 0.68, 0.66, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-              <cylinderGeometry args={[0.016, 0.016, 0.62, 8]} />
-              <meshStandardMaterial color="#7a5638" map={woodTex.map} roughness={0.84} />
-            </mesh>
-            <mesh position={[sd * 1.08, 0.3, 0]} rotation={[0, 0, sd * 0.55]} castShadow>
-              <cylinderGeometry args={[0.03, 0.04, 0.75, 8]} />
-              <meshStandardMaterial color="#5c412c" map={woodTex.map} roughness={0.86} />
-            </mesh>
-          </group>
-        ))}
-        <group ref={hammockRef} position={[0, 0.68, 0]}>
-          <mesh position={[0, -0.22, 0]} scale={[1.45, 0.36, 0.68]} castShadow>
-            <sphereGeometry args={[0.62, 14, 10, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.5]} />
-            <meshPhysicalMaterial color="#e8dcc8" roughness={0.92} sheen={0.4} side={THREE.DoubleSide} />
-          </mesh>
-        </group>
       </group>
     );
   }
@@ -2389,51 +2595,125 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
   }
 
   if (def.kind === 'easel') {
+    // Dreibein-Staffelei: Vorderbeine lehnen zurueck, Stuetzbein steht
+    // dahinter, Bild ruht geneigt auf der Ablageleiste. Fußhöhen
+    // folgen dem Gelaende an jedem Fuss, damit nichts schwebt/einsinkt.
+    const cosR = Math.cos(EASEL_ROT_Y);
+    const sinR = Math.sin(EASEL_ROT_Y);
+    const footY = (lx: number, lz: number) => {
+      const wx = def.x + lx * cosR + lz * sinR;
+      const wz = def.z - lx * sinR + lz * cosR;
+      return getAreaHeight(def.areaId, wx, wz) - y - 0.015;
+    };
+    const legColor = '#7d583a';
+    const frontLegs = EASEL_FRONT_FEET.map((foot, i) => {
+      const top = EASEL_FRONT_TOPS[i];
+      return beamBetween(
+        [foot.x, footY(foot.x, foot.z), foot.z],
+        [top.x, top.y, top.z],
+      );
+    });
+    const rearLeg = beamBetween(
+      [EASEL_REAR_FOOT.x, footY(EASEL_REAR_FOOT.x, EASEL_REAR_FOOT.z), EASEL_REAR_FOOT.z],
+      [EASEL_REAR_TOP.x, EASEL_REAR_TOP.y, EASEL_REAR_TOP.z],
+    );
+    // Querstrebe zwischen den Vorderbeinen + Spreizsicherung zum Stuetzbein
+    const crossBar = beamBetween([-0.3, 0.42, 0.045], [0.3, 0.42, 0.045]);
+    const spreader = beamBetween([0, 0.42, 0.045], [0, 0.55, -0.32]);
+    const canvasZ =
+      getEaselFrontPlaneZ(EASEL_CANVAS.centerY) + EASEL_CANVAS.frontOffset;
+    const trayY = EASEL_CANVAS.centerY - EASEL_CANVAS.height / 2 - 0.02;
     return (
       <group
         position={[def.x, y, def.z]}
-        rotation={[0, 0.55, 0]}
+        rotation={[0, EASEL_ROT_Y, 0]}
         onClick={onInspect}
         {...POINTER_HANDLERS}
       >
-        <mesh position={[-0.24, 0.62, 0]} rotation={[0.12, 0, -0.16]} castShadow>
-          <cylinderGeometry args={[0.024, 0.028, 1.32, 8]} />
-          <meshStandardMaterial color="#7d583a" map={woodTex.map} roughness={0.84} />
-        </mesh>
-        <mesh position={[0.24, 0.62, 0]} rotation={[0.12, 0, 0.16]} castShadow>
-          <cylinderGeometry args={[0.024, 0.028, 1.32, 8]} />
-          <meshStandardMaterial color="#7d583a" map={woodTex.map} roughness={0.84} />
-        </mesh>
-        <mesh position={[0, 0.58, -0.25]} rotation={[-0.28, 0, 0]} castShadow>
-          <cylinderGeometry args={[0.024, 0.028, 1.25, 8]} />
+        {frontLegs.map((leg, i) => (
+          <mesh key={`easel-front-${i}`} position={leg.position} quaternion={leg.quaternion} castShadow>
+            <cylinderGeometry args={[0.024, 0.03, leg.length, 8]} />
+            <meshStandardMaterial color={legColor} map={woodTex.map} roughness={0.84} />
+          </mesh>
+        ))}
+        <mesh position={rearLeg.position} quaternion={rearLeg.quaternion} castShadow>
+          <cylinderGeometry args={[0.024, 0.03, rearLeg.length, 8]} />
           <meshStandardMaterial color="#6e4d33" map={woodTex.map} roughness={0.84} />
         </mesh>
-        {/* Canvas */}
-        <mesh position={[0, 0.84, 0.06]} rotation={[-0.14, 0, 0]} castShadow>
-          <boxGeometry args={[0.64, 0.48, 0.03]} />
-          <meshStandardMaterial color="#f2ead6" roughness={0.88} />
+        {/* Gelenkbolzen am Kopf, an dem das Stuetzbein haengt */}
+        <mesh position={[0, 1.27, -0.09]} rotation={[0, 0, Math.PI / 2]} castShadow>
+          <cylinderGeometry args={[0.02, 0.02, 0.62, 8]} />
+          <meshStandardMaterial color="#4a3524" roughness={0.6} metalness={0.4} />
         </mesh>
-        {/* Bilderrahmen + Ablage der Staffelei */}
-        {[-0.33, 0.33].map((px, i) => (
-          <mesh key={`frame-v-${i}`} position={[px, 0.84, 0.07]} rotation={[-0.14, 0, 0]} castShadow>
-            <boxGeometry args={[0.04, 0.52, 0.035]} />
-            <meshStandardMaterial color="#6e4d33" map={woodTex.map} roughness={0.82} />
-          </mesh>
-        ))}
-        {[-0.25, 0.25].map((py, i) => (
-          <mesh key={`frame-h-${i}`} position={[0, 0.84 + py, 0.07 - py * 0.14]} rotation={[-0.14, 0, 0]} castShadow>
-            <boxGeometry args={[0.68, 0.04, 0.035]} />
-            <meshStandardMaterial color="#6e4d33" map={woodTex.map} roughness={0.82} />
-          </mesh>
-        ))}
-        <mesh position={[0, 0.56, 0.1]} castShadow>
-          <boxGeometry args={[0.6, 0.035, 0.09]} />
-          <meshStandardMaterial color="#7d583a" map={woodTex.map} roughness={0.84} />
+        <mesh position={crossBar.position} quaternion={crossBar.quaternion} castShadow>
+          <cylinderGeometry args={[0.018, 0.018, crossBar.length, 8]} />
+          <meshStandardMaterial color={legColor} map={woodTex.map} roughness={0.84} />
         </mesh>
-        {/* Painted watercolor meadow swatch */}
-        <mesh position={[0, 0.84, 0.078]} rotation={[-0.14, 0, 0]}>
-          <planeGeometry args={[0.56, 0.4]} />
-          <meshStandardMaterial color="#8eb87c" roughness={0.86} />
+        <mesh position={spreader.position} quaternion={spreader.quaternion}>
+          <cylinderGeometry args={[0.008, 0.008, spreader.length, 6]} />
+          <meshStandardMaterial color="#8a6f4d" roughness={0.9} />
+        </mesh>
+        {/* Bild mit Rahmen, in der Ebene der Vorderbeine geneigt */}
+        <group position={[0, EASEL_CANVAS.centerY, canvasZ]} rotation={[-EASEL_CANVAS_TILT, 0, 0]}>
+          <mesh castShadow>
+            <boxGeometry args={[EASEL_CANVAS.width, EASEL_CANVAS.height, 0.03]} />
+            <meshStandardMaterial color="#f2ead6" roughness={0.88} />
+          </mesh>
+          {[-1, 1].map((sd) => (
+            <mesh
+              key={`easel-frame-v-${sd}`}
+              position={[sd * (EASEL_CANVAS.width / 2 + 0.01), 0, 0.005]}
+              castShadow
+            >
+              <boxGeometry args={[0.04, EASEL_CANVAS.height + 0.04, 0.04]} />
+              <meshStandardMaterial color="#6e4d33" map={woodTex.map} roughness={0.82} />
+            </mesh>
+          ))}
+          {[-1, 1].map((sd) => (
+            <mesh
+              key={`easel-frame-h-${sd}`}
+              position={[0, sd * (EASEL_CANVAS.height / 2 + 0.01), 0.005]}
+              castShadow
+            >
+              <boxGeometry args={[EASEL_CANVAS.width + 0.06, 0.04, 0.04]} />
+              <meshStandardMaterial color="#6e4d33" map={woodTex.map} roughness={0.82} />
+            </mesh>
+          ))}
+          {/* Aquarell: Himmel, Wiese, Birkenstaemme, Kamille */}
+          <mesh position={[0, 0.1, 0.017]}>
+            <planeGeometry args={[0.56, 0.26]} />
+            <meshStandardMaterial color="#bcd9e8" roughness={0.9} />
+          </mesh>
+          <mesh position={[0, -0.13, 0.017]}>
+            <planeGeometry args={[0.56, 0.2]} />
+            <meshStandardMaterial color="#8eb87c" roughness={0.9} />
+          </mesh>
+          {[-0.18, -0.05, 0.14].map((bx, i) => (
+            <mesh key={`easel-birch-${i}`} position={[bx, 0.02, 0.019]} rotation={[0, 0, (i - 1) * 0.04]}>
+              <planeGeometry args={[0.025, 0.4]} />
+              <meshStandardMaterial color="#f4f1e6" roughness={0.9} />
+            </mesh>
+          ))}
+          {[-0.22, -0.1, 0.05, 0.2].map((fx, i) => (
+            <mesh key={`easel-flower-${i}`} position={[fx, -0.16 - (i % 2) * 0.04, 0.019]}>
+              <circleGeometry args={[0.018, 8]} />
+              <meshStandardMaterial color="#f2d06b" roughness={0.9} />
+            </mesh>
+          ))}
+        </group>
+        {/* Ablageleiste unter der Bildunterkante mit Vorderlippe */}
+        <mesh position={[0, trayY, canvasZ + 0.045]} castShadow>
+          <boxGeometry args={[0.68, 0.035, 0.11]} />
+          <meshStandardMaterial color={legColor} map={woodTex.map} roughness={0.84} />
+        </mesh>
+        <mesh position={[0, trayY + 0.035, canvasZ + 0.095]} castShadow>
+          <boxGeometry args={[0.68, 0.07, 0.02]} />
+          <meshStandardMaterial color="#6e4d33" map={woodTex.map} roughness={0.84} />
+        </mesh>
+        {/* Palette neben der Staffelei auf dem Boden */}
+        <mesh position={[0.48, footY(0.48, 0.28) + 0.03, 0.28]} rotation={[0, 0.4, 0]} castShadow>
+          <cylinderGeometry args={[0.09, 0.09, 0.015, 14]} />
+          <meshStandardMaterial color="#c8a878" map={woodTex.map} roughness={0.85} />
         </mesh>
       </group>
     );
@@ -2523,36 +2803,56 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
     );
   }
 
-  // Archäologie-Ruinen (world/archaeology.ts): verwitterter Stein,
-  // Moos und eine dezente Fund-Markierung statt Leuchtsäule.
+  // Archäologie-Ruinen (world/archaeology.ts + monumentRuins.ts):
+  // Jeder Fundort hat einen eigenen Entwurf (Punkt 9) statt vier
+  // Modelle je zweimal — Bauform, Material, Größe und Verwitterung
+  // unterscheiden sich standortfest (deterministisch aus der ID).
   if (
     def.kind === 'ruin-column' ||
     def.kind === 'ruin-arch' ||
     def.kind === 'ruin-tablet' ||
     def.kind === 'ruin-mosaic'
   ) {
+    const site = getArchaeologySite(def.id);
+    const design = site?.design ?? 'rose-column';
+    const weathering = getRuinWeathering(design, def.id);
     const stoneMat = (
       <meshStandardMaterial
-        color="#9a958a"
+        color={weathering.tint}
         map={stoneTex.map}
         normalMap={stoneTex.normalMap}
         normalScale={STONE_N}
         roughness={0.94}
       />
     );
-    const rubble: BoxTransform[] = [
-      { position: [0.48, 0.05, -0.3], rotation: [0.2, 0.7, 0.1], scale: [0.22, 0.11, 0.16], color: '#a49d90' },
-      { position: [-0.5, 0.04, 0.24], rotation: [-0.1, 1.9, 0.25], scale: [0.18, 0.09, 0.14], color: '#8f8a7e' },
-      { position: [0.3, 0.035, 0.48], rotation: [0.3, 0.2, -0.15], scale: [0.15, 0.08, 0.12], color: '#b0a898' },
-      { position: [-0.38, 0.03, -0.42], rotation: [0, 2.6, 0.2], scale: [0.13, 0.07, 0.11], color: '#98938a' },
-    ];
-    const mossPatches: BoxTransform[] = [
-      { position: [0.34, 0.1, 0.3], rotation: [0, 0.6, 0], scale: [0.3, 0.045, 0.2], color: '#6d8a56' },
-      { position: [-0.4, 0.09, -0.18], rotation: [0, 2.1, 0], scale: [0.26, 0.04, 0.18], color: '#5d7d4a' },
-      { position: [0.05, 0.1, -0.46], rotation: [0, 1.2, 0], scale: [0.34, 0.04, 0.16], color: '#52703f' },
-    ];
+    const darkMat = (
+      <meshStandardMaterial color="#5d594f" map={stoneTex.map} roughness={0.96} />
+    );
+    // Trümmer + Moos: standortfest gestreut, Menge nach Verwitterung
+    const rubble: BoxTransform[] = Array.from({ length: 5 }, (_, i) => {
+      const a = detailHash01(weathering.seed + i * 17) * Math.PI * 2;
+      const r = 0.42 + detailHash01(weathering.seed + i * 29) * 0.22;
+      return {
+        position: [Math.cos(a) * r, 0.04, Math.sin(a) * r] as [number, number, number],
+        rotation: [0.15, a * 2, 0.1] as [number, number, number],
+        scale: [0.2 - i * 0.02, 0.1, 0.15] as [number, number, number],
+        color: i % 2 === 0 ? '#a49d90' : '#8f8a7e',
+      };
+    });
+    const mossCount = Math.round(2 + weathering.moss * 5);
+    const mossPatches: BoxTransform[] = Array.from({ length: mossCount }, (_, i) => {
+      const a = detailHash01(weathering.seed + 100 + i * 13) * Math.PI * 2;
+      const r = 0.18 + detailHash01(weathering.seed + 200 + i * 7) * 0.34;
+      return {
+        position: [Math.cos(a) * r, 0.09, Math.sin(a) * r] as [number, number, number],
+        rotation: [0, a, 0] as [number, number, number],
+        scale: [0.28, 0.045, 0.18] as [number, number, number],
+        color: i % 2 === 0 ? '#6d8a56' : '#52703f',
+      };
+    });
+    // Mosaik-Tesserae: Sternmuster (Ringe) vs. Bachkiesel-Spirale
     const mosaicItems: BoxTransform[] = [];
-    if (def.kind === 'ruin-mosaic') {
+    if (design === 'star-mosaic') {
       const step = detailTier === 'full' ? 0.085 : 0.12;
       let idx = 0;
       for (let gx = -5; gx <= 5; gx++) {
@@ -2560,33 +2860,56 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
           const x = gx * step;
           const z = gz * step;
           const r = Math.hypot(x, z);
+          const ang = Math.atan2(z, x);
           idx++;
           if (r > 0.42 || idx % 17 === 0) continue;
+          const star = Math.abs(Math.sin(ang * 4)) < 0.32 && r > 0.12;
           mosaicItems.push({
             position: [x, 0.145, z],
             rotation: [0, (idx % 5) * 0.06, 0],
             scale: [step * 0.86, 0.025, step * 0.86],
-            color: r > 0.3 ? '#7d94b8' : r > 0.17 ? '#c9c2b2' : '#8fae94',
+            color: star ? '#d8c98a' : r > 0.3 ? '#7d94b8' : r > 0.17 ? '#c9c2b2' : '#8fae94',
           });
         }
       }
+    } else if (design === 'spiral-mosaic') {
+      const count = detailTier === 'full' ? 64 : 42;
+      for (let i = 0; i < count; i++) {
+        const t = i / count;
+        const ang = t * Math.PI * 4.6 + 0.6;
+        const r = 0.05 + t * 0.4;
+        mosaicItems.push({
+          position: [Math.cos(ang) * r, 0.055, Math.sin(ang) * r],
+          rotation: [0, ang, 0],
+          scale: [0.075, 0.035, 0.055],
+          color: ['#8fa3a0', '#c9c2b2', '#7d94b8', '#a8b8a4'][i % 4],
+        });
+      }
     }
+    const showSlabs = design !== 'spiral-mosaic' && design !== 'sunken-gateway';
     return (
-      <group position={[def.x, y, def.z]} onClick={onInspect} {...POINTER_HANDLERS}>
-        {/* Fundamentplatten mit Fugen statt einer glatten Scheibe */}
-        {[-0.27, 0.27].map((px) =>
-          [-0.27, 0.27].map((pz) => (
-            <mesh key={`slab-${px}-${pz}`} position={[px, 0.04, pz]} receiveShadow castShadow>
-              <boxGeometry args={[0.52, 0.09, 0.52]} />
-              <meshStandardMaterial color="#7d8474" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.96} />
-            </mesh>
-          )),
-        )}
+      <group
+        position={[def.x, y, def.z]}
+        rotation={[0, weathering.rotY, 0]}
+        scale={weathering.scale}
+        onClick={onInspect}
+        {...POINTER_HANDLERS}
+      >
+        {showSlabs &&
+          [-0.27, 0.27].map((px) =>
+            [-0.27, 0.27].map((pz) => (
+              <mesh key={`slab-${px}-${pz}`} position={[px, 0.04, pz]} receiveShadow castShadow>
+                <boxGeometry args={[0.52, 0.09, 0.52]} />
+                <meshStandardMaterial color="#7d8474" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.96} />
+              </mesh>
+            )),
+          )}
         <InstancedBoxes items={rubble} surface="stone" tint="#a8a296" roughness={0.95} />
         <InstancedBoxes items={mossPatches} surface="moss" tint="#7d9a66" roughness={0.96} castShadow={false} />
-        {def.kind === 'ruin-column' && (
+
+        {design === 'rose-column' && (
           <group rotation={[0.04, 0.4, 0.06]}>
-            {/* Basis mit Torus-Profil, kannelierter Schaft in Trommeln, Kapitell */}
+            {/* Gebrochene Rosensäule: Basis, kannelierte Trommeln, Kapitell */}
             <mesh position={[0, 0.13, 0]} castShadow receiveShadow>
               <cylinderGeometry args={[0.27, 0.3, 0.1, 16]} />
               {stoneMat}
@@ -2623,78 +2946,257 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
               </mesh>
               <ColumnFluting radius={0.152} height={0.4} tier={detailTier} />
             </group>
+            {/* Verwittertes Holz-Rankgerüst mit Rosenranken an der Säule */}
+            {[-0.3, 0.3].map((px, i) => (
+              <mesh key={i} position={[px, 0.55, -0.24]} rotation={[0.18, 0, px * 0.4]} castShadow>
+                <cylinderGeometry args={[0.02, 0.025, 1.1, 7]} />
+                <meshStandardMaterial color="#6e4e34" map={woodTex.map} roughness={0.9} />
+              </mesh>
+            ))}
+            {[0.35, 0.65, 0.95].map((cy, i) => (
+              <mesh key={i} position={[0, cy, -0.27 + cy * 0.1]} rotation={[0, 0, Math.PI / 2]} castShadow>
+                <cylinderGeometry args={[0.014, 0.014, 0.66, 6]} />
+                <meshStandardMaterial color="#7d5a3d" map={woodTex.map} roughness={0.9} />
+              </mesh>
+            ))}
+            {[
+              [-0.24, 0.7, -0.16],
+              [0.2, 0.92, -0.12],
+              [-0.05, 0.45, -0.2],
+              [0.28, 0.55, -0.18],
+            ].map(([vx, vy, vz], i) => (
+              <group key={i} position={[vx, vy, vz]}>
+                <mesh scale={[1, 0.75, 1]}>
+                  <sphereGeometry args={[0.09, 8, 6]} />
+                  <meshStandardMaterial color="#5d7d4a" roughness={0.95} />
+                </mesh>
+                <mesh position={[0.05, 0.05, 0.05]}>
+                  <sphereGeometry args={[0.032, 8, 6]} />
+                  <meshStandardMaterial color="#d98aa6" roughness={0.7} />
+                </mesh>
+              </group>
+            ))}
           </group>
         )}
-        {def.kind === 'ruin-arch' && (
-          <group rotation={[0, -0.35, 0]}>
-            {/* Pfeiler aus Quaderlagen mit Kämpfersteinen + Keilsteinbogen */}
-            {[-0.42, 0.44].map((px, side) => (
-              <group key={`pier-${side}`} position={[px, 0, 0]} rotation={[0, 0, side === 0 ? 0.03 : -0.06]}>
-                {[0.16, 0.38, 0.6].map((cy, i) => (
+
+        {design === 'stele-figure' && (
+          <group rotation={[0.02, -0.2, -0.03]}>
+            {/* Quellwächter-Stele: Rechteckstein mit Figur-Relief und Schale */}
+            <mesh position={[0, 0.09, 0]} castShadow receiveShadow>
+              <boxGeometry args={[0.56, 0.18, 0.4]} />
+              {stoneMat}
+            </mesh>
+            <mesh position={[0, 0.62, -0.04]} castShadow receiveShadow>
+              <boxGeometry args={[0.46, 0.92, 0.2]} />
+              {stoneMat}
+            </mesh>
+            <mesh position={[0, 1.12, -0.04]} castShadow>
+              <cylinderGeometry args={[0.23, 0.23, 0.2, 14, 1, false, 0, Math.PI]} />
+              {stoneMat}
+            </mesh>
+            {/* Relief-Figur: Kopf, Körper, Arme zur Schale */}
+            <mesh position={[0, 0.92, 0.08]} scale={[1, 1.1, 0.45]} castShadow>
+              <sphereGeometry args={[0.09, 12, 10]} />
+              {darkMat}
+            </mesh>
+            <mesh position={[0, 0.62, 0.08]} scale={[1, 1.4, 0.4]} castShadow>
+              <sphereGeometry args={[0.13, 12, 10]} />
+              {darkMat}
+            </mesh>
+            {[-1, 1].map((sd) => (
+              <mesh key={sd} position={[sd * 0.14, 0.58, 0.1]} rotation={[0, 0, sd * 0.7]} castShadow>
+                <cylinderGeometry args={[0.03, 0.035, 0.3, 8]} />
+                {darkMat}
+              </mesh>
+            ))}
+            {/* Opferschale auf Konsolstein, nie ganz leer */}
+            <mesh position={[0, 0.34, 0.16]} castShadow>
+              <boxGeometry args={[0.3, 0.08, 0.24]} />
+              {stoneMat}
+            </mesh>
+            <mesh position={[0, 0.42, 0.18]} castShadow>
+              <cylinderGeometry args={[0.14, 0.08, 0.08, 14]} />
+              {darkMat}
+            </mesh>
+            <mesh position={[0, 0.455, 0.18]} rotation={[-Math.PI / 2, 0, 0]}>
+              <circleGeometry args={[0.115, 14]} />
+              <meshPhysicalMaterial color="#7fc4c9" roughness={0.12} clearcoat={0.9} />
+            </mesh>
+            {[0.22, 0.16].map((ly, i) => (
+              <mesh key={i} position={[0, ly, 0.065]}>
+                <boxGeometry args={[0.3 - i * 0.06, 0.018, 0.008]} />
+                {darkMat}
+              </mesh>
+            ))}
+          </group>
+        )}
+
+        {design === 'sunken-gateway' && (
+          <group rotation={[0, -0.3, 0]}>
+            {/* Versunkenes Tor: niedrige Stümpfe, blank polierte Schwelle,
+                gefallener Sturz daneben — kein Bogen mehr */}
+            <mesh position={[0, 0.05, 0]} receiveShadow castShadow>
+              <boxGeometry args={[1.35, 0.1, 0.62]} />
+              {stoneMat}
+            </mesh>
+            <mesh position={[0, 0.105, 0]} receiveShadow>
+              <boxGeometry args={[0.5, 0.015, 0.5]} />
+              <meshStandardMaterial color="#b8b2a4" map={stoneTex.map} roughness={0.35} />
+            </mesh>
+            {[-0.44, 0.44].map((px, side) => (
+              <group key={side} position={[px, 0, 0]} rotation={[0, 0, side === 0 ? 0.05 : -0.08]}>
+                {[0.2, 0.4].map((cy, i) => (
                   <mesh key={i} position={[i % 2 === 0 ? 0.012 : -0.012, cy, 0]} castShadow receiveShadow>
-                    <boxGeometry args={[0.26, 0.21, 0.32]} />
+                    <boxGeometry args={[0.28, 0.19, 0.34]} />
                     {stoneMat}
                   </mesh>
                 ))}
-                <mesh position={[0, 0.75, 0]} castShadow>
-                  <boxGeometry args={[0.34, 0.09, 0.38]} />
+                <mesh position={[0.04, 0.53, 0.02]} rotation={[0.1, 0.3, 0.12]} castShadow>
+                  <boxGeometry args={[0.2, 0.1, 0.24]} />
                   {stoneMat}
                 </mesh>
               </group>
             ))}
-            <group position={[0.01, 0.78, 0]} rotation={[0, 0, -0.03]}>
-              <VoussoirArch radius={0.44} depth={0.34} color="#9a958a" tier={detailTier} />
+            <mesh position={[0.15, 0.13, 0.62]} rotation={[0.06, 0.5, 0.04]} castShadow receiveShadow>
+              <boxGeometry args={[1.05, 0.24, 0.34]} />
+              {stoneMat}
+            </mesh>
+          </group>
+        )}
+
+        {design === 'birch-arch' && (
+          <group rotation={[0, -0.35, 0]}>
+            {/* Birkenhain-Torbogen: schlanke helle Pfeiler, voller Bogen,
+                Höhenmarken der Kinder an der Innenseite */}
+            {[-0.44, 0.44].map((px, side) => (
+              <group key={side} position={[px, 0, 0]}>
+                {[0.18, 0.42, 0.66, 0.88].map((cy, i) => (
+                  <mesh key={i} position={[i % 2 === 0 ? 0.01 : -0.01, cy, 0]} castShadow receiveShadow>
+                    <boxGeometry args={[0.24, 0.23, 0.3]} />
+                    {stoneMat}
+                  </mesh>
+                ))}
+                <mesh position={[0, 1.03, 0]} castShadow>
+                  <boxGeometry args={[0.32, 0.09, 0.36]} />
+                  {stoneMat}
+                </mesh>
+              </group>
+            ))}
+            <group position={[0, 1.06, 0]}>
+              <VoussoirArch radius={0.44} depth={0.32} color={weathering.tint} tier={detailTier} />
             </group>
-            <mesh position={[0.18, 0.09, 0.42]} rotation={[0.4, 0.8, 0.2]} castShadow>
-              <boxGeometry args={[0.16, 0.13, 0.3]} />
+            {[0.35, 0.55, 0.75, 0.92].map((my, i) => (
+              <mesh key={i} position={[-0.31, my, 0.08]}>
+                <boxGeometry args={[0.015, 0.02, 0.14 - i * 0.015]} />
+                {darkMat}
+              </mesh>
+            ))}
+            {/* Birkenrinden-Bänder an einem Pfeiler */}
+            {[0.3, 0.62].map((by, i) => (
+              <mesh key={i} position={[0.44, by, 0.155]}>
+                <boxGeometry args={[0.2, 0.07, 0.012]} />
+                <meshStandardMaterial color="#e6e0d2" roughness={0.85} />
+              </mesh>
+            ))}
+          </group>
+        )}
+
+        {design === 'slate-calendar' && (
+          <group rotation={[-0.14, 0.25, 0.02]}>
+            {/* Schiefer-Saatkalender auf Holz-A-Stützen, zwölf Mondsicheln */}
+            {[-0.2, 0.2].map((px, i) => (
+              <mesh key={i} position={[px, 0.32, -0.14]} rotation={[0.35, 0, 0]} castShadow>
+                <cylinderGeometry args={[0.025, 0.03, 0.72, 7]} />
+                <meshStandardMaterial color="#6e4e34" map={woodTex.map} roughness={0.9} />
+              </mesh>
+            ))}
+            <mesh position={[0, 0.1, 0.02]} castShadow receiveShadow>
+              <boxGeometry args={[0.5, 0.14, 0.26]} />
               {stoneMat}
+            </mesh>
+            <mesh position={[0, 0.52, 0]} castShadow receiveShadow>
+              <boxGeometry args={[0.56, 0.76, 0.06]} />
+              <meshStandardMaterial
+                color="#4c545e"
+                map={stoneTex.map}
+                normalMap={stoneTex.normalMap}
+                normalScale={STONE_N}
+                roughness={0.72}
+              />
+            </mesh>
+            {Array.from({ length: 12 }, (_, i) => {
+              const col = i % 4;
+              const row = Math.floor(i / 4);
+              return (
+                <group key={i} position={[-0.18 + col * 0.12, 0.72 - row * 0.2, 0.035]}>
+                  <mesh rotation={[0, 0, 0.6]}>
+                    <torusGeometry args={[0.032, 0.009, 6, 12, Math.PI * 1.25]} />
+                    <meshStandardMaterial color="#d8d2c4" roughness={0.8} />
+                  </mesh>
+                  <mesh position={[0.045, -0.03, 0]}>
+                    <sphereGeometry args={[0.012, 6, 5]} />
+                    <meshStandardMaterial color="#d2a45c" roughness={0.7} />
+                  </mesh>
+                </group>
+              );
+            })}
+          </group>
+        )}
+
+        {design === 'clay-lectern' && (
+          <group rotation={[0, 0.3, 0]}>
+            {/* Tontafel der Orchideen-Züchterin auf schrägem Lesepult */}
+            <mesh position={[0, 0.22, 0]} castShadow receiveShadow>
+              <boxGeometry args={[0.4, 0.44, 0.3]} />
+              <meshStandardMaterial color="#7a5638" map={woodTex.map} roughness={0.85} />
+            </mesh>
+            <mesh position={[0, 0.47, 0.02]} rotation={[-0.5, 0, 0]} castShadow>
+              <boxGeometry args={[0.46, 0.04, 0.34]} />
+              <meshStandardMaterial color="#8a6544" map={woodTex.map} roughness={0.82} />
+            </mesh>
+            <group position={[0, 0.52, 0.03]} rotation={[-0.5, 0, 0]}>
+              <mesh castShadow receiveShadow>
+                <boxGeometry args={[0.4, 0.035, 0.3]} />
+                <meshStandardMaterial color="#b07a56" map={stoneTex.map} roughness={0.88} />
+              </mesh>
+              {[0.09, 0.03, -0.03].map((lz, i) => (
+                <mesh key={i} position={[-0.02 + i * 0.015, 0.021, lz]}>
+                  <boxGeometry args={[0.28 - i * 0.04, 0.006, 0.016]} />
+                  <meshStandardMaterial color="#6e4a34" roughness={0.95} />
+                </mesh>
+              ))}
+              {/* Gepresster Blütenabdruck */}
+              {[0, 1, 2, 3, 4].map((i) => {
+                const a = (i / 5) * Math.PI * 2;
+                return (
+                  <mesh
+                    key={i}
+                    position={[0.13 + Math.cos(a) * 0.035, 0.021, -0.09 + Math.sin(a) * 0.035]}
+                    scale={[1, 0.4, 1]}
+                  >
+                    <sphereGeometry args={[0.02, 7, 5]} />
+                    <meshStandardMaterial color="#d98aa6" roughness={0.85} />
+                  </mesh>
+                );
+              })}
+            </group>
+            <mesh position={[0, 0.4, 0.19]} castShadow>
+              <boxGeometry args={[0.44, 0.035, 0.05]} />
+              <meshStandardMaterial color="#6e4f33" map={woodTex.map} roughness={0.85} />
             </mesh>
           </group>
         )}
-        {def.kind === 'ruin-tablet' && (
-          <group rotation={[-0.16, 0.3, 0.03]}>
-            {/* Stützsockel, gerahmte Tafel, Inschrift und Riss */}
-            <mesh position={[0, 0.08, -0.06]} castShadow receiveShadow>
-              <boxGeometry args={[0.44, 0.16, 0.3]} />
-              {stoneMat}
-            </mesh>
-            <mesh position={[0, 0.48, 0]} castShadow receiveShadow>
-              <boxGeometry args={[0.52, 0.72, 0.09]} />
-              {stoneMat}
-            </mesh>
-            {[-0.24, 0.24].map((px, i) => (
-              <mesh key={`tablet-frame-${i}`} position={[px, 0.48, 0.05]} castShadow>
-                <boxGeometry args={[0.045, 0.68, 0.02]} />
-                <meshStandardMaterial color="#8a857a" map={stoneTex.map} roughness={0.94} />
-              </mesh>
-            ))}
-            <mesh position={[0, 0.82, 0.05]} castShadow>
-              <boxGeometry args={[0.52, 0.045, 0.02]} />
-              <meshStandardMaterial color="#8a857a" map={stoneTex.map} roughness={0.94} />
-            </mesh>
-            {[0.68, 0.56, 0.44, 0.32].map((lineY, i) => (
-              <mesh key={lineY} position={[i % 2 === 0 ? -0.02 : 0.03, lineY, 0.048]}>
-                <boxGeometry args={[0.34 - i * 0.03, 0.022, 0.006]} />
-                <meshStandardMaterial color="#5d594f" roughness={0.95} />
-              </mesh>
-            ))}
-            <mesh position={[0.13, 0.42, 0.05]} rotation={[0, 0, 0.5]}>
-              <boxGeometry args={[0.014, 0.42, 0.008]} />
-              <meshStandardMaterial color="#4c4840" roughness={0.97} />
-            </mesh>
-            <mesh position={[-0.16, 0.2, 0.05]} scale={[1.2, 0.6, 0.4]}>
-              <sphereGeometry args={[0.09, 10, 7]} />
-              <meshStandardMaterial color="#5d7d4a" roughness={0.96} />
-            </mesh>
-          </group>
-        )}
-        {def.kind === 'ruin-mosaic' && (
+
+        {design === 'star-mosaic' && (
           <group>
             <mesh position={[0, 0.09, 0]} receiveShadow castShadow>
               <cylinderGeometry args={[0.48, 0.52, 0.09, 20]} />
               {stoneMat}
             </mesh>
-            {/* Tesserae-Raster mit Ringmuster, einige Steine fehlen */}
+            <mesh position={[0, 0.145, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+              <torusGeometry args={[0.46, 0.028, 8, 28]} />
+              {darkMat}
+            </mesh>
             <InstancedBoxes
               items={mosaicItems}
               surface="stone"
@@ -2702,6 +3204,27 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
               roughness={0.62}
               castShadow={false}
             />
+          </group>
+        )}
+
+        {design === 'spiral-mosaic' && (
+          <group>
+            {/* Bachkiesel-Spirale, zum Wasser hin offen, ohne Sockelscheibe */}
+            <mesh position={[0, 0.025, 0]} receiveShadow>
+              <cylinderGeometry args={[0.52, 0.56, 0.05, 20]} />
+              <meshStandardMaterial color="#6d7a6e" map={stoneTex.map} roughness={0.97} />
+            </mesh>
+            <InstancedBoxes
+              items={mosaicItems}
+              surface="stone"
+              tint="#d8d2c4"
+              roughness={0.55}
+              castShadow={false}
+            />
+            <mesh position={[0.52, 0.05, 0.18]} rotation={[0.2, 0.8, 0.1]} castShadow>
+              <boxGeometry args={[0.18, 0.1, 0.14]} />
+              {stoneMat}
+            </mesh>
           </group>
         )}
       </group>

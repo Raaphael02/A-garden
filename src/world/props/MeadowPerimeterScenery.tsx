@@ -351,8 +351,8 @@ export function MeadowPerimeterScenery() {
 
     const lanternStoneMat = new THREE.MeshStandardMaterial({ color: '#8f8b80', roughness: 0.9, metalness: 0.02 });
     const lanternWoodMat = new THREE.MeshStandardMaterial({ color: '#684a34', roughness: 0.84, metalness: 0.02 });
-    const lanternIronMat = new THREE.MeshStandardMaterial({ color: '#3c433d', map: metalTex.map, normalMap: metalTex.normalMap, roughnessMap: metalTex.roughnessMap, roughness: 1.0, metalness: 0.74 });
-    const lanternBrassMat = new THREE.MeshStandardMaterial({ color: '#cfa15a', map: metalTex.map, normalMap: metalTex.normalMap, roughnessMap: metalTex.roughnessMap, roughness: 0.85, metalness: 0.82 });
+    const lanternIronMat = new THREE.MeshStandardMaterial({ color: '#3c433d', map: metalTex.map, normalMap: metalTex.normalMap, roughnessMap: metalTex.roughnessMap, aoMap: metalTex.aoMap, aoMapIntensity: 0.45, roughness: 1.0, metalness: 0.74 });
+    const lanternBrassMat = new THREE.MeshStandardMaterial({ color: '#cfa15a', map: metalTex.map, normalMap: metalTex.normalMap, roughnessMap: metalTex.roughnessMap, aoMap: metalTex.aoMap, aoMapIntensity: 0.45, roughness: 0.85, metalness: 0.82 });
     const lanternGlassMat = new THREE.MeshStandardMaterial({
       color: '#fff2cf',
       emissive: '#ffca6b',

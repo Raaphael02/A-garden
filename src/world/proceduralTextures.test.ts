@@ -63,7 +63,7 @@ function stdDev(values: Float32Array): number {
   return Math.sqrt(sum / values.length);
 }
 
-describe.each(['earth', 'metal'] as ProceduralSurfaceKind[])(
+describe.each(['earth', 'metal', 'gravel'] as ProceduralSurfaceKind[])(
   'generateSurfaceBuffers(%s)',
   (kind) => {
     const buffers = generateSurfaceBuffers(kind);
@@ -135,6 +135,18 @@ describe('earth/metal surface character', () => {
     expect(Math.abs(mean(metal.r) - mean(metal.b))).toBeLessThan(0.06);
     expect(metal.roughMax).toBeLessThan(earth.roughMin);
     expect(metal.normalStrength).toBeLessThan(earth.normalStrength);
+  });
+
+  it('gravel has warm sandy gaps, pebble relief and strong cavity AO', () => {
+    const gravel = generateSurfaceBuffers('gravel');
+    // Sandige Fugen + warme Steinchen: insgesamt warm getönt.
+    expect(mean(gravel.r)).toBeGreaterThan(mean(gravel.b));
+    // Deutliches Steinchen-Relief, nicht flach.
+    expect(stdDev(gravel.height)).toBeGreaterThan(0.08);
+    expect(gravel.roughMin).toBeGreaterThanOrEqual(0.65);
+    // Fugen liegen tief -> AO dunkelt dort sichtbar ab.
+    expect(Math.min(...Array.from(gravel.ao.filter((_, i) => i % 97 === 0)))).toBeLessThan(0.85);
+    expect(mean(gravel.ao)).toBeLessThan(1);
   });
 });
 

@@ -20,6 +20,13 @@ import {
   createOrganicPebbleGeometry,
   getSoftGlowHaloTexture,
 } from '../world/organicGeometries';
+import {
+  LANTERN_POINT_LIGHT_DECAY,
+  LANTERN_POINT_LIGHT_DISTANCE,
+  lanternEmissiveIntensity,
+  lanternHaloOpacity,
+  lanternPointLightIntensity,
+} from '../world/lightingCalibration';
 import { getProceduralTextureSet } from '../world/proceduralTextures';
 import { getDecorationDefinition } from './decorationCatalog';
 
@@ -126,6 +133,7 @@ function LanternModel() {
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const lightRef = useRef<THREE.PointLight>(null);
   const glassMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const haloMatRef = useRef<THREE.SpriteMaterial>(null);
 
   useFrame(({ clock }, rawDelta) => {
     const delta = Math.min(rawDelta, 0.1);
@@ -140,15 +148,20 @@ function LanternModel() {
     const glow = getLanternGlowFactor(rawTimeOfDay, elapsed);
     const flicker = 1 + Math.sin(clock.getElapsedTime() * 4.2) * 0.04;
     if (lightRef.current) {
-      const targetIntensity = (0.45 + glow * 1.45) * flicker;
+      // Gedeckeltes Budget (lightingCalibration): kein ausgebrannter
+      // Lichtfleck am Boden, kein Bloom-Hof um das Glas.
+      const targetIntensity = lanternPointLightIntensity(glow, flicker);
       lightRef.current.intensity = THREE.MathUtils.lerp(
         lightRef.current.intensity,
         targetIntensity,
         Math.min(1, delta * 3),
       );
     }
+    if (haloMatRef.current) {
+      haloMatRef.current.opacity = lanternHaloOpacity(glow);
+    }
     if (glassMatRef.current) {
-      const targetEmissive = (0.85 + glow * 1.25) * flicker;
+      const targetEmissive = lanternEmissiveIntensity(glow, flicker);
       glassMatRef.current.emissiveIntensity = THREE.MathUtils.lerp(
         glassMatRef.current.emissiveIntensity,
         targetEmissive,
@@ -167,6 +180,8 @@ function LanternModel() {
           map={stoneTex.map}
           normalMap={stoneTex.normalMap}
           roughnessMap={stoneTex.roughnessMap}
+          aoMap={stoneTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.88}
         />
       </mesh>
@@ -194,10 +209,11 @@ function LanternModel() {
         </mesh>
         <sprite position={[0, 0.02, 0]} scale={[0.48, 0.48, 1]}>
           <spriteMaterial
+            ref={haloMatRef}
             map={haloTex}
             color="#ffd485"
             transparent
-            opacity={0.45}
+            opacity={0.2}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
           />
@@ -211,9 +227,9 @@ function LanternModel() {
           ref={lightRef}
           position={[0, 0.02, 0]}
           color="#ffd58c"
-          intensity={0.9}
-          distance={5.4}
-          decay={1.8}
+          intensity={0.6}
+          distance={LANTERN_POINT_LIGHT_DISTANCE}
+          decay={LANTERN_POINT_LIGHT_DECAY}
         />
       </group>
     </group>
@@ -239,6 +255,8 @@ function MossyStoneGroupModel() {
           map={stoneTex.map}
           normalMap={stoneTex.normalMap}
           roughnessMap={stoneTex.roughnessMap}
+          aoMap={stoneTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.88}
         />
       </mesh>
@@ -255,6 +273,8 @@ function MossyStoneGroupModel() {
           map={stoneTex.map}
           normalMap={stoneTex.normalMap}
           roughnessMap={stoneTex.roughnessMap}
+          aoMap={stoneTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.88}
         />
       </mesh>
@@ -271,6 +291,8 @@ function MossyStoneGroupModel() {
           map={stoneTex.map}
           normalMap={stoneTex.normalMap}
           roughnessMap={stoneTex.roughnessMap}
+          aoMap={stoneTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.86}
         />
       </mesh>
@@ -667,6 +689,8 @@ function HydrangeaBushModel() {
             vertexColors
             normalMap={foliageTex.normalMap}
             roughnessMap={foliageTex.roughnessMap}
+            aoMap={foliageTex.aoMap}
+            aoMapIntensity={0.45}
             roughness={0.82}
           />
         </mesh>
@@ -722,6 +746,8 @@ function BlossomSaplingTreeModel() {
           map={barkTex.map}
           normalMap={barkTex.normalMap}
           roughnessMap={barkTex.roughnessMap}
+          aoMap={barkTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.88}
         />
       </mesh>
@@ -1063,6 +1089,8 @@ function SteppingStoneTileModel() {
           map={stoneTex.map}
           normalMap={stoneTex.normalMap}
           roughnessMap={stoneTex.roughnessMap}
+          aoMap={stoneTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.88}
         />
       </mesh>
@@ -1079,6 +1107,8 @@ function SteppingStoneTileModel() {
           map={stoneTex.map}
           normalMap={stoneTex.normalMap}
           roughnessMap={stoneTex.roughnessMap}
+          aoMap={stoneTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.9}
         />
       </mesh>

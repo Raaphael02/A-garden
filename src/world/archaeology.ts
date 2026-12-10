@@ -1,4 +1,5 @@
 import type { AreaId } from '../storage/saveSchema';
+import type { RuinDesign } from './monumentRuins';
 
 /**
  * Archäologie / Weltgeschichte des Gartens.
@@ -31,6 +32,8 @@ export interface ArchaeologySite {
   chapterTitle: string;
   era: string;
   variant: ArchaeologyVariant;
+  /** Eigenes Ruinen-Modell je Fundort (Punkt 9, keine Wiederholung). */
+  design: RuinDesign;
   colliderRadius: number;
 }
 
@@ -47,6 +50,7 @@ export const ARCHAEOLOGY_SITES: ReadonlyArray<ArchaeologySite> = [
     chapterTitle: 'Die ersten Gärtner',
     era: 'Vor etwa 120 Jahren',
     variant: 'ruin-column',
+    design: 'rose-column',
     colliderRadius: 0.42,
   },
   {
@@ -61,7 +65,8 @@ export const ARCHAEOLOGY_SITES: ReadonlyArray<ArchaeologySite> = [
     chapterTitle: 'Die ersten Gärtner',
     era: 'Vor etwa 120 Jahren',
     variant: 'ruin-arch',
-    colliderRadius: 0.55,
+    design: 'sunken-gateway',
+    colliderRadius: 0.62,
   },
   {
     id: 'inspect-arch-evening-tablet',
@@ -75,6 +80,7 @@ export const ARCHAEOLOGY_SITES: ReadonlyArray<ArchaeologySite> = [
     chapterTitle: 'Die ersten Gärtner',
     era: 'Vor etwa 110 Jahren',
     variant: 'ruin-tablet',
+    design: 'slate-calendar',
     colliderRadius: 0.4,
   },
   {
@@ -89,6 +95,7 @@ export const ARCHAEOLOGY_SITES: ReadonlyArray<ArchaeologySite> = [
     chapterTitle: 'Die Sternenwächter',
     era: 'Vor etwa 80 Jahren',
     variant: 'ruin-mosaic',
+    design: 'star-mosaic',
     colliderRadius: 0.45,
   },
   {
@@ -103,6 +110,7 @@ export const ARCHAEOLOGY_SITES: ReadonlyArray<ArchaeologySite> = [
     chapterTitle: 'Die Sternenwächter',
     era: 'Vor etwa 75 Jahren',
     variant: 'ruin-tablet',
+    design: 'clay-lectern',
     colliderRadius: 0.38,
   },
   {
@@ -117,6 +125,7 @@ export const ARCHAEOLOGY_SITES: ReadonlyArray<ArchaeologySite> = [
     chapterTitle: 'Die Sternenwächter',
     era: 'Vor etwa 70 Jahren',
     variant: 'ruin-column',
+    design: 'stele-figure',
     colliderRadius: 0.42,
   },
   {
@@ -131,7 +140,8 @@ export const ARCHAEOLOGY_SITES: ReadonlyArray<ArchaeologySite> = [
     chapterTitle: 'Der stille Garten',
     era: 'Vor etwa 45 Jahren',
     variant: 'ruin-arch',
-    colliderRadius: 0.55,
+    design: 'birch-arch',
+    colliderRadius: 0.62,
   },
   {
     id: 'inspect-arch-brook-mosaic',
@@ -145,6 +155,7 @@ export const ARCHAEOLOGY_SITES: ReadonlyArray<ArchaeologySite> = [
     chapterTitle: 'Der stille Garten',
     era: 'Vor etwa 40 Jahren',
     variant: 'ruin-mosaic',
+    design: 'spiral-mosaic',
     colliderRadius: 0.45,
   },
 ];

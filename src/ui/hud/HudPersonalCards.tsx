@@ -90,7 +90,7 @@ export function HudPersonalCards() {
     <>
             {/* Personal Memory Letter Card */}
             {activeMemory && (
-              <article className="pointer-events-auto relative z-30 flex w-[calc(100vw-1.75rem)] max-w-md landscape:max-h-[58vh] overflow-y-auto flex-col gap-2.5 rounded-2xl border border-[#c99b4d]/35 bg-[#fbf8f1] px-4 py-3.5 shadow-md">
+              <article className="pointer-events-auto relative z-30 flex hud-context-panel w-full max-w-md flex-col gap-2.5 rounded-2xl border border-[#c99b4d]/35 bg-[#fbf8f1] px-4 py-3.5 shadow-md">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-2.5">
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f3e6cb] text-[#9b6c29]">
@@ -139,7 +139,7 @@ export function HudPersonalCards() {
 
             {/* Custom Creator Moment Card */}
             {activeCustomMoment && (
-              <div className="pointer-events-auto relative z-30 w-full max-w-md landscape:max-h-[58vh] overflow-y-auto">
+              <div className="pointer-events-auto relative z-30 hud-context-panel w-full max-w-md">
                 <MomentPreviewCard moment={activeCustomMoment} />
                 <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
                   {nextAreaMoment ? (

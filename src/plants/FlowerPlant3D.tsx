@@ -77,6 +77,8 @@ function HerbalLeafFan({
       normalMap: foliageTex.normalMap,
       normalScale: LEAF_NORMAL_SCALE,
       roughnessMap: foliageTex.roughnessMap,
+      aoMap: foliageTex.aoMap,
+      aoMapIntensity: 0.45,
       roughness: 0.68,
       side: THREE.DoubleSide,
     });
@@ -177,6 +179,8 @@ function BlossomHead({
       normalMap: foliageTex.normalMap,
       normalScale: LEAF_NORMAL_SCALE,
       roughnessMap: foliageTex.roughnessMap,
+      aoMap: foliageTex.aoMap,
+      aoMapIntensity: 0.45,
       roughness: 0.62,
       emissive: petalColor,
       emissiveIntensity: Math.max(0.05, glowIntensity * 0.85),
@@ -557,6 +561,8 @@ export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
         normalMap: foliageTex.normalMap,
         normalScale: LEAF_NORMAL_SCALE,
         roughnessMap: foliageTex.roughnessMap,
+        aoMap: foliageTex.aoMap,
+        aoMapIntensity: 0.45,
         roughness: 0.7,
         side: THREE.DoubleSide,
       });
@@ -769,6 +775,8 @@ export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
           normalMap={soilTex.normalMap}
           normalScale={SOIL_NORMAL_SCALE}
           roughnessMap={soilTex.roughnessMap}
+          aoMap={soilTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={THREE.MathUtils.lerp(0.95, 0.48, moistureRatio)}
           metalness={0.0}
         />

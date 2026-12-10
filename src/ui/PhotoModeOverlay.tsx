@@ -90,7 +90,7 @@ export function PhotoModeOverlay() {
   if (!photoModeActive) return null;
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-4 sm:p-6 select-none">
+    <div className="pointer-events-none fixed inset-0 z-30 garden-hud-shell flex flex-col justify-between select-none">
       {/* Top Bar: Title + Gallery shortcut + Exit */}
       <header className="flex items-center justify-between gap-3">
         <div
