@@ -40,9 +40,12 @@ const TIME_OF_DAY_BASE: Record<EffectiveTimeOfDay, ColorGradeParams> = {
   // Abendlicht darf am wärmsten und sattesten sein, aber nicht kippen.
   golden: {
     vignetteStrength: 0.2,
-    saturation: 1.06,
+    // Sättigung/Kontrast bewusst unter den früheren 1,06/1,02:
+    // Das Grading läuft nach dem Tonemapping, höhere Werte drücken
+    // helle Flächen (weiße Wände/Federn im Abendlicht) ins Clipping.
+    saturation: 1.04,
     warmth: 0.65,
-    contrast: 1.02,
+    contrast: 1.01,
   },
   // Nacht: kühl, etwas entsättigt, stärkere Vignette für den Fokus
   // auf Laternen/Glühwürmchen in der Bildmitte.
@@ -50,7 +53,7 @@ const TIME_OF_DAY_BASE: Record<EffectiveTimeOfDay, ColorGradeParams> = {
     vignetteStrength: 0.26,
     saturation: 0.94,
     warmth: -0.3,
-    contrast: 1.03,
+    contrast: 1.02,
   },
 };
 
@@ -140,9 +143,9 @@ export function getColorGradeParamsInto(
     0,
     0.35,
   );
-  out.saturation = clamp(base.saturation + delta.saturation, 0.8, 1.1);
+  out.saturation = clamp(base.saturation + delta.saturation, 0.8, 1.06);
   out.warmth = clamp(base.warmth + delta.warmth, -1, 1);
-  out.contrast = clamp(base.contrast + delta.contrast, 0.95, 1.06);
+  out.contrast = clamp(base.contrast + delta.contrast, 0.95, 1.04);
   return out;
 }
 

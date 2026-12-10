@@ -63,6 +63,7 @@ import { WorldAmbientThemedProps } from './props/WorldAmbientThemedProps';
 import { PetHabitatsAndBowls } from './props/PetHabitatsAndBowls';
 import { AmbientSoundscapeController } from './AmbientSoundscapeController';
 import { PostProcessingEffects } from './PostProcessingEffects';
+import { TONE_MAPPING_EXPOSURE } from './lightingCalibration';
 import { PerfProbe } from '../perf/PerfProbe';
 import {
   AdaptiveDprController,
@@ -299,7 +300,9 @@ export function GardenCanvas() {
           antialias: canvasAntialias,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.05,
+          // 0,95 statt 1,05: Weißflächen bleiben außerhalb der
+          // ACES-Schulter (Begründung/Rechnung: lightingCalibration).
+          toneMappingExposure: TONE_MAPPING_EXPOSURE,
           outputColorSpace: THREE.SRGBColorSpace,
         }}
         onCreated={({ gl }) => {

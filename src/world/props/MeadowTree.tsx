@@ -1,252 +1,355 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  getGraphicsCapabilities,
+  resolveGraphicsQualityProfile,
+} from '../../core/graphics';
 import { getProceduralTextureSet } from '../proceduralTextures';
-import { smoothVertexNormals } from '../organicGeometries';
+import {
+  createLeafShellGeometry,
+  createMossCushionGeometry,
+  createOrganicFoliageLobeGeometry,
+  createTaperedBranchGeometry,
+  smoothVertexNormals,
+  type CrownLobeSpec,
+} from '../organicGeometries';
+import {
+  applyFoliageShader,
+  refreshSharedFoliageUniforms,
+} from '../foliageMaterial';
 import { getFirstMeadowHeight } from '../terrainMath';
 import { useGameStore } from '../../state/useGameStore';
 import { getAtmosphereElapsedSec } from '../atmosphereCatalog';
 import { resolveWindForStoreState } from '../windSystem';
+import { plantSwayFromWind, sampleWindField } from '../../ecosystem/windField';
 import { MEADOW_HERO_TREE_POS } from './firstMeadowPropLayout';
-
-function createTaperedBranchGeometry(
-  points: THREE.Vector3[],
-  baseRadius: number,
-  tipRadius: number,
-  tubularSegments = 16,
-  radialSegments = 10,
-): THREE.BufferGeometry {
-  const curve = new THREE.CatmullRomCurve3(points);
-  const geom = new THREE.TubeGeometry(curve, tubularSegments, 1, radialSegments, false);
-  const pos = geom.attributes.position as THREE.BufferAttribute;
-
-  const ringStride = radialSegments + 1;
-  for (let i = 0; i <= tubularSegments; i++) {
-    const t = i / tubularSegments;
-    const center = curve.getPointAt(t);
-    // Smooth flare near roots (t < 0.15) and natural taper toward tips
-    const rootFlare = t < 0.18 ? 1 + (1 - t / 0.18) * 0.42 : 1;
-    const radius = THREE.MathUtils.lerp(baseRadius, tipRadius, t) * rootFlare;
-
-    for (let j = 0; j < ringStride; j++) {
-      const idx = i * ringStride + j;
-      const vx = pos.getX(idx) - center.x;
-      const vy = pos.getY(idx) - center.y;
-      const vz = pos.getZ(idx) - center.z;
-      pos.setXYZ(idx, center.x + vx * radius, center.y + vy * radius, center.z + vz * radius);
-    }
-  }
-
-  smoothVertexNormals(geom);
-  geom.computeBoundingSphere();
-  return geom;
-}
-
-function createLeafClusterGeometry(seedOffset: number): THREE.BufferGeometry {
-  const geom = new THREE.IcosahedronGeometry(1, 3);
-  const pos = geom.attributes.position as THREE.BufferAttribute;
-  const colors = new Float32Array(pos.count * 3);
-
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-
-    const puff =
-      1 +
-      0.16 * Math.sin(x * 3.3 + seedOffset) * Math.cos(z * 2.9 - seedOffset) +
-      0.1 * Math.sin(y * 4.4 + x * 2.1) +
-      0.045 * Math.cos((x + z) * 6.8);
-
-    const ySquash = y < 0 ? 0.7 : 0.88;
-    pos.setXYZ(i, x * puff, y * puff * ySquash, z * puff);
-
-    const h = THREE.MathUtils.clamp((y + 1) * 0.5, 0, 1);
-    const ao = THREE.MathUtils.lerp(0.76, 1.12, h);
-    colors[i * 3] = ao;
-    colors[i * 3 + 1] = ao * (0.99 + h * 0.04);
-    colors[i * 3 + 2] = ao * 0.96;
-  }
-
-  geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  smoothVertexNormals(geom);
-  geom.computeBoundingSphere();
-  return geom;
-}
 
 const TREE_X = MEADOW_HERO_TREE_POS.x;
 const TREE_Z = MEADOW_HERO_TREE_POS.z;
 
-interface CanopyLobe {
-  pos: [number, number, number];
-  scale: [number, number, number];
-  color: string;
-  phase: number;
-  geoIndex: number;
+/**
+ * Kronen-Layout des Heldenbaums mit Tiefenstaffelung: dunkler Kern,
+ * tragende Haupt-Cluster, helle Außen-Cluster. Die Blatt-Hülle nutzt
+ * dasselbe Layout, Einzelblätter sitzen also auf den Clustern.
+ */
+const HERO_LOBES: CrownLobeSpec[] = [
+  { pos: [0.0, 4.2, 0.0], scale: [1.42, 1.1, 1.38], depth: 0.05, tint: 0.2 },
+  { pos: [0.3, 4.55, -0.3], scale: [1.1, 0.88, 1.05], depth: 0.3, tint: 0.7 },
+  { pos: [-1.02, 3.88, 0.52], scale: [1.08, 0.9, 1.04], depth: 0.55, tint: 0.45 },
+  { pos: [1.22, 3.9, 0.62], scale: [1.22, 0.94, 1.14], depth: 0.6, tint: 0.85 },
+  { pos: [0.25, 3.95, -1.02], scale: [1.24, 0.98, 1.1], depth: 0.5, tint: 0.1 },
+  { pos: [-0.85, 3.7, -0.68], scale: [0.96, 0.82, 0.92], depth: 0.55, tint: 0.6 },
+  { pos: [1.05, 3.58, -0.55], scale: [1.04, 0.82, 0.98], depth: 0.65, tint: 0.3 },
+  { pos: [0.12, 4.95, 0.12], scale: [1.12, 0.88, 1.06], depth: 0.85, tint: 0.55 },
+  { pos: [-0.62, 4.62, 0.45], scale: [0.9, 0.76, 0.88], depth: 0.9, tint: 0.9 },
+  { pos: [0.88, 4.48, 0.42], scale: [0.94, 0.78, 0.9], depth: 0.95, tint: 0.4 },
+  { pos: [-1.45, 3.45, 0.15], scale: [0.78, 0.66, 0.76], depth: 1, tint: 0.75 },
+  { pos: [1.68, 3.42, 0.18], scale: [0.86, 0.7, 0.84], depth: 1, tint: 0.15 },
+  { pos: [-0.35, 3.35, 0.95], scale: [0.8, 0.62, 0.78], depth: 0.92, tint: 0.5 },
+  { pos: [0.55, 3.3, -1.15], scale: [0.82, 0.64, 0.8], depth: 0.9, tint: 0.65 },
+];
+
+/** Cluster-Farben: innen tiefgrün, außen gelbgrün aufgehellt. */
+const LOBE_COLORS = HERO_LOBES.map((lobe) => {
+  const inner = new THREE.Color('#4c7a3e');
+  const outer = new THREE.Color('#7fb45c');
+  return inner.lerp(outer, lobe.depth);
+});
+
+/**
+ * Stamm, Äste, Zweige und Wurzeln als eine gemergte Geometrie
+ * (1 Draw Call statt bisher 11): verjüngt, mit Rindenrippen,
+ * Wurzelanläufen und Nordseiten-Moos über Vertexfarben.
+ */
+function createHeroTrunkGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    createTaperedBranchGeometry(
+      [
+        [0, -0.08, 0],
+        [0.06, 0.9, 0.04],
+        [-0.05, 1.95, 0.08],
+        [0.03, 2.85, 0.03],
+        [0.0, 3.6, 0.0],
+      ],
+      0.35,
+      0.12,
+      {
+        tubularSegments: 22,
+        radialSegments: 14,
+        rootFlare: 0.5,
+        ridgeAmplitude: 0.055,
+        ridgeCount: 9,
+        seed: 3.1,
+        mossAmount: 0.85,
+      },
+    ),
+  ];
+
+  const boughs: Array<{
+    points: Array<[number, number, number]>;
+    radius: number;
+  }> = [
+    { points: [[0, 2.3, 0.04], [-0.5, 2.88, 0.27], [-1.0, 3.55, 0.48]], radius: 0.13 },
+    { points: [[0.02, 2.45, 0.04], [0.64, 3.02, 0.35], [1.26, 3.62, 0.57]], radius: 0.13 },
+    { points: [[0, 2.65, 0.02], [0.15, 3.22, -0.54], [0.26, 3.72, -0.98]], radius: 0.11 },
+    { points: [[-0.02, 2.2, 0.02], [-0.5, 2.78, -0.46], [-0.9, 3.38, -0.74]], radius: 0.1 },
+    { points: [[0.03, 2.75, 0.05], [-0.3, 3.3, 0.62], [-0.45, 3.8, 1.0]], radius: 0.09 },
+    { points: [[0.02, 2.55, -0.02], [0.72, 3.05, -0.5], [1.25, 3.4, -0.85]], radius: 0.095 },
+  ];
+  boughs.forEach((bough, idx) => {
+    parts.push(
+      createTaperedBranchGeometry(bough.points, bough.radius, 0.04, {
+        tubularSegments: 12,
+        radialSegments: 9,
+        ridgeAmplitude: 0.045,
+        seed: 5 + idx * 1.4,
+        mossAmount: 0.3,
+      }),
+    );
+    // Zweige zweiter Ordnung von Astmitte und -spitze in die Krone
+    const mid = bough.points[1];
+    const tip = bough.points[2];
+    const twigDirs: Array<[number, number, number]> = [
+      [mid[0] * 0.55, 0.62, mid[2] * 0.55 + 0.3],
+      [tip[0] * 0.3, 0.58, tip[2] * 0.3 - 0.34],
+    ];
+    twigDirs.forEach((dir, tw) => {
+      const from = tw === 0 ? mid : tip;
+      parts.push(
+        createTaperedBranchGeometry(
+          [
+            from,
+            [from[0] + dir[0] * 0.55, from[1] + dir[1] * 0.55, from[2] + dir[2] * 0.55],
+            [from[0] + dir[0], from[1] + dir[1], from[2] + dir[2]],
+          ],
+          0.045,
+          0.013,
+          {
+            tubularSegments: 7,
+            radialSegments: 6,
+            ridgeAmplitude: 0.03,
+            seed: 9 + idx * 2 + tw,
+          },
+        ),
+      );
+    });
+  });
+
+  // Wurzelanläufe ungleicher Länge
+  const rootAngles = [0.35, 1.45, 2.65, 3.9, 5.0, 5.85];
+  const rootReaches = [0.95, 0.78, 1.05, 0.84, 0.98, 0.72];
+  rootAngles.forEach((ang, idx) => {
+    const cos = Math.cos(ang);
+    const sin = Math.sin(ang);
+    const reach = rootReaches[idx];
+    parts.push(
+      createTaperedBranchGeometry(
+        [
+          [cos * 0.2, 0.58, sin * 0.2],
+          [cos * reach * 0.5, 0.17, sin * reach * 0.5],
+          [cos * reach * 0.82, 0.03, sin * reach * 0.82],
+          [cos * reach, -0.06, sin * reach],
+        ],
+        0.115,
+        0.024,
+        {
+          tubularSegments: 10,
+          radialSegments: 8,
+          ridgeAmplitude: 0.05,
+          seed: 13 + idx * 0.9,
+          mossAmount: 0.95,
+        },
+      ),
+    );
+  });
+
+  const normalized = parts.map((part) =>
+    part.index ? part.toNonIndexed() : part,
+  );
+  const merged = mergeGeometries(normalized, false);
+  parts.forEach((part) => part.dispose());
+  normalized.forEach((part) => part.dispose());
+  smoothVertexNormals(merged);
+  merged.computeBoundingSphere();
+  return merged;
 }
 
-const CANOPY_LOBES: CanopyLobe[] = [
-  { pos: [0.0, 4.35, 0.0], scale: [1.48, 1.18, 1.44], color: '#5f9049', phase: 0.0, geoIndex: 0 },
-  { pos: [-1.02, 3.88, 0.52], scale: [1.08, 0.92, 1.06], color: '#6b9d52', phase: 0.9, geoIndex: 1 },
-  { pos: [1.22, 3.9, 0.65], scale: [1.25, 0.96, 1.18], color: '#76a75a', phase: 1.7, geoIndex: 2 },
-  { pos: [0.25, 3.95, -1.05], scale: [1.28, 1.0, 1.16], color: '#558344', phase: 2.3, geoIndex: 0 },
-  { pos: [-0.82, 3.72, -0.7], scale: [0.98, 0.85, 0.96], color: '#5a8a47', phase: 3.1, geoIndex: 1 },
-  { pos: [1.05, 3.55, -0.55], scale: [1.08, 0.85, 1.02], color: '#679950', phase: 3.9, geoIndex: 2 },
-  { pos: [0.15, 4.95, 0.15], scale: [1.15, 0.9, 1.1], color: '#7db05e', phase: 4.6, geoIndex: 1 },
-  { pos: [-0.58, 4.65, 0.42], scale: [0.92, 0.78, 0.9], color: '#75a758', phase: 5.2, geoIndex: 2 },
-  { pos: [0.85, 4.5, 0.45], scale: [0.98, 0.8, 0.94], color: '#84b765', phase: 5.8, geoIndex: 0 },
-  { pos: [-1.28, 3.42, 0.18], scale: [0.82, 0.72, 0.8], color: '#61934b', phase: 1.3, geoIndex: 2 },
-  { pos: [1.62, 3.4, 0.2], scale: [0.92, 0.74, 0.9], color: '#6fa154', phase: 2.8, geoIndex: 0 },
-];
+/** Moos-Kissen am Nordfuß (lokal -Z) zwischen den Wurzeln. */
+function createHeroMossGeometry(): THREE.BufferGeometry {
+  const spots: Array<[number, number, number, number]> = [
+    [-0.42, -0.55, 1.15, 0.4],
+    [0.3, -0.68, 0.95, 2.1],
+    [0.05, -0.95, 1.3, 4.0],
+    [-0.72, -0.28, 0.8, 5.3],
+  ];
+  const parts = spots.map(([x, z, scale, rotY], idx) => {
+    const cushion = createMossCushionGeometry(21 + idx * 3);
+    cushion.scale(scale, scale, scale * 0.9);
+    cushion.rotateY(rotY);
+    cushion.translate(x, 0.01, z);
+    return cushion;
+  });
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((part) => part.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
 
 export function MeadowTree() {
   const canopyGroupRef = useRef<THREE.Group>(null);
-  const lobeRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const lobeMeshRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const treeY = useMemo(() => getFirstMeadowHeight(TREE_X, TREE_Z) - 0.08, []);
+
+  const capabilities = useMemo(() => getGraphicsCapabilities(), []);
+  const highQuality = useGameStore((state) => state.highQuality);
+  const qualityProfile = resolveGraphicsQualityProfile(
+    capabilities,
+    highQuality,
+  );
+  const tier = qualityProfile.tier;
+
   const barkTex = useMemo(() => getProceduralTextureSet('bark', 2, 4), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 2, 2), []);
+  const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
   const barkNormalScale = useMemo(() => new THREE.Vector2(1.15, 1.15), []);
   const foliageNormalScale = useMemo(() => new THREE.Vector2(0.6, 0.6), []);
+  const mossNormalScale = useMemo(() => new THREE.Vector2(0.7, 0.7), []);
   const foliageSheenColor = useMemo(() => new THREE.Color('#b4dc8e'), []);
 
-  const trunkGeo = useMemo(
-    () =>
-      createTaperedBranchGeometry(
-        [
-          new THREE.Vector3(0, 0, 0),
-          new THREE.Vector3(0.06, 0.9, 0.04),
-          new THREE.Vector3(-0.04, 1.95, 0.08),
-          new THREE.Vector3(0.02, 2.85, 0.03),
-          new THREE.Vector3(0.0, 3.55, 0.0),
-        ],
-        0.35,
-        0.13,
-        22,
-        14,
-      ),
-    [],
-  );
-
-  const branchGeos = useMemo(
+  const trunkGeo = useMemo(() => createHeroTrunkGeometry(), []);
+  const mossGeo = useMemo(() => createHeroMossGeometry(), []);
+  // Zwei Cluster-Formvarianten, abwechselnd instanziert
+  const lobeGeos = useMemo(
     () => [
-      createTaperedBranchGeometry(
-        [
-          new THREE.Vector3(0.0, 2.3, 0.04),
-          new THREE.Vector3(-0.48, 2.85, 0.26),
-          new THREE.Vector3(-0.96, 3.5, 0.46),
-        ],
-        0.13,
-        0.045,
-        12,
-        9,
-      ),
-      createTaperedBranchGeometry(
-        [
-          new THREE.Vector3(0.02, 2.45, 0.04),
-          new THREE.Vector3(0.62, 3.0, 0.34),
-          new THREE.Vector3(1.22, 3.6, 0.56),
-        ],
-        0.13,
-        0.045,
-        12,
-        9,
-      ),
-      createTaperedBranchGeometry(
-        [
-          new THREE.Vector3(0.0, 2.65, 0.02),
-          new THREE.Vector3(0.14, 3.2, -0.52),
-          new THREE.Vector3(0.24, 3.7, -0.96),
-        ],
-        0.11,
-        0.04,
-        12,
-        8,
-      ),
-      createTaperedBranchGeometry(
-        [
-          new THREE.Vector3(-0.02, 2.2, 0.02),
-          new THREE.Vector3(-0.48, 2.75, -0.45),
-          new THREE.Vector3(-0.88, 3.35, -0.72),
-        ],
-        0.1,
-        0.038,
-        10,
-        8,
-      ),
-      createTaperedBranchGeometry(
-        [
-          new THREE.Vector3(0.75, 3.12, 0.39),
-          new THREE.Vector3(1.18, 3.4, 0.12),
-          new THREE.Vector3(1.52, 3.45, 0.16),
-        ],
-        0.065,
-        0.024,
-        8,
-        7,
-      ),
+      createOrganicFoliageLobeGeometry(0.4, 1, tier === 'high' ? 3 : 2),
+      createOrganicFoliageLobeGeometry(2.7, 1, tier === 'high' ? 3 : 2),
     ],
-    [],
+    [tier],
   );
-
-  const rootGeos = useMemo(
+  const leafShellGeo = useMemo(
     () =>
-      [0.35, 1.55, 2.8, 4.1, 5.35].map((ang) =>
-        createTaperedBranchGeometry(
-          [
-            new THREE.Vector3(Math.cos(ang) * 0.18, 0.56, Math.sin(ang) * 0.18),
-            new THREE.Vector3(Math.cos(ang) * 0.42, 0.18, Math.sin(ang) * 0.42),
-            new THREE.Vector3(Math.cos(ang) * 0.72, 0.03, Math.sin(ang) * 0.72),
-            new THREE.Vector3(Math.cos(ang) * 0.94, -0.04, Math.sin(ang) * 0.94),
-          ],
-          0.11,
-          0.03,
-          10,
-          7,
-        ),
+      createLeafShellGeometry(
+        HERO_LOBES,
+        7.3,
+        tier === 'high' ? 300 : tier === 'medium' ? 170 : 80,
+        0.21,
       ),
-    [],
+    [tier],
   );
 
-  const leafGeos = useMemo(
-    () => [
-      createLeafClusterGeometry(0.4),
-      createLeafClusterGeometry(2.1),
-      createLeafClusterGeometry(4.3),
-    ],
-    [],
-  );
+  const lobeMaterial = useMemo(() => {
+    const mat = new THREE.MeshPhysicalMaterial({
+      vertexColors: true,
+      map: foliageTex.map,
+      normalMap: foliageTex.normalMap,
+      normalScale: foliageNormalScale,
+      roughnessMap: foliageTex.roughnessMap,
+      aoMap: foliageTex.aoMap,
+      aoMapIntensity: 0.45,
+      roughness: 0.8,
+      sheen: 0.32,
+      sheenRoughness: 0.72,
+      sheenColor: foliageSheenColor,
+      metalness: 0.0,
+    });
+    applyFoliageShader(mat, {
+      windAmplitude: 0.035,
+      windHeightMin: 3.1,
+      windHeightMax: 5.2,
+      flutterAmplitude: 0.008,
+      translucency: 0.32,
+    });
+    return mat;
+  }, [foliageTex, foliageNormalScale, foliageSheenColor]);
+
+  const leafMaterial = useMemo(() => {
+    const mat = new THREE.MeshPhysicalMaterial({
+      vertexColors: true,
+      color: '#6da352',
+      normalMap: foliageTex.normalMap,
+      normalScale: foliageNormalScale,
+      roughness: 0.74,
+      sheen: 0.4,
+      sheenRoughness: 0.65,
+      sheenColor: foliageSheenColor,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+    });
+    applyFoliageShader(mat, {
+      windAmplitude: 0.05,
+      windHeightMin: 3.0,
+      windHeightMax: 5.2,
+      flutterAmplitude: 0.014,
+      translucency: 0.5,
+    });
+    return mat;
+  }, [foliageTex, foliageNormalScale, foliageSheenColor]);
+
+  // Cluster-Instanzen setzen (Position, ungleichmäßige Skalierung,
+  // Rotation und Farbe je Cluster – keine identischen Wiederholungen)
+  useEffect(() => {
+    const dummy = new THREE.Object3D();
+    lobeMeshRefs.current.forEach((mesh, variant) => {
+      if (!mesh) return;
+      let instanceIdx = 0;
+      HERO_LOBES.forEach((lobe, idx) => {
+        if (idx % 2 !== variant) return;
+        dummy.position.set(lobe.pos[0], lobe.pos[1], lobe.pos[2]);
+        dummy.rotation.set(
+          lobe.tint * 0.5,
+          lobe.tint * Math.PI * 2,
+          lobe.tint * 0.35,
+        );
+        dummy.scale.set(lobe.scale[0], lobe.scale[1], lobe.scale[2]);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(instanceIdx, dummy.matrix);
+        mesh.setColorAt(instanceIdx, LOBE_COLORS[idx]);
+        instanceIdx++;
+      });
+      mesh.count = instanceIdx;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    });
+  }, [lobeGeos]);
 
   useEffect(() => {
     return () => {
       trunkGeo.dispose();
-      branchGeos.forEach((g) => g.dispose());
-      rootGeos.forEach((g) => g.dispose());
-      leafGeos.forEach((g) => g.dispose());
+      mossGeo.dispose();
     };
-  }, [trunkGeo, branchGeos, rootGeos, leafGeos]);
+  }, [trunkGeo, mossGeo]);
+
+  useEffect(() => {
+    return () => {
+      lobeGeos.forEach((geo) => geo.dispose());
+      leafShellGeo.dispose();
+    };
+  }, [lobeGeos, leafShellGeo]);
+
+  useEffect(() => {
+    return () => {
+      lobeMaterial.dispose();
+      leafMaterial.dispose();
+    };
+  }, [lobeMaterial, leafMaterial]);
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
-    const wind = resolveWindForStoreState(
-      useGameStore.getState(),
-      getAtmosphereElapsedSec(),
-    );
-    const gust =
-      (1 + Math.sin(t * 0.35) * 0.28 + Math.cos(t * 0.72) * 0.14) *
-      wind.swayMultiplier *
-      0.85;
+    const state = useGameStore.getState();
+    refreshSharedFoliageUniforms(state, t);
+    // Räumliches Windfeld: Böen erreichen den Baum ortsabhängig,
+    // die Krone neigt sich träge, Blätter flattern im Shader.
+    const wind = resolveWindForStoreState(state, getAtmosphereElapsedSec());
+    const localWind = sampleWindField(wind, TREE_X, TREE_Z, t);
+    const sway = plantSwayFromWind(localWind, t, 0.32, 1.6);
     if (canopyGroupRef.current) {
-      canopyGroupRef.current.rotation.z = Math.sin(t * 0.55) * 0.018 * gust;
-      canopyGroupRef.current.rotation.x = Math.cos(t * 0.42) * 0.013 * gust;
+      canopyGroupRef.current.rotation.z = sway.tiltZ * 0.55;
+      canopyGroupRef.current.rotation.x = sway.tiltX * 0.55;
+      canopyGroupRef.current.rotation.y = sway.twistY * 0.4;
     }
-    lobeRefs.current.forEach((mesh, idx) => {
-      if (!mesh) return;
-      const lobe = CANOPY_LOBES[idx];
-      if (!lobe) return;
-      mesh.rotation.y = Math.sin(t * 0.7 + lobe.phase) * 0.038 * gust;
-      mesh.rotation.z = Math.cos(t * 1.1 + lobe.phase) * 0.015 * gust;
-      mesh.position.y = lobe.pos[1] + Math.sin(t * 0.9 + lobe.phase) * 0.022;
-    });
   });
 
   const focusCameraOnPoint = useGameStore((state) => state.focusCameraOnPoint);
@@ -275,10 +378,12 @@ export function MeadowTree() {
         document.body.style.cursor = 'auto';
       }}
     >
-      {/* Main Tapered Trunk */}
+      {/* Stamm, Äste, Zweige, Wurzeln – eine Geometrie, Rinden-PBR,
+          Vertexfarben für Fuß-AO und Nordseiten-Moos */}
       <mesh geometry={trunkGeo} castShadow receiveShadow>
         <meshStandardMaterial
-          color="#765842"
+          vertexColors
+          color="#7d6249"
           map={barkTex.map}
           normalMap={barkTex.normalMap}
           normalScale={barkNormalScale}
@@ -290,70 +395,37 @@ export function MeadowTree() {
         />
       </mesh>
 
-      {/* Primary & Secondary Boughs */}
-      {branchGeos.map((geo, idx) => (
-        <mesh key={idx} geometry={geo} castShadow receiveShadow>
-          <meshStandardMaterial
-            color="#71533e"
-            map={barkTex.map}
-            normalMap={barkTex.normalMap}
-            normalScale={barkNormalScale}
-            roughnessMap={barkTex.roughnessMap}
-          aoMap={barkTex.aoMap}
+      {/* Moos-Kissen am Nordfuß */}
+      <mesh geometry={mossGeo} receiveShadow>
+        <meshStandardMaterial
+          vertexColors
+          color="#5d8a49"
+          map={mossTex.map}
+          normalMap={mossTex.normalMap}
+          normalScale={mossNormalScale}
+          roughnessMap={mossTex.roughnessMap}
+          aoMap={mossTex.aoMap}
           aoMapIntensity={0.6}
-            roughness={0.93}
-            metalness={0.0}
-          />
-        </mesh>
-      ))}
+          roughness={0.95}
+          metalness={0.0}
+        />
+      </mesh>
 
-      {/* Organic Spreading Surface Roots */}
-      {rootGeos.map((geo, idx) => (
-        <mesh key={`root-${idx}`} geometry={geo} castShadow receiveShadow>
-          <meshStandardMaterial
-            color="#6b503c"
-            map={barkTex.map}
-            normalMap={barkTex.normalMap}
-            normalScale={barkNormalScale}
-            roughnessMap={barkTex.roughnessMap}
-          aoMap={barkTex.aoMap}
-          aoMapIntensity={0.6}
-            roughness={0.94}
-          />
-        </mesh>
-      ))}
-
-      {/* Gently Swaying Multi-Lobe Leaf Canopy */}
+      {/* Krone: instanzierte Cluster mit Tiefenstaffelung plus
+          Einzelblatt-Hülle, Wind/Gegenlicht im Shader */}
       <group ref={canopyGroupRef}>
-        {CANOPY_LOBES.map((lobe, idx) => (
-          <mesh
-            key={idx}
+        {lobeGeos.map((geo, variant) => (
+          <instancedMesh
+            key={variant}
             ref={(el) => {
-              lobeRefs.current[idx] = el;
+              lobeMeshRefs.current[variant] = el;
             }}
-            geometry={leafGeos[lobe.geoIndex]}
-            position={lobe.pos}
-            scale={lobe.scale}
+            args={[geo, lobeMaterial, HERO_LOBES.length]}
             castShadow
             receiveShadow
-          >
-            <meshPhysicalMaterial
-              vertexColors
-              color={lobe.color}
-              map={foliageTex.map}
-              normalMap={foliageTex.normalMap}
-              normalScale={foliageNormalScale}
-              roughnessMap={foliageTex.roughnessMap}
-              aoMap={foliageTex.aoMap}
-              aoMapIntensity={0.45}
-              roughness={0.8}
-              sheen={0.32}
-              sheenRoughness={0.72}
-              sheenColor={foliageSheenColor}
-              metalness={0.0}
-            />
-          </mesh>
+          />
         ))}
+        <mesh geometry={leafShellGeo} material={leafMaterial} receiveShadow />
       </group>
     </group>
   );

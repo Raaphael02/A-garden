@@ -220,6 +220,15 @@ export interface HouseCameraBoxCollider {
 }
 
 export const GARDEN_HOUSE_ROOF_PITCH = Math.PI / 4.75;
+
+// Sichtbare Konstruktionsmaße (Paket C): Dachüberstände und Sockel, an
+// denen Ziegelreihen, Sparrenköpfe, Rinnen und Fachwerk ausgerichtet sind.
+// Rein visuell — Kollisionen/Wegflächen bleiben unverändert.
+export const GARDEN_HOUSE_EAVE_OVERHANG_X = 0.3;
+export const GARDEN_HOUSE_GABLE_OVERHANG_Z = 0.26;
+export const GARDEN_HOUSE_ROOF_THICKNESS = 0.14;
+export const GARDEN_HOUSE_PLINTH_TOP_LOCAL_Y = 0.36;
+export const GARDEN_HOUSE_PORCH_RAIL_HEIGHT = 0.62;
 const ROOF_TAN_PITCH = Math.tan(GARDEN_HOUSE_ROOF_PITCH);
 
 function getGardenHouseRoofUndersideLocalY(worldX: number): number {

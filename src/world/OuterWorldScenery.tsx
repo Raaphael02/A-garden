@@ -19,6 +19,13 @@ import {
   createSculptedTreeTrunkGeometry,
   createWildflowerSprayGeometry,
 } from './organicGeometries';
+import {
+  InstancedBoxes,
+  Railing,
+  buildFoundationStoneLayout,
+  buildMossSkirtLayout,
+  currentArchitectureDetailTier,
+} from './architectureDetail';
 
 const N_BARK = new THREE.Vector2(0.85, 0.85);
 const N_FOLIAGE = new THREE.Vector2(0.45, 0.45);
@@ -47,7 +54,7 @@ const BIOME_PALETTES: Record<AreaId, BiomePalette> = {
     trunkB: '#dcd4c2',
     canopyColors: ['#5c8f49', '#6e9e54', '#7db05d', '#f0c4d0'],
     shrubColors: ['#57874b', '#679855', '#76a45e'],
-    flowerColors: ['#f8e08d', '#f5bfd0', '#ffffff', '#bfd8f8'],
+    flowerColors: ['#f8e08d', '#f5bfd0', '#f2efe8', '#bfd8f8'],
     stoneColors: ['#868c82', '#708469', '#94988d'],
     treeCount: 84,
     shrubCount: 72,
@@ -103,7 +110,7 @@ const BIOME_PALETTES: Record<AreaId, BiomePalette> = {
     trunkB: '#cfc6b6',
     canopyColors: ['#5f9452', '#70a45c', '#f0bfd0', '#8ab868'],
     shrubColors: ['#54894d', '#679c59', '#77a863'],
-    flowerColors: ['#f6c6d5', '#fae08a', '#c9e0fa', '#ffffff'],
+    flowerColors: ['#f6c6d5', '#fae08a', '#c9e0fa', '#f2efe8'],
     stoneColors: ['#9a9488', '#7e8976', '#a8a296'],
     treeCount: 78,
     shrubCount: 76,
@@ -117,7 +124,7 @@ const BIOME_PALETTES: Record<AreaId, BiomePalette> = {
     trunkB: '#856144',
     canopyColors: ['#5c8c48', '#6f9e52', '#81aa58', '#96b45c'],
     shrubColors: ['#517f47', '#618f52', '#709b59'],
-    flowerColors: ['#f8df8c', '#e6b89c', '#ffffff'],
+    flowerColors: ['#f8df8c', '#e6b89c', '#f2efe8'],
     stoneColors: ['#82897d', '#697f62', '#94988d'],
     treeCount: 92,
     shrubCount: 76,
@@ -159,7 +166,7 @@ const BIOME_PALETTES: Record<AreaId, BiomePalette> = {
     trunkB: '#7c5d46',
     canopyColors: ['#4c7a49', '#5a8b53', '#68985d', '#446d42'],
     shrubColors: ['#497746', '#568652', '#64935c'],
-    flowerColors: ['#cde6f5', '#f5e4ad', '#ffffff'],
+    flowerColors: ['#cde6f5', '#f5e4ad', '#f2efe8'],
     stoneColors: ['#818c86', '#697d72', '#949c96'],
     treeCount: 88,
     shrubCount: 76,
@@ -556,6 +563,45 @@ function DistantStoneRuinArch({
   crystalColor: string;
 }) {
   const y = getAreaHeight(areaId, x, z) - 0.08;
+  const detailTier = useMemo(() => currentArchitectureDetailTier(), []);
+  const ruinFoundation = useMemo(
+    () =>
+      [-1.45, 1.45].flatMap((px) =>
+        buildFoundationStoneLayout({
+          halfW: 0.29,
+          halfD: 0.29,
+          baseY: -0.04,
+          tier: detailTier,
+        }).map((stone) => ({
+          ...stone,
+          position: [
+            stone.position[0] + px,
+            stone.position[1],
+            stone.position[2],
+          ] as [number, number, number],
+        })),
+      ),
+    [detailTier],
+  );
+  const ruinMoss = useMemo(
+    () =>
+      [-1.45, 1.45].flatMap((px) =>
+        buildMossSkirtLayout({
+          halfW: 0.29,
+          halfD: 0.29,
+          baseY: 0,
+          tier: detailTier,
+        }).map((patch) => ({
+          ...patch,
+          position: [
+            patch.position[0] + px,
+            patch.position[1],
+            patch.position[2],
+          ] as [number, number, number],
+        })),
+      ),
+    [detailTier],
+  );
   const crystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.14, 0.34), []);
   useEffect(() => () => crystalGeo.dispose(), [crystalGeo]);
 
@@ -582,6 +628,21 @@ function DistantStoneRuinArch({
             roughness={0.92}
           />
         </mesh>
+        {/* Kapitellplatten auf den Pfeilern + Fundament/Moos */}
+        {[-1.45, 1.45].map((px, idx) => (
+          <mesh key={`ruin-capital-${idx}`} position={[px, 1.94, 0]} castShadow receiveShadow>
+            <boxGeometry args={[0.74, 0.12, 0.74]} />
+            <meshStandardMaterial
+              color="#a8a49a"
+              map={stoneTex.map}
+              normalMap={stoneTex.normalMap}
+              normalScale={N_STONE}
+              roughness={0.9}
+            />
+          </mesh>
+        ))}
+        <InstancedBoxes items={ruinFoundation} surface="stone" tint="#a8a296" roughness={0.94} />
+        <InstancedBoxes items={ruinMoss} surface="moss" tint="#7d9a66" roughness={0.96} castShadow={false} />
         <mesh position={[0, 2.02, 0]} castShadow receiveShadow>
           <boxGeometry args={[3.8, 0.38, 0.66]} />
           <meshStandardMaterial
@@ -663,9 +724,31 @@ function DistantHillPavilion({
             </mesh>
           );
         })}
+        {/* Geländer zwischen den Pfosten (eine Seite als Eingang offen) */}
+        {[0, 1, 2, 3, 4].map((i) => {
+          const midAng = ((i + 0.5) / 6) * Math.PI * 2;
+          return (
+            <group
+              key={`pav-rail-${i}`}
+              position={[Math.cos(midAng) * 1.6, 0.28, Math.sin(midAng) * 1.6]}
+              rotation={[0, -midAng, 0]}
+            >
+              <Railing length={1.8} height={0.72} color="#7c5b40" tier={currentArchitectureDetailTier()} />
+            </group>
+          );
+        })}
         <mesh position={[0, 2.95, 0]} castShadow>
           <coneGeometry args={[2.55, 1.25, 8]} />
           <meshStandardMaterial color={roofColor} roughness={0.78} />
+        </mesh>
+        {/* Laternenkette zur Dachunterseite (hing vorher frei) */}
+        <mesh position={[0, 2.52, 0]}>
+          <cylinderGeometry args={[0.014, 0.014, 0.42, 6]} />
+          <meshStandardMaterial color="#3c3730" roughness={0.45} metalness={0.7} />
+        </mesh>
+        <mesh position={[0, 2.36, 0]} castShadow>
+          <coneGeometry args={[0.2, 0.12, 10]} />
+          <meshStandardMaterial color="#4a3b2c" roughness={0.6} metalness={0.4} />
         </mesh>
         <mesh position={[0, 2.22, 0]}>
           <sphereGeometry args={[0.16, 12, 10]} />

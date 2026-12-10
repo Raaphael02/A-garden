@@ -14,6 +14,7 @@ const WEATHERS: EffectiveWeatherMode[] = [
   'rain',
   'heavy-rain',
   'thunderstorm',
+  'snow',
 ];
 
 describe('getColorGradeParams', () => {
@@ -27,11 +28,11 @@ describe('getColorGradeParams', () => {
         expect(params.vignetteStrength).toBeGreaterThanOrEqual(0);
         expect(params.vignetteStrength).toBeLessThanOrEqual(0.35);
         expect(params.saturation).toBeGreaterThanOrEqual(0.8);
-        expect(params.saturation).toBeLessThanOrEqual(1.1);
+        expect(params.saturation).toBeLessThanOrEqual(1.06);
         expect(params.warmth).toBeGreaterThanOrEqual(-1);
         expect(params.warmth).toBeLessThanOrEqual(1);
         expect(params.contrast).toBeGreaterThanOrEqual(0.95);
-        expect(params.contrast).toBeLessThanOrEqual(1.06);
+        expect(params.contrast).toBeLessThanOrEqual(1.04);
       }
     }
   });

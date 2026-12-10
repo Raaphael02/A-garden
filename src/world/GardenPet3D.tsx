@@ -30,7 +30,23 @@ import {
   getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
 } from './atmosphereCatalog';
-import { getBlinkFactor, getEyeScaleY } from './microMotion';
+import {
+  createGaitWeightShift,
+  getBreathScale,
+  sampleGaitWeightShift,
+  getIndividualVariation,
+  hashStringSeed,
+  stepFollowThrough,
+  type FollowThroughState,
+} from './microMotion';
+import {
+  AnimalCoatFlakes,
+  AnimalEyes,
+  AnimalWhiskers,
+  tintCoatColor,
+  type PupilShape,
+} from './animalDetail';
+import { getGraphicsCapabilities } from '../core/graphics';
 import {
   POND_CENTER,
   WHISPERING_BROOK_WATERFALL_POOL,
@@ -42,6 +58,7 @@ import {
 import { sampleDuckSwim, type DuckSwimSample } from './waterLife';
 import {
   autonomousWeights,
+  getGaitProfile,
   pickAutonomousState,
   sampleFeedingPose,
   shouldSeekSleep,
@@ -104,6 +121,18 @@ export function GardenPet3D({
   const earRightRef = useRef<THREE.Mesh>(null);
   const wingLeftRef = useRef<THREE.Mesh>(null);
   const wingRightRef = useRef<THREE.Mesh>(null);
+  const legRefs = useRef<Array<THREE.Group | null>>([]);
+  const variation = useMemo(
+    () => getIndividualVariation(hashStringSeed(companion.id)),
+    [companion.id],
+  );
+  const individualSeed = useMemo(
+    () => hashStringSeed(companion.id),
+    [companion.id],
+  );
+  const gaitShift = useMemo(() => createGaitWeightShift(), []);
+  const earSpring = useRef<FollowThroughState>({ value: 0, velocity: 0 });
+  const tailSpring = useRef<FollowThroughState>({ value: 0, velocity: 0 });
 
   const interactWithPet = useGameStore((s) => s.interactWithPet);
 
@@ -841,7 +870,7 @@ export function GardenPet3D({
 
     group.position.set(pet.x, floatY, pet.z);
     group.rotation.y = pet.rotY;
-    group.scale.setScalar(stageScale);
+    group.scale.setScalar(stageScale * variation.scale);
 
     updatePetRuntimeState(
       companion.id,
@@ -962,7 +991,12 @@ export function GardenPet3D({
           );
         }
       } else {
-        const idleBreath = Math.sin(t * 2.8) * 0.015;
+        const idleBreath =
+          (getBreathScale(
+            t,
+            getGaitProfile(companion.type).breathsPerMinute * variation.breathRate,
+            0.015,
+          ) - 1);
         scaleY = 1.0 + idleBreath;
         scaleX = 1.0 - idleBreath * 0.5;
         scaleZ = 1.0 - idleBreath * 0.5;
@@ -971,6 +1005,40 @@ export function GardenPet3D({
       }
     }
 
+    // Gewichtsverlagerung: Rumpf rollt/nickt zur Standbeinseite, Hüfte
+    // wandert seitlich; Kopf stabilisiert gegenphasig (siehe unten).
+    const gaitIntensity =
+      speed > 0 && pet.state !== 'sleep' ? Math.min(1, speed / 0.9) : 0;
+    sampleGaitWeightShift(
+      pet.animPhase + variation.gaitPhaseOffset,
+      gaitIntensity * getGaitProfile(companion.type).weightShiftScale * 0.75,
+      gaitShift,
+    );
+    if (gaitIntensity > 0) {
+      body.rotation.z += gaitShift.roll;
+      body.rotation.x += gaitShift.pitch;
+      body.rotation.y = gaitShift.shoulderYaw;
+      body.position.x = gaitShift.hipSway;
+      body.position.y += gaitShift.verticalBob;
+    } else {
+      body.rotation.y = THREE.MathUtils.damp(body.rotation.y, 0, 6, delta);
+      body.position.x = THREE.MathUtils.damp(body.position.x, 0, 6, delta);
+    }
+    // Beine: diagonale Trab-Paare (Katze/Hund), Watschelschritte (Ente).
+    for (let li = 0; li < legRefs.current.length; li++) {
+      const leg = legRefs.current[li];
+      if (!leg) continue;
+      const diagonal = li === 0 || li === 3 ? 0 : Math.PI;
+      const swing =
+        gaitIntensity > 0
+          ? Math.sin(pet.animPhase + diagonal) *
+            getGaitProfile(companion.type).legSwing *
+            gaitIntensity
+          : 0;
+      leg.rotation.x = THREE.MathUtils.damp(leg.rotation.x, swing, 18, delta);
+    }
+    scaleX *= variation.bulk;
+    scaleZ *= variation.bulk;
     body.scale.x = THREE.MathUtils.damp(body.scale.x, scaleX, 14, delta);
     body.scale.y = THREE.MathUtils.damp(body.scale.y, scaleY, 14, delta);
     body.scale.z = THREE.MathUtils.damp(body.scale.z, scaleZ, 14, delta);
@@ -984,15 +1052,21 @@ export function GardenPet3D({
           : pet.state === 'sleep'
             ? 0.03
             : 0.16;
-      tailRef.current.rotation.y = Math.sin(t * wagSpeed + pet.animPhase) * wagAmp;
+      const tailTarget =
+        Math.sin(t * wagSpeed + pet.animPhase) * wagAmp + gaitShift.roll * 1.6;
+      tailRef.current.rotation.y = stepFollowThrough(
+        tailSpring.current, tailTarget, 70, 8.5, delta,
+      );
     }
     if (earLeftRef.current && earRightRef.current) {
       const earTwitch =
         pet.state === 'sleep'
           ? 0.25
           : Math.sin(t * 4.2 + pet.animPhase * 0.3) * 0.07;
-      earLeftRef.current.rotation.x = -0.1 + earTwitch;
-      earRightRef.current.rotation.x = -0.1 - earTwitch * 0.7;
+      const earTarget = earTwitch - gaitShift.pitch * 1.8 - bounce * 0.55;
+      const earLag = stepFollowThrough(earSpring.current, earTarget, 55, 7, delta);
+      earLeftRef.current.rotation.x = -0.1 + earLag;
+      earRightRef.current.rotation.x = -0.1 - earLag * 0.7;
     }
     if (wingLeftRef.current && wingRightRef.current) {
       const flap =
@@ -1007,7 +1081,7 @@ export function GardenPet3D({
     }
 
     if (headRef.current) {
-      const headScale = growthStage === 'juvenile' ? 1.15 : 1.0;
+      const headScale = (growthStage === 'juvenile' ? 1.15 : 1.0) * variation.headScale;
       headRef.current.scale.setScalar(headScale);
       const dxP = characterMotionState.x - pet.x;
       const dzP = characterMotionState.z - pet.z;
@@ -1066,14 +1140,21 @@ export function GardenPet3D({
       );
       headRef.current.rotation.z = THREE.MathUtils.damp(
         headRef.current.rotation.z,
-        targetHeadRoll,
+        targetHeadRoll + gaitShift.headCounterRoll,
         6,
         delta,
       );
+      headRef.current.position.y =
+        (companion.type === 'rabbit' ? 0.315
+          : companion.type === 'cat' ? 0.295
+          : companion.type === 'dog' ? 0.335
+          : companion.type === 'hedgehog' ? 0.105
+          : 0.285) + gaitShift.headBob;
     }
   });
 
   const coatVariant = companion.coatVariant ?? 0;
+  const tint = (c: string) => tintCoatColor(c, individualSeed);
 
   return (
     <group ref={groupRef} position={initialPosition} onClick={handlePetClick}>
@@ -1088,27 +1169,33 @@ export function GardenPet3D({
             headRef={headRef}
             earLeftRef={earLeftRef}
             earRightRef={earRightRef}
-            coatColor={RABBIT_COATS[coatVariant % RABBIT_COATS.length]}
+            coatColor={tint(RABBIT_COATS[coatVariant % RABBIT_COATS.length])}
+            seed={individualSeed}
           />
         )}
         {companion.type === 'cat' && (
           <CatMesh
             headRef={headRef}
             tailRef={tailRef}
-            coatColor={CAT_COATS[coatVariant % CAT_COATS.length]}
+            coatColor={tint(CAT_COATS[coatVariant % CAT_COATS.length])}
+            seed={individualSeed}
+            legRefs={legRefs}
           />
         )}
         {companion.type === 'dog' && (
           <DogMesh
             headRef={headRef}
             tailRef={tailRef}
-            coatColor={DOG_COATS[coatVariant % DOG_COATS.length]}
+            coatColor={tint(DOG_COATS[coatVariant % DOG_COATS.length])}
+            seed={individualSeed}
+            legRefs={legRefs}
           />
         )}
         {companion.type === 'hedgehog' && (
           <HedgehogMesh
             headRef={headRef}
-            coatColor={HEDGEHOG_COATS[coatVariant % HEDGEHOG_COATS.length]}
+            coatColor={tint(HEDGEHOG_COATS[coatVariant % HEDGEHOG_COATS.length])}
+            seed={individualSeed}
           />
         )}
         {companion.type === 'duck' && (
@@ -1116,13 +1203,20 @@ export function GardenPet3D({
             headRef={headRef}
             wingLeftRef={wingLeftRef}
             wingRightRef={wingRightRef}
-            bodyColor={DUCK_BODY_COATS[coatVariant % DUCK_BODY_COATS.length]}
-            headColor={DUCK_HEAD_COATS[coatVariant % DUCK_HEAD_COATS.length]}
+            bodyColor={tint(DUCK_BODY_COATS[coatVariant % DUCK_BODY_COATS.length])}
+            seed={individualSeed}
+            legRefs={legRefs}
+            headColor={tint(DUCK_HEAD_COATS[coatVariant % DUCK_HEAD_COATS.length])}
           />
         )}
       </group>
     </group>
   );
+}
+
+function radialSegs(): number {
+  const caps = getGraphicsCapabilities();
+  return caps.isSoftwareGl ? 16 : caps.isMobile ? 22 : 30;
 }
 
 function createRabbitBodyGeometry(): THREE.BufferGeometry {
@@ -1135,7 +1229,7 @@ function createRabbitBodyGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.095, 0.14),
     new THREE.Vector2(0.0, 0.165),
   ];
-  const g = new THREE.LatheGeometry(pts, 18);
+  const g = new THREE.LatheGeometry(pts, radialSegs());
   g.scale(0.95, 1.0, 0.88);
   g.rotateX(Math.PI * 0.42);
   g.computeVertexNormals();
@@ -1152,7 +1246,7 @@ function createRabbitEarGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.014, 0.205),
     new THREE.Vector2(0.0, 0.218),
   ];
-  const g = new THREE.LatheGeometry(pts, 14);
+  const g = new THREE.LatheGeometry(pts, Math.max(14, radialSegs() - 6));
   g.scale(1.0, 1.0, 0.48);
   g.computeVertexNormals();
   return g;
@@ -1182,7 +1276,7 @@ function createCatBodyGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.096, 0.16),
     new THREE.Vector2(0.0, 0.185),
   ];
-  const g = new THREE.LatheGeometry(pts, 18);
+  const g = new THREE.LatheGeometry(pts, radialSegs());
   g.scale(0.92, 1.0, 0.96);
   g.rotateX(Math.PI / 2);
   g.computeVertexNormals();
@@ -1246,7 +1340,7 @@ function createDogBodyGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.125, 0.18),
     new THREE.Vector2(0.0, 0.215),
   ];
-  const g = new THREE.LatheGeometry(pts, 18);
+  const g = new THREE.LatheGeometry(pts, radialSegs());
   g.scale(0.94, 1.0, 0.98);
   g.rotateX(Math.PI / 2);
   g.computeVertexNormals();
@@ -1329,7 +1423,7 @@ function createHedgehogHeadGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.024, 0.095),
     new THREE.Vector2(0.0, 0.11),
   ];
-  const g = new THREE.LatheGeometry(pts, 16);
+  const g = new THREE.LatheGeometry(pts, radialSegs());
   g.scale(0.95, 1.0, 0.88);
   g.rotateX(Math.PI / 2 + 0.08);
   g.computeVertexNormals();
@@ -1348,7 +1442,7 @@ function createDuckBodyGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.052, 0.165),
     new THREE.Vector2(0.0, 0.178),
   ];
-  const g = new THREE.LatheGeometry(pts, 18);
+  const g = new THREE.LatheGeometry(pts, radialSegs());
   g.scale(0.92, 1.0, 0.82);
   g.rotateX(Math.PI / 2 - 0.12);
   g.computeVertexNormals();
@@ -1382,7 +1476,7 @@ function createDuckBillGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.024, 0.072),
     new THREE.Vector2(0.0, 0.086),
   ];
-  const g = new THREE.LatheGeometry(pts, 14);
+  const g = new THREE.LatheGeometry(pts, Math.max(14, radialSegs() - 6));
   g.scale(1.08, 1.0, 0.42);
   g.rotateX(Math.PI / 2);
   g.computeVertexNormals();
@@ -1433,62 +1527,28 @@ function PetEyes({
   z,
   spacing = 0.05,
   irisColor = '#3f2e22',
+  seed = 1,
+  pupilShape = 'round',
+  radius = 0.019,
 }: {
   y: number;
   z: number;
   spacing?: number;
   irisColor?: string;
+  seed?: number;
+  pupilShape?: PupilShape;
+  radius?: number;
 }) {
-  const eyeRefs = useRef<Array<THREE.Group | null>>([]);
-  // Deterministischer Seed aus der Augen-Geometrie, damit Arten nicht
-  // synchron blinzeln (reine Kosmetik, keine Spielmechanik).
-  const blinkSeed = Math.round((y * 1000 + z * 100 + spacing * 10000) * 37);
-  useFrame(({ clock }) => {
-    const scaleY = getEyeScaleY(
-      getBlinkFactor(clock.elapsedTime, blinkSeed),
-    );
-    for (const eye of eyeRefs.current) {
-      if (eye) eye.scale.y = scaleY;
-    }
-  });
   return (
-    <>
-      {[-spacing, spacing].map((x, idx) => (
-        <group
-          key={idx}
-          position={[x, y, z]}
-          ref={(node) => {
-            eyeRefs.current[idx] = node;
-          }}
-        >
-          {/* Iris rim */}
-          <mesh scale={[1, 1, 0.85]}>
-            <sphereGeometry args={[0.019, 12, 10]} />
-            <meshPhysicalMaterial
-              color={irisColor}
-              roughness={0.22}
-              clearcoat={0.7}
-              clearcoatRoughness={0.14}
-            />
-          </mesh>
-          {/* Dark glossy pupil */}
-          <mesh position={[0, 0, 0.0055]}>
-            <sphereGeometry args={[0.0135, 10, 10]} />
-            <meshPhysicalMaterial
-              color="#14100d"
-              roughness={0.08}
-              clearcoat={1.0}
-              clearcoatRoughness={0.06}
-            />
-          </mesh>
-          {/* Crisp specular catchlight */}
-          <mesh position={[0.0045, 0.0055, 0.0165]}>
-            <sphereGeometry args={[0.0045, 8, 8]} />
-            <meshBasicMaterial color="#ffffff" />
-          </mesh>
-        </group>
-      ))}
-    </>
+    <AnimalEyes
+      y={y}
+      z={z}
+      spacing={spacing}
+      irisColor={irisColor}
+      seed={seed}
+      pupilShape={pupilShape}
+      radius={radius}
+    />
   );
 }
 
@@ -1497,11 +1557,13 @@ function RabbitMesh({
   earLeftRef,
   earRightRef,
   coatColor = '#f5f0e4',
+  seed = 1,
 }: {
   headRef: React.RefObject<THREE.Group | null>;
   earLeftRef: React.RefObject<THREE.Mesh | null>;
   earRightRef: React.RefObject<THREE.Mesh | null>;
   coatColor?: string;
+  seed?: number;
 }) {
   const furTex = useMemo(() => getProceduralTextureSet('fur', 2, 2), []);
   const bank = useMemo(() => getPetGeometryBank(), []);
@@ -1521,6 +1583,7 @@ function RabbitMesh({
         />
       </mesh>
 
+      <AnimalCoatFlakes radii={[0.145, 0.14, 0.17]} position={[0, 0.165, -0.01]} color={coatColor} seed={seed} flakeLength={0.04} />
       {/* Soft cream belly patch */}
       <mesh position={[0, 0.11, 0.04]} scale={[0.75, 0.82, 0.85]}>
         <sphereGeometry args={[0.11, 12, 10]} />
@@ -1555,7 +1618,7 @@ function RabbitMesh({
       <group ref={headRef} position={[0, 0.315, 0.12]}>
         {/* Sculpted rabbit cranium & full cheeks */}
         <mesh scale={[1.02, 0.94, 1.1]} castShadow>
-          <sphereGeometry args={[0.114, 16, 14]} />
+          <sphereGeometry args={[0.114, 26, 20]} />
           <meshPhysicalMaterial
             color={coatColor}
             normalMap={furTex.normalMap}
@@ -1574,12 +1637,13 @@ function RabbitMesh({
           <sphereGeometry args={[0.048, 10, 8]} />
           <meshPhysicalMaterial color="#faf6ee" roughness={0.88} sheen={0.35} />
         </mesh>
-        <PetEyes y={0.022} z={0.098} spacing={0.052} irisColor="#4d3228" />
+        <PetEyes y={0.022} z={0.098} spacing={0.052} irisColor="#4d3228" seed={seed} pupilShape="horizontal" />
         <mesh position={[0, -0.006, 0.122]} scale={[1.15, 0.82, 0.8]}>
           <sphereGeometry args={[0.015, 10, 8]} />
           <meshPhysicalMaterial color="#e69da6" roughness={0.35} clearcoat={0.35} />
         </mesh>
 
+        <AnimalWhiskers position={[0, -0.012, 0.105]} length={0.085} />
         {/* Sculpted pinched ears with soft pink inner shell */}
         <mesh
           ref={earLeftRef}
@@ -1632,7 +1696,7 @@ function RabbitMesh({
       {/* Fluffy pom-pom tail */}
       <mesh geometry={bank.rabbitTail} position={[0, 0.145, -0.185]} castShadow>
         <meshPhysicalMaterial
-          color="#ffffff"
+          color="#f1e8d8"
           normalMap={furTex.normalMap}
           normalScale={PET_FUR_NORMAL_SCALE}
           roughness={0.92}
@@ -1647,10 +1711,14 @@ function CatMesh({
   headRef,
   tailRef,
   coatColor = '#df8c3d',
+  seed = 1,
+  legRefs,
 }: {
   headRef: React.RefObject<THREE.Group | null>;
   tailRef: React.RefObject<THREE.Mesh | null>;
   coatColor?: string;
+  seed?: number;
+  legRefs?: React.RefObject<Array<THREE.Group | null>>;
 }) {
   const furTex = useMemo(() => getProceduralTextureSet('fur', 2, 2), []);
   const bank = useMemo(() => getPetGeometryBank(), []);
@@ -1671,6 +1739,7 @@ function CatMesh({
         />
       </mesh>
 
+      <AnimalCoatFlakes radii={[0.11, 0.105, 0.185]} position={[0, 0.175, -0.01]} color={coatColor} seed={seed} flakeLength={0.034} />
       {/* Cream bib chest */}
       <mesh position={[0, 0.155, 0.125]} scale={[0.78, 0.85, 0.72]}>
         <sphereGeometry args={[0.09, 12, 10]} />
@@ -1684,7 +1753,13 @@ function CatMesh({
         [-0.074, 0.075, -0.11],
         [0.074, 0.075, -0.11],
       ].map(([x, y, z], idx) => (
-        <group key={idx} position={[x, y, z]}>
+        <group
+          key={idx}
+          position={[x, y, z]}
+          ref={(node) => {
+            if (legRefs) legRefs.current[idx] = node;
+          }}
+        >
           <mesh castShadow>
             <capsuleGeometry args={[0.029, 0.082, 8, 10]} />
             <meshPhysicalMaterial
@@ -1714,7 +1789,7 @@ function CatMesh({
 
       <group ref={headRef} position={[0, 0.295, 0.155]}>
         <mesh scale={[1.06, 0.94, 0.98]} castShadow>
-          <sphereGeometry args={[0.108, 16, 14]} />
+          <sphereGeometry args={[0.108, 26, 20]} />
           <meshPhysicalMaterial
             color={coatColor}
             map={furTex.map}
@@ -1734,11 +1809,18 @@ function CatMesh({
           <sphereGeometry args={[0.034, 10, 8]} />
           <meshPhysicalMaterial color="#faeed7" roughness={0.82} sheen={0.35} />
         </mesh>
-        <PetEyes y={0.018} z={0.088} spacing={0.044} irisColor="#5c8a47" />
+        <PetEyes y={0.018} z={0.088} spacing={0.044} irisColor="#5c8a47" seed={seed} pupilShape="slit" radius={0.021} />
         <mesh position={[0, -0.01, 0.11]} scale={[1.1, 0.8, 0.7]}>
           <sphereGeometry args={[0.014, 10, 8]} />
           <meshPhysicalMaterial color="#e09498" roughness={0.36} clearcoat={0.4} />
         </mesh>
+        {[-0.03, 0, 0.03].map((x) => (
+          <mesh key={x} position={[x, 0.082, 0.07]} rotation={[0.5, 0, x * 4]} scale={[0.35, 1, 0.3]}>
+            <capsuleGeometry args={[0.008, 0.03, 4, 8]} />
+            <meshStandardMaterial color="#4a3826" roughness={0.85} transparent opacity={0.38} />
+          </mesh>
+        ))}
+        <AnimalWhiskers position={[0, -0.018, 0.1]} length={0.11} />
         {/* Sculpted beveled feline ears */}
         <mesh
           geometry={bank.catEar}
@@ -1804,10 +1886,14 @@ function DogMesh({
   headRef,
   tailRef,
   coatColor = '#e4ae74',
+  seed = 1,
+  legRefs,
 }: {
   headRef: React.RefObject<THREE.Group | null>;
   tailRef: React.RefObject<THREE.Mesh | null>;
   coatColor?: string;
+  seed?: number;
+  legRefs?: React.RefObject<Array<THREE.Group | null>>;
 }) {
   const furTex = useMemo(() => getProceduralTextureSet('fur', 2, 2), []);
   const bank = useMemo(() => getPetGeometryBank(), []);
@@ -1835,7 +1921,13 @@ function DogMesh({
         [-0.086, 0.085, -0.13],
         [0.086, 0.085, -0.13],
       ].map(([x, y, z], idx) => (
-        <group key={idx} position={[x, y, z]}>
+        <group
+          key={idx}
+          position={[x, y, z]}
+          ref={(node) => {
+            if (legRefs) legRefs.current[idx] = node;
+          }}
+        >
           <mesh castShadow>
             <capsuleGeometry args={[0.036, 0.09, 8, 10]} />
             <meshPhysicalMaterial
@@ -1853,6 +1945,7 @@ function DogMesh({
         </group>
       ))}
 
+      <AnimalCoatFlakes radii={[0.135, 0.13, 0.21]} position={[0, 0.2, -0.01]} color={coatColor} seed={seed} flakeLength={0.042} />
       {/* Green collar & gold tag */}
       <mesh position={[0, 0.245, 0.145]} rotation={[Math.PI / 2.2, 0, 0]}>
         <torusGeometry args={[0.128, 0.017, 8, 18]} />
@@ -1865,7 +1958,7 @@ function DogMesh({
 
       <group ref={headRef} position={[0, 0.335, 0.17]}>
         <mesh scale={[1.02, 0.96, 1.04]} castShadow>
-          <sphereGeometry args={[0.126, 16, 14]} />
+          <sphereGeometry args={[0.126, 26, 20]} />
           <meshPhysicalMaterial
             color={coatColor}
             map={furTex.map}
@@ -1887,12 +1980,13 @@ function DogMesh({
             sheen={0.32}
           />
         </mesh>
-        <PetEyes y={0.028} z={0.106} spacing={0.052} irisColor="#4c311e" />
+        <PetEyes y={0.028} z={0.106} spacing={0.052} irisColor="#4c311e" seed={seed} radius={0.02} />
         {/* Moist black nose */}
         <mesh position={[0, -0.008, 0.165]} scale={[1.22, 0.86, 0.9]}>
           <sphereGeometry args={[0.021, 10, 8]} />
           <meshPhysicalMaterial color="#231c18" roughness={0.18} clearcoat={0.75} />
         </mesh>
+        <AnimalWhiskers position={[0, -0.03, 0.14]} length={0.07} color="#d8c9ae" />
         {/* Sculpted rounded drooping retriever ears */}
         <mesh
           geometry={bank.dogEar}
@@ -1941,9 +2035,11 @@ function DogMesh({
 function HedgehogMesh({
   headRef,
   coatColor = '#7d522d',
+  seed = 1,
 }: {
   headRef: React.RefObject<THREE.Group | null>;
   coatColor?: string;
+  seed?: number;
 }) {
   const furTex = useMemo(() => getProceduralTextureSet('fur', 2, 2), []);
   const bank = useMemo(() => getPetGeometryBank(), []);
@@ -1961,6 +2057,7 @@ function HedgehogMesh({
           roughness={0.94}
         />
       </mesh>
+      <AnimalCoatFlakes radii={[0.15, 0.13, 0.175]} position={[0, 0.125, -0.025]} color={coatColor} seed={seed} flakeLength={0.045} kind="quill" topOnly={-0.05} />
       {/* Cream underbelly & 4 tiny paws */}
       <mesh position={[0, 0.055, -0.01]} scale={[0.92, 0.45, 1.08]}>
         <sphereGeometry args={[0.115, 12, 10]} />
@@ -1996,7 +2093,7 @@ function HedgehogMesh({
           <sphereGeometry args={[0.024, 8, 8]} />
           <meshStandardMaterial color="#c9a882" roughness={0.84} />
         </mesh>
-        <PetEyes y={0.026} z={0.058} spacing={0.04} irisColor="#231814" />
+        <PetEyes y={0.026} z={0.058} spacing={0.04} irisColor="#231814" seed={seed} radius={0.016} />
         <mesh position={[0, -0.008, 0.108]}>
           <sphereGeometry args={[0.017, 10, 8]} />
           <meshPhysicalMaterial color="#231b17" roughness={0.2} clearcoat={0.65} />
@@ -2012,12 +2109,16 @@ function DuckMesh({
   wingRightRef,
   bodyColor = '#f6e9c8',
   headColor = '#4a7b56',
+  seed = 1,
+  legRefs,
 }: {
   headRef: React.RefObject<THREE.Group | null>;
   wingLeftRef: React.RefObject<THREE.Mesh | null>;
   wingRightRef: React.RefObject<THREE.Mesh | null>;
   bodyColor?: string;
   headColor?: string;
+  seed?: number;
+  legRefs?: React.RefObject<Array<THREE.Group | null>>;
 }) {
   const furTex = useMemo(() => getProceduralTextureSet('fur', 2, 2), []);
   const bank = useMemo(() => getPetGeometryBank(), []);
@@ -2035,9 +2136,16 @@ function DuckMesh({
           sheen={0.36}
         />
       </mesh>
+      <AnimalCoatFlakes radii={[0.12, 0.105, 0.19]} position={[0, 0.155, -0.01]} color={bodyColor} seed={seed} flakeLength={0.04} kind="feather" />
       {/* Orange legs & webbed feet */}
       {[-0.048, 0.048].map((x, idx) => (
-        <group key={idx} position={[x, 0, 0.01]}>
+        <group
+          key={idx}
+          position={[x, 0, 0.01]}
+          ref={(node) => {
+            if (legRefs) legRefs.current[idx] = node;
+          }}
+        >
           <mesh position={[0, 0.036, 0]}>
             <cylinderGeometry args={[0.012, 0.01, 0.065, 8]} />
             <meshStandardMaterial color="#e07d2b" roughness={0.55} />
@@ -2099,7 +2207,7 @@ function DuckMesh({
         </mesh>
         {/* Iridescent mallard head */}
         <mesh scale={[0.96, 0.94, 1.06]} castShadow>
-          <sphereGeometry args={[0.086, 14, 12]} />
+          <sphereGeometry args={[0.086, 24, 18]} />
           <meshPhysicalMaterial
             color={headColor}
             normalMap={furTex.normalMap}
@@ -2109,11 +2217,17 @@ function DuckMesh({
             iridescence={0.36}
           />
         </mesh>
-        <PetEyes y={0.02} z={0.068} spacing={0.04} irisColor="#231a15" />
+        <PetEyes y={0.02} z={0.068} spacing={0.04} irisColor="#3d2c1c" seed={seed} radius={0.017} />
         {/* Sculpted smooth curved duck bill */}
         <mesh geometry={bank.duckBill} position={[0, -0.014, 0.068]} castShadow>
           <meshPhysicalMaterial color="#e89432" roughness={0.38} clearcoat={0.32} />
         </mesh>
+        {[-0.014, 0.014].map((x) => (
+          <mesh key={x} position={[x, 0.002, 0.1]} scale={[1, 0.6, 1.4]}>
+            <sphereGeometry args={[0.004, 8, 6]} />
+            <meshStandardMaterial color="#8a5518" roughness={0.6} />
+          </mesh>
+        ))}
       </group>
     </group>
   );

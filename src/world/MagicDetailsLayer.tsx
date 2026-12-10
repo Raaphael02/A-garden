@@ -1,5 +1,5 @@
 /* eslint-disable react-hooks/immutability -- R3F scene component: materials are created once (useMemo) and mutated imperatively in useFrame. */
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGameStore } from '../state/useGameStore';
@@ -12,15 +12,25 @@ import {
 } from './atmosphereCatalog';
 import { getAreaHeight } from './terrainMath';
 import { microHash } from './microMotion';
+import {
+  buildSpiderwebDewPoints,
+  buildSpiderwebSegments,
+  getSpiderwebPlacementsForArea,
+  resolveSpiderwebPlacement,
+} from './spiderwebPlacements';
 
 /**
  * Dezente Magie- und Naturdetails:
- * - Spinnweben mit Tautropfen zwischen Ästen/Zäunen (morgens am
- *   sichtbarsten, wenn Tau und Gegenlicht zusammenkommen).
+ * - Spinnweben nur an explizit verankerten, wenig genutzten Stellen
+ *   (Gebäudeecken, Balkenwinkel, Astgabeln – siehe
+ *   spiderwebPlacements.ts; keine Zufallsstreuung, höchstens zwei
+ *   Netze pro Area). Tautropfen nur an natürlich feuchten Standorten
+ *   und morgens/nach Regen sichtbar.
  * - Biolumineszierende Pilzgruppen, die erst in der Dämmerung/Nacht
  *   sanft aufleuchten – kein Partikel-Feuerwerk, nur ein ruhiges Glimmen.
- * Positionen sind deterministisch pro Gebiet gestreut und folgen der
- * Geländehöhe; Innenräume (Gewächshaus/Baumhaus) bleiben außen vor.
+ * Pilze bleiben in Innenräumen (Gewächshaus/Baumhaus-Deck) außen vor;
+ * die verankerten Netze dort (Gewächshaus-Säule, unter dem Deck)
+ * sind dagegen standortgerecht.
  */
 
 const INDOOR_AREAS: ReadonlySet<AreaId> = new Set(['greenhouse', 'treehouse']);
@@ -48,48 +58,15 @@ function scatterSpots(areaId: AreaId, count: number, seedBase: number): DetailSp
   return spots;
 }
 
-/** Spinnwebe: Radialfäden + konzentrische Bögen als Liniengeometrie. */
-function createSpiderwebGeometry(radius: number): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const spokes = 9;
-  const rings = 5;
-  const sag = (r: number, a: number) =>
-    -Math.sin(((a % (Math.PI * 2)) / spokes) * Math.PI) * 0.012 * (r / radius);
-  for (let s = 0; s < spokes; s++) {
-    const a = (s / spokes) * Math.PI * 2;
-    positions.push(0, 0, 0, Math.cos(a) * radius, Math.sin(a) * radius, 0);
-  }
-  for (let ring = 1; ring <= rings; ring++) {
-    const r = (ring / rings) * radius;
-    const segments = spokes * 4;
-    for (let i = 0; i < segments; i++) {
-      const a1 = (i / segments) * Math.PI * 2;
-      const a2 = ((i + 1) / segments) * Math.PI * 2;
-      positions.push(
-        Math.cos(a1) * r,
-        Math.sin(a1) * r + sag(r, a1),
-        0,
-        Math.cos(a2) * r,
-        Math.sin(a2) * r + sag(r, a2),
-        0,
-      );
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute(
-    'position',
-    new THREE.Float32BufferAttribute(positions, 3),
-  );
-  return geometry;
-}
-
 function Spiderwebs({ areaId }: { areaId: AreaId }) {
   const webMaterial = useMemo(
     () =>
       new THREE.LineBasicMaterial({
-        color: '#e8f2f4',
+        // Kein Reinweiß: Linien sind unbeleuchtet und würden sonst
+        // nachts/im Gegenlicht wie Leuchtfäden wirken.
+        color: '#dfe9ea',
         transparent: true,
-        opacity: 0.35,
+        opacity: 0.22,
         depthWrite: false,
       }),
     [],
@@ -97,39 +74,61 @@ function Spiderwebs({ areaId }: { areaId: AreaId }) {
   const dewMaterial = useMemo(
     () =>
       new THREE.PointsMaterial({
-        color: '#ffffff',
-        size: 0.016,
+        color: '#eaf4f6',
+        size: 0.013,
         transparent: true,
-        opacity: 0.7,
+        opacity: 0,
         depthWrite: false,
         sizeAttenuation: true,
       }),
     [],
   );
   const frame = useMemo(() => createAtmosphereFrameState(), []);
-  const webs = useMemo(() => {
-    const spots = scatterSpots(areaId, 6, 41);
-    return spots.map((spot, i) => {
-      const radius = 0.34 * spot.scale;
-      const dewPositions: number[] = [];
-      for (let d = 0; d < 26; d++) {
-        const a = microHash(i * 31 + 7, d * 2) * Math.PI * 2;
-        const r = Math.sqrt(microHash(i * 31 + 7, d * 2 + 1)) * radius;
-        dewPositions.push(Math.cos(a) * r, Math.sin(a) * r, 0.004);
+  const webs = useMemo(
+    () =>
+      getSpiderwebPlacementsForArea(areaId).map((placement) => {
+        const resolved = resolveSpiderwebPlacement(placement, getAreaHeight);
+        const positions: number[] = [];
+        for (const [a, b] of buildSpiderwebSegments(resolved)) {
+          positions.push(a.x, a.y, a.z, b.x, b.y, b.z);
+        }
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute(
+          'position',
+          new THREE.Float32BufferAttribute(positions, 3),
+        );
+        const dewPoints = buildSpiderwebDewPoints(resolved);
+        let dewGeometry: THREE.BufferGeometry | null = null;
+        if (dewPoints.length > 0) {
+          dewGeometry = new THREE.BufferGeometry();
+          dewGeometry.setAttribute(
+            'position',
+            new THREE.Float32BufferAttribute(
+              dewPoints.flatMap((point) => [point.x, point.y, point.z]),
+              3,
+            ),
+          );
+        }
+        return { id: placement.id, geometry, dewGeometry };
+      }),
+    [areaId],
+  );
+
+  useEffect(() => {
+    return () => {
+      for (const web of webs) {
+        web.geometry.dispose();
+        web.dewGeometry?.dispose();
       }
-      const dewGeometry = new THREE.BufferGeometry();
-      dewGeometry.setAttribute(
-        'position',
-        new THREE.Float32BufferAttribute(dewPositions, 3),
-      );
-      return {
-        spot,
-        y: getAreaHeight(areaId, spot.x, spot.z) + 0.85 + spot.scale * 0.35,
-        geometry: createSpiderwebGeometry(radius),
-        dewGeometry,
-      };
-    });
-  }, [areaId]);
+    };
+  }, [webs]);
+
+  useEffect(() => {
+    return () => {
+      webMaterial.dispose();
+      dewMaterial.dispose();
+    };
+  }, [webMaterial, dewMaterial]);
 
   useFrame(() => {
     const state = useGameStore.getState();
@@ -144,25 +143,36 @@ function Spiderwebs({ areaId }: { areaId: AreaId }) {
       frame,
       areaId,
     );
-    // Tau glitzert morgens und nach Regen; mittags fast unsichtbar.
+    // Sichtbarkeit folgt dem Licht: morgens (Tau + Gegenlicht) am
+    // deutlichsten, mittags dezent, nachts fast unsichtbar statt
+    // selbstleuchtend. Regen erhöht kurz die Tau-Sichtbarkeit.
+    const baseOpacity =
+      modes.resolvedTimeOfDay === 'morning'
+        ? 0.32
+        : modes.resolvedTimeOfDay === 'day'
+          ? 0.19
+          : modes.resolvedTimeOfDay === 'golden'
+            ? 0.25
+            : 0.11;
+    webMaterial.opacity = Math.min(
+      0.36,
+      baseOpacity + frame.rainFactor * 0.05,
+    );
     const dew =
       modes.resolvedTimeOfDay === 'morning'
-        ? 0.85
-        : 0.25 + frame.rainFactor * 0.5;
-    webMaterial.opacity = 0.16 + dew * 0.3;
-    dewMaterial.opacity = dew * 0.9;
+        ? 0.8
+        : frame.rainFactor * 0.55;
+    dewMaterial.opacity = dew * 0.75;
   });
 
   return (
     <group>
-      {webs.map(({ spot, y, geometry, dewGeometry }, i) => (
-        <group
-          key={i}
-          position={[spot.x, y, spot.z]}
-          rotation={[0.12, spot.yaw, 0]}
-        >
+      {webs.map(({ id, geometry, dewGeometry }) => (
+        <group key={id}>
           <lineSegments geometry={geometry} material={webMaterial} />
-          <points geometry={dewGeometry} material={dewMaterial} />
+          {dewGeometry && (
+            <points geometry={dewGeometry} material={dewMaterial} />
+          )}
         </group>
       ))}
     </group>
@@ -180,6 +190,11 @@ function GlowMushrooms({ areaId }: { areaId: AreaId }) {
       }),
     [],
   );
+  useEffect(() => {
+    return () => {
+      capMaterial.dispose();
+    };
+  }, [capMaterial]);
   const frame = useMemo(() => createAtmosphereFrameState(), []);
   const clusters = useMemo(() => {
     const spots = scatterSpots(areaId, 7, 97);
@@ -243,11 +258,10 @@ function GlowMushrooms({ areaId }: { areaId: AreaId }) {
 }
 
 export function MagicDetailsLayer({ areaId }: { areaId: AreaId }) {
-  if (INDOOR_AREAS.has(areaId)) return null;
   return (
     <>
       <Spiderwebs areaId={areaId} />
-      <GlowMushrooms areaId={areaId} />
+      {!INDOOR_AREAS.has(areaId) && <GlowMushrooms areaId={areaId} />}
     </>
   );
 }

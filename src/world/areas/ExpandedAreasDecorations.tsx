@@ -133,7 +133,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
   const grassMat = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
-        color: '#ffffff',
+        color: '#f2efe8',
         vertexColors: true,
         normalMap: foliageTex.normalMap,
         normalScale: DECOR_FOLIAGE_N,
@@ -147,7 +147,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
   const mushroomMat = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
-        color: '#ffffff',
+        color: '#f2efe8',
         normalMap: plasterTex.normalMap,
         roughness: 0.54,
         metalness: 0.02,
@@ -158,7 +158,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
   const rockMat = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
-        color: '#ffffff',
+        color: '#f2efe8',
         map: stoneTex.map,
         normalMap: stoneTex.normalMap,
         normalScale: DECOR_STONE_N,
@@ -171,7 +171,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
   const flowerMat = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
-        color: '#ffffff',
+        color: '#f2efe8',
         roughness: 0.62,
         sheen: 0.28,
         sheenColor: '#fff6e8',
@@ -181,7 +181,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
   const mossMat = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
-        color: '#ffffff',
+        color: '#f2efe8',
         map: mossTex.map,
         normalMap: mossTex.normalMap,
         normalScale: DECOR_MOSS_N,
@@ -453,7 +453,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
         ? ['#a7d5f2', '#c8b8f5', '#f5e4b8']
         : areaId === 'evening-field'
           ? ['#bfa6e6', '#e6b2c6', '#f7d58b']
-          : ['#f7df8d', '#f4c0d0', '#ffffff', '#bfd8f8'];
+          : ['#f7df8d', '#f4c0d0', '#f2efe8', '#bfd8f8'];
 
     // Natural clustered flower colonies
     const clusterCount = 12;

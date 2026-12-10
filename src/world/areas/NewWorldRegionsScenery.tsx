@@ -47,6 +47,10 @@ import {
   createSculptedTreeTrunkGeometry,
   createWildflowerSprayGeometry,
 } from '../organicGeometries';
+import {
+  InstancedBoxes,
+  type BoxTransform,
+} from '../architectureDetail';
 
 const SHARED_BARK_N = new THREE.Vector2(0.86, 0.86);
 const SHARED_FOLIAGE_N = new THREE.Vector2(0.48, 0.48);
@@ -108,7 +112,7 @@ export function SunlitGladeScenery() {
   const flowerMat = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
-        color: '#ffffff',
+        color: '#f2efe8',
         normalMap: foliageTex.normalMap,
         normalScale: SHARED_FOLIAGE_N,
         roughness: 0.64,
@@ -170,6 +174,60 @@ export function SunlitGladeScenery() {
 
   const overlookY = SUNLIT_GLADE_OVERLOOK_HEIGHT + 0.08;
 
+  // Plattform: Deckplanken mit Fugen + Geländer-Baluster (Rampe SW frei)
+  const { platformPlanks, platformBalusters } = useMemo(() => {
+    const planks: BoxTransform[] = [];
+    for (let i = 0; i < 11; i++) {
+      planks.push({
+        position: [0, 0.025, -2.1 + i * 0.42],
+        scale: [4.55, 0.03, 0.375],
+        color: i % 2 === 0 ? '#e9e2d4' : '#d9c9ac',
+      });
+    }
+    const balusters: BoxTransform[] = [];
+    const runs: Array<{ from: [number, number]; to: [number, number] }> = [
+      { from: [-1.9, -1.9], to: [1.9, -1.9] }, // Nord
+      { from: [1.9, -1.9], to: [1.9, 1.9] }, // Ost
+      { from: [1.9, 1.9], to: [-0.25, 1.9] }, // Süd (Rampenlücke SW)
+      { from: [-1.9, 0.25], to: [-1.9, -1.9] }, // West (Rampenlücke SW)
+    ];
+    for (const run of runs) {
+      const len = Math.hypot(run.to[0] - run.from[0], run.to[1] - run.from[1]);
+      const count = Math.floor(len / 0.26);
+      for (let i = 1; i < count; i++) {
+        const t = i / count;
+        balusters.push({
+          position: [
+            run.from[0] + (run.to[0] - run.from[0]) * t,
+            0.47,
+            run.from[1] + (run.to[1] - run.from[1]) * t,
+          ],
+          scale: [0.04, 0.86, 0.04],
+          color: '#e9e2d4',
+        });
+      }
+    }
+    return { platformPlanks: planks, platformBalusters: balusters };
+  }, []);
+  // Trittstein-Weg von der Rampenbasis Richtung Lichtungsmitte
+  const overlookPathStones = useMemo<BoxTransform[]>(() => {
+    const items: BoxTransform[] = [];
+    const startX = SUNLIT_GLADE_OVERLOOK_CENTER.x - 3.4;
+    const startZ = SUNLIT_GLADE_OVERLOOK_CENTER.z + 2.2;
+    for (let i = 0; i < 7; i++) {
+      const t = i / 6;
+      const x = startX + (5.5 - startX) * t + Math.sin(t * 5.2) * 0.35;
+      const z = startZ + (-4.2 - startZ) * t;
+      items.push({
+        position: [x, getAreaHeight('sunlit-glade', x, z) + 0.03, z],
+        rotation: [0, 0.7 + Math.sin(t * 5.2) * 0.3, 0],
+        scale: [0.58, 0.07, 0.44],
+        color: i % 2 === 0 ? '#e6e0d2' : '#cfc8b8',
+      });
+    }
+    return items;
+  }, []);
+
   return (
     <group>
       {/* Sculpted Sunlit Birch Grove Trees (inner + streamed outer belt) */}
@@ -183,7 +241,7 @@ export function SunlitGladeScenery() {
           >
             <mesh geometry={birchTrunkGeo} castShadow receiveShadow>
               <meshStandardMaterial
-                color="#ece5d5"
+                color="#e4dbc6"
                 map={barkTex.map}
                 normalMap={barkTex.normalMap}
                 normalScale={SHARED_BARK_N}
@@ -245,6 +303,49 @@ export function SunlitGladeScenery() {
               roughness={0.86}
             />
           </mesh>
+          <InstancedBoxes items={platformPlanks} surface="wood" tint="#a87e54" roughness={0.86} />
+          {/* Stützpfosten + Schürze unter dem Deck (Hangseite) */}
+          {[
+            [-2.0, -2.0],
+            [2.0, -2.0],
+            [-2.0, 2.0],
+            [2.0, 2.0],
+          ].map(([px, pz], idx) => (
+            <mesh key={`overlook-support-${idx}`} position={[px, -0.45, pz]} castShadow>
+              <boxGeometry args={[0.16, 0.75, 0.16]} />
+              <meshStandardMaterial color="#6e4d32" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={SHARED_WOOD_N} roughness={0.88} />
+            </mesh>
+          ))}
+          {[
+            { pos: [0, -0.2, -2.28] as const, size: [4.6, 0.16, 0.06] as const },
+            { pos: [2.28, -0.2, 0] as const, size: [0.06, 0.16, 4.6] as const },
+            { pos: [0, -0.2, 2.28] as const, size: [4.6, 0.16, 0.06] as const },
+            { pos: [-2.28, -0.2, 0] as const, size: [0.06, 0.16, 4.6] as const },
+          ].map((skirt, idx) => (
+            <mesh key={`overlook-skirt-${idx}`} position={[...skirt.pos]} castShadow>
+              <boxGeometry args={[...skirt.size]} />
+              <meshStandardMaterial color="#7d5838" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={SHARED_WOOD_N} roughness={0.88} />
+            </mesh>
+          ))}
+          {/* Geländer: Hand-/Mittelholm zwischen den Eckpfosten, SW offen */}
+          {[
+            { pos: [0, -1.9] as const, len: 3.8, rotY: 0 },
+            { pos: [1.9, 0] as const, len: 3.8, rotY: Math.PI / 2 },
+            { pos: [0.825, 1.9] as const, len: 2.15, rotY: 0 },
+            { pos: [-1.9, -0.825] as const, len: 2.15, rotY: Math.PI / 2 },
+          ].map((rail, idx) => (
+            <group key={`overlook-rail-${idx}`} position={[rail.pos[0], 0, rail.pos[1]]} rotation={[0, rail.rotY, 0]}>
+              <mesh position={[0, 0.92, 0]} castShadow>
+                <boxGeometry args={[rail.len, 0.07, 0.1]} />
+                <meshStandardMaterial color="#7d5334" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={SHARED_WOOD_N} roughness={0.84} />
+              </mesh>
+              <mesh position={[0, 0.48, 0]}>
+                <boxGeometry args={[rail.len, 0.05, 0.06]} />
+                <meshStandardMaterial color="#6a462b" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={SHARED_WOOD_N} roughness={0.86} />
+              </mesh>
+            </group>
+          ))}
+          <InstancedBoxes items={platformBalusters} surface="wood" tint="#6e4d32" roughness={0.86} />
           {/* Gentle approach ramp on southwest corner facing clearing */}
           <mesh
             position={[-2.65, -0.22, 1.55]}
@@ -303,6 +404,16 @@ export function SunlitGladeScenery() {
             distance={11}
             decay={1.8}
           />
+          {/* Bankbeine unter der Sitzplatte */}
+          {[
+            [0.05, -1.42],
+            [1.15, -1.08],
+          ].map(([lx, lz], idx) => (
+            <mesh key={`overlook-bench-leg-${idx}`} position={[lx, 0.11, lz]} rotation={[0, 0.35, 0]} castShadow>
+              <boxGeometry args={[0.09, 0.22, 0.44]} />
+              <meshStandardMaterial color="#7d5838" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={SHARED_WOOD_N} roughness={0.86} />
+            </mesh>
+          ))}
           {/* Cozy overlook bench seat */}
           <mesh
             position={[0.6, 0.28, -1.25]}
@@ -341,6 +452,8 @@ export function SunlitGladeScenery() {
           </mesh>
         </group>
       </ZoneStreamingSection>
+
+      <InstancedBoxes items={overlookPathStones} surface="stone" tint="#9a958a" roughness={0.92} />
 
       {/* Instanced Sunlit Wildflower Clusters */}
       <instancedMesh
@@ -851,6 +964,71 @@ export function WhisperingBrookScenery() {
       canopy,
       rotY: idx * 0.95,
     }));
+  }, []);
+
+  const bridgeBalusters = useMemo<BoxTransform[]>(() => {
+    const items: BoxTransform[] = [];
+    const postXs = [-2.85, -1.75, -0.6, 0.6, 1.75, 2.85];
+    for (let x = -2.68; x <= 2.68; x += 0.335) {
+      if (postXs.some((px) => Math.abs(px - x) < 0.14)) continue;
+      for (const side of [-1, 1]) {
+        items.push({
+          position: [
+            x,
+            getWhisperingBrookBridgeDeckY(x) + 0.44,
+            side * WHISPERING_BROOK_BRIDGE_HALF_W,
+          ],
+          scale: [0.04, 0.84, 0.04],
+          color: '#e9e2d4',
+        });
+      }
+    }
+    return items;
+  }, []);
+  const abutmentFacing = useMemo<BoxTransform[]>(() => {
+    const items: BoxTransform[] = [];
+    const palette = ['#e6e0d2', '#cfc8b8', '#dcd4c2', '#c2baa6'];
+    for (const dir of [-1, 1]) {
+      const bankY = getWhisperingBrookBridgeDeckY(
+        dir * WHISPERING_BROOK_BRIDGE_HALF_LEN,
+      );
+      const faceX =
+        dir * (WHISPERING_BROOK_BRIDGE_HALF_LEN + 0.32) - dir * 0.42;
+      for (let row = 0; row < 3; row++) {
+        for (let col = 0; col < 6; col++) {
+          items.push({
+            position: [
+              faceX,
+              bankY - 0.52 + row * 0.21,
+              -1.05 + col * 0.42 + (row % 2) * 0.18,
+            ],
+            scale: [0.09, 0.18, 0.37],
+            color: palette[(row * 6 + col + (dir > 0 ? 2 : 0)) % palette.length],
+          });
+        }
+      }
+    }
+    return items;
+  }, []);
+  const abutmentMoss = useMemo<BoxTransform[]>(() => {
+    const items: BoxTransform[] = [];
+    for (const dir of [-1, 1]) {
+      const bankY = getWhisperingBrookBridgeDeckY(
+        dir * WHISPERING_BROOK_BRIDGE_HALF_LEN,
+      );
+      for (let col = 0; col < 5; col++) {
+        items.push({
+          position: [
+            dir * (WHISPERING_BROOK_BRIDGE_HALF_LEN + 0.32) - dir * 0.44,
+            bankY - 0.62,
+            -0.9 + col * 0.45,
+          ],
+          scale: [0.1, 0.06, 0.34],
+          color: col % 2 === 0 ? '#5d7d4a' : '#4c6b3e',
+        });
+      }
+    }
+    return items;
   }, []);
 
   const bridgePlanks = useMemo(() => {
@@ -1794,6 +1972,10 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
             />
           </mesh>
         ))}
+
+        <InstancedBoxes items={bridgeBalusters} surface="wood" tint="#6a462b" roughness={0.86} />
+        <InstancedBoxes items={abutmentFacing} surface="stone" tint="#8a877e" roughness={0.92} />
+        <InstancedBoxes items={abutmentMoss} surface="moss" tint="#7d9a66" roughness={0.96} castShadow={false} />
 
         {/* Balustrade Posts along Bridge Flanks */}
         {[-2.85, -1.75, -0.6, 0.6, 1.75, 2.85].map((px, pIdx) => {

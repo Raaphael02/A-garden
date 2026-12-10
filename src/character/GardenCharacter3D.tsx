@@ -28,6 +28,14 @@ import { getPaperBoatSpec } from '../world/props/paperBoatState';
 import { getProceduralTextureSet } from '../world/proceduralTextures';
 import { resolveCharacterWorldCollision } from '../world/worldCollision';
 import {
+  createGaitWeightShift,
+  sampleGaitWeightShift,
+  sampleGazeOffset,
+  stepFollowThrough,
+  type FollowThroughState,
+  type GazeOffset,
+} from '../world/microMotion';
+import {
   checkAndDismissOutOfRangeInteractions,
   triggerNearestCharacterInteraction,
 } from './characterInteractivity';
@@ -139,6 +147,92 @@ function createWavySunHatBrimGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
+/** Kopf aus deformierter Sphäre: Schädel, Wangenknochen, Kiefer-Taper, Kinn. */
+function createCharacterHeadGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(0.142, 36, 28);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    const y = pos.getY(i);
+    let z = pos.getZ(i);
+    const ny = y / 0.142;
+    // Kiefer verjüngt sich nach unten, Kinn leicht vor.
+    if (ny < -0.15) {
+      const k = Math.min(1, (-ny - 0.15) / 0.85);
+      x *= 1 - k * 0.34;
+      z = z * (1 - k * 0.18) + k * 0.012;
+    }
+    // Wangenknochen sanft betont, Stirn leicht abgeflacht.
+    const cheek = Math.exp(-Math.pow((ny + 0.05) * 3.2, 2));
+    x *= 1 + cheek * 0.045;
+    if (ny > 0.45 && z > 0) z *= 0.96;
+    pos.setXYZ(i, x * 0.96, y * 1.04, z * 0.98);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Torso als Lathe-Profil: Taille, Brust, Schultern statt Kapsel. */
+function createCharacterTorsoGeometry(): THREE.BufferGeometry {
+  const pts = [
+    new THREE.Vector2(0.0, -0.21),
+    new THREE.Vector2(0.105, -0.19),
+    new THREE.Vector2(0.128, -0.1),
+    new THREE.Vector2(0.118, -0.01),
+    new THREE.Vector2(0.132, 0.09),
+    new THREE.Vector2(0.128, 0.16),
+    new THREE.Vector2(0.1, 0.215),
+    new THREE.Vector2(0.055, 0.245),
+    new THREE.Vector2(0.0, 0.25),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 30);
+  geo.scale(1.04, 1, 0.86);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Gerundete Box (Schuhsohle/Tasche) aus Extrude mit Bevel. */
+function createRoundedBoxGeometry(
+  w: number, h: number, d: number, r: number,
+): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  const x = -w / 2 + r;
+  const y = -h / 2 + r;
+  shape.moveTo(x, -h / 2);
+  shape.lineTo(w / 2 - r, -h / 2);
+  shape.quadraticCurveTo(w / 2, -h / 2, w / 2, y);
+  shape.lineTo(w / 2, h / 2 - r);
+  shape.quadraticCurveTo(w / 2, h / 2, w / 2 - r, h / 2);
+  shape.lineTo(x, h / 2);
+  shape.quadraticCurveTo(-w / 2, h / 2, -w / 2, h / 2 - r);
+  shape.lineTo(-w / 2, y);
+  shape.quadraticCurveTo(-w / 2, -h / 2, x, -h / 2);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: Math.max(0.004, d - r * 2),
+    bevelEnabled: true,
+    bevelThickness: r,
+    bevelSize: r * 0.9,
+    bevelSegments: 3,
+    curveSegments: 8,
+  });
+  geo.translate(0, 0, -d / 2 + r);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Haarsträhne als Tube entlang einer Kurve (Follow-Through-fähig). */
+function createHairStrandGeometry(side: number): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(side * 0.1, 0.2, 0.05),
+    new THREE.Vector3(side * 0.135, 0.1, 0.045),
+    new THREE.Vector3(side * 0.128, -0.01, 0.03),
+    new THREE.Vector3(side * 0.112, -0.1, 0.015),
+  ]);
+  const geo = new THREE.TubeGeometry(curve, 20, 0.017, 8, false);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export function GardenCharacter3D() {
   const { camera } = useThree();
   const currentArea = useGameStore((state) => state.currentArea);
@@ -191,6 +285,10 @@ export function GardenCharacter3D() {
   const prevGaitPhaseRef = useRef(characterMotionState.gaitPhase);
   const footstepFootRef = useRef<'left' | 'right'>('left');
   const lockedPortalHintAtRef = useRef(0);
+  const gaitShift = useMemo(() => createGaitWeightShift(), []);
+  const armLagRef = useRef<FollowThroughState>({ value: 0, velocity: 0 });
+  const hairLagRef = useRef<FollowThroughState>({ value: 0, velocity: 0 });
+  const gazeRef = useRef<GazeOffset>({ x: 0, y: 0 });
 
   const geometries = useMemo(() => {
     return {
@@ -198,6 +296,12 @@ export function GardenCharacter3D() {
       innerSkirt: createFlaredSkirtGeometry(0.138, 0.23, 0.37),
       hatBrim: createWavySunHatBrimGeometry(),
       paperBoat: createOrigamiPaperBoatGeometry(),
+      head: createCharacterHeadGeometry(),
+      torso: createCharacterTorsoGeometry(),
+      bootSole: createRoundedBoxGeometry(0.088, 0.02, 0.155, 0.009),
+      satchel: createRoundedBoxGeometry(0.07, 0.14, 0.15, 0.02),
+      hairStrandL: createHairStrandGeometry(-1),
+      hairStrandR: createHairStrandGeometry(1),
     };
   }, []);
 
@@ -215,6 +319,8 @@ export function GardenCharacter3D() {
       sheen: 0.3,
       sheenRoughness: 0.7,
       sheenColor: new THREE.Color('#ffd9c8'),
+      clearcoat: 0.12,
+      clearcoatRoughness: 0.65,
     });
     const cheekBlush = new THREE.MeshStandardMaterial({
       color: '#e6948a',
@@ -241,7 +347,7 @@ export function GardenCharacter3D() {
       roughness: 0.78,
       sheen: 0.42,
       sheenRoughness: 0.75,
-      sheenColor: new THREE.Color('#ffffff'),
+      sheenColor: new THREE.Color('#f7ecd9'),
     });
     const skirtLinen = new THREE.MeshPhysicalMaterial({
       color: '#eae0ca',
@@ -381,7 +487,7 @@ export function GardenCharacter3D() {
       depthWrite: false,
     });
     const heldPaperBoat = new THREE.MeshPhysicalMaterial({
-      color: '#ffffff',
+      color: '#f6efe0',
       vertexColors: true,
       roughness: 0.76,
       metalness: 0.0,
@@ -420,7 +526,7 @@ export function GardenCharacter3D() {
 
   useEffect(() => {
     const spec = heldPaperBoatId ? getPaperBoatSpec(heldPaperBoatId) : undefined;
-    materials.heldPaperBoat.color.set(spec?.tintColor ?? '#ffffff');
+    materials.heldPaperBoat.color.set(spec?.tintColor ?? '#f6efe0');
   }, [heldPaperBoatId, materials]);
 
   useEffect(() => {
@@ -429,6 +535,12 @@ export function GardenCharacter3D() {
       geometries.innerSkirt.dispose();
       geometries.hatBrim.dispose();
       geometries.paperBoat.dispose();
+      geometries.head.dispose();
+      geometries.torso.dispose();
+      geometries.bootSole.dispose();
+      geometries.satchel.dispose();
+      geometries.hairStrandL.dispose();
+      geometries.hairStrandR.dispose();
       Object.values(materials).forEach((m) => m.dispose());
     };
   }, [geometries, materials]);
@@ -952,6 +1064,15 @@ export function GardenCharacter3D() {
     const squashOffset = -characterMotionState.landingSquash * 0.055;
     const stopForwardBob = stopImpulseRef.current * 0.14;
 
+    sampleGaitWeightShift(gait, Math.min(1, moveFactor), gaitShift);
+    const armLag = stepFollowThrough(
+      armLagRef.current, strideSin * Math.min(1, moveFactor), 42, 8, delta,
+    );
+    const hairLag = stepFollowThrough(
+      hairLagRef.current, strideSin * Math.min(1, moveFactor), 30, 6.5, delta,
+    );
+    sampleGazeOffset(t, 4242, gazeRef.current);
+
     if (bodyPivotRef.current) {
       const standY =
         strideBounce + idleBreath + squashOffset - interactPulse * 0.12 - stopImpulseRef.current * 0.025;
@@ -960,6 +1081,11 @@ export function GardenCharacter3D() {
       let posY = THREE.MathUtils.lerp(standY, sitY, sitBlend);
       posY = THREE.MathUtils.lerp(posY, 0.1 + sleepBreath, sleepBlend);
       bodyPivotRef.current.position.y = posY;
+      // Hüftverlagerung zur Standbeinseite (Gewicht sichtbar verlagern).
+      bodyPivotRef.current.position.x =
+        gaitShift.hipSway * 1.4 * (1 - sitBlend) * (1 - sleepBlend);
+      bodyPivotRef.current.rotation.y =
+        -gaitShift.shoulderYaw * 0.7 * (1 - sitBlend) * (1 - sleepBlend);
       bodyPivotRef.current.position.z = THREE.MathUtils.lerp(0, 0.12, sleepBlend);
 
       const standRootPitch = interactPulse * 0.24;
@@ -967,7 +1093,7 @@ export function GardenCharacter3D() {
       rotX = THREE.MathUtils.lerp(rotX, -Math.PI / 2, sleepBlend);
       bodyPivotRef.current.rotation.x = rotX;
       bodyPivotRef.current.rotation.z =
-        (strideSin * 0.02 + turnBankRef.current) * (1 - sitBlend) * (1 - sleepBlend);
+        (gaitShift.roll * 0.85 + turnBankRef.current) * (1 - sitBlend) * (1 - sleepBlend);
     }
 
     if (upperBodyRef.current) {
@@ -985,7 +1111,7 @@ export function GardenCharacter3D() {
       upperBodyRef.current.rotation.y =
         -strideSin * 0.075 * Math.min(1, moveFactor) * (1 - sitBlend) * (1 - sleepBlend);
       upperBodyRef.current.rotation.z =
-        (turnBankRef.current * 0.85 + Math.sin(t * 0.8) * 0.022 * herbStrength) *
+        (turnBankRef.current * 0.85 - gaitShift.roll * 0.45 + Math.sin(t * 0.8) * 0.022 * herbStrength) *
         (1 - sitBlend) *
         (1 - sleepBlend);
       const breatheScale =
@@ -1053,12 +1179,12 @@ export function GardenCharacter3D() {
       const standLeftX =
         (!characterMotionState.grounded
           ? -0.45
-          : -strideSin * swingAmp * (holdingBoat ? 0.25 : 0.78) +
+          : (-strideSin * 0.6 - armLag * 0.4) * swingAmp * (holdingBoat ? 0.25 : 0.78) +
             idleArm -
             stopForwardBob * 0.4) - (holdingBoat ? 0.34 : 0);
       const standRightX = !characterMotionState.grounded
         ? -0.45
-        : strideSin * swingAmp * 0.78 - idleArm - interactPulse * 0.95 - stopForwardBob * 0.4;
+        : (strideSin * 0.6 + armLag * 0.4) * swingAmp * 0.78 - idleArm - interactPulse * 0.95 - stopForwardBob * 0.4;
       const standLeftZ = !characterMotionState.grounded
         ? 0.26
         : 0.1 + moveFactor * 0.05;
@@ -1147,8 +1273,10 @@ export function GardenCharacter3D() {
         consumePulse * 0.14;
       headGroupRef.current.rotation.z =
         (Math.sin(t * 0.65) * 0.035 * (1 - Math.min(1, moveFactor)) +
-          Math.sin(t * 0.9) * 0.03 * herbStrength) *
+          Math.sin(t * 0.9) * 0.03 * herbStrength +
+          gaitShift.headCounterRoll) *
         (1 - sleepBlend);
+      headGroupRef.current.position.y = 0.39 + gaitShift.headBob * 0.7;
     }
 
     const eyeCloseFactor = Math.max(sleepBlend, blinkAmount);
@@ -1156,6 +1284,12 @@ export function GardenCharacter3D() {
       const eyeOpenScale = Math.max(0.28, 1 - eyeCloseFactor * 0.72);
       leftEyeRef.current.scale.y = eyeOpenScale;
       rightEyeRef.current.scale.y = eyeOpenScale;
+      const gazeX = gazeRef.current.x * 0.006 * (1 - Math.min(1, moveFactor));
+      const gazeY = gazeRef.current.y * 0.004 * (1 - Math.min(1, moveFactor));
+      leftEyeRef.current.position.x = -0.05 + gazeX;
+      rightEyeRef.current.position.x = 0.05 + gazeX;
+      leftEyeRef.current.position.y = 0.132 + gazeY;
+      rightEyeRef.current.position.y = 0.132 + gazeY;
     }
     if (leftEyelidRef.current && rightEyelidRef.current) {
       leftEyelidRef.current.visible = eyeCloseFactor > 0.12;
@@ -1169,7 +1303,7 @@ export function GardenCharacter3D() {
       hairBunRef.current.rotation.x =
         (-strideBounce * 1.4 - Math.min(0.16, moveFactor * 0.08)) * (1 - sleepBlend);
       hairBunRef.current.rotation.z =
-        strideSin * 0.05 * Math.min(1, moveFactor) * (1 - sitBlend) * (1 - sleepBlend);
+        hairLag * 0.09 * (1 - sitBlend) * (1 - sleepBlend);
     }
 
     if (hatGroupRef.current) {
@@ -1280,7 +1414,7 @@ export function GardenCharacter3D() {
         <group ref={leftLegRef} position={[-0.088, 0.44, 0]}>
           {/* Thigh */}
           <mesh position={[0, -0.105, 0]} material={materials.legging} castShadow receiveShadow>
-            <capsuleGeometry args={[0.056, 0.125, 8, 12]} />
+            <capsuleGeometry args={[0.056, 0.125, 10, 18]} />
           </mesh>
           {/* Knee Joint + Lower Leg + Boot */}
           <group ref={leftKneeRef} position={[0, -0.21, 0]}>
@@ -1288,7 +1422,7 @@ export function GardenCharacter3D() {
               <sphereGeometry args={[0.048, 10, 10]} />
             </mesh>
             <mesh position={[0, -0.09, 0]} material={materials.legging} castShadow receiveShadow>
-              <capsuleGeometry args={[0.044, 0.11, 8, 12]} />
+              <capsuleGeometry args={[0.044, 0.11, 10, 18]} />
             </mesh>
             {/* Cozy Cream Sock Cuff */}
             <mesh position={[0, -0.155, 0]} material={materials.blouse}>
@@ -1308,9 +1442,7 @@ export function GardenCharacter3D() {
               >
                 <capsuleGeometry args={[0.044, 0.048, 8, 12]} />
               </mesh>
-              <mesh position={[0, -0.027, 0.025]} material={materials.bootSole} receiveShadow>
-                <boxGeometry args={[0.088, 0.018, 0.15]} />
-              </mesh>
+              <mesh position={[0, -0.027, 0.025]} geometry={geometries.bootSole} material={materials.bootSole} receiveShadow />
             </group>
           </group>
         </group>
@@ -1318,14 +1450,14 @@ export function GardenCharacter3D() {
         {/* Right Leg */}
         <group ref={rightLegRef} position={[0.088, 0.44, 0]}>
           <mesh position={[0, -0.105, 0]} material={materials.legging} castShadow receiveShadow>
-            <capsuleGeometry args={[0.056, 0.125, 8, 12]} />
+            <capsuleGeometry args={[0.056, 0.125, 10, 18]} />
           </mesh>
           <group ref={rightKneeRef} position={[0, -0.21, 0]}>
             <mesh material={materials.legging} castShadow>
               <sphereGeometry args={[0.048, 10, 10]} />
             </mesh>
             <mesh position={[0, -0.09, 0]} material={materials.legging} castShadow receiveShadow>
-              <capsuleGeometry args={[0.044, 0.11, 8, 12]} />
+              <capsuleGeometry args={[0.044, 0.11, 10, 18]} />
             </mesh>
             <mesh position={[0, -0.155, 0]} material={materials.blouse}>
               <cylinderGeometry args={[0.048, 0.046, 0.036, 14]} />
@@ -1343,9 +1475,7 @@ export function GardenCharacter3D() {
               >
                 <capsuleGeometry args={[0.044, 0.048, 8, 12]} />
               </mesh>
-              <mesh position={[0, -0.027, 0.025]} material={materials.bootSole} receiveShadow>
-                <boxGeometry args={[0.088, 0.018, 0.15]} />
-              </mesh>
+              <mesh position={[0, -0.027, 0.025]} geometry={geometries.bootSole} material={materials.bootSole} receiveShadow />
             </group>
           </group>
         </group>
@@ -1379,9 +1509,7 @@ export function GardenCharacter3D() {
           </mesh>
 
           {/* Warm Knit Cardigan / Sweater Torso */}
-          <mesh position={[0, 0.16, 0]} scale={[1.04, 1.0, 0.86]} material={materials.knit} castShadow receiveShadow>
-            <capsuleGeometry args={[0.138, 0.19, 10, 18]} />
-          </mesh>
+          <mesh position={[0, 0.16, 0]} geometry={geometries.torso} material={materials.knit} castShadow receiveShadow />
           {/* Soft Blouse Collar & Front Placket */}
           <mesh position={[0, 0.29, 0.015]} rotation={[0.14, 0, 0]} material={materials.blouse} castShadow>
             <cylinderGeometry args={[0.082, 0.108, 0.055, 16]} />
@@ -1397,9 +1525,7 @@ export function GardenCharacter3D() {
             <torusGeometry args={[0.15, 0.012, 8, 22]} />
           </mesh>
           <group position={[0.155, 0.03, -0.01]} rotation={[0.06, 0, -0.1]}>
-            <mesh material={materials.leather} castShadow receiveShadow>
-              <boxGeometry args={[0.068, 0.135, 0.145]} />
-            </mesh>
+            <mesh geometry={geometries.satchel} material={materials.leather} castShadow receiveShadow />
             <mesh position={[0.036, 0.022, 0]} material={materials.brass}>
               <boxGeometry args={[0.012, 0.032, 0.032]} />
             </mesh>
@@ -1411,14 +1537,14 @@ export function GardenCharacter3D() {
               <sphereGeometry args={[0.05, 10, 10]} />
             </mesh>
             <mesh position={[0, -0.075, 0]} material={materials.knit} castShadow receiveShadow>
-              <capsuleGeometry args={[0.04, 0.105, 8, 12]} />
+              <capsuleGeometry args={[0.04, 0.105, 10, 16]} />
             </mesh>
             <group ref={leftElbowRef} position={[0, -0.145, 0]}>
               <mesh material={materials.knit} castShadow>
                 <sphereGeometry args={[0.036, 10, 8]} />
               </mesh>
               <mesh position={[0, -0.065, 0]} material={materials.knit} castShadow receiveShadow>
-                <capsuleGeometry args={[0.034, 0.085, 8, 12]} />
+                <capsuleGeometry args={[0.034, 0.085, 10, 16]} />
               </mesh>
               {/* Soft Cream Sleeve Cuff */}
               <mesh position={[0, -0.115, 0]} material={materials.blouse}>
@@ -1429,9 +1555,11 @@ export function GardenCharacter3D() {
                 <mesh scale={[0.8, 1.0, 0.56]} material={materials.skin} castShadow>
                   <sphereGeometry args={[0.036, 12, 10]} />
                 </mesh>
-                <mesh position={[0, -0.025, 0.004]} scale={[0.72, 1.05, 0.45]} material={materials.skin} castShadow>
-                  <sphereGeometry args={[0.028, 10, 8]} />
-                </mesh>
+                {[-0.018, -0.006, 0.006, 0.018].map((fx, fi) => (
+                  <mesh key={fi} position={[fx, -0.038, 0.006]} rotation={[0.18, 0, fx * 1.6]} material={materials.skin} castShadow>
+                    <capsuleGeometry args={[0.0062, 0.02 - Math.abs(fi - 1.5) * 0.003, 4, 8]} />
+                  </mesh>
+                ))}
                 <mesh position={[0.02, -0.008, 0.015]} rotation={[0.3, 0, -0.45]} material={materials.skin}>
                   <capsuleGeometry args={[0.009, 0.018, 4, 6]} />
                 </mesh>
@@ -1460,14 +1588,14 @@ export function GardenCharacter3D() {
               <sphereGeometry args={[0.05, 10, 10]} />
             </mesh>
             <mesh position={[0, -0.075, 0]} material={materials.knit} castShadow receiveShadow>
-              <capsuleGeometry args={[0.04, 0.105, 8, 12]} />
+              <capsuleGeometry args={[0.04, 0.105, 10, 16]} />
             </mesh>
             <group ref={rightElbowRef} position={[0, -0.145, 0]}>
               <mesh material={materials.knit} castShadow>
                 <sphereGeometry args={[0.036, 10, 8]} />
               </mesh>
               <mesh position={[0, -0.065, 0]} material={materials.knit} castShadow receiveShadow>
-                <capsuleGeometry args={[0.034, 0.085, 8, 12]} />
+                <capsuleGeometry args={[0.034, 0.085, 10, 16]} />
               </mesh>
               <mesh position={[0, -0.115, 0]} material={materials.blouse}>
                 <cylinderGeometry args={[0.038, 0.041, 0.028, 12]} />
@@ -1476,9 +1604,11 @@ export function GardenCharacter3D() {
                 <mesh scale={[0.8, 1.0, 0.56]} material={materials.skin} castShadow>
                   <sphereGeometry args={[0.036, 12, 10]} />
                 </mesh>
-                <mesh position={[0, -0.025, 0.004]} scale={[0.72, 1.05, 0.45]} material={materials.skin} castShadow>
-                  <sphereGeometry args={[0.028, 10, 8]} />
-                </mesh>
+                {[-0.018, -0.006, 0.006, 0.018].map((fx, fi) => (
+                  <mesh key={fi} position={[fx, -0.038, 0.006]} rotation={[0.18, 0, fx * 1.6]} material={materials.skin} castShadow>
+                    <capsuleGeometry args={[0.0062, 0.02 - Math.abs(fi - 1.5) * 0.003, 4, 8]} />
+                  </mesh>
+                ))}
                 <mesh position={[-0.02, -0.008, 0.015]} rotation={[0.3, 0, 0.45]} material={materials.skin}>
                   <capsuleGeometry args={[0.009, 0.018, 4, 6]} />
                 </mesh>
@@ -1573,12 +1703,7 @@ export function GardenCharacter3D() {
             </mesh>
 
             {/* Sculpted Head & Gentle Jaw/Chin Taper */}
-            <mesh position={[0, 0.128, 0]} scale={[0.96, 1.04, 0.98]} material={materials.skin} castShadow>
-              <sphereGeometry args={[0.142, 24, 20]} />
-            </mesh>
-            <mesh position={[0, 0.072, 0.02]} scale={[0.82, 0.72, 0.8]} material={materials.skin}>
-              <sphereGeometry args={[0.105, 16, 14]} />
-            </mesh>
+            <mesh position={[0, 0.128, 0]} geometry={geometries.head} material={materials.skin} castShadow />
 
             {/* Ears */}
             {[-1, 1].map((side) => (
@@ -1620,11 +1745,19 @@ export function GardenCharacter3D() {
             <group ref={leftEyeRef} position={[-0.05, 0.132, 0.118]} rotation={[0, -0.14, 0]}>
               <mesh scale={[1.15, 0.95, 0.55]}>
                 <sphereGeometry args={[0.021, 12, 10]} />
-                <meshStandardMaterial color="#fcfaf5" roughness={0.25} />
+                <meshStandardMaterial color="#f2ead9" roughness={0.25} />
               </mesh>
               <mesh position={[0, 0, 0.008]} scale={[1, 1, 0.5]}>
-                <sphereGeometry args={[0.014, 12, 10]} />
-                <meshStandardMaterial color="#557554" roughness={0.22} />
+                <sphereGeometry args={[0.014, 18, 14]} />
+                <meshPhysicalMaterial color="#557554" roughness={0.18} clearcoat={0.8} />
+              </mesh>
+              <mesh position={[0, 0, 0.0135]}>
+                <torusGeometry args={[0.0132, 0.0018, 6, 22]} />
+                <meshStandardMaterial color="#2e4429" roughness={0.35} />
+              </mesh>
+              <mesh position={[0, 0.016, 0.01]} rotation={[0.4, 0, 0]} scale={[1.15, 0.28, 0.5]}>
+                <sphereGeometry args={[0.019, 14, 8]} />
+                <meshStandardMaterial color="#4c3023" roughness={0.75} />
               </mesh>
               <mesh position={[0, 0, 0.0115]} scale={[1, 1, 0.45]}>
                 <sphereGeometry args={[0.0085, 10, 8]} />
@@ -1632,7 +1765,7 @@ export function GardenCharacter3D() {
               </mesh>
               <mesh position={[0.0048, 0.0055, 0.014]}>
                 <sphereGeometry args={[0.0032, 6, 6]} />
-                <meshStandardMaterial color="#ffffff" emissive="#ffffff" emissiveIntensity={0.4} />
+                <meshBasicMaterial color="#fff4e0" />
               </mesh>
             </group>
             <mesh
@@ -1649,11 +1782,19 @@ export function GardenCharacter3D() {
             <group ref={rightEyeRef} position={[0.05, 0.132, 0.118]} rotation={[0, 0.14, 0]}>
               <mesh scale={[1.15, 0.95, 0.55]}>
                 <sphereGeometry args={[0.021, 12, 10]} />
-                <meshStandardMaterial color="#fcfaf5" roughness={0.25} />
+                <meshStandardMaterial color="#f2ead9" roughness={0.25} />
               </mesh>
               <mesh position={[0, 0, 0.008]} scale={[1, 1, 0.5]}>
-                <sphereGeometry args={[0.014, 12, 10]} />
-                <meshStandardMaterial color="#557554" roughness={0.22} />
+                <sphereGeometry args={[0.014, 18, 14]} />
+                <meshPhysicalMaterial color="#557554" roughness={0.18} clearcoat={0.8} />
+              </mesh>
+              <mesh position={[0, 0, 0.0135]}>
+                <torusGeometry args={[0.0132, 0.0018, 6, 22]} />
+                <meshStandardMaterial color="#2e4429" roughness={0.35} />
+              </mesh>
+              <mesh position={[0, 0.016, 0.01]} rotation={[0.4, 0, 0]} scale={[1.15, 0.28, 0.5]}>
+                <sphereGeometry args={[0.019, 14, 8]} />
+                <meshStandardMaterial color="#4c3023" roughness={0.75} />
               </mesh>
               <mesh position={[0, 0, 0.0115]} scale={[1, 1, 0.45]}>
                 <sphereGeometry args={[0.0085, 10, 8]} />
@@ -1661,7 +1802,7 @@ export function GardenCharacter3D() {
               </mesh>
               <mesh position={[0.0048, 0.0055, 0.014]}>
                 <sphereGeometry args={[0.0032, 6, 6]} />
-                <meshStandardMaterial color="#ffffff" emissive="#ffffff" emissiveIntensity={0.4} />
+                <meshBasicMaterial color="#fff4e0" />
               </mesh>
             </group>
             <mesh
@@ -1685,7 +1826,7 @@ export function GardenCharacter3D() {
 
             {/* Layered Chestnut Hairstyle: Crown, Swept Fringe, Side Framing Locks & Braided Bun */}
             <mesh position={[0, 0.158, -0.022]} scale={[1.02, 1.02, 1.05]} material={materials.hair} castShadow>
-              <sphereGeometry args={[0.146, 20, 16]} />
+              <sphereGeometry args={[0.146, 30, 22]} />
             </mesh>
             {/* Side-swept bangs */}
             <mesh position={[-0.06, 0.2, 0.085]} rotation={[0.35, -0.3, 0.55]} scale={[1.25, 0.72, 0.8]} material={materials.hair} castShadow>
@@ -1707,6 +1848,8 @@ export function GardenCharacter3D() {
               </mesh>
             ))}
 
+            <mesh geometry={geometries.hairStrandL} material={materials.hair} castShadow />
+            <mesh geometry={geometries.hairStrandR} material={materials.hair} castShadow />
             {/* Back Hair Bun with Sage Hair Ribbon */}
             <group ref={hairBunRef} position={[0, 0.095, -0.15]}>
               <mesh material={materials.hairDark} castShadow>
