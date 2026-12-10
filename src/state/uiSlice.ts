@@ -122,6 +122,7 @@ export const createUiSlice: GameStateSlice<
         rain: 'Sanfter Regen durchfeuchtet allmählich die Blumenbeete',
         'heavy-rain': 'Ein kräftiger Sommerschauer erfrischt den Garten',
         thunderstorm: 'Ein Sommergewitter zieht mit Blitz und Donner auf',
+        snow: 'Leise Schneeflocken tanzen durch die kühle Luft',
       };
 
       return {

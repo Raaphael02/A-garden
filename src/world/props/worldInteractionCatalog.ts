@@ -737,7 +737,9 @@ export const INTERACTIVE_MECHANISMS: InteractiveMechanismDef[] = [
     id: 'mech-wb-touch',
     areaId: 'whispering-brook',
     x: -1.8,
-    z: WB_TOUCH_STREAM_Z + 1.15,
+    // +1.85 (not +1.15): at +1.15 the marker sat in the carved channel
+    // (terrain -0.36, top below the -0.18 water surface).
+    z: WB_TOUCH_STREAM_Z + 1.85,
     title: 'Klares Bachufer',
     actionLabel: 'Wasser berühren',
     activeActionLabel: 'Kiesel springen lassen',
@@ -847,6 +849,10 @@ export const INTERACTIVE_SEATS: InteractiveSeatDef[] = [
     seatX: 5.4,
     seatZ: WB_BOAT_STREAM_Z,
     seatYOffset: 0.08,
+    // Float on the brook water surface (-0.18) instead of the channel
+    // bed (-0.46): without this the hull was fully submerged and only
+    // the pier post / vertical oar stuck out of the water like a stick.
+    absoluteY: -0.18,
     seatYaw: -1.55,
     returnX: 5.4,
     returnZ: WB_BOAT_STREAM_Z + 1.5,

@@ -86,6 +86,14 @@ export const FIRST_MEADOW_TEA_NOOK = {
   rotY: -0.35,
 } as const;
 
+/** Second wheelbarrow/crate on the east meadow (WorldAmbientThemedProps).
+ * It previously had no collider and could be walked through. */
+export const FIRST_MEADOW_EAST_WHEELBARROW = {
+  x: 7.2,
+  z: 2.8,
+  rotY: -0.55,
+} as const;
+
 export const FIRST_MEADOW_GLADE_BRIDGE = {
   x: 14.0,
   z: -10.8,
@@ -615,6 +623,15 @@ export const FIRST_MEADOW_FENCES: MeadowFenceSegment[] = [
   { id: 'fence-cottage-nw', x: -13.3, z: -5.4, rotY: 1.54 },
 ];
 
+function teaNookLocalToWorld(localX: number, localZ: number) {
+  const cos = Math.cos(FIRST_MEADOW_TEA_NOOK.rotY);
+  const sin = Math.sin(FIRST_MEADOW_TEA_NOOK.rotY);
+  return {
+    x: FIRST_MEADOW_TEA_NOOK.x + localX * cos + localZ * sin,
+    z: FIRST_MEADOW_TEA_NOOK.z - localX * sin + localZ * cos,
+  };
+}
+
 export const FIRST_MEADOW_STATIC_COLLIDERS: CircleCollider[] = [
   // Include all walkable-zone trees plus inner grove ring (r < 23m)
   ...FIRST_MEADOW_TREES.filter((t) => Math.hypot(t.x, t.z) < 23).map((t) => ({
@@ -660,6 +677,30 @@ export const FIRST_MEADOW_STATIC_COLLIDERS: CircleCollider[] = [
     radius: 0.5,
     height: 0.68,
   },
+  // East-meadow wheelbarrow/crate (previously walk-through)
+  {
+    x: FIRST_MEADOW_EAST_WHEELBARROW.x,
+    z: FIRST_MEADOW_EAST_WHEELBARROW.z,
+    radius: 0.52,
+    height: 0.62,
+  },
+  // Tea-nook benches and fairy-light posts (MeadowPerimeterScenery)
+  ...[
+    teaNookLocalToWorld(-0.98, 0.12),
+    teaNookLocalToWorld(0.98, -0.12),
+  ].map((pos) => ({ x: pos.x, z: pos.z, radius: 0.48, height: 0.46 })),
+  ...[
+    teaNookLocalToWorld(-1.45, -0.95),
+    teaNookLocalToWorld(1.45, 0.95),
+  ].map((pos) => ({ x: pos.x, z: pos.z, radius: 0.2, height: 2.1 })),
+  // South entrance gateway posts
+  { x: -3.4, z: 24.2, radius: 0.3, height: 2.4 },
+  { x: 3.4, z: 24.2, radius: 0.3, height: 2.4 },
+  // Terracotta porch pots
+  { x: -11.55, z: -4.35, radius: 0.22, height: 0.55 },
+  { x: -7.55, z: -4.38, radius: 0.22, height: 0.55 },
+  // Firewood rack against the east cottage wall
+  { x: -6.32, z: -7.45, radius: 0.52, height: 0.62 },
 ];
 
 export function isPointNearFirstMeadowScenicProp(

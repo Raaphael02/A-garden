@@ -15,9 +15,11 @@ import {
   TREEHOUSE_CORNER_POST_OFFSET,
   TREEHOUSE_DECK_HEIGHT,
   TREEHOUSE_OAK_POS,
-  WHISPERING_BROOK_BRIDGE_CENTER,
   WHISPERING_BROOK_BRIDGE_HALF_LEN,
   WHISPERING_BROOK_BRIDGE_HALF_W,
+  WHISPERING_BROOK_BRIDGE_ROT_Y,
+  getWhisperingBrookBridgeLocal,
+  getWhisperingBrookBridgeWorldPoint,
   WHISPERING_BROOK_WATERFALL_POOL,
 } from './terrainMath';
 
@@ -59,6 +61,7 @@ import {
   type HouseCameraBoxCollider,
 } from './gardenHouseLayout';
 import {
+  FIRST_MEADOW_FENCES,
   FIRST_MEADOW_GLADE_BRIDGE,
   FIRST_MEADOW_STATIC_COLLIDERS,
   MEADOW_HERO_TREE_POS,
@@ -128,6 +131,18 @@ const FIRST_MEADOW_GLADE_BRIDGE_RAIL_OBBS: OrientedBoxCollider[] = [
     rotY: FIRST_MEADOW_GLADE_BRIDGE.rotY,
   },
 ];
+
+// Split-rail fence segments (MeadowPerimeterScenery) previously had no
+// collider at all and could be walked straight through.
+const FIRST_MEADOW_FENCE_OBBS: OrientedBoxCollider[] = FIRST_MEADOW_FENCES.map(
+  (seg) => ({
+    x: seg.x,
+    z: seg.z,
+    halfWidth: 0.84,
+    halfDepth: 0.09,
+    rotY: seg.rotY,
+  }),
+);
 
 const MEMORY_FOREST_BOULDERS: CircleCollider[] = [
   { x: -6.5, z: -5.2, radius: 0.58 * 0.85, height: 0.8 },
@@ -279,21 +294,18 @@ const WHISPERING_BROOK_CIRCLES: CircleCollider[] = [
 ];
 
 const WHISPERING_BROOK_RAIL_OBBS: OrientedBoxCollider[] = [
-  {
-    x: WHISPERING_BROOK_BRIDGE_CENTER.x,
-    z: WHISPERING_BROOK_BRIDGE_CENTER.z - WHISPERING_BROOK_BRIDGE_HALF_W,
+  -WHISPERING_BROOK_BRIDGE_HALF_W,
+  WHISPERING_BROOK_BRIDGE_HALF_W,
+].map((localZ) => {
+  const center = getWhisperingBrookBridgeWorldPoint(0, localZ);
+  return {
+    x: center.x,
+    z: center.z,
     halfWidth: WHISPERING_BROOK_BRIDGE_HALF_LEN,
     halfDepth: 0.1,
-    rotY: 0,
-  },
-  {
-    x: WHISPERING_BROOK_BRIDGE_CENTER.x,
-    z: WHISPERING_BROOK_BRIDGE_CENTER.z + WHISPERING_BROOK_BRIDGE_HALF_W,
-    halfWidth: WHISPERING_BROOK_BRIDGE_HALF_LEN,
-    halfDepth: 0.1,
-    rotY: 0,
-  },
-];
+    rotY: WHISPERING_BROOK_BRIDGE_ROT_Y,
+  };
+});
 
 function pushOutFromCircle(
   x: number,
@@ -425,8 +437,56 @@ function getInteractiveAreaCircles(areaId: AreaId): CircleCollider[] {
   return circles;
 }
 
+// Solid WorldAmbientThemedProps that previously had no collider at all
+// (ruin arch pillars, amphorae, owl totem, crystal outcrops, ruin
+// pillars). Hanging planters and thin reeds stay walk-through on purpose.
+const AMBIENT_PROP_CIRCLES: Partial<Record<AreaId, CircleCollider[]>> = {
+  'memory-forest': [-1.05, 1.05].map((localX) => ({
+    x: -8.8 + localX * Math.cos(0.72),
+    z: 0.2 - localX * Math.sin(0.72),
+    radius: 0.3,
+    height: 1.9,
+  })),
+  'evening-field': [
+    { x: -2.5, z: -4.2, radius: 0.2, height: 0.56 },
+    { x: -2.18, z: -4.06, radius: 0.16, height: 0.42 },
+    ...[-0.55, 0.55].map((localX) => ({
+      x: 6.8 + localX * Math.cos(-0.45),
+      z: -4.6 - localX * Math.sin(-0.45),
+      radius: 0.1,
+      height: 1.12,
+    })),
+  ],
+  treehouse: [
+    {
+      x: TREEHOUSE_OAK_POS.x + 1.1,
+      z: TREEHOUSE_OAK_POS.z + 0.8,
+      radius: 0.2,
+      height: 0.96,
+    },
+  ],
+  'star-garden': [
+    [-7.6, 1.8],
+    [7.8, -1.6],
+    [-1.6, -7.8],
+    [2.2, 7.6],
+  ].map(([x, z]) => ({ x, z, radius: 0.42, height: 0.55 })),
+  'secret-grove': [
+    { x: -7.8, z: 1.4, radius: 0.34, height: 2.1 },
+    { x: 7.9, z: -1.6, radius: 0.34, height: 1.75 },
+  ],
+};
+
+const SUNLIT_GLADE_WALL_OBBS: OrientedBoxCollider[] = [
+  { x: 6.8, z: -2.9, halfWidth: 0.95, halfDepth: 0.21, rotY: 0.42 },
+  { x: 3.6, z: -1.9, halfWidth: 0.95, halfDepth: 0.21, rotY: 0.42 },
+];
+
 function getStaticAreaCircles(areaId: AreaId): CircleCollider[] {
-  const interactive = getInteractiveAreaCircles(areaId);
+  const interactive = [
+    ...getInteractiveAreaCircles(areaId),
+    ...(AMBIENT_PROP_CIRCLES[areaId] ?? []),
+  ];
   const outer = getOuterWorldColliders(areaId);
   // Versteckte Nebenwege: Collider kommen aus derselben Spec wie das
   // Rendering (hiddenSidePaths.ts), der Pfadkorridor bleibt frei.
@@ -518,6 +578,9 @@ function resolveActorWorldCollision(
           actorRadius,
         );
       }
+      for (let f = 0; f < FIRST_MEADOW_FENCE_OBBS.length; f++) {
+        [x, z] = pushOutFromObb(x, z, FIRST_MEADOW_FENCE_OBBS[f], actorRadius);
+      }
 
       // Garden house perimeter walls, closed door, and interior furniture colliders
       for (let w = 0; w < GARDEN_HOUSE_WALL_OBBS.length; w++) {
@@ -537,11 +600,16 @@ function resolveActorWorldCollision(
       [x, z] = pushOutFromObb(x, z, GARDEN_HOUSE_APOTHECARY_OBB, actorRadius);
     } else if (areaId === 'star-garden') {
       [x, z] = pushOutFromObb(x, z, STAR_GARDEN_BENCH_OBB, actorRadius);
+    } else if (areaId === 'sunlit-glade') {
+      for (let w = 0; w < SUNLIT_GLADE_WALL_OBBS.length; w++) {
+        [x, z] = pushOutFromObb(x, z, SUNLIT_GLADE_WALL_OBBS[w], actorRadius);
+      }
     } else if (areaId === 'whispering-brook' && !allowWater) {
+      const bridgeLocal = getWhisperingBrookBridgeLocal(x, z);
       const onBridgeSpan =
-        Math.abs(x - WHISPERING_BROOK_BRIDGE_CENTER.x) <=
+        Math.abs(bridgeLocal.localX) <=
           WHISPERING_BROOK_BRIDGE_HALF_LEN + 0.15 &&
-        Math.abs(z - WHISPERING_BROOK_BRIDGE_CENTER.z) <=
+        Math.abs(bridgeLocal.localZ) <=
           WHISPERING_BROOK_BRIDGE_HALF_W + 0.25;
 
       if (onBridgeSpan) {

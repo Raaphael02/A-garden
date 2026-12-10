@@ -15,6 +15,7 @@ import { FairyLightString } from '../props/FairyLightString';
 import {
   getAreaHeight,
   getWhisperingBrookBridgeDeckY,
+  getWhisperingBrookBridgeWorldPoint,
   getWhisperingBrookChannelMetrics,
   getWhisperingBrookSteppingStoneMetrics,
   SECRET_GROVE_SPRING_CENTER,
@@ -22,7 +23,6 @@ import {
   SUNLIT_GLADE_OVERLOOK_HEIGHT,
   TREEHOUSE_CORNER_POST_OFFSET,
   TREEHOUSE_DECK_HEIGHT,
-  WHISPERING_BROOK_BRIDGE_CENTER,
   WHISPERING_BROOK_BRIDGE_HALF_W,
   WHISPERING_BROOK_STEPPING_STONES,
   WHISPERING_BROOK_WATERFALL_POOL,
@@ -419,6 +419,19 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       ) {
         continue;
       }
+      // Rocks previously had no brook exclusion (unlike grass/flowers):
+      // one boulder sat in the carved channel bank at (-9.4, -4.84).
+      if (
+        areaId === 'whispering-brook' &&
+        (getWhisperingBrookChannelMetrics(x, z).distFromCenter < 2.0 ||
+          getWhisperingBrookSteppingStoneMetrics(x, z).distToPath < 0.88 ||
+          Math.hypot(
+            x - WHISPERING_BROOK_WATERFALL_POOL.x,
+            z - WHISPERING_BROOK_WATERFALL_POOL.z,
+          ) < 3.4)
+      ) {
+        continue;
+      }
       items.push({
         x,
         y: getAreaHeight(areaId, x, z) + 0.03,
@@ -491,6 +504,35 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
         Math.abs(x - SUNLIT_GLADE_OVERLOOK_CENTER.x) < 3.0 &&
         Math.abs(z - SUNLIT_GLADE_OVERLOOK_CENTER.z) < 3.0
       ) {
+        continue;
+      }
+      // Moss cushions previously had no water exclusion either: several
+      // sat submerged in the brook channel / waterfall pool (terrain
+      // -0.46, below the -0.18 water surface).
+      if (
+        areaId === 'whispering-brook' &&
+        (getWhisperingBrookChannelMetrics(x, z).distFromCenter < 1.9 ||
+          getWhisperingBrookSteppingStoneMetrics(x, z).distToPath < 0.8 ||
+          Math.hypot(
+            x - WHISPERING_BROOK_WATERFALL_POOL.x,
+            z - WHISPERING_BROOK_WATERFALL_POOL.z,
+          ) < 3.3)
+      ) {
+        continue;
+      }
+      if (
+        areaId === 'secret-grove' &&
+        Math.hypot(
+          x - SECRET_GROVE_SPRING_CENTER.x,
+          z - SECRET_GROVE_SPRING_CENTER.z,
+        ) < 2.4
+      ) {
+        continue;
+      }
+      if (areaId === 'star-garden' && Math.hypot(x, z) < 2.6) {
+        continue;
+      }
+      if (areaId === 'treehouse' && Math.hypot(x, z) < 4.4) {
         continue;
       }
       items.push({
@@ -1084,23 +1126,27 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       {areaId === 'whispering-brook' && (
         <>
           {[-WHISPERING_BROOK_BRIDGE_HALF_W, WHISPERING_BROOK_BRIDGE_HALF_W].map(
-            (sideZ, sIdx) => (
-              <FairyLightString
-                key={`brook-bridge-lights-${sIdx}`}
-                start={[
-                  -2.85,
-                  getWhisperingBrookBridgeDeckY(-2.85) + 1.28,
-                  WHISPERING_BROOK_BRIDGE_CENTER.z + sideZ,
-                ]}
-                end={[
-                  2.85,
-                  getWhisperingBrookBridgeDeckY(2.85) + 1.28,
-                  WHISPERING_BROOK_BRIDGE_CENTER.z + sideZ,
-                ]}
-                sag={0.22}
-                bulbCount={11}
-              />
-            ),
+            (sideZ, sIdx) => {
+              const startPt = getWhisperingBrookBridgeWorldPoint(-2.85, sideZ);
+              const endPt = getWhisperingBrookBridgeWorldPoint(2.85, sideZ);
+              return (
+                <FairyLightString
+                  key={`brook-bridge-lights-${sIdx}`}
+                  start={[
+                    startPt.x,
+                    getWhisperingBrookBridgeDeckY(-2.85) + 1.28,
+                    startPt.z,
+                  ]}
+                  end={[
+                    endPt.x,
+                    getWhisperingBrookBridgeDeckY(2.85) + 1.28,
+                    endPt.z,
+                  ]}
+                  sag={0.22}
+                  bulbCount={11}
+                />
+              );
+            },
           )}
           {/* Grounded flat-topped river stepping stones across the west bend */}
           {WHISPERING_BROOK_STEPPING_STONES.map((stone, idx) => (

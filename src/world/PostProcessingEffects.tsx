@@ -6,7 +6,94 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { useGameStore } from '../state/useGameStore';
+import {
+  getAtmosphereElapsedSec,
+  getEffectiveAtmosphereModes,
+} from './atmosphereCatalog';
+import {
+  getColorGradeParams,
+  lerpColorGradeParams,
+  type ColorGradeParams,
+} from './colorGrading';
+
+/**
+ * Dezentes Farbgrading als letzter Pass, also nach dem OutputPass
+ * (Tone Mapping + sRGB sind da schon passiert; Vignette/Sättigung/Wärme
+ * arbeiten bewusst im Display-Raum und bleiben klein, siehe
+ * colorGrading.ts). Ein einziger Fullscreen-Quad, keine zusätzlichen
+ * Render Targets – auf Mobile (Composer läuft dort skaliert) genauso
+ * günstig wie der bisherige OutputPass. Im Software-GL-/Low-Quality-Pfad
+ * ist der ganze Composer aus (`enabled=false`), dort ändert sich nichts.
+ */
+const COLOR_GRADE_SHADER = {
+  name: 'GardenColorGradeShader',
+  uniforms: {
+    tDiffuse: { value: null },
+    uVignetteStrength: { value: 0 },
+    uSaturation: { value: 1 },
+    uWarmth: { value: 0 },
+    uContrast: { value: 1 },
+    uAspect: { value: 1 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uVignetteStrength;
+    uniform float uSaturation;
+    uniform float uWarmth;
+    uniform float uContrast;
+    uniform float uAspect;
+    varying vec2 vUv;
+
+    void main() {
+      vec4 texel = texture2D(tDiffuse, vUv);
+      vec3 color = texel.rgb;
+
+      float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+      color = mix(vec3(luma), color, uSaturation);
+      color = (color - 0.5) * uContrast + 0.5;
+
+      // Wärme als kleine Kanalverstärkung (max. ca. +/-5 %).
+      color.r *= 1.0 + 0.045 * uWarmth;
+      color.g *= 1.0 + 0.012 * uWarmth;
+      color.b *= 1.0 - 0.055 * uWarmth;
+
+      // Seitenverhältnis-korrigierte, weiche Vignette.
+      vec2 centered = (vUv - 0.5) * vec2(uAspect, 1.0);
+      float dist = length(centered);
+      float vignette = smoothstep(0.42, 1.02, dist);
+      color *= 1.0 - uVignetteStrength * vignette;
+
+      gl_FragColor = vec4(clamp(color, 0.0, 1.0), texel.a);
+    }
+  `,
+};
+
+function applyColorGradeParams(
+  gradePass: ShaderPass,
+  params: ColorGradeParams,
+): void {
+  gradePass.uniforms.uVignetteStrength.value = params.vignetteStrength;
+  gradePass.uniforms.uSaturation.value = params.saturation;
+  gradePass.uniforms.uWarmth.value = params.warmth;
+  gradePass.uniforms.uContrast.value = params.contrast;
+}
+
+function currentColorGradeTarget(): ColorGradeParams {
+  const modes = getEffectiveAtmosphereModes(
+    useGameStore.getState(),
+    getAtmosphereElapsedSec(),
+  );
+  return getColorGradeParams(modes.resolvedTimeOfDay, modes.resolvedWeather);
+}
 
 interface PostProcessingEffectsProps {
   enabled: boolean;
@@ -14,7 +101,9 @@ interface PostProcessingEffectsProps {
 }
 
 /**
- * Thresholded HDR Bloom pass for lanterns, fairy lights, stars, and crystal/diamond glow.
+ * Thresholded HDR Bloom pass for lanterns, fairy lights, stars, and crystal/diamond glow,
+ * followed by OutputPass and a subtle color-grading ShaderPass (vignette,
+ * saturation, warmth, contrast per time of day / weather, colorGrading.ts).
  * Skipped automatically on software GL or low-quality setting to keep mobile framerates smooth.
  *
  * Antialiasing: the scene is rendered into this composer's render
@@ -59,12 +148,20 @@ export function PostProcessingEffects({
       0.98,
     );
     const outputPass = new OutputPass();
+    const gradePass = new ShaderPass(COLOR_GRADE_SHADER);
+    // Start direkt auf dem aktuellen Zielwert, damit das Grading beim
+    // Mounten nicht sichtbar einfadet; Wechsel danach dämpft useFrame.
+    const gradeParams = currentColorGradeTarget();
+    applyColorGradeParams(gradePass, gradeParams);
+    gradePass.uniforms.uAspect.value =
+      size.height > 0 ? size.width / size.height : 1;
 
     composer.addPass(renderPass);
     composer.addPass(bloomPass);
     composer.addPass(outputPass);
+    composer.addPass(gradePass);
 
-    return { composer, bloomPass, outputPass, renderTarget };
+    return { composer, bloomPass, outputPass, gradePass, gradeParams, renderTarget };
     // `size` only seeds the initial bloom resolution; the resize effect
     // below keeps it in sync, so recreating the composer on resize (by
     // depending on `size`) would be wasteful.
@@ -78,6 +175,8 @@ export function PostProcessingEffects({
       Math.max(2, Math.floor(size.width * 0.5)),
       Math.max(2, Math.floor(size.height * 0.5)),
     );
+    composerBundle.gradePass.uniforms.uAspect.value =
+      size.height > 0 ? size.width / size.height : 1;
   }, [composerBundle, size.width, size.height]);
 
   useEffect(() => {
@@ -98,11 +197,23 @@ export function PostProcessingEffects({
       composerBundle.composer.dispose();
       composerBundle.bloomPass.dispose();
       composerBundle.outputPass.dispose();
+      composerBundle.gradePass.dispose();
     };
   }, [composerBundle]);
 
-  useFrame(() => {
+  useFrame((_, rawDelta) => {
     if (composerBundle) {
+      // Grading-Ziel aus effektiver Tageszeit/Wetter (inkl. Foto-
+      // Overrides) exponentiell annähern, damit Auto-Zyklus-Wechsel
+      // weich überblenden statt zu springen.
+      const delta = Math.min(rawDelta, 0.1);
+      const blend = 1 - Math.exp(-delta * 1.8);
+      composerBundle.gradeParams = lerpColorGradeParams(
+        composerBundle.gradeParams,
+        currentColorGradeTarget(),
+        blend,
+      );
+      applyColorGradeParams(composerBundle.gradePass, composerBundle.gradeParams);
       composerBundle.composer.render();
     } else {
       // A useFrame subscriber with priority > 0 disables R3F's

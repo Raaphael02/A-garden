@@ -188,6 +188,7 @@ export function MeadowPerimeterScenery() {
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
+  const metalTex = useMemo(() => getProceduralTextureSet('metal', 1, 1), []);
   const barkNormalScale = useMemo(() => new THREE.Vector2(0.9, 0.9), []);
   const foliageNormalScale = useMemo(() => new THREE.Vector2(0.5, 0.5), []);
   const stoneNormalScale = useMemo(() => new THREE.Vector2(0.85, 0.85), []);
@@ -203,8 +204,8 @@ export function MeadowPerimeterScenery() {
 
     const lanternStoneMat = new THREE.MeshStandardMaterial({ color: '#8f8b80', roughness: 0.9, metalness: 0.02 });
     const lanternWoodMat = new THREE.MeshStandardMaterial({ color: '#684a34', roughness: 0.84, metalness: 0.02 });
-    const lanternIronMat = new THREE.MeshStandardMaterial({ color: '#3c433d', roughness: 0.4, metalness: 0.74 });
-    const lanternBrassMat = new THREE.MeshStandardMaterial({ color: '#cfa15a', roughness: 0.3, metalness: 0.82 });
+    const lanternIronMat = new THREE.MeshStandardMaterial({ color: '#3c433d', map: metalTex.map, normalMap: metalTex.normalMap, roughnessMap: metalTex.roughnessMap, roughness: 1.0, metalness: 0.74 });
+    const lanternBrassMat = new THREE.MeshStandardMaterial({ color: '#cfa15a', map: metalTex.map, normalMap: metalTex.normalMap, roughnessMap: metalTex.roughnessMap, roughness: 0.85, metalness: 0.82 });
     const lanternGlassMat = new THREE.MeshStandardMaterial({
       color: '#fff2cf',
       emissive: '#ffca6b',
@@ -265,7 +266,7 @@ export function MeadowPerimeterScenery() {
       fenceTopRailMat,
       fenceLowRailMat,
     };
-  }, []);
+  }, [metalTex]);
 
   const rockInstances = useMemo(() => {
     const list: Array<{
@@ -285,8 +286,8 @@ export function MeadowPerimeterScenery() {
       const cos = Math.cos(cluster.rotY);
       const sin = Math.sin(cluster.rotY);
       subOffsets.forEach((sub, idx) => {
-        const wx = cluster.x + (sub.dx * cos - sub.dz * sin) * cluster.scale;
-        const wz = cluster.z + (sub.dx * sin + sub.dz * cos) * cluster.scale;
+        const wx = cluster.x + (sub.dx * cos + sub.dz * sin) * cluster.scale;
+        const wz = cluster.z + (-sub.dx * sin + sub.dz * cos) * cluster.scale;
         list.push({
           x: wx,
           y: getFirstMeadowHeight(wx, wz) + 0.08 * cluster.scale * sub.s,
@@ -354,8 +355,8 @@ export function MeadowPerimeterScenery() {
       const cos = Math.cos(cluster.rotY);
       const sin = Math.sin(cluster.rotY);
       offsets.forEach((off, idx) => {
-        const wx = cluster.x + (off.dx * cos - off.dz * sin) * cluster.scale;
-        const wz = cluster.z + (off.dx * sin + off.dz * cos) * cluster.scale;
+        const wx = cluster.x + (off.dx * cos + off.dz * sin) * cluster.scale;
+        const wz = cluster.z + (-off.dx * sin + off.dz * cos) * cluster.scale;
         items.push({
           x: wx,
           y: getFirstMeadowHeight(wx, wz) - 0.01,
@@ -1136,15 +1137,9 @@ export function MeadowPerimeterScenery() {
           ]}
           rotation={[0, FIRST_MEADOW_GLADE_BRIDGE.rotY, 0]}
         >
-          {/* Mossy fern hollow beneath bridge */}
-          <mesh
-            position={[0, getFirstMeadowGladeBridgeDeckY(0) - 0.52, 0]}
-            rotation={[-Math.PI / 2, 0, 0]}
-            receiveShadow
-          >
-            <circleGeometry args={[1.75, 20]} />
-            <meshStandardMaterial color="#476b45" roughness={0.95} />
-          </mesh>
+          {/* No flat "fern hollow" disc here: at deckY(0) - 0.52 it lay
+              below the sloping terrain in the middle and sliced through
+              the slope at its edges. The terrain itself forms the hollow. */}
 
           {/* Solid Masonry Stone Abutments & Flush Approach Slabs under both bank ends */}
           {[-FIRST_MEADOW_GLADE_BRIDGE_HALF_LEN - 0.12, FIRST_MEADOW_GLADE_BRIDGE_HALF_LEN + 0.12].map((bx, idx) => {

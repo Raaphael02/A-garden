@@ -117,6 +117,17 @@ describe('normalizeUserSettings', () => {
     expect(settings.timeOfDay).toBe('night');
     expect(settings.weatherMode).toBe('clear');
   });
+
+  it('accepts snow and keeps old saves without it valid', () => {
+    expect(normalizeUserSettings({ weatherMode: 'snow' }).weatherMode).toBe(
+      'snow',
+    );
+    // Alte Spielstände (ohne snow, z. B. rain) bleiben unverändert gültig.
+    expect(normalizeUserSettings({ weatherMode: 'rain' }).weatherMode).toBe(
+      'rain',
+    );
+    expect(normalizeUserSettings({}).weatherMode).toBe('clear');
+  });
 });
 
 describe('normalizeHouseInterior / normalizeWorldLighting', () => {

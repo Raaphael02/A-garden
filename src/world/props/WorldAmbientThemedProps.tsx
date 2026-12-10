@@ -9,14 +9,16 @@ import {
 import { getProceduralTextureSet } from '../proceduralTextures';
 import {
   getAreaHeight,
+  getWhisperingBrookChannelMetrics,
   getWhisperingBrookStreamCenterZ,
   TREEHOUSE_DECK_HEIGHT,
   TREEHOUSE_OAK_POS,
+  WHISPERING_BROOK_WATERFALL_POOL,
 } from '../terrainMath';
+import { FIRST_MEADOW_EAST_WHEELBARROW } from './firstMeadowPropLayout';
 import { GARDEN_HOUSE_CENTER } from '../gardenHouseLayout';
 
 const STONE_N = new THREE.Vector2(0.7, 0.7);
-const WOOD_N = new THREE.Vector2(0.5, 0.5);
 const FOLIAGE_N = new THREE.Vector2(0.45, 0.45);
 
 interface ScatterSeed {
@@ -57,10 +59,20 @@ function buildAreaFoliageScatter(areaId: AreaId): ScatterSeed[] {
     const x = Math.cos(ang) * r;
     const z = Math.sin(ang) * r;
 
-    // Keep clear of Whispering Brook stream center and First Meadow cottage/pond
+    // Keep clear of the Whispering Brook channel (incl. the eastern
+    // outflow curve and waterfall pool, which the old |z - streamZ(x)|
+    // check missed: two tufts sat in the carved channel) and of the
+    // First Meadow cottage/pond.
     if (areaId === 'whispering-brook') {
-      const sz = getWhisperingBrookStreamCenterZ(x);
-      if (Math.abs(z - sz) < 1.9) continue;
+      if (getWhisperingBrookChannelMetrics(x, z).distFromCenter < 1.9) continue;
+      if (
+        Math.hypot(
+          x - WHISPERING_BROOK_WATERFALL_POOL.x,
+          z - WHISPERING_BROOK_WATERFALL_POOL.z,
+        ) < 3.3
+      ) {
+        continue;
+      }
     }
     if (areaId === 'first-meadow') {
       if (Math.hypot(x - GARDEN_HOUSE_CENTER.x, z - GARDEN_HOUSE_CENTER.z) < 4.1) continue;
@@ -139,7 +151,6 @@ function InstancedAreaTufts({ areaId }: { areaId: AreaId }) {
 export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 1), []);
   const rockGeo = useMemo(() => createOrganicBoulderGeometry(513), []);
   const crystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.11, 0.36), []);
 
@@ -154,40 +165,24 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
     <group>
       <InstancedAreaTufts areaId={areaId} />
 
-      {/* 1. First Meadow: Woodpile beside cottage, Wheelbarrow & Terracotta Pots, Mossy Border Rocks */}
+      {/* 1. First Meadow: Wheelbarrow & Terracotta Pots near the east path */}
       {areaId === 'first-meadow' && (
         <group>
-          {/* Stacked split-oak firewood shelter beside cottage East wall */}
-          <group
-            position={[
-              GARDEN_HOUSE_CENTER.x + 3.05,
-              getAreaHeight('first-meadow', GARDEN_HOUSE_CENTER.x + 3.05, GARDEN_HOUSE_CENTER.z - 0.4),
-              GARDEN_HOUSE_CENTER.z - 0.4,
-            ]}
-          >
-            <mesh position={[0, 0.24, 0]} castShadow receiveShadow>
-              <boxGeometry args={[0.45, 0.48, 1.05]} />
-              <meshStandardMaterial color="#6e4b30" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={WOOD_N} roughness={0.88} />
-            </mesh>
-            {[0, 1, 2, 3].map((row) =>
-              [-0.32, 0, 0.32].map((lz, col) => (
-                <mesh
-                  key={`${row}-${col}`}
-                  position={[0.04, 0.1 + row * 0.1, lz]}
-                  rotation={[0, 0, Math.PI / 2]}
-                  castShadow
-                >
-                  <cylinderGeometry args={[0.045, 0.048, 0.42, 8]} />
-                  <meshStandardMaterial color="#875f3d" map={barkTex.map} roughness={0.9} />
-                </mesh>
-              )),
-            )}
-          </group>
-
+          {/* NOTE: the firewood stack beside the east cottage wall is
+              rendered once by MeadowPerimeterScenery; a second copy here
+              interpenetrated it (centres 0.37 m apart). */}
           {/* Rustic Wooden Wheelbarrow & Terracotta Planters near East Path */}
           <group
-            position={[7.2, getAreaHeight('first-meadow', 7.2, 2.8), 2.8]}
-            rotation={[0, -0.55, 0]}
+            position={[
+              FIRST_MEADOW_EAST_WHEELBARROW.x,
+              getAreaHeight(
+                'first-meadow',
+                FIRST_MEADOW_EAST_WHEELBARROW.x,
+                FIRST_MEADOW_EAST_WHEELBARROW.z,
+              ),
+              FIRST_MEADOW_EAST_WHEELBARROW.z,
+            ]}
+            rotation={[0, FIRST_MEADOW_EAST_WHEELBARROW.rotY, 0]}
           >
             <mesh position={[0, 0.32, 0]} castShadow receiveShadow>
               <boxGeometry args={[0.58, 0.28, 0.85]} />

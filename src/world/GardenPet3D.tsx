@@ -30,6 +30,7 @@ import {
   getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
 } from './atmosphereCatalog';
+import { getBlinkFactor, getEyeScaleY } from './microMotion';
 import {
   POND_CENTER,
   WHISPERING_BROOK_WATERFALL_POOL,
@@ -1438,10 +1439,28 @@ function PetEyes({
   spacing?: number;
   irisColor?: string;
 }) {
+  const eyeRefs = useRef<Array<THREE.Group | null>>([]);
+  // Deterministischer Seed aus der Augen-Geometrie, damit Arten nicht
+  // synchron blinzeln (reine Kosmetik, keine Spielmechanik).
+  const blinkSeed = Math.round((y * 1000 + z * 100 + spacing * 10000) * 37);
+  useFrame(({ clock }) => {
+    const scaleY = getEyeScaleY(
+      getBlinkFactor(clock.elapsedTime, blinkSeed),
+    );
+    for (const eye of eyeRefs.current) {
+      if (eye) eye.scale.y = scaleY;
+    }
+  });
   return (
     <>
       {[-spacing, spacing].map((x, idx) => (
-        <group key={idx} position={[x, y, z]}>
+        <group
+          key={idx}
+          position={[x, y, z]}
+          ref={(node) => {
+            eyeRefs.current[idx] = node;
+          }}
+        >
           {/* Iris rim */}
           <mesh scale={[1, 1, 0.85]}>
             <sphereGeometry args={[0.019, 12, 10]} />

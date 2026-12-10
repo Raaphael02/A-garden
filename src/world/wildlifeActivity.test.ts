@@ -122,3 +122,25 @@ describe('songbird activity', () => {
     expect(getSongbirdActivity('morning', 'heavy-rain')).toBe(0);
   });
 });
+
+describe('snow weather', () => {
+  it('rests insects, bats, snails and frogs; dampens songbirds', () => {
+    expect(getDragonflyActivity('day', 'snow')).toBe(0);
+    expect(getBeeActivity('day', 'snow')).toBe(0);
+    expect(getPollenMoteActivity('day', 'snow')).toBe(0);
+    expect(getFireflyActivity('night', 'snow')).toBe(0);
+    expect(getBatActivity('night', 'snow')).toBe(0);
+    expect(getSnailActivity(1, 'snow')).toBe(0);
+    expect(getFrogActivity('golden', 'snow')).toEqual({
+      croakFactor: 0,
+      sheltered: true,
+    });
+    expect(getSongbirdActivity('morning', 'snow')).toBeLessThan(
+      getSongbirdActivity('morning', 'clear'),
+    );
+    expect(getSongbirdActivity('morning', 'snow')).toBeGreaterThan(0);
+    const koi = getKoiActivity('day', 'snow');
+    expect(koi.speedFactor).toBeLessThan(getKoiActivity('day', 'clear').speedFactor);
+    expect(koi.depthOffset).toBeLessThan(getKoiActivity('day', 'clear').depthOffset);
+  });
+});

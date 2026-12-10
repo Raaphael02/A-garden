@@ -6,7 +6,11 @@ import type {
   EffectiveTimeOfDay,
   EffectiveWeatherMode,
 } from '../world/atmosphereCatalog';
-import { isWeatherRaining } from '../world/atmosphereCatalog';
+import {
+  isWeatherRaining,
+  isWeatherSnowing,
+} from '../world/atmosphereCatalog';
+import type { FootstepSurface } from './footstepLogic';
 import type { CompanionPetType } from '../storage/personalContentSchema';
 import {
   getWhisperingBrookChannelMetrics,
@@ -466,6 +470,7 @@ function updateNatureAmbiance(): void {
     else if (activeWeather === 'rain') targetWind = 0.055;
     else if (activeWeather === 'heavy-rain') targetWind = 0.075;
     else if (activeWeather === 'thunderstorm') targetWind = 0.11;
+    else if (activeWeather === 'snow') targetWind = 0.032;
     windGainNode.gain.setTargetAtTime(targetWind, now, 0.8);
   }
 
@@ -495,9 +500,10 @@ function playOccasionalNatureDetails(): void {
   if (!ctx || ctx.state !== 'running' || !natureBus) return;
 
   const isRaining = isWeatherRaining(activeWeather);
+  const isSnowing = isWeatherSnowing(activeWeather);
 
   // 1. Daytime Birds (Morning/Day in outdoor areas)
-  if (!isRaining && (activeTimeOfDay === 'morning' || activeTimeOfDay === 'day')) {
+  if (!isRaining && !isSnowing && (activeTimeOfDay === 'morning' || activeTimeOfDay === 'day')) {
     if (
       activeArea === 'first-meadow' ||
       activeArea === 'memory-forest' ||
@@ -512,7 +518,7 @@ function playOccasionalNatureDetails(): void {
   }
 
   // 2. Evening & Night Crickets (Golden/Night in outdoor grass)
-  if (!isRaining && (activeTimeOfDay === 'golden' || activeTimeOfDay === 'night')) {
+  if (!isRaining && !isSnowing && (activeTimeOfDay === 'golden' || activeTimeOfDay === 'night')) {
     if (
       activeArea === 'first-meadow' ||
       activeArea === 'evening-field' ||
@@ -1299,3 +1305,161 @@ export function playHerbGatherSound(): void {
   }
 }
 
+
+/* =========================================================================
+   4. SCHRITTGERÄUSCHE (synthetisiert, je Untergrund)
+   ========================================================================= */
+
+interface FootstepProfile {
+  /** Dauer des Rausch-Anteils in Sekunden. */
+  durationSec: number;
+  filterType: BiquadFilterType;
+  filterFreq: number;
+  filterQ: number;
+  /** Relative Lautstärke des Rausch-Anteils. */
+  noiseGain: number;
+  /** Optionaler tiefer „Thump“ (Oszillator) für Erde/Stein/Holz. */
+  thumpFreq: number | null;
+  thumpGain: number;
+  /** Körnigkeit 0..1: Amplituden-Modulation für Kies. */
+  graininess: number;
+}
+
+const FOOTSTEP_PROFILES: Record<FootstepSurface, FootstepProfile> = {
+  // Weiches Rascheln, fast nur Rauschen.
+  grass: {
+    durationSec: 0.16,
+    filterType: 'lowpass',
+    filterFreq: 750,
+    filterQ: 0.6,
+    noiseGain: 0.05,
+    thumpFreq: null,
+    thumpGain: 0,
+    graininess: 0.25,
+  },
+  // Dumpfer, erdiger Aufsatz mit tiefem Thump.
+  earth: {
+    durationSec: 0.13,
+    filterType: 'lowpass',
+    filterFreq: 430,
+    filterQ: 0.7,
+    noiseGain: 0.075,
+    thumpFreq: 92,
+    thumpGain: 0.05,
+    graininess: 0.1,
+  },
+  // Kurzer, heller Klick mit hartem Anschlag.
+  stone: {
+    durationSec: 0.08,
+    filterType: 'bandpass',
+    filterFreq: 1900,
+    filterQ: 1.6,
+    noiseGain: 0.07,
+    thumpFreq: 150,
+    thumpGain: 0.035,
+    graininess: 0,
+  },
+  // Hohles Klopfen: Resonanz + abfallender Ton.
+  wood: {
+    durationSec: 0.15,
+    filterType: 'bandpass',
+    filterFreq: 540,
+    filterQ: 2.4,
+    noiseGain: 0.06,
+    thumpFreq: 185,
+    thumpGain: 0.07,
+    graininess: 0,
+  },
+  // Knirschender Kies: helles, körniges Rauschen.
+  gravel: {
+    durationSec: 0.2,
+    filterType: 'highpass',
+    filterFreq: 2100,
+    filterQ: 0.7,
+    noiseGain: 0.065,
+    thumpFreq: null,
+    thumpGain: 0,
+    graininess: 0.85,
+  },
+};
+
+/**
+ * Ein Schrittgeräusch für den Untergrund. `volume` kommt aus
+ * `footstepLogic.getFootstepVolume` (0..1, tempoabhängig), `foot`
+ * wechselt links/rechts für eine leichte Tonhöhen-Variation.
+ * Läuft über den Natur-Bus, damit der Natur-Toggle auch Schritte
+ * stummschaltet.
+ */
+export function playFootstepSound(
+  surface: FootstepSurface,
+  volume: number,
+  foot: 'left' | 'right' = 'left',
+): void {
+  try {
+    if (!Number.isFinite(volume) || volume <= 0) return;
+    const ctx = getAudioContext();
+    if (!ctx || ctx.state !== 'running') return;
+    const profile = FOOTSTEP_PROFILES[surface];
+    const now = ctx.currentTime;
+    const dest = natureBus ?? masterGain ?? ctx.destination;
+    const level = THREE_CLAMP_AUDIO(volume, 0, 1);
+    const pitch = (foot === 'right' ? 0.94 : 1.03) * (0.96 + Math.random() * 0.08);
+
+    // Rausch-Anteil mit Hüllkurve (schneller Anschlag, weiches Ausklingen).
+    const length = Math.max(1, Math.floor(ctx.sampleRate * profile.durationSec));
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let smoothed = 0;
+    for (let i = 0; i < length; i++) {
+      const tNorm = i / length;
+      const envelope = Math.pow(1 - tNorm, 1.6) * Math.min(1, tNorm * 24);
+      const white = Math.random() * 2 - 1;
+      smoothed = smoothed * 0.45 + white * 0.55;
+      const grain =
+        profile.graininess > 0
+          ? 1 - profile.graininess * Math.abs(Math.sin(i * 0.55 + Math.random() * 2))
+          : 1;
+      data[i] = smoothed * envelope * grain;
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = profile.filterType;
+    filter.frequency.setValueAtTime(profile.filterFreq * pitch, now);
+    filter.Q.setValueAtTime(profile.filterQ, now);
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(profile.noiseGain * level, now);
+    source.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(dest);
+    source.start(now);
+    source.stop(now + profile.durationSec + 0.02);
+
+    // Tiefer Thump für harte/erdige Untergründe.
+    if (profile.thumpFreq !== null && profile.thumpGain > 0) {
+      const osc = ctx.createOscillator();
+      const thumpGain = ctx.createGain();
+      osc.type = surface === 'wood' ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(profile.thumpFreq * pitch, now);
+      osc.frequency.exponentialRampToValueAtTime(
+        profile.thumpFreq * pitch * 0.72,
+        now + profile.durationSec,
+      );
+      thumpGain.gain.setValueAtTime(0.0001, now);
+      thumpGain.gain.linearRampToValueAtTime(
+        profile.thumpGain * level,
+        now + 0.012,
+      );
+      thumpGain.gain.exponentialRampToValueAtTime(
+        0.0001,
+        now + profile.durationSec,
+      );
+      osc.connect(thumpGain);
+      thumpGain.connect(dest);
+      osc.start(now);
+      osc.stop(now + profile.durationSec + 0.02);
+    }
+  } catch {
+    // Non-blocking if audio gesture unprimed
+  }
+}

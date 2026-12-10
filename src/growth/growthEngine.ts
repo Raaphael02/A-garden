@@ -198,6 +198,9 @@ function getWeatherMoistureDynamics(
       return { gainPerMin: 0.28, rainCap: 0.96, dryMultiplier: 0.05 };
     case 'thunderstorm':
       return { gainPerMin: 0.35, rainCap: 0.99, dryMultiplier: 0.04 };
+    case 'snow':
+      // Langsames Schmelzwasser: befeuchtet behutsam, trocknet kaum.
+      return { gainPerMin: 0.03, rainCap: 0.7, dryMultiplier: 0.25 };
     case 'foggy':
       return { gainPerMin: 0, rainCap: 0, dryMultiplier: 0.32 };
     case 'cloudy':

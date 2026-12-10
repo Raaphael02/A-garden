@@ -83,7 +83,7 @@ export function GardenBench() {
   const sideFrameGeo = useMemo(() => createBenchFrameSideGeometry(), []);
   const heartPlaqueGeo = useMemo(() => createHeartPlaqueGeometry(), []);
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 2, 1), []);
-  const ironTex = useMemo(() => getProceduralTextureSet('plaster', 1, 1), []);
+  const ironTex = useMemo(() => getProceduralTextureSet('metal', 1, 1), []);
   const woodNormalScale = useMemo(() => new THREE.Vector2(0.5, 0.5), []);
   const ironNormalScale = useMemo(() => new THREE.Vector2(0.25, 0.25), []);
   const sitOnTarget = useGameStore((state) => state.sitOnTarget);
@@ -136,18 +136,22 @@ export function GardenBench() {
       <mesh geometry={sideFrameGeo} position={[-0.72, 0, 0]} castShadow receiveShadow>
         <meshStandardMaterial
           color="#3c463e"
+          map={ironTex.map}
           normalMap={ironTex.normalMap}
           normalScale={ironNormalScale}
-          roughness={0.34}
+          roughnessMap={ironTex.roughnessMap}
+          roughness={0.9}
           metalness={0.76}
         />
       </mesh>
       <mesh geometry={sideFrameGeo} position={[0.72, 0, 0]} castShadow receiveShadow>
         <meshStandardMaterial
           color="#3c463e"
+          map={ironTex.map}
           normalMap={ironTex.normalMap}
           normalScale={ironNormalScale}
-          roughness={0.34}
+          roughnessMap={ironTex.roughnessMap}
+          roughness={0.9}
           metalness={0.76}
         />
       </mesh>

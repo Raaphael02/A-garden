@@ -129,7 +129,7 @@ function createPathPebbleGeometry(): THREE.BufferGeometry {
 export function GardenPath() {
   const stonesRef = useRef<THREE.InstancedMesh>(null);
   const pebblesRef = useRef<THREE.InstancedMesh>(null);
-  const earthTex = useMemo(() => getProceduralTextureSet('meadow', 2, 2), []);
+  const earthTex = useMemo(() => getProceduralTextureSet('earth', 2, 2), []);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const earthNormalScale = useMemo(() => new THREE.Vector2(0.65, 0.65), []);
   const stoneNormalScale = useMemo(() => new THREE.Vector2(0.58, 0.58), []);

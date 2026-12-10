@@ -83,6 +83,9 @@ export function getWaterLevelEquilibrium(
       return 0.05;
     case 'light-rain':
       return 0.02;
+    case 'snow':
+      // Schnee speist den Pegel nur langsam über Schmelzwasser.
+      return 0.015;
     case 'foggy':
       return 0.005;
     case 'cloudy':

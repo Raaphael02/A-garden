@@ -1605,8 +1605,11 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
           <boxGeometry args={[1.05, 0.12, 0.88]} />
           <meshStandardMaterial color="#78583b" map={woodTex.map} roughness={0.84} />
         </mesh>
-        <mesh position={[-0.45, 0.42, 0.85]} castShadow>
-          <cylinderGeometry args={[0.06, 0.075, 0.72, 10]} />
+        {/* Mooring post extended down into the channel bed so it does
+            not float above the water now that the group sits at the
+            water surface instead of the bed. */}
+        <mesh position={[-0.45, 0.18, 0.85]} castShadow>
+          <cylinderGeometry args={[0.06, 0.075, 1.1, 10]} />
           <meshStandardMaterial color="#5b402a" map={woodTex.map} roughness={0.86} />
         </mesh>
         {/* Gently bobbing wooden hull */}
@@ -1625,8 +1628,13 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
             <boxGeometry args={[0.78, 0.05, 0.34]} />
             <meshStandardMaterial color="#9b6e49" map={woodTex.map} roughness={0.78} />
           </mesh>
-          {/* Wooden oars */}
-          <mesh position={[0.42, 0.21, 0.1]} rotation={[0.08, 0.1, 0]} castShadow>
+          {/* Wooden oar lying flat along the hull (previously upright:
+              a bare stick poking out of the water) */}
+          <mesh
+            position={[0.3, 0.22, 0.05]}
+            rotation={[Math.PI / 2, 0, 0.06]}
+            castShadow
+          >
             <cylinderGeometry args={[0.018, 0.022, 1.55, 8]} />
             <meshStandardMaterial color="#a67c52" roughness={0.76} />
           </mesh>

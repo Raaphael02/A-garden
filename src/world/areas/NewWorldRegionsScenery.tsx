@@ -13,21 +13,21 @@ import {
   evalWhisperingBrookWaterfallCascade,
   getAreaHeight,
   getWhisperingBrookBridgeDeckY,
-  getWhisperingBrookChannelMetrics,
   getWhisperingBrookSpringWaterSurfaceY,
-  getWhisperingBrookSteppingStoneMetrics,
   getWhisperingBrookStreamCenterZ,
   SUNLIT_GLADE_OVERLOOK_CENTER,
   SUNLIT_GLADE_OVERLOOK_HEIGHT,
   WHISPERING_BROOK_BRIDGE_CENTER,
   WHISPERING_BROOK_BRIDGE_HALF_LEN,
   WHISPERING_BROOK_BRIDGE_HALF_W,
+  WHISPERING_BROOK_BRIDGE_ROT_Y,
   WHISPERING_BROOK_OUTFLOW_SAMPLES,
   WHISPERING_BROOK_SPRING_AXIS_LEN,
   WHISPERING_BROOK_SPRING_HEAD,
   WHISPERING_BROOK_WATERFALL_POOL,
 } from '../terrainMath';
 import { ZoneStreamingSection } from './ZoneStreamingSection';
+import { getBrookPebblePlacements } from './brookPebbleLayout';
 import {
   WATER_LEVEL_MAX_OFFSET,
   WATER_LEVEL_SPRING_SCALE,
@@ -1367,48 +1367,14 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
   useEffect(() => {
     const mesh = pebbleMeshRef.current;
     if (!mesh) return;
-    const rand = seededRand(7249);
     const dummy = new THREE.Object3D();
-    for (let i = 0; i < 52; i++) {
-      let x: number;
-      let z: number;
-      const side = i % 2 === 0 ? 1 : -1;
-      if (i < 38) {
-        x = -22 + rand() * 28;
-        // Keep riverbank pebbles clear of bridge abutments and the west-bend stepping stones
-        if (Math.abs(x - WHISPERING_BROOK_BRIDGE_CENTER.x) < WHISPERING_BROOK_BRIDGE_HALF_LEN + 0.85) {
-          x = x < WHISPERING_BROOK_BRIDGE_CENTER.x
-            ? WHISPERING_BROOK_BRIDGE_CENTER.x - (WHISPERING_BROOK_BRIDGE_HALF_LEN + 0.95 + rand() * 1.4)
-            : WHISPERING_BROOK_BRIDGE_CENTER.x + (WHISPERING_BROOK_BRIDGE_HALF_LEN + 0.95 + rand() * 1.4);
-        }
-        const cz = getWhisperingBrookStreamCenterZ(x);
-        z = cz + side * (1.28 + rand() * 0.55);
-        if (getWhisperingBrookSteppingStoneMetrics(x, z).distToPath < 0.88) {
-          x = x < -10.85 ? -13.2 - rand() * 1.4 : -8.5 + rand() * 1.2;
-          z = getWhisperingBrookStreamCenterZ(x) + side * (1.32 + rand() * 0.48);
-        }
-      } else {
-        const sampleIdx = Math.min(
-          WHISPERING_BROOK_OUTFLOW_SAMPLES.length - 3,
-          Math.max(1, Math.floor(rand() * (WHISPERING_BROOK_OUTFLOW_SAMPLES.length - 4))),
-        );
-        const s = WHISPERING_BROOK_OUTFLOW_SAMPLES[sampleIdx];
-        const offset = side * (1.42 + rand() * 0.55);
-        x = s.x + -s.tz * offset;
-        z = s.z + s.tx * offset;
-        if (getWhisperingBrookChannelMetrics(x, z).distFromCenter < 1.25) {
-          x += -s.tz * side * 0.45;
-          z += s.tx * side * 0.45;
-        }
-      }
-      const y = getAreaHeight('whispering-brook', x, z) - 0.01;
-      const sx = 0.75 + rand() * 0.85;
-      dummy.position.set(x, y, z);
-      dummy.rotation.set(rand() * 0.25, rand() * Math.PI, rand() * 0.25);
-      dummy.scale.set(sx, 0.65 + rand() * 0.3, sx * 0.9);
+    getBrookPebblePlacements().forEach((pebble, i) => {
+      dummy.position.set(pebble.x, pebble.y, pebble.z);
+      dummy.rotation.set(pebble.rotX, pebble.rotY, pebble.rotZ);
+      dummy.scale.set(pebble.scaleX, pebble.scaleY, pebble.scaleX * 0.9);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
-    }
+    });
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
 
@@ -1654,6 +1620,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
           0,
           WHISPERING_BROOK_BRIDGE_CENTER.z,
         ]}
+        rotation={[0, WHISPERING_BROOK_BRIDGE_ROT_Y, 0]}
       >
         {/* Stone Masonry Abutments on West and East Riverbanks */}
         {[-1, 1].map((dir) => {

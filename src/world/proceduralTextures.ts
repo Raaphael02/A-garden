@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getGraphicsCapabilities } from '../core/graphics';
 
 export type ProceduralSurfaceKind =
   | 'wood'
@@ -10,6 +11,8 @@ export type ProceduralSurfaceKind =
   | 'fur'
   | 'meadow'
   | 'moss'
+  | 'earth'
+  | 'metal'
   | 'water-normal';
 
 export interface ProceduralTextureSet {
@@ -19,6 +22,26 @@ export interface ProceduralTextureSet {
 }
 
 const TEXTURE_CACHE = new Map<string, ProceduralTextureSet>();
+
+/**
+ * Anisotropie pro Qualitätsstufe: Desktop 8 (schärfere Texturen in
+ * flachem Blickwinkel, z. B. Pfad/Wiese), Mobile und Software-GL
+ * bleiben beim bisherigen Wert 4. Three klemmt beim Upload selbst auf
+ * `gl.capabilities.getMaxAnisotropy()`, ein zu hoher Wert ist also
+ * ungefährlich. Rein und exportiert, damit die Stufen testbar sind,
+ * ohne die öffentliche API von getProceduralTextureSet zu ändern.
+ */
+export function resolveProceduralTextureAnisotropy(capabilities: {
+  isMobile: boolean;
+  isSoftwareGl: boolean;
+}): number {
+  if (capabilities.isSoftwareGl || capabilities.isMobile) return 4;
+  return 8;
+}
+
+function proceduralTextureAnisotropy(): number {
+  return resolveProceduralTextureAnisotropy(getGraphicsCapabilities());
+}
 
 function createPrng(seed: number) {
   let state = seed >>> 0 || 1337;
@@ -136,7 +159,7 @@ function buildNormalTextureFromHeight(
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  tex.anisotropy = 4;
+  tex.anisotropy = proceduralTextureAnisotropy();
   tex.needsUpdate = true;
   return tex;
 }
@@ -177,7 +200,7 @@ function buildGrayTexture(
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  tex.anisotropy = 4;
+  tex.anisotropy = proceduralTextureAnisotropy();
   tex.needsUpdate = true;
   return tex;
 }
@@ -212,12 +235,17 @@ function buildAlbedoTexture(
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  tex.anisotropy = 4;
+  tex.anisotropy = proceduralTextureAnisotropy();
   tex.needsUpdate = true;
   return tex;
 }
 
-function generateSurfaceBuffers(kind: ProceduralSurfaceKind): {
+/**
+ * Roh-Puffer einer Oberfläche vor dem Canvas-Upload. Exportiert, damit
+ * Tests die generierten Felder (Wertebereiche, Kachelbarkeit, Farb-
+ * verhältnisse) in Node prüfen können, wo es kein Canvas gibt.
+ */
+export interface ProceduralSurfaceBuffers {
   size: number;
   height: Float32Array;
   rough: Float32Array;
@@ -227,9 +255,13 @@ function generateSurfaceBuffers(kind: ProceduralSurfaceKind): {
   normalStrength: number;
   roughMin: number;
   roughMax: number;
-} {
+}
+
+export function generateSurfaceBuffers(
+  kind: ProceduralSurfaceKind,
+): ProceduralSurfaceBuffers {
   const size =
-    kind === 'meadow' || kind === 'stone' || kind === 'bark'
+    kind === 'meadow' || kind === 'stone' || kind === 'bark' || kind === 'earth'
       ? 384
       : kind === 'plaster'
         ? 192
@@ -645,6 +677,130 @@ function generateSurfaceBuffers(kind: ProceduralSurfaceKind): {
     };
   }
 
+
+  if (kind === 'earth') {
+    // Garten-Erde: Erdklumpen-Relief, feines Korn und dunkle
+    // Humus-Flecken. Albedo bleibt wie bei den anderen Kinds ein
+    // warmer Multiplikator nahe 1, damit Material-/Vertex-Farben
+    // (Pfad-Sand, Erdhügel-Braun) die Grundfarbe bestimmen.
+    const macro = createTileableField(size, 2411, 5, 4);
+    const fine = createTileableField(size, 2521, 24, 4);
+    const humus = createTileableField(size, 2633, 8, 3);
+    const rand = createPrng(2711);
+    const clods: Array<{ x: number; y: number; r: number; tone: number }> = [];
+    for (let k = 0; k < 110; k++) {
+      clods.push({
+        x: rand(),
+        y: rand(),
+        r: 0.028 + rand() * 0.05,
+        tone: 0.86 + rand() * 0.24,
+      });
+    }
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const i = y * size + x;
+        let clodRelief = 0;
+        let clodTone = 0.95;
+        for (let k = 0; k < clods.length; k++) {
+          const c = clods[k];
+          let dx = Math.abs(u - c.x);
+          let dy = Math.abs(v - c.y);
+          if (dx > 0.5) dx = 1 - dx;
+          if (dy > 0.5) dy = 1 - dy;
+          if (dx >= c.r || dy >= c.r) continue;
+          const dist = Math.hypot(dx, dy);
+          if (dist < c.r) {
+            const w = 1 - dist / c.r;
+            // Abgerundete Kuppe statt Kegel, damit Klumpen weich wirken.
+            const dome = w * w * (3 - 2 * w);
+            if (dome > clodRelief) {
+              clodRelief = dome;
+              clodTone = c.tone;
+            }
+          }
+        }
+        const h = THREE.MathUtils.clamp(
+          macro[i] * 0.32 + fine[i] * 0.28 + clodRelief * 0.4,
+          0,
+          1,
+        );
+        const humusSpot = humus[i] > 0.68 ? (humus[i] - 0.68) * 1.1 : 0;
+        const shade =
+          (0.7 + h * 0.34) *
+          THREE.MathUtils.lerp(1, clodTone, clodRelief * 0.7) *
+          (1 - humusSpot * 0.22);
+        height[i] = h;
+        rough[i] = 0.86 + (1 - h) * 0.14;
+        r[i] = Math.min(1, shade * 1.04);
+        g[i] = shade * 0.94;
+        b[i] = shade * 0.82;
+      }
+    }
+    return {
+      size,
+      height,
+      rough,
+      r,
+      g,
+      b,
+      normalStrength: 2.2,
+      roughMin: 0.84,
+      roughMax: 0.99,
+    };
+  }
+
+  if (kind === 'metal') {
+    // Geschmiedetes/gestrichenes Metall: feine Bürstlinien, dezente
+    // Patina-Flecken (matter + leicht grünlich-braun) und wenige
+    // Kratzer. Albedo fast neutral-kühl als Multiplikator, damit
+    // Eisen-/Messingfarben der Materialien erhalten bleiben; die
+    // Roughness liegt deutlich unter den Nicht-Metallen.
+    const macro = createTileableField(size, 2819, 4, 4);
+    const fine = createTileableField(size, 2927, 20, 4);
+    const patinaField = createTileableField(size, 3037, 7, 3);
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        const i = y * size + x;
+        const brushed =
+          Math.sin((u * 90 + macro[i] * 3.2 + v * 2.0) * Math.PI * 2) * 0.5 + 0.5;
+        const scratchWave =
+          Math.sin((u * 6 + v * 46 + fine[i] * 2.4) * Math.PI * 2) * 0.5 + 0.5;
+        const scratch = scratchWave > 0.965 ? (scratchWave - 0.965) * 14 : 0;
+        const patina = patinaField[i] > 0.66 ? (patinaField[i] - 0.66) * 1.6 : 0;
+        const h = THREE.MathUtils.clamp(
+          0.42 + brushed * 0.16 + fine[i] * 0.24 + macro[i] * 0.18 - patina * 0.12 - scratch * 0.08,
+          0,
+          1,
+        );
+        const shade = (0.84 + h * 0.2) * (1 - patina * 0.14) + scratch * 0.05;
+        height[i] = h;
+        rough[i] = THREE.MathUtils.clamp(
+          0.18 + patina * 0.62 + fine[i] * 0.22 - scratch * 0.1,
+          0,
+          1,
+        );
+        r[i] = Math.min(1, shade * (0.98 - patina * 0.05));
+        g[i] = Math.min(1, shade * (1.0 + patina * 0.03));
+        b[i] = Math.min(1, shade * (1.03 - patina * 0.09));
+      }
+    }
+    return {
+      size,
+      height,
+      rough,
+      r,
+      g,
+      b,
+      normalStrength: 0.9,
+      roughMin: 0.22,
+      roughMax: 0.62,
+    };
+  }
+
   // 'meadow' lush natural turf micro-relief with grass blades, clover & subtle soil flecks
   const macro = createTileableField(size, 1511, 5, 4);
   const fine = createTileableField(size, 1607, 22, 4);
@@ -736,7 +892,7 @@ export function getProceduralTextureSet(
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeatX, repeatY);
-    tex.anisotropy = 4;
+    tex.anisotropy = proceduralTextureAnisotropy();
     tex.needsUpdate = true;
     return tex;
   };

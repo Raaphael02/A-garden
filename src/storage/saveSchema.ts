@@ -462,6 +462,7 @@ export function normalizeUserSettings(raw: unknown): UserSettingsSave {
         'rain',
         'heavy-rain',
         'thunderstorm',
+        'snow',
       ].includes(candidate.weatherMode)
         ? candidate.weatherMode
         : defaults.weatherMode,

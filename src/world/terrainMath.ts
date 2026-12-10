@@ -37,9 +37,48 @@ export const SUNLIT_GLADE_OVERLOOK_CENTER = { x: 14.5, z: -9.5 };
 export const SUNLIT_GLADE_OVERLOOK_HEIGHT = 1.05;
 
 // Whispering Brook landmarks
-export const WHISPERING_BROOK_BRIDGE_CENTER = { x: 0.0, z: -0.45 };
+// Bridge centre sits on the stream centreline (streamCenterZ(0) ~= -0.81)
+// and its long axis runs across the channel, perpendicular to the local
+// flow tangent (slope dz/dx = cos(-0.1) * 0.442 ~= 0.44 at x = 0), so both
+// abutments land on dry banks. Previously the axis ran along +x (roughly
+// parallel to the flow): both deck ends stayed inside the carved channel,
+// the east end below the water surface.
+export const WHISPERING_BROOK_BRIDGE_CENTER = { x: 0.0, z: -0.81 };
+export const WHISPERING_BROOK_BRIDGE_ROT_Y = Math.atan2(
+  1,
+  Math.cos(-0.1) * 0.17 * 2.6,
+);
 export const WHISPERING_BROOK_BRIDGE_HALF_LEN = 3.15;
 export const WHISPERING_BROOK_BRIDGE_HALF_W = 1.05;
+
+/** World position of a bridge-local point (three.js rotationY convention:
+ * local +x maps to (cos, -sin), local +z maps to (sin, cos)). */
+export function getWhisperingBrookBridgeWorldPoint(
+  localX: number,
+  localZ: number,
+): { x: number; z: number } {
+  const cos = Math.cos(WHISPERING_BROOK_BRIDGE_ROT_Y);
+  const sin = Math.sin(WHISPERING_BROOK_BRIDGE_ROT_Y);
+  return {
+    x: WHISPERING_BROOK_BRIDGE_CENTER.x + localX * cos + localZ * sin,
+    z: WHISPERING_BROOK_BRIDGE_CENTER.z - localX * sin + localZ * cos,
+  };
+}
+
+/** Inverse of getWhisperingBrookBridgeWorldPoint. */
+export function getWhisperingBrookBridgeLocal(
+  x: number,
+  z: number,
+): { localX: number; localZ: number } {
+  const cos = Math.cos(WHISPERING_BROOK_BRIDGE_ROT_Y);
+  const sin = Math.sin(WHISPERING_BROOK_BRIDGE_ROT_Y);
+  const dx = x - WHISPERING_BROOK_BRIDGE_CENTER.x;
+  const dz = z - WHISPERING_BROOK_BRIDGE_CENTER.z;
+  return {
+    localX: dx * cos - dz * sin,
+    localZ: dx * sin + dz * cos,
+  };
+}
 export const WHISPERING_BROOK_WATERFALL_POOL = { x: 13.8, z: -13.6 };
 export const WHISPERING_BROOK_SPRING_HEAD = { x: 22.6, z: -22.2 };
 export const WHISPERING_BROOK_WATERFALL_LIP = { x: 16.0, z: -15.6 };
@@ -972,17 +1011,21 @@ export const FIRST_MEADOW_GLADE_BRIDGE_HALF_W = 0.74;
 export function getFirstMeadowGladeBridgeDeckY(localX: number): number {
   const cos = Math.cos(FIRST_MEADOW_GLADE_BRIDGE_POS.rotY);
   const sin = Math.sin(FIRST_MEADOW_GLADE_BRIDGE_POS.rotY);
+  // three.js rotationY: local +x maps to world (cos, -sin). The z signs
+  // were previously mirrored, which sampled the bank heights on the wrong
+  // side of the slope: the east deck end sat ~0.37 m under the terrain
+  // ("bridge stuck in the ground") and the west end floated ~0.30 m.
   const worldAx =
     FIRST_MEADOW_GLADE_BRIDGE_POS.x -
     FIRST_MEADOW_GLADE_BRIDGE_HALF_LEN * cos;
   const worldAz =
-    FIRST_MEADOW_GLADE_BRIDGE_POS.z -
+    FIRST_MEADOW_GLADE_BRIDGE_POS.z +
     FIRST_MEADOW_GLADE_BRIDGE_HALF_LEN * sin;
   const worldBx =
     FIRST_MEADOW_GLADE_BRIDGE_POS.x +
     FIRST_MEADOW_GLADE_BRIDGE_HALF_LEN * cos;
   const worldBz =
-    FIRST_MEADOW_GLADE_BRIDGE_POS.z +
+    FIRST_MEADOW_GLADE_BRIDGE_POS.z -
     FIRST_MEADOW_GLADE_BRIDGE_HALF_LEN * sin;
   const heightA = getFirstMeadowHeight(worldAx, worldAz);
   const heightB = getFirstMeadowHeight(worldBx, worldBz);
@@ -1002,16 +1045,16 @@ export function getFirstMeadowGladeBridgeDeckY(localX: number): number {
 }
 
 export function getWhisperingBrookBridgeDeckY(localX: number): number {
-  const leftBankY = getAreaHeight(
-    'whispering-brook',
-    WHISPERING_BROOK_BRIDGE_CENTER.x - WHISPERING_BROOK_BRIDGE_HALF_LEN,
-    WHISPERING_BROOK_BRIDGE_CENTER.z,
+  const leftEnd = getWhisperingBrookBridgeWorldPoint(
+    -WHISPERING_BROOK_BRIDGE_HALF_LEN,
+    0,
   );
-  const rightBankY = getAreaHeight(
-    'whispering-brook',
-    WHISPERING_BROOK_BRIDGE_CENTER.x + WHISPERING_BROOK_BRIDGE_HALF_LEN,
-    WHISPERING_BROOK_BRIDGE_CENTER.z,
+  const rightEnd = getWhisperingBrookBridgeWorldPoint(
+    WHISPERING_BROOK_BRIDGE_HALF_LEN,
+    0,
   );
+  const leftBankY = getAreaHeight('whispering-brook', leftEnd.x, leftEnd.z);
+  const rightBankY = getAreaHeight('whispering-brook', rightEnd.x, rightEnd.z);
   const t = THREE.MathUtils.clamp(
     (localX + WHISPERING_BROOK_BRIDGE_HALF_LEN) /
       (WHISPERING_BROOK_BRIDGE_HALF_LEN * 2),
@@ -1250,13 +1293,12 @@ export function getExpandedAreaWalkSurfaceHeight(
   currentCharY?: number,
 ): number {
   if (areaId === 'whispering-brook') {
-    const relX = x - WHISPERING_BROOK_BRIDGE_CENTER.x;
-    const dz = Math.abs(z - WHISPERING_BROOK_BRIDGE_CENTER.z);
+    const { localX, localZ } = getWhisperingBrookBridgeLocal(x, z);
     if (
-      Math.abs(relX) <= WHISPERING_BROOK_BRIDGE_HALF_LEN &&
-      dz <= WHISPERING_BROOK_BRIDGE_HALF_W
+      Math.abs(localX) <= WHISPERING_BROOK_BRIDGE_HALF_LEN &&
+      Math.abs(localZ) <= WHISPERING_BROOK_BRIDGE_HALF_W
     ) {
-      const deckY = getWhisperingBrookBridgeDeckY(relX);
+      const deckY = getWhisperingBrookBridgeDeckY(localX);
       return Math.max(terrainY, deckY);
     }
     // Stepping stones support only their own tops: off a stone the walk
