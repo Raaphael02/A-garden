@@ -115,6 +115,514 @@ function clampDetail(detail: number, max = 4): number {
   return THREE.MathUtils.clamp(Math.round(detail), 0, max);
 }
 
+
+/**
+ * Deterministischer PRNG für Vegetations-Variation: gleicher Seed =>
+ * exakt gleiche Form (wichtig, damit Bäume zwischen Sitzungen und in
+ * Tests stabil bleiben), anderer Seed => sichtbar andere Wuchsform.
+ * Seed darf eine Kommazahl sein (Bestandsaufrufe nutzen z. B. 1.7).
+ */
+function vegetationRandom(seed: number): () => number {
+  let state = (Math.floor(Math.abs(seed) * 1000) * 2654435761) >>> 0 || 1337;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function smoothstep01(value: number): number {
+  const t = THREE.MathUtils.clamp(value, 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/** Baumarten mit eigener Wuchsform statt nur anderer Farbe. */
+export type TreeSpeciesKind = 'generic' | 'oak' | 'birch' | 'blossom';
+
+interface TreeSpeciesParams {
+  trunkHeight: number;
+  trunkRadius: number;
+  /** Horizontale Ausladung der Äste/Krone relativ zur Eiche. */
+  spread: number;
+  /** Höhe, in der die Hauptäste ansetzen (Anteil der Stammhöhe). */
+  branchBase: number;
+  /** Kronenmitte (lokales Y), passend zur Stammhöhe. */
+  crownCenterY: number;
+  crownRadius: number;
+  crownFlatten: number;
+}
+
+const TREE_SPECIES: Record<TreeSpeciesKind, TreeSpeciesParams> = {
+  // generic = bisherige Proportionen (Bestandsaufrufer ohne Artangabe)
+  generic: {
+    trunkHeight: 2.95, trunkRadius: 0.24, spread: 1.0,
+    branchBase: 0.64, crownCenterY: 3.45, crownRadius: 1.18, crownFlatten: 0.8,
+  },
+  oak: {
+    trunkHeight: 2.9, trunkRadius: 0.27, spread: 1.08,
+    branchBase: 0.6, crownCenterY: 3.42, crownRadius: 1.24, crownFlatten: 0.78,
+  },
+  // Birke: schlanker, höherer Stamm, schmalere, länglichere Krone
+  birch: {
+    trunkHeight: 3.35, trunkRadius: 0.165, spread: 0.72,
+    branchBase: 0.68, crownCenterY: 3.78, crownRadius: 0.94, crownFlatten: 1.02,
+  },
+  // Blütenbaum: niedriger, weit ausladend, flache Krone
+  blossom: {
+    trunkHeight: 2.62, trunkRadius: 0.215, spread: 1.28,
+    branchBase: 0.56, crownCenterY: 3.18, crownRadius: 1.3, crownFlatten: 0.66,
+  },
+};
+
+export interface TaperedBranchOptions {
+  tubularSegments?: number;
+  radialSegments?: number;
+  /** Wurzelanlauf: Radiusaufweitung am Fuß (nur Stamm sinnvoll). */
+  rootFlare?: number;
+  /** Längsrippen der Rinde (Amplitude relativ zum Radius). */
+  ridgeAmplitude?: number;
+  ridgeCount?: number;
+  seed?: number;
+  /**
+   * Moos an der Nordseite (lokal -Z) im unteren Bereich, als
+   * Vertexfarben-Multiplikator. Wirkt nur mit `vertexColors: true`
+   * im Material; ohne bleibt die Geometrie unverändert nutzbar.
+   */
+  mossAmount?: number;
+}
+
+/**
+ * Verjüngter Ast/Stamm entlang einer Kurve statt Zylinder: Radius
+ * läuft von der Basis zur Spitze aus, Längsrippen und leichte
+ * Wachstumsring-Wellung brechen die perfekte Röhrenform, Vertexfarben
+ * tragen Fuß-AO, Rinnen-Schattierung und Nordseiten-Moos.
+ */
+export function createTaperedBranchGeometry(
+  points: ReadonlyArray<readonly [number, number, number]>,
+  baseRadius: number,
+  tipRadius: number,
+  options: TaperedBranchOptions = {},
+): THREE.BufferGeometry {
+  const tubularSegments = options.tubularSegments ?? 12;
+  const radialSegments = options.radialSegments ?? 9;
+  const rootFlare = options.rootFlare ?? 0;
+  const ridgeAmplitude = options.ridgeAmplitude ?? 0.045;
+  const ridgeCount = options.ridgeCount ?? 7;
+  const mossAmount = options.mossAmount ?? 0;
+  const seed = options.seed ?? 1;
+
+  const curve = new THREE.CatmullRomCurve3(
+    points.map((p) => new THREE.Vector3(p[0], p[1], p[2])),
+  );
+  const geom = new THREE.TubeGeometry(
+    curve,
+    tubularSegments,
+    1,
+    radialSegments,
+    false,
+  );
+  const pos = geom.attributes.position as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  const ringStride = radialSegments + 1;
+  const center = new THREE.Vector3();
+  const tangent = new THREE.Vector3();
+  const frameU = new THREE.Vector3();
+  const frameV = new THREE.Vector3();
+  const offset = new THREE.Vector3();
+  const upHint = new THREE.Vector3(0, 1, 0);
+  const sideHint = new THREE.Vector3(1, 0, 0);
+
+  for (let i = 0; i <= tubularSegments; i++) {
+    const t = i / tubularSegments;
+    curve.getPointAt(t, center);
+    curve.getTangentAt(t, tangent);
+    frameU.crossVectors(
+      Math.abs(tangent.y) > 0.9 ? sideHint : upHint,
+      tangent,
+    ).normalize();
+    frameV.crossVectors(tangent, frameU).normalize();
+
+    const flare =
+      rootFlare > 0 && t < 0.2
+        ? 1 + Math.pow(1 - t / 0.2, 1.6) * rootFlare
+        : 1;
+    // Leichte Ringwellung entlang der Länge (Wachstumsabschnitte)
+    const ringWave = 1 + 0.022 * Math.sin(t * 21 + seed * 2.7);
+    const radius =
+      THREE.MathUtils.lerp(baseRadius, tipRadius, Math.pow(t, 0.85)) *
+      flare *
+      ringWave;
+
+    for (let j = 0; j < ringStride; j++) {
+      const idx = i * ringStride + j;
+      offset.set(
+        pos.getX(idx) - center.x,
+        pos.getY(idx) - center.y,
+        pos.getZ(idx) - center.z,
+      );
+      const angle = Math.atan2(offset.dot(frameV), offset.dot(frameU));
+      const ridgePhase = Math.sin(
+        angle * ridgeCount + t * 7.5 + seed * 1.7,
+      );
+      const ridge = 1 + ridgeAmplitude * ridgePhase;
+      const vx = center.x + offset.x * radius * ridge;
+      const vy = center.y + offset.y * radius * ridge;
+      const vz = center.z + offset.z * radius * ridge;
+      pos.setXYZ(idx, vx, vy, vz);
+
+      // Vertexfarben: Fuß dunkler, Rinnen dunkler, Nordseite moosig
+      const footAo = THREE.MathUtils.lerp(0.78, 1.04, smoothstep01(t * 2.4));
+      const crevice = 1 - Math.max(0, -ridgePhase) * 0.14;
+      const shade = footAo * crevice;
+      const offsetLen = offset.length() || 1;
+      const northness = smoothstep01((-offset.z / offsetLen - 0.1) / 0.9);
+      const lowBand = smoothstep01(1 - vy / 1.15);
+      const moss = mossAmount * northness * lowBand;
+      colors[idx * 3] = shade * (1 - moss * 0.42);
+      colors[idx * 3 + 1] = shade * (1 - moss * 0.08);
+      colors[idx * 3 + 2] = shade * (1 - moss * 0.38);
+    }
+  }
+
+  geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  smoothVertexNormals(geom);
+  geom.computeBoundingSphere();
+  return geom;
+}
+
+/**
+ * Einzelnes Blatt als gebogene, spitz zulaufende Fläche mit
+ * Mittelrippe (V-Faltung) statt Rechteck-Karte: Ursprung am Stiel,
+ * Spitze Richtung +Z, Vertexfarben von dunkler Basis zu heller,
+ * leicht gelbgrüner Spitze mit hellerer Rippe. Multiplikatoren nahe
+ * 1, damit Instanz-/Materialfarbe die Artfarbe bestimmt.
+ */
+export function createLeafBladeGeometry(
+  length = 0.17,
+  width = 0.082,
+): THREE.BufferGeometry {
+  const rows = 5;
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let r = 0; r < rows; r++) {
+    const t = r / (rows - 1);
+    // Breitenprofil: schmal am Stiel, breit im ersten Drittel, spitz
+    const halfWidth =
+      (width / 2) * Math.pow(Math.sin(Math.PI * Math.pow(t, 0.72)), 0.75);
+    const z = t * length;
+    const arch =
+      Math.sin(t * Math.PI) * length * 0.16 - t * t * length * 0.3;
+    const ridgeLift = width * 0.16 * (1 - t * 0.7);
+    const baseShade = THREE.MathUtils.lerp(0.74, 1.1, Math.pow(t, 0.8));
+    for (let c = -1; c <= 1; c++) {
+      positions.push(c * halfWidth, arch + (c === 0 ? ridgeLift : 0), z);
+      const vein = c === 0 ? 1.1 : 0.94;
+      colors.push(
+        baseShade * vein * (1 + t * 0.05),
+        baseShade * vein * (1 + t * 0.09),
+        baseShade * vein * (1 - t * 0.1),
+      );
+      uvs.push(c * 0.5 + 0.5, t);
+    }
+    if (r < rows - 1) {
+      const a = r * 3;
+      indices.push(a, a + 3, a + 1, a + 1, a + 3, a + 4);
+      indices.push(a + 1, a + 4, a + 2, a + 2, a + 4, a + 5);
+    }
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(positions, 3),
+  );
+  geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geom.setIndex(indices);
+  geom.computeVertexNormals();
+  geom.computeBoundingSphere();
+  return geom;
+}
+
+/** Ein Blatt-Cluster (Kronen-„Wolke") mit Tiefenstaffelung. */
+export interface CrownLobeSpec {
+  pos: [number, number, number];
+  scale: [number, number, number];
+  /** 0 = dunkles Inneres, 1 = helle Außenschicht. */
+  depth: number;
+  /** Deterministische Farb-/Formvariation dieses Clusters. */
+  tint: number;
+}
+
+/**
+ * Deterministisches Kronen-Layout je Seed und Art: innerer dunkler
+ * Kern, tragende Haupt-Cluster und kleinere helle Außen-Cluster mit
+ * Lücken dazwischen, statt einer einzigen geometrischen Kugel.
+ * Krone und Blatt-Hülle teilen sich dieses Layout, damit die
+ * Einzelblätter auf der Cluster-Oberfläche sitzen.
+ */
+export function resolveCrownLobeLayout(
+  seed = 1,
+  species: TreeSpeciesKind = 'generic',
+  canopyScale = 1,
+): CrownLobeSpec[] {
+  const params = TREE_SPECIES[species];
+  const rand = vegetationRandom(seed * 31 + species.length * 7);
+  const lobes: CrownLobeSpec[] = [];
+  const jitter = (amount: number) => (rand() * 2 - 1) * amount;
+
+  const push = (
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    depth: number,
+  ) => {
+    lobes.push({
+      pos: [
+        (x + jitter(0.09)) * canopyScale * params.spread,
+        y + jitter(0.08),
+        (z + jitter(0.09)) * canopyScale * params.spread,
+      ],
+      scale: [
+        radius * canopyScale * (0.92 + rand() * 0.2),
+        radius * canopyScale * params.crownFlatten * (0.92 + rand() * 0.18),
+        radius * canopyScale * (0.92 + rand() * 0.2),
+      ],
+      depth,
+      tint: rand(),
+    });
+  };
+
+  const cy = params.crownCenterY;
+  const cr = params.crownRadius;
+  // Dunkler Kern (Tiefenstaffelung, füllt Lücken von innen)
+  push(0, cy - 0.12, 0, cr * 0.86, 0);
+  push(jitter(0.3), cy + 0.18, jitter(0.3), cr * 0.72, 0.15);
+  // Tragende Haupt-Cluster rundherum, leicht versetzte Höhen
+  const mainCount = 5;
+  const startAngle = rand() * Math.PI * 2;
+  for (let i = 0; i < mainCount; i++) {
+    const ang = startAngle + (i / mainCount) * Math.PI * 2 + jitter(0.22);
+    const dist = cr * (0.62 + rand() * 0.16);
+    push(
+      Math.cos(ang) * dist,
+      cy - 0.28 + rand() * 0.42,
+      Math.sin(ang) * dist,
+      cr * (0.58 + rand() * 0.14),
+      0.55,
+    );
+  }
+  // Krone oben
+  push(jitter(0.25), cy + cr * 0.52, jitter(0.25), cr * 0.66, 0.8);
+  // Kleine helle Außen-Cluster: unregelmäßige Silhouette mit Lücken
+  const outerCount = 4;
+  for (let i = 0; i < outerCount; i++) {
+    const ang = startAngle + 0.6 + (i / outerCount) * Math.PI * 2 + jitter(0.3);
+    const dist = cr * (0.95 + rand() * 0.22);
+    push(
+      Math.cos(ang) * dist,
+      cy - 0.05 + rand() * 0.55,
+      Math.sin(ang) * dist,
+      cr * (0.36 + rand() * 0.12),
+      1,
+    );
+  }
+  return lobes;
+}
+
+/**
+ * Blatt-Hülle: viele einzelne Blätter auf der Oberfläche der
+ * Cluster aus {@link resolveCrownLobeLayout} (oder einem eigenen
+ * Layout, z. B. dem Heldenbaum). Eine gemergte Geometrie = ein
+ * Draw Call bzw. in die Krone gemergt gar keiner extra.
+ */
+export function createLeafShellGeometry(
+  lobes: readonly CrownLobeSpec[],
+  seed = 1,
+  leafCount = 120,
+  leafLength = 0.19,
+): THREE.BufferGeometry {
+  const count = THREE.MathUtils.clamp(Math.round(leafCount), 0, 900);
+  if (count === 0 || lobes.length === 0) {
+    const empty = new THREE.BufferGeometry();
+    empty.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute([], 3),
+    );
+    empty.setAttribute('normal', new THREE.Float32BufferAttribute([], 3));
+    empty.setAttribute('uv', new THREE.Float32BufferAttribute([], 2));
+    empty.setAttribute('color', new THREE.Float32BufferAttribute([], 3));
+    empty.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 0);
+    return empty;
+  }
+
+  const rand = vegetationRandom(seed * 57 + 11);
+  const blade = createLeafBladeGeometry(leafLength, leafLength * 0.48);
+  // Gewichtung nach Cluster-Oberfläche und Tiefe (außen mehr Blätter)
+  const weights = lobes.map(
+    (l) => l.scale[0] * l.scale[2] * (0.35 + l.depth),
+  );
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+
+  const parts: THREE.BufferGeometry[] = [];
+  const dir = new THREE.Vector3();
+  const pos = new THREE.Vector3();
+  const zAxis = new THREE.Vector3();
+  const xAxis = new THREE.Vector3();
+  const yAxis = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  const matrix = new THREE.Matrix4();
+  const rollMatrix = new THREE.Matrix4();
+
+  for (let i = 0; i < count; i++) {
+    let pick = rand() * totalWeight;
+    let lobe = lobes[0];
+    for (let li = 0; li < lobes.length; li++) {
+      pick -= weights[li];
+      if (pick <= 0) {
+        lobe = lobes[li];
+        break;
+      }
+    }
+    // Richtung auf der Cluster-Oberfläche, Unterseite ausgedünnt
+    const theta = rand() * Math.PI * 2;
+    const yDir = -0.45 + rand() * 1.45;
+    const horiz = Math.sqrt(Math.max(0, 1 - yDir * yDir));
+    dir.set(Math.cos(theta) * horiz, yDir, Math.sin(theta) * horiz);
+    pos.set(
+      lobe.pos[0] + dir.x * lobe.scale[0] * 0.97,
+      lobe.pos[1] + dir.y * lobe.scale[1] * 0.97,
+      lobe.pos[2] + dir.z * lobe.scale[2] * 0.97,
+    );
+    // Blatt zeigt nach außen und hängt leicht herab
+    zAxis.copy(dir);
+    zAxis.y -= 0.38;
+    zAxis.normalize();
+    xAxis.crossVectors(up, zAxis);
+    if (xAxis.lengthSq() < 0.001) xAxis.set(1, 0, 0);
+    xAxis.normalize();
+    yAxis.crossVectors(zAxis, xAxis).normalize();
+    const leafScale = 0.72 + rand() * 0.68;
+    matrix.makeBasis(
+      xAxis.multiplyScalar(leafScale * (0.85 + rand() * 0.3)),
+      yAxis.multiplyScalar(leafScale),
+      zAxis.multiplyScalar(leafScale),
+    );
+    rollMatrix.makeRotationZ((rand() * 2 - 1) * 0.9);
+    matrix.multiply(rollMatrix);
+    matrix.setPosition(pos);
+    const leaf = blade.clone();
+    leaf.applyMatrix4(matrix);
+    parts.push(leaf);
+  }
+  blade.dispose();
+
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/**
+ * Weiches Moos-Kissen mit unregelmäßigem Rand und Farbverlauf
+ * (dunkler Rand, hellere Mitte) für Wurzelbereiche und Nordseiten.
+ */
+export function createMossCushionGeometry(seed = 1): THREE.BufferGeometry {
+  const rand = vegetationRandom(seed * 13 + 3);
+  const phase = rand() * Math.PI * 2;
+  const geo = new THREE.IcosahedronGeometry(0.32, 2);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const ang = Math.atan2(z, x);
+    const rim =
+      1 + 0.2 * Math.sin(ang * 3 + phase) + 0.11 * Math.cos(ang * 5 - phase);
+    const bump = 1 + 0.16 * Math.sin(x * 14 + phase) * Math.cos(z * 12);
+    pos.setXYZ(
+      i,
+      x * rim * 1.18,
+      (y < 0 ? 0 : y * 0.24) * bump,
+      z * rim * 0.96,
+    );
+    const center = THREE.MathUtils.clamp(1 - Math.hypot(x, z) / 0.34, 0, 1);
+    const shade = THREE.MathUtils.lerp(0.72, 1.12, center);
+    colors[i * 3] = shade * 0.94;
+    colors[i * 3 + 1] = shade * 1.05;
+    colors[i * 3 + 2] = shade * 0.9;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  smoothVertexNormals(geo);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * Gefallenes Blatt / Blütenblatt am Boden: gebogene Blattform mit
+ * Rippe, flach liegend (lokal XZ-Ebene), Farbverlauf Basis→Spitze.
+ */
+export function createFallenLeafGeometry(seed = 1): THREE.BufferGeometry {
+  const rand = vegetationRandom(seed * 7 + 1);
+  const geo = createLeafBladeGeometry(0.13, 0.075);
+  geo.rotateX(-Math.PI / 2 + (rand() - 0.5) * 0.12);
+  geo.translate(0, 0.008, -0.05);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * Blüten-/Beeren-Tupfen auf Büschen: ungleich große Kügelchen in
+ * organischer Verteilung mit Hell-Dunkel-Verlauf statt gleicher
+ * Kugeln auf festen Punkten. Farbe kommt von der Instanz.
+ */
+export function createShrubAccentClusterGeometry(
+  seed = 1,
+): THREE.BufferGeometry {
+  const rand = vegetationRandom(seed * 19 + 5);
+  const parts: THREE.BufferGeometry[] = [];
+  const count = 11;
+  for (let i = 0; i < count; i++) {
+    const theta = rand() * Math.PI * 2;
+    const yDir = -0.15 + rand() * 1.1;
+    const horiz = Math.sqrt(Math.max(0, 1 - yDir * yDir));
+    const radius = 0.032 + rand() * 0.03;
+    const s = new THREE.SphereGeometry(radius, 7, 5);
+    const pos = s.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    for (let v = 0; v < pos.count; v++) {
+      const shade = THREE.MathUtils.lerp(
+        0.78,
+        1.14,
+        THREE.MathUtils.clamp((pos.getY(v) / radius + 1) / 2, 0, 1),
+      );
+      colors[v * 3] = shade;
+      colors[v * 3 + 1] = shade * 0.99;
+      colors[v * 3 + 2] = shade * 0.98;
+    }
+    s.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    s.scale(1, 0.88, 1);
+    s.translate(
+      Math.cos(theta) * horiz * 0.47,
+      0.31 + yDir * 0.25,
+      Math.sin(theta) * horiz * 0.45,
+    );
+    parts.push(s);
+  }
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  smoothVertexNormals(merged);
+  merged.computeBoundingSphere();
+  return merged;
+}
+
 /**
  * Natural weathered organic boulder (high subdivision + multi-octave strata displacement).
  * Zero low-poly faceted look.
@@ -237,98 +745,157 @@ export function createRiverSteppingStoneGeometry(
   return geo;
 }
 
-/**
- * Organic multi-bough tree trunk with root buttresses.
- */
-export function createSculptedTreeTrunkGeometry(seed = 1): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const leanX = Math.sin(seed * 1.9) * 0.06;
-  const leanZ = Math.cos(seed * 2.3) * 0.06;
+export interface SculptedTreeTrunkOptions {
+  species?: TreeSpeciesKind;
+  /** Segmentdichte (1 = reduziert für ferne/niedrige Stufe). */
+  detail?: number;
+}
 
-  const trunkCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(0.05 + leanX, 0.92, 0.03 + leanZ),
-    new THREE.Vector3(-0.04 + leanX * 0.5, 1.95, 0.05 - leanZ * 0.5),
-    new THREE.Vector3(0.02, 2.95, 0.01),
-  ]);
-  const trunk = new THREE.TubeGeometry(trunkCurve, 14, 1, 10, false);
-  const pos = trunk.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i <= 14; i++) {
-    const t = i / 14;
-    const c = trunkCurve.getPointAt(t);
-    const flare = t < 0.22 ? 1 + Math.pow(1 - t / 0.22, 1.5) * 0.52 : 1;
-    const radius = THREE.MathUtils.lerp(0.24, 0.095, t) * flare;
-    for (let j = 0; j < 11; j++) {
-      const idx = i * 11 + j;
-      const ox = pos.getX(idx) - c.x;
-      const oy = pos.getY(idx) - c.y;
-      const oz = pos.getZ(idx) - c.z;
-      // Längsrippen der Rinde: Radius wellt sich um den Umfang und
-      // wandert langsam mit der Höhe, statt ein perfekter Zylinder
-      // zu bleiben. Amplitude klein genug, dass Silhouette/Kollision
-      // (Stammradius) praktisch gleich bleiben.
-      const ridge =
-        1 + 0.045 * Math.sin(Math.atan2(oz, ox) * 7 + t * 9 + seed * 1.7);
-      pos.setXYZ(
-        idx,
-        c.x + ox * radius * ridge,
-        c.y + oy * radius,
-        c.z + oz * radius * ridge,
+/**
+ * Organischer Baumstamm mit Wurzelanläufen, Hauptästen und
+ * Verzweigungen zweiter Ordnung. Jeder Seed ergibt eine eigene,
+ * deterministische Wuchsform (Neigung, Astwinkel, Wurzellängen);
+ * die Art steuert Proportionen (Birke schlank/hoch, Blütenbaum
+ * niedrig/ausladend). Ohne Artangabe bleiben die bisherigen
+ * Proportionen erhalten. Vertexfarben: Fuß-AO + Nordseiten-Moos.
+ */
+export function createSculptedTreeTrunkGeometry(
+  seed = 1,
+  options: SculptedTreeTrunkOptions = {},
+): THREE.BufferGeometry {
+  const species = options.species ?? 'generic';
+  const params = TREE_SPECIES[species];
+  const detail = options.detail ?? 2;
+  const rand = vegetationRandom(seed * 41 + species.length * 3);
+  const parts: THREE.BufferGeometry[] = [];
+  const h = params.trunkHeight;
+  const leanX = (rand() * 2 - 1) * 0.09;
+  const leanZ = (rand() * 2 - 1) * 0.09;
+  const radial = detail >= 2 ? 11 : 8;
+
+  // Stamm mit leichter S-Kurve statt gerader Röhre
+  parts.push(
+    createTaperedBranchGeometry(
+      [
+        [0, -0.06, 0],
+        [leanX * 0.4, h * 0.32, leanZ * 0.4],
+        [-leanX * 0.35, h * 0.64, -leanZ * 0.3],
+        [leanX * 0.55, h * 0.88, leanZ * 0.5],
+        [leanX * 0.7, h, leanZ * 0.65],
+      ],
+      params.trunkRadius,
+      params.trunkRadius * 0.38,
+      {
+        tubularSegments: detail >= 2 ? 16 : 10,
+        radialSegments: radial,
+        rootFlare: 0.55,
+        ridgeAmplitude: species === 'birch' ? 0.02 : 0.05,
+        ridgeCount: species === 'birch' ? 5 : 8,
+        seed,
+        mossAmount: species === 'birch' ? 0.35 : 0.8,
+      },
+    ),
+  );
+
+  // Hauptäste mit je 1–2 Zweigen zweiter Ordnung in die Krone
+  const boughCount = 4 + Math.floor(rand() * 3); // 4–6
+  const startAngle = rand() * Math.PI * 2;
+  for (let b = 0; b < boughCount; b++) {
+    const ang =
+      startAngle + (b / boughCount) * Math.PI * 2 + (rand() * 2 - 1) * 0.35;
+    const baseY = h * (params.branchBase + rand() * 0.2);
+    const reach = (0.72 + rand() * 0.34) * params.spread;
+    const rise = species === 'birch' ? 0.95 : 0.72;
+    const mid: [number, number, number] = [
+      Math.cos(ang) * reach * 0.52,
+      baseY + reach * rise * 0.52,
+      Math.sin(ang) * reach * 0.52,
+    ];
+    const tip: [number, number, number] = [
+      Math.cos(ang) * reach,
+      baseY + reach * rise * (0.92 + rand() * 0.18),
+      Math.sin(ang) * reach,
+    ];
+    const boughRadius = params.trunkRadius * (0.34 + rand() * 0.1);
+    parts.push(
+      createTaperedBranchGeometry(
+        [
+          [leanX * 0.3, baseY - 0.08, leanZ * 0.3],
+          mid,
+          tip,
+        ],
+        boughRadius,
+        boughRadius * 0.32,
+        {
+          tubularSegments: detail >= 2 ? 9 : 6,
+          radialSegments: detail >= 2 ? 8 : 6,
+          ridgeAmplitude: 0.04,
+          seed: seed + b * 1.3,
+          mossAmount: 0.25,
+        },
+      ),
+    );
+    const twigCount = detail >= 2 ? 2 : 1;
+    for (let tw = 0; tw < twigCount; tw++) {
+      const twigAng = ang + (rand() * 2 - 1) * 0.85;
+      const twigReach = reach * (0.34 + rand() * 0.2);
+      const from = tw === 0 ? mid : tip;
+      parts.push(
+        createTaperedBranchGeometry(
+          [
+            from,
+            [
+              from[0] + Math.cos(twigAng) * twigReach * 0.55,
+              from[1] + twigReach * 0.42,
+              from[2] + Math.sin(twigAng) * twigReach * 0.55,
+            ],
+            [
+              from[0] + Math.cos(twigAng) * twigReach,
+              from[1] + twigReach * (0.72 + rand() * 0.25),
+              from[2] + Math.sin(twigAng) * twigReach,
+            ],
+          ],
+          boughRadius * 0.42,
+          0.012,
+          {
+            tubularSegments: 6,
+            radialSegments: 6,
+            ridgeAmplitude: 0.03,
+            seed: seed + b * 2.1 + tw,
+          },
+        ),
       );
     }
   }
-  parts.push(trunk);
 
-  // Three natural ascending boughs
-  const boughs: Array<Array<[number, number, number]>> = [
-    [
-      [0, 1.9, 0.03],
-      [-0.44, 2.45, 0.25],
-      [-0.84, 3.02, 0.42],
-    ],
-    [
-      [0, 2.08, 0],
-      [0.48, 2.58, -0.2],
-      [0.86, 3.08, -0.36],
-    ],
-    [
-      [0, 2.25, -0.02],
-      [0.12, 2.75, 0.45],
-      [0.24, 3.22, 0.78],
-    ],
-  ];
-
-  for (const pts of boughs) {
-    const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)));
-    const bough = new THREE.TubeGeometry(curve, 8, 1, 7, false);
-    const bPos = bough.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i <= 8; i++) {
-      const t = i / 8;
-      const c = curve.getPointAt(t);
-      const r = THREE.MathUtils.lerp(0.088, 0.032, t);
-      for (let j = 0; j < 8; j++) {
-        const idx = i * 8 + j;
-        bPos.setXYZ(
-          idx,
-          c.x + (bPos.getX(idx) - c.x) * r,
-          c.y + (bPos.getY(idx) - c.y) * r,
-          c.z + (bPos.getZ(idx) - c.z) * r,
-        );
-      }
-    }
-    parts.push(bough);
-  }
-
-  // Four organic root buttresses grounding the trunk
-  for (let r = 0; r < 4; r++) {
-    const ang = r * (Math.PI * 0.5) + seed * 0.4;
-    const rootCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(Math.cos(ang) * 0.14, 0.42, Math.sin(ang) * 0.14),
-      new THREE.Vector3(Math.cos(ang) * 0.34, 0.12, Math.sin(ang) * 0.34),
-      new THREE.Vector3(Math.cos(ang) * 0.52, -0.02, Math.sin(ang) * 0.52),
-    ]);
-    const root = new THREE.TubeGeometry(rootCurve, 6, 0.085, 6, false);
-    parts.push(root);
+  // Wurzelanläufe: ungleich lange, in den Boden auslaufende Wurzeln
+  const rootCount = 5 + Math.floor(rand() * 3); // 5–7
+  const rootStart = rand() * Math.PI * 2;
+  for (let r = 0; r < rootCount; r++) {
+    const ang =
+      rootStart + (r / rootCount) * Math.PI * 2 + (rand() * 2 - 1) * 0.3;
+    const reach = 0.5 + rand() * 0.34;
+    const cos = Math.cos(ang);
+    const sin = Math.sin(ang);
+    parts.push(
+      createTaperedBranchGeometry(
+        [
+          [cos * params.trunkRadius * 0.55, 0.46 + rand() * 0.14, sin * params.trunkRadius * 0.55],
+          [cos * reach * 0.55, 0.14, sin * reach * 0.55],
+          [cos * reach, 0.015, sin * reach],
+          [cos * (reach + 0.22), -0.07, sin * (reach + 0.22)],
+        ],
+        params.trunkRadius * 0.42,
+        0.018,
+        {
+          tubularSegments: 8,
+          radialSegments: 7,
+          ridgeAmplitude: 0.05,
+          seed: seed + r * 0.7,
+          mossAmount: 0.9,
+        },
+      ),
+    );
   }
 
   const normalized = parts.map((p) => ensureNonIndexedUniform(p));
@@ -341,59 +908,106 @@ export function createSculptedTreeTrunkGeometry(seed = 1): THREE.BufferGeometry 
 }
 
 /**
- * Multi-layered organic tree crown with vertex AO shading (darker interior/underside, sunlit crown).
+ * Blatt-Cluster verformen und einfärben: mehrfrequente Wölbung
+ * (keine Kugel-Silhouette), abgeflachte Unterseite, Vertexfarben mit
+ * Tiefenstaffelung – innen/ unten kühl-dunkel, außen/oben warm-hell,
+ * plus feine Sprenkelung als Blattgruppen-Andeutung. Multiplikatoren
+ * nahe 1, damit Material-/Instanzfarbe die Artfarbe bestimmt
+ * (Blütenrosa wird nicht durch Grün verfälscht).
+ */
+function sculptFoliageLobe(
+  geo: THREE.BufferGeometry,
+  seed: number,
+  depth: number,
+  tint: number,
+): void {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  const s = seed * 1.93 + tint * 6.1;
+  const puffAmp = 0.11 + depth * 0.07;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const len = Math.hypot(x, y, z) || 1;
+    const nx = x / len;
+    const ny = y / len;
+    const nz = z / len;
+    const puff =
+      1 +
+      puffAmp * Math.sin(nx * 3.4 + s) * Math.cos(nz * 3.1 - s * 0.8) +
+      0.08 * Math.sin(ny * 4.6 + nx * 2.3 + s) +
+      0.045 * Math.cos((nx + nz) * 7.4 - s) +
+      0.022 * Math.sin(nx * 13.0 + ny * 11.0 + nz * 9.0);
+    const yFactor = ny < 0 ? 0.72 : 0.92;
+    pos.setXYZ(i, x * puff, y * puff * yFactor, z * puff);
+
+    const heightNorm = THREE.MathUtils.clamp((ny + 1) * 0.5, 0, 1);
+    const speckle =
+      0.96 + 0.07 * Math.sin(nx * 17.0 + s * 3.0) * Math.cos(nz * 15.0);
+    const shade =
+      THREE.MathUtils.lerp(0.62, 1.04, depth) *
+      THREE.MathUtils.lerp(0.78, 1.13, heightNorm) *
+      speckle *
+      (0.94 + tint * 0.12);
+    // Schatten kühler, Licht wärmer (subtil, artfarb-neutral)
+    const warm = heightNorm * depth;
+    colors[i * 3] = shade * (0.94 + warm * 0.1);
+    colors[i * 3 + 1] = shade * (0.99 + warm * 0.06);
+    colors[i * 3 + 2] = shade * (1.03 - warm * 0.12);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
+
+export interface SculptedTreeCrownOptions {
+  species?: TreeSpeciesKind;
+  /**
+   * Einzelblätter auf der Cluster-Oberfläche, in dieselbe Geometrie
+   * gemergt (kein Extra-Draw-Call). 0 = aus (Bestandsverhalten).
+   * Material sollte dann `side: DoubleSide` nutzen.
+   */
+  leafCount?: number;
+  leafLength?: number;
+}
+
+/**
+ * Natürlich gewachsene Krone aus überlappenden Blatt-Clustern mit
+ * Tiefenstaffelung (dunkler Kern, helle Außenschicht, Lücken in der
+ * Silhouette) statt einfacher geometrischer Krone. Layout je Seed
+ * und Art deterministisch verschieden; optional mit Einzelblatt-
+ * Hülle für Nahansicht.
  */
 export function createSculptedTreeCrownGeometry(
   seed = 1,
   canopyScale = 1,
   detail = 2,
+  options: SculptedTreeCrownOptions = {},
 ): THREE.BufferGeometry {
-  const lobes: Array<{ pos: [number, number, number]; scale: [number, number, number] }> = [
-    { pos: [0, 3.45, 0], scale: [1.18, 0.94, 1.16] },
-    { pos: [-0.86, 3.04, 0.42], scale: [0.88, 0.72, 0.86] },
-    { pos: [0.88, 3.1, -0.36], scale: [0.92, 0.74, 0.9] },
-    { pos: [0.22, 3.16, 0.8], scale: [0.84, 0.68, 0.82] },
-    { pos: [-0.26, 3.22, -0.76], scale: [0.86, 0.7, 0.84] },
-    { pos: [0.06, 4.02, 0.05], scale: [0.86, 0.68, 0.84] },
-    { pos: [0.58, 3.68, 0.48], scale: [0.74, 0.62, 0.74] },
-    { pos: [-0.62, 3.62, -0.44], scale: [0.74, 0.62, 0.72] },
-  ];
-
-  const parts = lobes.map((l, idx) => {
-    const g = new THREE.IcosahedronGeometry(1, clampDetail(detail, 3));
-    const pos = g.attributes.position as THREE.BufferAttribute;
-    const colors = new Float32Array(pos.count * 3);
-
-    for (let i = 0; i < pos.count; i++) {
-      const vx = pos.getX(i);
-      const vy = pos.getY(i);
-      const vz = pos.getZ(i);
-      // Leafy billowing profile
-      const puff =
-        1 +
-        0.15 * Math.sin(vx * 3.4 + idx + seed) * Math.cos(vz * 3.1 - idx) +
-        0.09 * Math.sin(vy * 4.5 + vx * 2.2) +
-        0.05 * Math.cos(vz * 6.2 + vy * 5.0);
-      const yFlat = vy < 0 ? 0.74 : 0.92;
-      pos.setXYZ(i, vx * puff, vy * puff * yFlat, vz * puff);
-
-      // Subtle canopy self-occlusion & sunlit top brightness
-      const heightNorm = THREE.MathUtils.clamp((vy + 1) * 0.5, 0, 1);
-      const shade = THREE.MathUtils.lerp(0.74, 1.12, heightNorm);
-      colors[i * 3] = shade;
-      colors[i * 3 + 1] = shade * (0.99 + heightNorm * 0.04);
-      colors[i * 3 + 2] = shade * (0.96 - heightNorm * 0.03);
-    }
-
-    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    g.scale(
-      l.scale[0] * canopyScale,
-      l.scale[1] * canopyScale,
-      l.scale[2] * canopyScale,
-    );
-    g.translate(l.pos[0] * canopyScale, l.pos[1], l.pos[2] * canopyScale);
+  const species = options.species ?? 'generic';
+  const lobes = resolveCrownLobeLayout(seed, species, canopyScale);
+  const parts: THREE.BufferGeometry[] = lobes.map((lobe, idx) => {
+    // Kleine Außen-Cluster brauchen weniger Unterteilung als der Kern
+    const lobeDetail =
+      lobe.depth > 0.9 ? Math.max(1, detail - 1) : clampDetail(detail, 3);
+    const g = new THREE.IcosahedronGeometry(1, lobeDetail);
+    sculptFoliageLobe(g, seed + idx * 0.37, lobe.depth, lobe.tint);
+    g.rotateY(lobe.tint * Math.PI * 2);
+    g.scale(lobe.scale[0], lobe.scale[1], lobe.scale[2]);
+    g.translate(lobe.pos[0], lobe.pos[1], lobe.pos[2]);
     return g;
   });
+
+  const leafCount = options.leafCount ?? 0;
+  if (leafCount > 0) {
+    const shell = createLeafShellGeometry(
+      lobes,
+      seed,
+      leafCount,
+      options.leafLength ?? 0.19,
+    );
+    parts.push(ensureNonIndexedUniform(shell));
+    shell.dispose();
+  }
 
   const merged = mergeGeometries(parts, false);
   parts.forEach((p) => p.dispose());
@@ -411,74 +1025,82 @@ export function createOrganicFoliageLobeGeometry(
   detail = 3,
 ): THREE.BufferGeometry {
   const geo = new THREE.IcosahedronGeometry(radius, clampDetail(detail));
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  const colors = new Float32Array(pos.count * 3);
-
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const len = Math.hypot(x, y, z) || 1;
-    const nx = x / len;
-    const ny = y / len;
-    const nz = z / len;
-
-    const billow =
-      1 +
-      0.16 * Math.sin(nx * 3.6 + seed) * Math.cos(nz * 3.2 - seed) +
-      0.1 * Math.sin(ny * 4.8 + nx * 2.5) +
-      0.05 * Math.cos((nx + nz) * 7.2);
-    const yFactor = ny < 0 ? 0.72 : 0.9;
-    pos.setXYZ(i, x * billow, y * billow * yFactor, z * billow);
-
-    const h = THREE.MathUtils.clamp((ny + 1) * 0.5, 0, 1);
-    const ao = THREE.MathUtils.lerp(0.75, 1.12, h);
-    colors[i * 3] = ao;
-    colors[i * 3 + 1] = ao * (0.99 + h * 0.04);
-    colors[i * 3 + 2] = ao * 0.96;
-  }
-
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const rand = vegetationRandom(seed * 3.7);
+  sculptFoliageLobe(geo, seed, 0.72, rand());
   smoothVertexNormals(geo);
   geo.computeBoundingSphere();
   return geo;
 }
 
+export interface OrganicShrubOptions {
+  /** Einzelblätter auf der Oberfläche, in die Geometrie gemergt. */
+  leafCount?: number;
+}
+
 /**
- * Organic multi-cluster garden shrub.
+ * Organischer Busch aus mehreren, je Seed verschieden angeordneten
+ * Blatt-Clustern (dunkler Kern, helle Außenschicht) statt einer
+ * Kugel. Grundmaß bleibt wie bisher (~1,1 m breit, ~0,7 m hoch),
+ * damit Bestandplatzierungen und Kollisionen passen.
  */
-export function createOrganicShrubGeometry(seed = 1, detail = 2): THREE.BufferGeometry {
-  const puffs: Array<{ pos: [number, number, number]; scale: [number, number, number] }> = [
-    { pos: [0, 0.31, 0], scale: [0.54, 0.4, 0.52] },
-    { pos: [-0.32, 0.24, 0.16], scale: [0.39, 0.3, 0.37] },
-    { pos: [0.33, 0.23, -0.14], scale: [0.41, 0.32, 0.39] },
-    { pos: [0.12, 0.25, 0.31], scale: [0.35, 0.28, 0.35] },
-    { pos: [-0.14, 0.27, -0.29], scale: [0.37, 0.29, 0.35] },
+export function createOrganicShrubGeometry(
+  seed = 1,
+  detail = 2,
+  options: OrganicShrubOptions = {},
+): THREE.BufferGeometry {
+  const rand = vegetationRandom(seed * 23 + 2);
+  const lobes: CrownLobeSpec[] = [
+    {
+      pos: [0, 0.3, 0],
+      scale: [0.5, 0.38, 0.48],
+      depth: 0.1,
+      tint: rand(),
+    },
   ];
-  const parts = puffs.map((p, idx) => {
-    const g = new THREE.IcosahedronGeometry(1, clampDetail(detail, 3));
-    const pos = g.attributes.position as THREE.BufferAttribute;
-    const colors = new Float32Array(pos.count * 3);
-    for (let i = 0; i < pos.count; i++) {
-      const vx = pos.getX(i);
-      const vy = pos.getY(i);
-      const vz = pos.getZ(i);
-      const bump =
-        1 +
-        0.13 * Math.sin(vx * 4.5 + idx + seed) * Math.cos(vz * 4.2) +
-        0.07 * Math.sin(vy * 6.0);
-      pos.setXYZ(i, vx * bump, vy * bump, vz * bump);
-      const h = THREE.MathUtils.clamp((vy + 1) * 0.5, 0, 1);
-      const ao = THREE.MathUtils.lerp(0.76, 1.1, h);
-      colors[i * 3] = ao;
-      colors[i * 3 + 1] = ao;
-      colors[i * 3 + 2] = ao;
-    }
-    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    g.scale(p.scale[0], p.scale[1], p.scale[2]);
-    g.translate(p.pos[0], p.pos[1], p.pos[2]);
+  const ringCount = 5 + Math.floor(rand() * 3); // 5–7
+  const startAngle = rand() * Math.PI * 2;
+  for (let i = 0; i < ringCount; i++) {
+    const ang =
+      startAngle + (i / ringCount) * Math.PI * 2 + (rand() * 2 - 1) * 0.3;
+    const dist = 0.26 + rand() * 0.1;
+    const radius = 0.27 + rand() * 0.1;
+    lobes.push({
+      pos: [
+        Math.cos(ang) * dist,
+        0.18 + rand() * 0.16,
+        Math.sin(ang) * dist,
+      ],
+      scale: [radius, radius * (0.72 + rand() * 0.2), radius],
+      depth: 0.55 + rand() * 0.45,
+      tint: rand(),
+    });
+  }
+  // Ein höherer Trieb bricht die gleichmäßige Kuppelform
+  lobes.push({
+    pos: [(rand() * 2 - 1) * 0.2, 0.46 + rand() * 0.08, (rand() * 2 - 1) * 0.2],
+    scale: [0.27, 0.23, 0.27],
+    depth: 0.9,
+    tint: rand(),
+  });
+
+  const parts: THREE.BufferGeometry[] = lobes.map((lobe, idx) => {
+    const g = new THREE.IcosahedronGeometry(
+      1,
+      lobe.depth < 0.2 ? clampDetail(detail, 3) : Math.max(1, detail - 1),
+    );
+    sculptFoliageLobe(g, seed + idx * 0.53, lobe.depth, lobe.tint);
+    g.rotateY(lobe.tint * Math.PI * 2);
+    g.scale(lobe.scale[0], lobe.scale[1], lobe.scale[2]);
+    g.translate(lobe.pos[0], lobe.pos[1], lobe.pos[2]);
     return g;
   });
+
+  const leafCount = options.leafCount ?? 0;
+  if (leafCount > 0) {
+    const shell = createLeafShellGeometry(lobes, seed, leafCount, 0.13);
+    parts.push(ensureNonIndexedUniform(shell));
+    shell.dispose();
+  }
 
   const merged = mergeGeometries(parts, false);
   parts.forEach((p) => p.dispose());
@@ -488,48 +1110,59 @@ export function createOrganicShrubGeometry(seed = 1, detail = 2): THREE.BufferGe
 }
 
 /**
- * Multi-blade natural grass cluster with varied heights, curvature, and root-to-tip shading.
+ * Grasbüschel aus gebogenen, gefalteten Halmen (V-Querschnitt mit
+ * Mittelrippe) in je Seed verschiedener Höhe, Neigung und
+ * Farbnuance – Wurzel dunkel, Spitze hell, einzelne Halme
+ * gelbgrün oder salbeifarben statt einheitlichem Grün.
  */
-export function createOrganicGrassClusterGeometry(bladeCount = 5): THREE.BufferGeometry {
+export function createOrganicGrassClusterGeometry(
+  bladeCount = 5,
+  seed = 1,
+): THREE.BufferGeometry {
+  const rand = vegetationRandom(seed * 29 + 4);
+  const count = THREE.MathUtils.clamp(Math.round(bladeCount), 3, 12);
   const blades: THREE.BufferGeometry[] = [];
-  const specs = [
-    { angle: 0.0, h: 0.34, w: 0.052, bend: 0.08, dist: 0.02 },
-    { angle: 1.35, h: 0.28, w: 0.048, bend: 0.065, dist: 0.032 },
-    { angle: 2.55, h: 0.37, w: 0.05, bend: 0.095, dist: 0.026 },
-    { angle: 3.9, h: 0.24, w: 0.045, bend: 0.055, dist: 0.034 },
-    { angle: 5.15, h: 0.31, w: 0.048, bend: 0.075, dist: 0.028 },
-    { angle: 0.72, h: 0.26, w: 0.042, bend: 0.06, dist: 0.04 },
-    { angle: 2.05, h: 0.33, w: 0.046, bend: 0.085, dist: 0.018 },
-    { angle: 3.35, h: 0.29, w: 0.044, bend: 0.07, dist: 0.038 },
-    { angle: 4.65, h: 0.35, w: 0.047, bend: 0.09, dist: 0.022 },
-  ].slice(0, THREE.MathUtils.clamp(Math.round(bladeCount), 3, 9));
-
-  const rootColor = new THREE.Color('#4c723b');
-  const tipColor = new THREE.Color('#a4cc76');
+  const rootColor = new THREE.Color('#446636');
+  const tipColors = [
+    new THREE.Color('#a8cf7c'),
+    new THREE.Color('#93c46e'),
+    new THREE.Color('#c2d488'),
+    new THREE.Color('#7fb069'),
+  ];
   const temp = new THREE.Color();
 
-  for (const sp of specs) {
-    const geom = new THREE.PlaneGeometry(sp.w, sp.h, 1, 4);
-    geom.translate(0, sp.h * 0.5, 0);
+  for (let b = 0; b < count; b++) {
+    const angle = b * 2.39996 + (rand() * 2 - 1) * 0.5; // Goldwinkel + Jitter
+    const h = 0.24 + rand() * 0.17;
+    const w = 0.04 + rand() * 0.018;
+    const bend = 0.05 + rand() * 0.07;
+    const twist = (rand() * 2 - 1) * 0.5;
+    const dist = 0.012 + rand() * 0.032;
+    const tipColor = tipColors[Math.floor(rand() * tipColors.length)];
+
+    const geom = new THREE.PlaneGeometry(w, h, 2, 2);
+    geom.translate(0, h * 0.5, 0);
     const pos = geom.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
-
     for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
       const y = pos.getY(i);
-      const t = THREE.MathUtils.clamp(y / sp.h, 0, 1);
-      const x = pos.getX(i) * (1 - t * 0.88);
-      const bend = t * t * sp.bend;
-      pos.setXYZ(i, x, y, bend);
+      const t = THREE.MathUtils.clamp(y / h, 0, 1);
+      const taperedX = x * (1 - t * 0.9);
+      const ridge = Math.abs(x) < w * 0.01 ? 0.011 * (1 - t * 0.6) : 0;
+      const bendZ = t * t * bend + ridge;
+      const twistX = taperedX * Math.cos(twist * t) - bendZ * Math.sin(twist * t) * 0.4;
+      pos.setXYZ(i, twistX, y - t * t * bend * 0.22, bendZ);
 
       temp.copy(rootColor).lerp(tipColor, Math.pow(t, 0.85));
-      colors[i * 3] = temp.r;
-      colors[i * 3 + 1] = temp.g;
-      colors[i * 3 + 2] = temp.b;
+      const ridgeLight = Math.abs(x) < w * 0.01 ? 1.08 : 0.96;
+      colors[i * 3] = temp.r * ridgeLight;
+      colors[i * 3 + 1] = temp.g * ridgeLight;
+      colors[i * 3 + 2] = temp.b * ridgeLight;
     }
-
     geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geom.rotateY(sp.angle);
-    geom.translate(Math.cos(sp.angle) * sp.dist, 0, Math.sin(sp.angle) * sp.dist);
+    geom.rotateY(angle);
+    geom.translate(Math.cos(angle) * dist, 0, Math.sin(angle) * dist);
     geom.computeVertexNormals();
     blades.push(geom);
   }
@@ -541,40 +1174,55 @@ export function createOrganicGrassClusterGeometry(bladeCount = 5): THREE.BufferG
 }
 
 /**
- * Arched woodland fern rosette (6 curved tapered fronds, zero cone primitives).
+ * Waldfarn-Rosette: bogenförmige Wedel mit V-Faltung, gezähntem
+ * Blättchen-Rand und Farbverlauf von dunkler Basis zu heller
+ * Spitze; Länge und Winkel je Seed verschieden.
  */
-export function createOrganicFernGeometry(frondCount = 6): THREE.BufferGeometry {
+export function createOrganicFernGeometry(
+  frondCount = 6,
+  seed = 1,
+): THREE.BufferGeometry {
+  const rand = vegetationRandom(seed * 17 + 6);
+  const count = THREE.MathUtils.clamp(Math.round(frondCount), 4, 12);
   const fronds: THREE.BufferGeometry[] = [];
-  const count = THREE.MathUtils.clamp(Math.round(frondCount), 4, 10);
+  const baseColor = new THREE.Color('#33582f');
+  const tipColor = new THREE.Color('#83b562');
+  const tmp = new THREE.Color();
+  const startAngle = rand() * Math.PI * 2;
+
   for (let f = 0; f < count; f++) {
-    const ang = (f / count) * Math.PI * 2 + (f % 2) * 0.14;
-    const len = f % 2 === 0 ? 0.44 : 0.36;
-    const g = new THREE.PlaneGeometry(0.14, len, 2, 5);
+    const ang =
+      startAngle + (f / count) * Math.PI * 2 + (rand() * 2 - 1) * 0.18;
+    const len = 0.36 + rand() * 0.15;
+    const width = 0.13 + rand() * 0.035;
+    const g = new THREE.PlaneGeometry(width, len, 2, 6);
     g.translate(0, len * 0.5, 0);
     const pos = g.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
-    const baseC = new THREE.Color('#3c6638');
-    const tipC = new THREE.Color('#7aad5c');
-    const tmp = new THREE.Color();
 
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const y = pos.getY(i);
       const t = THREE.MathUtils.clamp(y / len, 0, 1);
-      const widthEnv = Math.sin(t * Math.PI) * (1 - t * 0.35);
-      // Leaflets serration wave
-      const serrate = 1 + 0.18 * Math.sin(t * Math.PI * 7);
-      const archOut = Math.pow(t, 1.35) * len * 0.72;
-      const droopY = y * (1 - t * 0.42);
-      pos.setXYZ(i, x * widthEnv * serrate, droopY, archOut);
+      // Breite: an der Basis schmal, Mitte breit, Spitze auslaufend;
+      // Sägezahn simuliert die Fiederblättchen
+      const widthEnv =
+        Math.sin(Math.min(1, t * 1.12) * Math.PI) * (1 - t * 0.3);
+      const serrate = 1 + 0.22 * Math.sin(t * Math.PI * 9 + f);
+      const isRib = Math.abs(x) < width * 0.01;
+      const fold = isRib ? 0.014 * (1 - t) : -Math.abs(x) * 0.32;
+      // Wedel steigt auf und neigt sich dann nach außen herab
+      const out = Math.pow(t, 1.3) * len * 0.74;
+      const up = len * (t * 0.92 - 0.52 * Math.pow(t, 2.3));
+      pos.setXYZ(i, x * widthEnv * serrate, up, out + fold);
 
-      tmp.copy(baseC).lerp(tipC, t);
-      colors[i * 3] = tmp.r;
-      colors[i * 3 + 1] = tmp.g;
-      colors[i * 3 + 2] = tmp.b;
+      tmp.copy(baseColor).lerp(tipColor, Math.pow(t, 0.9));
+      const ribLight = isRib ? 1.14 : 0.95;
+      colors[i * 3] = tmp.r * ribLight;
+      colors[i * 3 + 1] = tmp.g * ribLight;
+      colors[i * 3 + 2] = tmp.b * ribLight;
     }
     g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    g.rotateX(0.32);
     g.rotateY(ang);
     g.computeVertexNormals();
     fronds.push(g);
@@ -587,34 +1235,67 @@ export function createOrganicFernGeometry(frondCount = 6): THREE.BufferGeometry 
 }
 
 /**
- * Multi-spike sculpted lavender tuft (instead of a single capsule).
+ * Lavendel-Büschel aus mehreren, je Seed verschieden geneigten
+ * Blütenähren mit gestuften Knospenquirlen und schmalen Blättern
+ * an der Basis. Vertexfarben trennen Stängel (dunkler) und Blüten
+ * (heller) als Multiplikatoren für die Materialfarbe.
  */
-export function createLavenderClusterGeometry(): THREE.BufferGeometry {
+export function createLavenderClusterGeometry(
+  seed = 1,
+): THREE.BufferGeometry {
+  const rand = vegetationRandom(seed * 37 + 8);
   const parts: THREE.BufferGeometry[] = [];
-  const spikes = [
-    { x: 0, z: 0, h: 0.46, leanX: 0.05, leanZ: 0.03 },
-    { x: 0.06, z: 0.04, h: 0.39, leanX: 0.14, leanZ: 0.08 },
-    { x: -0.05, z: 0.05, h: 0.42, leanX: -0.12, leanZ: 0.11 },
-    { x: 0.02, z: -0.06, h: 0.37, leanX: 0.04, leanZ: -0.14 },
-  ];
+  const spikeCount = 5 + Math.floor(rand() * 3);
 
-  for (const sp of spikes) {
-    const stem = new THREE.CylinderGeometry(0.008, 0.012, sp.h * 0.62, 5);
-    stem.translate(sp.x, sp.h * 0.31, sp.z);
-    stem.rotateZ(sp.leanX);
-    stem.rotateX(sp.leanZ);
-    parts.push(stem);
-
-    for (let w = 0; w < 3; w++) {
-      const whorl = new THREE.SphereGeometry(0.034 - w * 0.004, 7, 5);
-      whorl.scale(0.85, 1.45, 0.85);
-      whorl.translate(
-        sp.x + sp.leanX * 0.25,
-        sp.h * (0.58 + w * 0.14),
-        sp.z + sp.leanZ * 0.25,
-      );
-      parts.push(whorl);
+  const addColors = (geo: THREE.BufferGeometry, shade: number) => {
+    const count = geo.attributes.position.count;
+    const colors = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      colors[i * 3] = shade;
+      colors[i * 3 + 1] = shade;
+      colors[i * 3 + 2] = shade;
     }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return geo;
+  };
+
+  for (let sIdx = 0; sIdx < spikeCount; sIdx++) {
+    const ang = (sIdx / spikeCount) * Math.PI * 2 + rand() * 0.6;
+    const dist = sIdx === 0 ? 0 : 0.035 + rand() * 0.04;
+    const x = Math.cos(ang) * dist;
+    const z = Math.sin(ang) * dist;
+    const h = 0.36 + rand() * 0.14;
+    const leanX = Math.cos(ang) * (0.05 + rand() * 0.12);
+    const leanZ = Math.sin(ang) * (0.05 + rand() * 0.12);
+
+    const stem = new THREE.CylinderGeometry(0.006, 0.011, h * 0.66, 5);
+    stem.translate(0, h * 0.33, 0);
+    stem.rotateZ(-leanX);
+    stem.rotateX(leanZ);
+    stem.translate(x, 0, z);
+    parts.push(addColors(stem, 0.55));
+
+    const whorls = 4;
+    for (let w = 0; w < whorls; w++) {
+      const wt = w / (whorls - 1);
+      const bud = new THREE.SphereGeometry(0.03 - wt * 0.011, 7, 5);
+      bud.scale(0.88, 1.5, 0.88);
+      bud.translate(
+        x + leanX * h * (0.5 + wt * 0.34),
+        h * (0.56 + wt * 0.36),
+        z + leanZ * h * (0.5 + wt * 0.34),
+      );
+      parts.push(addColors(bud, 0.88 + wt * 0.3));
+    }
+  }
+
+  // Schmale Basisblätter
+  for (let l = 0; l < 6; l++) {
+    const leaf = createLeafBladeGeometry(0.17, 0.035);
+    leaf.rotateX(-0.9 - rand() * 0.4);
+    leaf.rotateY((l / 6) * Math.PI * 2 + rand() * 0.5);
+    leaf.translate(0, 0.015, 0);
+    parts.push(leaf);
   }
 
   const normalized = parts.map((p) => ensureNonIndexedUniform(p));
@@ -627,31 +1308,54 @@ export function createLavenderClusterGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Natural 3-blossom wildflower cluster with delicate petals (instead of CylinderGeometry).
+ * Wildblumen-Gruppe: mehrere Blüten mit gebogenen Einzelblättern
+ * (Blattform statt Kugel-Segmenten) und warmem Zentrum.
+ * Vertexfarben als Multiplikatoren: Blütenblätter hell, Zentrum
+ * warm-dunkler – die Instanzfarbe bestimmt die Blütenfarbe.
+ * Bewusst ohne Stängel wie bisher: Bestandsmaterialien ohne
+ * Vertexfarben würden Stängel in Blütenfarbe zeigen.
  */
-export function createWildflowerSprayGeometry(): THREE.BufferGeometry {
+export function createWildflowerSprayGeometry(
+  seed = 1,
+): THREE.BufferGeometry {
+  const rand = vegetationRandom(seed * 43 + 9);
   const parts: THREE.BufferGeometry[] = [];
-  const offsets = [
-    { x: 0, z: 0, h: 0.26, tilt: 0.06 },
-    { x: 0.055, z: 0.035, h: 0.21, tilt: -0.12 },
-    { x: -0.045, z: 0.04, h: 0.19, tilt: 0.14 },
-  ];
+  const blossomCount = 3 + Math.floor(rand() * 2);
 
-  for (const o of offsets) {
-    for (let p = 0; p < 5; p++) {
-      const ang = (p / 5) * Math.PI * 2;
-      const petal = new THREE.SphereGeometry(0.024, 7, 5);
-      petal.scale(0.7, 0.26, 1.4);
-      petal.translate(0, 0, 0.03);
-      petal.rotateY(ang);
-      petal.rotateZ(o.tilt);
-      petal.translate(o.x, o.h, o.z);
+  const tinted = (geo: THREE.BufferGeometry, r: number, g: number, b: number) => {
+    const count = geo.attributes.position.count;
+    const colors = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      colors[i * 3] = r;
+      colors[i * 3 + 1] = g;
+      colors[i * 3 + 2] = b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return geo;
+  };
+
+  for (let bIdx = 0; bIdx < blossomCount; bIdx++) {
+    const ang = (bIdx / blossomCount) * Math.PI * 2 + rand() * 0.8;
+    const dist = bIdx === 0 ? 0 : 0.045 + rand() * 0.035;
+    const x = Math.cos(ang) * dist;
+    const z = Math.sin(ang) * dist;
+    const h = 0.19 + rand() * 0.09;
+    const tilt = (rand() * 2 - 1) * 0.16;
+
+    const petalCount = 5 + Math.floor(rand() * 3);
+    for (let p = 0; p < petalCount; p++) {
+      const petalAng = (p / petalCount) * Math.PI * 2 + rand() * 0.15;
+      const petal = createLeafBladeGeometry(0.055, 0.04);
+      petal.rotateX(-1.15 - rand() * 0.25);
+      petal.rotateY(petalAng);
+      petal.rotateZ(tilt);
+      petal.translate(x, h + 0.004, z);
       parts.push(petal);
     }
-    const center = new THREE.SphereGeometry(0.018, 7, 5);
-    center.scale(1, 0.65, 1);
-    center.translate(o.x, o.h + 0.005, o.z);
-    parts.push(center);
+    const center = new THREE.SphereGeometry(0.016, 8, 6);
+    center.scale(1, 0.62, 1);
+    center.translate(x, h + 0.008, z);
+    parts.push(tinted(center, 0.95, 0.72, 0.34));
   }
 
   const normalized = parts.map((p) => ensureNonIndexedUniform(p));

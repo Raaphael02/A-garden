@@ -18,6 +18,7 @@ import {
   lerpColorGradeParamsInto,
   type ColorGradeParams,
 } from './colorGrading';
+import { BLOOM_DEFAULT, BLOOM_STAR_GARDEN } from './lightingCalibration';
 
 /**
  * Dezentes Farbgrading als letzter Pass, also nach dem OutputPass
@@ -62,10 +63,21 @@ const COLOR_GRADE_SHADER = {
       color = mix(vec3(luma), color, uSaturation);
       color = (color - 0.5) * uContrast + 0.5;
 
-      // Wärme als kleine Kanalverstärkung (max. ca. +/-5 %).
-      color.r *= 1.0 + 0.045 * uWarmth;
-      color.g *= 1.0 + 0.012 * uWarmth;
-      color.b *= 1.0 - 0.055 * uWarmth;
+      // Wärme als kleine Kanalverstärkung (max. ca. +/-4 %); der
+      // Rot-Kanal darf helle Flächen nicht ins Clipping drücken.
+      color.r *= 1.0 + 0.035 * uWarmth;
+      color.g *= 1.0 + 0.01 * uWarmth;
+      color.b *= 1.0 - 0.045 * uWarmth;
+
+      // Weiche Highlight-Kompression oberhalb von 0,85 (skalar über
+      // die Luminanz, damit der Farbton bleibt): Sättigung/Kontrast/
+      // Wärme oben können Weißflächen sonst nach dem Tonemapping
+      // doch noch flach auf 1,0 drücken und Texturzeichnung kosten.
+      float hiLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+      if (hiLuma > 0.85) {
+        float compressed = 0.85 + (hiLuma - 0.85) * 0.7;
+        color *= compressed / hiLuma;
+      }
 
       // Seitenverhältnis-korrigierte, weiche Vignette.
       vec2 centered = (vUv - 0.5) * vec2(uAspect, 1.0);
@@ -168,9 +180,12 @@ export function PostProcessingEffects({
         Math.max(2, Math.floor(size.width * 0.5)),
         Math.max(2, Math.floor(size.height * 0.5)),
       ),
-      0.34,
-      0.56,
-      0.98,
+      // Schwelle über diffuser Weiß-Radianz: nur echte Leuchtquellen
+      // blühen, keine sonnenbeschienenen Weißflächen/Wolken
+      // (lightingCalibration.ts).
+      BLOOM_DEFAULT.strength,
+      BLOOM_DEFAULT.radius,
+      BLOOM_DEFAULT.threshold,
     );
     const outputPass = new OutputPass();
     const gradePass = new ShaderPass(COLOR_GRADE_SHADER);
@@ -213,10 +228,11 @@ export function PostProcessingEffects({
 
   useEffect(() => {
     if (!composerBundle) return;
-    const isStarGarden = currentArea === 'star-garden';
-    composerBundle.bloomPass.strength = isStarGarden ? 0.44 : 0.32;
-    composerBundle.bloomPass.radius = isStarGarden ? 0.64 : 0.52;
-    composerBundle.bloomPass.threshold = isStarGarden ? 0.9 : 0.98;
+    const bloom =
+      currentArea === 'star-garden' ? BLOOM_STAR_GARDEN : BLOOM_DEFAULT;
+    composerBundle.bloomPass.strength = bloom.strength;
+    composerBundle.bloomPass.radius = bloom.radius;
+    composerBundle.bloomPass.threshold = bloom.threshold;
   }, [composerBundle, currentArea]);
 
   useEffect(() => {

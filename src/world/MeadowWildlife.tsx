@@ -33,12 +33,18 @@ import {
   getWhisperingBrookWaterSurfaceY,
 } from './terrainMath';
 import { getProceduralTextureSet } from './proceduralTextures';
+import { AnimalCoatFlakes, AnimalEyes, tintCoatColor } from './animalDetail';
+import { getIndividualVariation, hashStringSeed } from './microMotion';
 import {
   getDragonflyActivity,
   getSongbirdActivity,
 } from './wildlifeActivity';
 
 const BIRD_FEATHER_N = new THREE.Vector2(0.32, 0.32);
+// Individuelle Größe je Vogel, einmalig aus der Seed-ID (keine Frame-Allokation).
+const BIRD_INDIVIDUAL_SCALE = MEADOW_BIRD_SEEDS.map(
+  (seed) => getIndividualVariation(hashStringSeed(seed.id)).scale,
+);
 
 function createButterflyWingGeometry(): THREE.BufferGeometry {
   const shape = new THREE.Shape();
@@ -948,8 +954,14 @@ export function MeadowWildlife() {
             b.y = THREE.MathUtils.damp(b.y, perch.y + hopY + perchBreathe, 12, delta);
             b.z = THREE.MathUtils.damp(b.z, perch.z + b.hopOffsetZ, 10, delta);
             b.yaw += shortestAngleDiff(b.yaw, perch.yaw) * Math.min(1, delta * 5);
-            b.pitch = THREE.MathUtils.damp(b.pitch, 0, 8, delta);
-            b.roll = THREE.MathUtils.damp(b.roll, 0, 8, delta);
+            // Gewichtsverlagerung auf der Stange: langsames Rollen/Nicken
+            // von Fuß zu Fuß statt starrer Sitzpose.
+            b.pitch = THREE.MathUtils.damp(
+              b.pitch, Math.sin(t * 1.7 + seed.phase) * 0.045, 8, delta,
+            );
+            b.roll = THREE.MathUtils.damp(
+              b.roll, Math.sin(t * 1.15 + seed.phase * 2) * 0.06, 8, delta,
+            );
 
             tailBob = Math.sin(t * 2.8 + seed.phase) * 0.07;
             wingFlap = 0.04;
@@ -1155,12 +1167,13 @@ export function MeadowWildlife() {
       group.position.set(b.x, b.y, b.z);
       group.rotation.order = 'YXZ';
       group.rotation.set(b.pitch, b.yaw, b.roll);
-      group.scale.setScalar(species.scale);
+      group.scale.setScalar(species.scale * BIRD_INDIVIDUAL_SCALE[i]);
 
       const head = birdHeadRefs.current[i];
       if (head) {
         head.rotation.y = b.headYaw;
         head.rotation.x = b.headPitch;
+        head.rotation.z = -b.roll * 0.7; // Blickstabilisierung gegen Rumpfroll
       }
 
       const tail = birdTailRefs.current[i];
@@ -1195,9 +1208,27 @@ export function MeadowWildlife() {
           }}
         >
           <mesh rotation={[Math.PI / 2, 0, 0]}>
-            <capsuleGeometry args={[0.006, 0.04, 4, 6]} />
-            <meshStandardMaterial color="#3c332c" roughness={0.6} />
+            <capsuleGeometry args={[0.006, 0.04, 6, 10]} />
+            <meshStandardMaterial color="#3c332c" roughness={0.62} />
           </mesh>
+          {[-0.012, 0, 0.012].map((z) => (
+            <mesh key={z} position={[0, 0, z]} rotation={[0, 0, 0]}>
+              <torusGeometry args={[0.0058, 0.0012, 5, 12]} />
+              <meshStandardMaterial color="#574a3e" roughness={0.7} />
+            </mesh>
+          ))}
+          {[-1, 1].map((side) => (
+            <group key={side} position={[side * 0.003, 0.004, 0.026]} rotation={[0.7, side * 0.5, side * -0.4]}>
+              <mesh position={[0, 0.014, 0]}>
+                <capsuleGeometry args={[0.0009, 0.026, 3, 6]} />
+                <meshStandardMaterial color="#3c332c" roughness={0.6} />
+              </mesh>
+              <mesh position={[0, 0.03, 0]}>
+                <sphereGeometry args={[0.0028, 8, 6]} />
+                <meshStandardMaterial color={cfg.accent} roughness={0.55} />
+              </mesh>
+            </group>
+          ))}
           <mesh
             ref={(el) => {
               rightWingRefs.current[idx] = el;
@@ -1253,6 +1284,12 @@ export function MeadowWildlife() {
               clearcoat={0.5}
             />
           </mesh>
+          {[-0.055, -0.04, -0.025, -0.01].map((z) => (
+            <mesh key={z} position={[0, 0, z]}>
+              <torusGeometry args={[0.0034, 0.0008, 5, 12]} />
+              <meshStandardMaterial color="#2e3d42" roughness={0.4} />
+            </mesh>
+          ))}
           {/* Compound eyes */}
           <mesh position={[-0.0045, 0.002, 0.064]}>
             <sphereGeometry args={[0.0038, 8, 6]} />
@@ -1372,6 +1409,8 @@ export function MeadowWildlife() {
       {/* Living Multi-Species Garden Songbirds */}
       {MEADOW_BIRD_SEEDS.map((seed, idx) => {
         const sp = BIRD_SPECIES[seed.species];
+        const birdSeed = hashStringSeed(seed.id);
+        const bodyTint = tintCoatColor(sp.bodyColor, birdSeed);
         return (
           <group
             key={seed.id}
@@ -1387,16 +1426,22 @@ export function MeadowWildlife() {
                   <meshStandardMaterial color="#5c493b" roughness={0.75} />
                 </mesh>
                 <mesh position={[0, 0.002, 0.005]} scale={[0.9, 0.35, 1.4]}>
-                  <sphereGeometry args={[0.0045, 6, 5]} />
+                  <sphereGeometry args={[0.0045, 8, 6]} />
                   <meshStandardMaterial color="#5c493b" roughness={0.78} />
                 </mesh>
+                {[-0.5, 0, 0.5].map((toeYaw) => (
+                  <mesh key={toeYaw} position={[Math.sin(toeYaw) * 0.006, 0.0015, 0.009]} rotation={[Math.PI / 2, toeYaw, 0]}>
+                    <capsuleGeometry args={[0.0013, 0.007, 3, 6]} />
+                    <meshStandardMaterial color="#5c493b" roughness={0.78} />
+                  </mesh>
+                ))}
               </group>
             ))}
 
             {/* Sculpted anatomical feathered torso */}
             <mesh geometry={birdTorsoGeo} position={[0, 0.044, 0]} castShadow>
               <meshPhysicalMaterial
-                color={sp.bodyColor}
+                color={bodyTint}
                 normalMap={furTex.normalMap}
                 normalScale={BIRD_FEATHER_N}
                 roughnessMap={furTex.roughnessMap}
@@ -1406,6 +1451,7 @@ export function MeadowWildlife() {
               />
             </mesh>
 
+            <AnimalCoatFlakes radii={[0.03, 0.028, 0.05]} position={[0, 0.046, -0.004]} color={bodyTint} seed={birdSeed} count={46} flakeLength={0.02} kind="feather" topOnly={-0.1} />
             {/* Warm tinted breast plumage */}
             <mesh position={[0, 0.037, 0.022]} scale={[0.92, 1.0, 0.86]}>
               <sphereGeometry args={[0.027, 12, 10]} />
@@ -1428,7 +1474,7 @@ export function MeadowWildlife() {
               <mesh>
                 <sphereGeometry args={[0.024, 12, 10]} />
                 <meshPhysicalMaterial
-                  color={sp.bodyColor}
+                  color={bodyTint}
                   normalMap={furTex.normalMap}
                   normalScale={BIRD_FEATHER_N}
                   roughness={0.7}
@@ -1445,27 +1491,15 @@ export function MeadowWildlife() {
                   sheen={0.3}
                 />
               </mesh>
-              {/* Glossy eyes + tiny catchlights */}
-              <mesh position={[-0.014, 0.005, 0.016]}>
-                <sphereGeometry args={[0.0044, 8, 8]} />
-                <meshPhysicalMaterial color="#181310" roughness={0.12} clearcoat={0.9} />
-              </mesh>
-              <mesh position={[-0.013, 0.0062, 0.0196]}>
-                <sphereGeometry args={[0.0014, 6, 6]} />
-                <meshBasicMaterial color="#ffffff" />
-              </mesh>
-              <mesh position={[0.014, 0.005, 0.016]}>
-                <sphereGeometry args={[0.0044, 8, 8]} />
-                <meshPhysicalMaterial color="#181310" roughness={0.12} clearcoat={0.9} />
-              </mesh>
-              <mesh position={[0.015, 0.0062, 0.0196]}>
-                <sphereGeometry args={[0.0014, 6, 6]} />
-                <meshBasicMaterial color="#ffffff" />
-              </mesh>
+              <AnimalEyes y={0.005} z={0.015} spacing={0.014} radius={0.0048} irisColor="#2a1c12" seed={birdSeed} lateralYaw={0.55} />
               {/* Tapered smooth conical beak */}
-              <mesh position={[0, -0.002, 0.028]} rotation={[Math.PI / 2, 0, 0]}>
-                <coneGeometry args={[0.0068, 0.024, 10]} />
-                <meshStandardMaterial color="#e0a44c" roughness={0.4} />
+              <mesh position={[0, -0.001, 0.028]} rotation={[Math.PI / 2 + 0.06, 0, 0]} scale={[0.85, 1, 0.72]}>
+                <coneGeometry args={[0.0068, 0.024, 12]} />
+                <meshStandardMaterial color="#d99a42" roughness={0.42} />
+              </mesh>
+              <mesh position={[0, -0.0055, 0.025]} rotation={[Math.PI / 2 - 0.1, 0, 0]} scale={[0.7, 0.82, 0.5]}>
+                <coneGeometry args={[0.0058, 0.02, 12]} />
+                <meshStandardMaterial color="#e8b96a" roughness={0.48} />
               </mesh>
             </group>
 
@@ -1485,6 +1519,11 @@ export function MeadowWildlife() {
                   sheen={0.28}
                 />
               </mesh>
+              {[-0.16, 0.16].map((fanYaw) => (
+                <mesh key={fanYaw} geometry={birdTailFanGeo} rotation={[-0.1, fanYaw, 0]} position={[0, -0.0015, 0.002]}>
+                  <meshPhysicalMaterial color={sp.wingColor} roughness={0.8} sheen={0.24} />
+                </mesh>
+              ))}
               {seed.species === 'swallow' && (
                 <>
                   <mesh
@@ -1522,6 +1561,9 @@ export function MeadowWildlife() {
               }}
               position={[-0.024, 0.052, 0.005]}
             >
+              <mesh geometry={birdWingLeftGeo} position={[0.004, 0.004, 0.006]} scale={[0.72, 1, 0.78]}>
+                <meshPhysicalMaterial color={bodyTint} roughness={0.78} sheen={0.3} />
+              </mesh>
               <mesh geometry={birdWingLeftGeo}>
                 <meshPhysicalMaterial
                   color={sp.wingColor}
@@ -1538,6 +1580,9 @@ export function MeadowWildlife() {
               }}
               position={[0.024, 0.052, 0.005]}
             >
+              <mesh geometry={birdWingRightGeo} position={[-0.004, 0.004, 0.006]} scale={[0.72, 1, 0.78]}>
+                <meshPhysicalMaterial color={bodyTint} roughness={0.78} sheen={0.3} />
+              </mesh>
               <mesh geometry={birdWingRightGeo}>
                 <meshPhysicalMaterial
                   color={sp.wingColor}

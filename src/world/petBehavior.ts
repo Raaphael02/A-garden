@@ -329,3 +329,25 @@ export function socialApproachDistance(personalityId: PetPersonalityId): number 
       return 3.2;
   }
 }
+
+/** Artabhängiges Gang-/Atemprofil für die 3D-Animation. */
+export interface GaitProfile {
+  /** Beinschwung-Amplitude (rad); 0 = Hoppeln statt Schritte. */
+  legSwing: number;
+  /** Skalierung der Gewichtsverlagerung (Ente watschelt stärker). */
+  weightShiftScale: number;
+  /** Atemzüge pro Minute in Ruhe. */
+  breathsPerMinute: number;
+}
+
+const GAIT_PROFILES: Record<CompanionPetType, GaitProfile> = {
+  rabbit: { legSwing: 0, weightShiftScale: 0.55, breathsPerMinute: 42 },
+  cat: { legSwing: 0.4, weightShiftScale: 0.8, breathsPerMinute: 26 },
+  dog: { legSwing: 0.46, weightShiftScale: 1.0, breathsPerMinute: 22 },
+  hedgehog: { legSwing: 0.3, weightShiftScale: 0.7, breathsPerMinute: 34 },
+  duck: { legSwing: 0.52, weightShiftScale: 1.45, breathsPerMinute: 28 },
+};
+
+export function getGaitProfile(type: CompanionPetType): GaitProfile {
+  return GAIT_PROFILES[type];
+}

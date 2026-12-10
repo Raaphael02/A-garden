@@ -2,8 +2,15 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  getGraphicsCapabilities,
+  resolveGraphicsQualityProfile,
+} from '../../core/graphics';
 import { useGameStore } from '../../state/useGameStore';
+import {
+  applyFoliageShader,
+  refreshSharedFoliageUniforms,
+} from '../foliageMaterial';
 import {
   createAtmosphereFrameState,
   getAtmosphereElapsedSec,
@@ -27,6 +34,8 @@ import {
   createOrganicShrubGeometry,
   createSculptedTreeCrownGeometry,
   createSculptedTreeTrunkGeometry,
+  createShrubAccentClusterGeometry,
+  type TreeSpeciesKind,
 } from '../organicGeometries';
 import { getProceduralTextureSet } from '../proceduralTextures';
 import {
@@ -42,28 +51,6 @@ import {
   MEADOW_HERO_TREE_POS,
   type MeadowTreeKind,
 } from './firstMeadowPropLayout';
-
-function createBushBlossomDotsGeometry(): THREE.BufferGeometry {
-  const spots: Array<[number, number, number]> = [
-    [-0.25, 0.46, 0.22],
-    [0.24, 0.5, 0.18],
-    [0.05, 0.62, -0.05],
-    [-0.36, 0.36, -0.1],
-    [0.34, 0.37, -0.22],
-    [0.14, 0.42, 0.38],
-    [-0.12, 0.48, -0.32],
-  ];
-  const parts = spots.map(([x, y, z]) => {
-    const s = new THREE.SphereGeometry(0.052, 7, 5);
-    s.translate(x, y, z);
-    return s;
-  });
-  const merged = mergeGeometries(parts, false);
-  parts.forEach((p) => p.dispose());
-  merged.computeVertexNormals();
-  merged.computeBoundingSphere();
-  return merged;
-}
 
 function createMushroomStemGeometry(): THREE.BufferGeometry {
   const profile = [
@@ -98,14 +85,55 @@ function createMushroomCapGeometry(): THREE.BufferGeometry {
 function getTreeColors(kind: MeadowTreeKind): { trunk: string; crown: string } {
   switch (kind) {
     case 'birch':
-      return { trunk: '#ddd6c7', crown: '#7eb25c' };
+      // Warmes Off-White statt Reinweiß, sonst brennt die Rinde aus
+      return { trunk: '#e2d8c4', crown: '#84b95e' };
     case 'blossom':
-      return { trunk: '#6b4d44', crown: '#f2c8d3' };
+      return { trunk: '#63463c', crown: '#efaec2' };
     case 'oak':
     default:
       return { trunk: '#6a4e3a', crown: '#5e914a' };
   }
 }
+
+/**
+ * Deterministische Variation je Platzierung (aus der ID gehasht):
+ * ungleichmäßige Skalierung, leichte Neigung und Farbverschiebung,
+ * damit instanzierte Bäume/Büsche nicht als identische Kopien
+ * auffallen. Gleicher ID-Hash => gleiche Form in jeder Sitzung.
+ */
+function placementVariation(id: string): {
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
+  tiltX: number;
+  tiltZ: number;
+  hueShift: number;
+  lightShift: number;
+} {
+  let hash = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    hash ^= id.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const rand = () => {
+    hash = (hash + 0x6d2b79f5) >>> 0;
+    let t = hash;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return {
+    scaleX: 0.92 + rand() * 0.17,
+    scaleY: 0.94 + rand() * 0.16,
+    scaleZ: 0.92 + rand() * 0.17,
+    tiltX: (rand() * 2 - 1) * 0.022,
+    tiltZ: (rand() * 2 - 1) * 0.022,
+    hueShift: (rand() * 2 - 1) * 0.018,
+    lightShift: (rand() * 2 - 1) * 0.045,
+  };
+}
+
+const TREE_KINDS: MeadowTreeKind[] = ['oak', 'birch', 'blossom'];
 
 function createWatertightBirdhouseGeometries(): {
   bodyGeo: THREE.BufferGeometry;
@@ -166,19 +194,65 @@ function createWatertightBirdhouseGeometries(): {
 }
 
 export function MeadowPerimeterScenery() {
-  const trunksRef = useRef<THREE.InstancedMesh>(null);
-  const crownsRef = useRef<THREE.InstancedMesh>(null);
-  const bushesRef = useRef<THREE.InstancedMesh>(null);
-  const bushDotsRef = useRef<THREE.InstancedMesh>(null);
+  const trunkRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const crownRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const bushRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const bushDotRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const mushroomStemsRef = useRef<THREE.InstancedMesh>(null);
   const mushroomCapsRef = useRef<THREE.InstancedMesh>(null);
   const rocksRef = useRef<THREE.InstancedMesh>(null);
   const atmosphereStateRef = useRef(createAtmosphereFrameState());
 
-  const trunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(1.7), []);
-  const crownGeo = useMemo(() => createSculptedTreeCrownGeometry(2.3, 1.0), []);
-  const bushGeo = useMemo(() => createOrganicShrubGeometry(3.1), []);
-  const bushDotsGeo = useMemo(() => createBushBlossomDotsGeometry(), []);
+  const capabilities = useMemo(() => getGraphicsCapabilities(), []);
+  const highQuality = useGameStore((state) => state.highQuality);
+  const tier = resolveGraphicsQualityProfile(capabilities, highQuality).tier;
+
+  // Bäume je Art instanziert: eigene Wuchsform (Birke schlank/hoch,
+  // Blütenbaum ausladend) plus Blatt-Hülle je Qualitätsstufe.
+  const treeBuckets = useMemo(
+    () =>
+      TREE_KINDS.map((kind) => ({
+        kind,
+        trees: FIRST_MEADOW_TREES.filter((tree) => tree.kind === kind),
+      })).filter((bucket) => bucket.trees.length > 0),
+    [],
+  );
+  const treeGeos = useMemo(
+    () =>
+      treeBuckets.map((bucket, idx) => {
+        const species: TreeSpeciesKind = bucket.kind;
+        return {
+          trunk: createSculptedTreeTrunkGeometry(1.7 + idx * 6.3, {
+            species,
+            detail: tier === 'low' ? 1 : 2,
+          }),
+          crown: createSculptedTreeCrownGeometry(2.3 + idx * 5.1, 1.0, tier === 'low' ? 1 : 2, {
+            species,
+            leafCount: tier === 'high' ? 150 : tier === 'medium' ? 85 : 40,
+            leafLength: bucket.kind === 'birch' ? 0.16 : 0.19,
+          }),
+        };
+      }),
+    [treeBuckets, tier],
+  );
+  // Zwei Busch-Formvarianten, abwechselnd verteilt
+  const bushBuckets = useMemo(
+    () => [
+      FIRST_MEADOW_BUSHES.filter((_, idx) => idx % 2 === 0),
+      FIRST_MEADOW_BUSHES.filter((_, idx) => idx % 2 === 1),
+    ],
+    [],
+  );
+  const bushGeos = useMemo(
+    () =>
+      bushBuckets.map((_, idx) =>
+        createOrganicShrubGeometry(3.1 + idx * 8.7, tier === 'low' ? 1 : 2, {
+          leafCount: tier === 'high' ? 64 : tier === 'medium' ? 38 : 16,
+        }),
+      ),
+    [bushBuckets, tier],
+  );
+  const bushDotsGeo = useMemo(() => createShrubAccentClusterGeometry(4.2), []);
   const mushStemGeo = useMemo(() => createMushroomStemGeometry(), []);
   const mushCapGeo = useMemo(() => createMushroomCapGeometry(), []);
   const rockGeo = useMemo(() => createOrganicBoulderGeometry(5.2, 0.46), []);
@@ -193,6 +267,79 @@ export function MeadowPerimeterScenery() {
   const foliageNormalScale = useMemo(() => new THREE.Vector2(0.5, 0.5), []);
   const stoneNormalScale = useMemo(() => new THREE.Vector2(0.85, 0.85), []);
   const canopySheenColor = useMemo(() => new THREE.Color('#bce098'), []);
+
+  const trunkMaterial = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        map: barkTex.map,
+        normalMap: barkTex.normalMap,
+        normalScale: barkNormalScale,
+        roughnessMap: barkTex.roughnessMap,
+        aoMap: barkTex.aoMap,
+        aoMapIntensity: 0.55,
+        roughness: 0.92,
+        metalness: 0.0,
+      }),
+    [barkTex, barkNormalScale],
+  );
+  const crownMaterial = useMemo(() => {
+    const mat = new THREE.MeshPhysicalMaterial({
+      vertexColors: true,
+      map: foliageTex.map,
+      normalMap: foliageTex.normalMap,
+      normalScale: foliageNormalScale,
+      roughnessMap: foliageTex.roughnessMap,
+      aoMap: foliageTex.aoMap,
+      aoMapIntensity: 0.55,
+      roughness: 0.82,
+      sheen: 0.3,
+      sheenRoughness: 0.7,
+      sheenColor: canopySheenColor,
+      metalness: 0.0,
+      // Blatt-Hülle ist in die Krone gemergt
+      side: THREE.DoubleSide,
+    });
+    applyFoliageShader(mat, {
+      windAmplitude: 0.045,
+      windHeightMin: 2.3,
+      windHeightMax: 4.6,
+      flutterAmplitude: 0.01,
+      translucency: 0.38,
+    });
+    return mat;
+  }, [foliageTex, foliageNormalScale, canopySheenColor]);
+  const bushMaterial = useMemo(() => {
+    const mat = new THREE.MeshPhysicalMaterial({
+      vertexColors: true,
+      map: foliageTex.map,
+      normalMap: foliageTex.normalMap,
+      normalScale: foliageNormalScale,
+      roughness: 0.84,
+      sheen: 0.26,
+      sheenRoughness: 0.72,
+      sheenColor: canopySheenColor,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+    });
+    applyFoliageShader(mat, {
+      windAmplitude: 0.018,
+      windHeightMin: 0.08,
+      windHeightMax: 0.75,
+      flutterAmplitude: 0.006,
+      translucency: 0.3,
+    });
+    return mat;
+  }, [foliageTex, foliageNormalScale, canopySheenColor]);
+  const bushDotsMaterial = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.52,
+        metalness: 0.0,
+      }),
+    [],
+  );
 
   const sharedPropResources = useMemo(() => {
     const lanternPedestalGeo = new THREE.CylinderGeometry(0.13, 0.16, 0.12, 8);
@@ -372,80 +519,90 @@ export function MeadowPerimeterScenery() {
   }, []);
 
   useEffect(() => {
-    const trunks = trunksRef.current;
-    const crowns = crownsRef.current;
-    if (!trunks || !crowns) return;
-
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
+    treeBuckets.forEach((bucket, bucketIdx) => {
+      const trunks = trunkRefs.current[bucketIdx];
+      const crowns = crownRefs.current[bucketIdx];
+      if (!trunks || !crowns) return;
+      const palette = getTreeColors(bucket.kind);
+      bucket.trees.forEach((tree, idx) => {
+        const variation = placementVariation(tree.id);
+        const y = getFirstMeadowHeight(tree.x, tree.z) - 0.06;
+        dummy.position.set(tree.x, y, tree.z);
+        dummy.rotation.set(variation.tiltX, tree.rotY, variation.tiltZ);
+        dummy.scale.set(
+          tree.scale * variation.scaleX,
+          tree.scale * variation.scaleY,
+          tree.scale * variation.scaleZ,
+        );
+        dummy.updateMatrix();
 
-    FIRST_MEADOW_TREES.forEach((tree, idx) => {
-      const y = getFirstMeadowHeight(tree.x, tree.z) - 0.06;
-      dummy.position.set(tree.x, y, tree.z);
-      dummy.rotation.set(0, tree.rotY, 0);
-      dummy.scale.setScalar(tree.scale);
-      dummy.updateMatrix();
+        trunks.setMatrixAt(idx, dummy.matrix);
+        color.set(palette.trunk);
+        color.offsetHSL(variation.hueShift * 0.5, 0, variation.lightShift * 0.6);
+        trunks.setColorAt(idx, color);
 
-      const palette = getTreeColors(tree.kind);
-      trunks.setMatrixAt(idx, dummy.matrix);
-      color.set(palette.trunk);
-      trunks.setColorAt(idx, color);
-
-      crowns.setMatrixAt(idx, dummy.matrix);
-      color.set(palette.crown);
-      if (idx % 2 === 0) color.offsetHSL(0.01, 0, 0.03);
-      crowns.setColorAt(idx, color);
+        crowns.setMatrixAt(idx, dummy.matrix);
+        color.set(palette.crown);
+        color.offsetHSL(variation.hueShift, 0.02, variation.lightShift);
+        crowns.setColorAt(idx, color);
+      });
+      trunks.instanceMatrix.needsUpdate = true;
+      crowns.instanceMatrix.needsUpdate = true;
+      if (trunks.instanceColor) trunks.instanceColor.needsUpdate = true;
+      if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
+      trunks.computeBoundingSphere();
+      crowns.computeBoundingSphere();
     });
-
-    trunks.instanceMatrix.needsUpdate = true;
-    crowns.instanceMatrix.needsUpdate = true;
-    if (trunks.instanceColor) trunks.instanceColor.needsUpdate = true;
-    if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
-    trunks.computeBoundingSphere();
-    crowns.computeBoundingSphere();
-  }, []);
+  }, [treeBuckets, treeGeos]);
 
   useEffect(() => {
-    const bushes = bushesRef.current;
-    const dots = bushDotsRef.current;
-    if (!bushes || !dots) return;
-
     const dummy = new THREE.Object3D();
     const leafColor = new THREE.Color();
     const dotColor = new THREE.Color();
+    bushBuckets.forEach((bushesInBucket, bucketIdx) => {
+      const bushes = bushRefs.current[bucketIdx];
+      const dots = bushDotRefs.current[bucketIdx];
+      if (!bushes || !dots) return;
+      bushesInBucket.forEach((bush, idx) => {
+        const variation = placementVariation(bush.id);
+        const y = getFirstMeadowHeight(bush.x, bush.z) - 0.04;
+        dummy.position.set(bush.x, y, bush.z);
+        dummy.rotation.set(variation.tiltX, bush.rotY, variation.tiltZ);
+        dummy.scale.set(
+          bush.scale * variation.scaleX,
+          bush.scale * variation.scaleY,
+          bush.scale * variation.scaleZ,
+        );
+        dummy.updateMatrix();
 
-    FIRST_MEADOW_BUSHES.forEach((bush, idx) => {
-      const y = getFirstMeadowHeight(bush.x, bush.z) - 0.04;
-      dummy.position.set(bush.x, y, bush.z);
-      dummy.rotation.set(0, bush.rotY, 0);
-      dummy.scale.setScalar(bush.scale);
-      dummy.updateMatrix();
+        bushes.setMatrixAt(idx, dummy.matrix);
+        dots.setMatrixAt(idx, dummy.matrix);
 
-      bushes.setMatrixAt(idx, dummy.matrix);
-      dots.setMatrixAt(idx, dummy.matrix);
-
-      if (bush.variant === 'sage') {
-        leafColor.set('#5a8652');
-        dotColor.set('#9bc17b');
-      } else if (bush.variant === 'berry') {
-        leafColor.set('#4f7e49');
-        dotColor.set('#d96e7a');
-      } else {
-        leafColor.set('#5f9150');
-        dotColor.set(idx % 2 === 0 ? '#f7dce5' : '#fae8a8');
-      }
-
-      bushes.setColorAt(idx, leafColor);
-      dots.setColorAt(idx, dotColor);
+        if (bush.variant === 'sage') {
+          leafColor.set('#5a8652');
+          dotColor.set('#a9c98a');
+        } else if (bush.variant === 'berry') {
+          leafColor.set('#4f7e49');
+          dotColor.set('#c94f5e');
+        } else {
+          leafColor.set('#5f9150');
+          // Off-White-Rosa/Creme statt Reinweiß (kein Ausbrennen)
+          dotColor.set(idx % 2 === 0 ? '#f3d9e2' : '#f6e7bd');
+        }
+        leafColor.offsetHSL(variation.hueShift, 0, variation.lightShift);
+        bushes.setColorAt(idx, leafColor);
+        dots.setColorAt(idx, dotColor);
+      });
+      bushes.instanceMatrix.needsUpdate = true;
+      dots.instanceMatrix.needsUpdate = true;
+      if (bushes.instanceColor) bushes.instanceColor.needsUpdate = true;
+      if (dots.instanceColor) dots.instanceColor.needsUpdate = true;
+      bushes.computeBoundingSphere();
+      dots.computeBoundingSphere();
     });
-
-    bushes.instanceMatrix.needsUpdate = true;
-    dots.instanceMatrix.needsUpdate = true;
-    if (bushes.instanceColor) bushes.instanceColor.needsUpdate = true;
-    if (dots.instanceColor) dots.instanceColor.needsUpdate = true;
-    bushes.computeBoundingSphere();
-    dots.computeBoundingSphere();
-  }, []);
+  }, [bushBuckets, bushGeos]);
 
   useEffect(() => {
     const stems = mushroomStemsRef.current;
@@ -499,32 +656,45 @@ export function MeadowPerimeterScenery() {
 
   useEffect(() => {
     return () => {
-      trunkGeo.dispose();
-      crownGeo.dispose();
-      bushGeo.dispose();
+      treeGeos.forEach((geos) => {
+        geos.trunk.dispose();
+        geos.crown.dispose();
+      });
+      bushGeos.forEach((geo) => geo.dispose());
+    };
+  }, [treeGeos, bushGeos]);
+
+  useEffect(() => {
+    return () => {
       bushDotsGeo.dispose();
       mushStemGeo.dispose();
       mushCapGeo.dispose();
       rockGeo.dispose();
       birdhouseGeos.bodyGeo.dispose();
       birdhouseGeos.roofGeo.dispose();
+      trunkMaterial.dispose();
+      crownMaterial.dispose();
+      bushMaterial.dispose();
+      bushDotsMaterial.dispose();
       Object.values(sharedPropResources).forEach((res) => res.dispose());
     };
   }, [
-    trunkGeo,
-    crownGeo,
-    bushGeo,
     bushDotsGeo,
     mushStemGeo,
     mushCapGeo,
     rockGeo,
     birdhouseGeos,
+    trunkMaterial,
+    crownMaterial,
+    bushMaterial,
+    bushDotsMaterial,
     sharedPropResources,
   ]);
 
-  useFrame(() => {
+  useFrame(({ clock }) => {
     const elapsed = getAtmosphereElapsedSec();
     const state = useGameStore.getState();
+    refreshSharedFoliageUniforms(state, clock.getElapsedTime());
     const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
       state,
       elapsed,
@@ -541,72 +711,49 @@ export function MeadowPerimeterScenery() {
 
   return (
     <group>
-      {/* Instanced Grove & Accent Tree Trunks */}
-      <instancedMesh
-        ref={trunksRef}
-        args={[trunkGeo, undefined, FIRST_MEADOW_TREES.length]}
-        castShadow
-        receiveShadow
-      >
-        <meshStandardMaterial
-          map={barkTex.map}
-          normalMap={barkTex.normalMap}
-          normalScale={barkNormalScale}
-          roughnessMap={barkTex.roughnessMap}
-          aoMap={barkTex.aoMap}
-          aoMapIntensity={0.55}
-          roughness={0.92}
-          metalness={0.0}
-        />
-      </instancedMesh>
+      {/* Bäume je Art instanziert: Stamm mit Ästen/Wurzeln und
+          Krone mit Blatt-Hülle, Wind/Gegenlicht im Shader */}
+      {treeBuckets.map((bucket, bucketIdx) => (
+        <group key={bucket.kind}>
+          <instancedMesh
+            ref={(el) => {
+              trunkRefs.current[bucketIdx] = el;
+            }}
+            args={[treeGeos[bucketIdx].trunk, trunkMaterial, bucket.trees.length]}
+            castShadow
+            receiveShadow
+          />
+          <instancedMesh
+            ref={(el) => {
+              crownRefs.current[bucketIdx] = el;
+            }}
+            args={[treeGeos[bucketIdx].crown, crownMaterial, bucket.trees.length]}
+            castShadow
+            receiveShadow
+          />
+        </group>
+      ))}
 
-      {/* Instanced Grove & Accent Tree Leaf Crowns */}
-      <instancedMesh
-        ref={crownsRef}
-        args={[crownGeo, undefined, FIRST_MEADOW_TREES.length]}
-        castShadow
-        receiveShadow
-      >
-        <meshPhysicalMaterial
-          vertexColors
-          map={foliageTex.map}
-          normalMap={foliageTex.normalMap}
-          normalScale={foliageNormalScale}
-          roughnessMap={foliageTex.roughnessMap}
-          aoMap={foliageTex.aoMap}
-          aoMapIntensity={0.55}
-          roughness={0.82}
-          sheen={0.28}
-          sheenColor={canopySheenColor}
-          metalness={0.0}
-        />
-      </instancedMesh>
-
-      {/* Instanced Flowering & Berry Bushes */}
-      <instancedMesh
-        ref={bushesRef}
-        args={[bushGeo, undefined, FIRST_MEADOW_BUSHES.length]}
-        castShadow
-        receiveShadow
-      >
-        <meshPhysicalMaterial
-          vertexColors
-          map={foliageTex.map}
-          normalMap={foliageTex.normalMap}
-          normalScale={foliageNormalScale}
-          roughness={0.84}
-          sheen={0.24}
-          sheenColor={canopySheenColor}
-          metalness={0.0}
-        />
-      </instancedMesh>
-      <instancedMesh
-        ref={bushDotsRef}
-        args={[bushDotsGeo, undefined, FIRST_MEADOW_BUSHES.length]}
-        castShadow
-      >
-        <meshStandardMaterial roughness={0.5} metalness={0.02} />
-      </instancedMesh>
+      {/* Büsche in zwei Formvarianten plus Blüten-/Beeren-Tupfen */}
+      {bushBuckets.map((bushesInBucket, bucketIdx) => (
+        <group key={`bush-variant-${bucketIdx}`}>
+          <instancedMesh
+            ref={(el) => {
+              bushRefs.current[bucketIdx] = el;
+            }}
+            args={[bushGeos[bucketIdx], bushMaterial, bushesInBucket.length]}
+            castShadow
+            receiveShadow
+          />
+          <instancedMesh
+            ref={(el) => {
+              bushDotRefs.current[bucketIdx] = el;
+            }}
+            args={[bushDotsGeo, bushDotsMaterial, bushesInBucket.length]}
+            castShadow
+          />
+        </group>
+      ))}
 
       {/* Instanced Woodland Mushroom Clusters */}
       <instancedMesh

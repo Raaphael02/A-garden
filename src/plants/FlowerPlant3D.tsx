@@ -10,6 +10,11 @@ import { getAtmosphereElapsedSec } from '../world/atmosphereCatalog';
 import { getProceduralTextureSet } from '../world/proceduralTextures';
 import { resolveWindForStoreState } from '../world/windSystem';
 import { plantSwayFromWind, sampleWindField } from '../ecosystem/windField';
+import {
+  applyFoliageShader,
+  refreshSharedFoliageUniforms,
+  softenBrightColor,
+} from '../world/foliageMaterial';
 
 const LEAF_NORMAL_SCALE = new THREE.Vector2(0.32, 0.32);
 const PETAL_NORMAL_SCALE = new THREE.Vector2(0.16, 0.16);
@@ -66,18 +71,24 @@ function HerbalLeafFan({
 }) {
   const bank = useMemo(() => getFlowerGeometryBank(), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
-  const leafMaterial = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color,
-        normalMap: foliageTex.normalMap,
-        normalScale: LEAF_NORMAL_SCALE,
-        roughnessMap: foliageTex.roughnessMap,
-        roughness: 0.68,
-        side: THREE.DoubleSide,
-      }),
-    [color, foliageTex],
-  );
+  const leafMaterial = useMemo(() => {
+    const mat = new THREE.MeshStandardMaterial({
+      color,
+      normalMap: foliageTex.normalMap,
+      normalScale: LEAF_NORMAL_SCALE,
+      roughnessMap: foliageTex.roughnessMap,
+      roughness: 0.68,
+      side: THREE.DoubleSide,
+    });
+    applyFoliageShader(mat, {
+      windAmplitude: 0.01,
+      windHeightMin: 0,
+      windHeightMax: 0.18,
+      flutterAmplitude: 0.005,
+      translucency: 0.45,
+    });
+    return mat;
+  }, [color, foliageTex]);
 
   useEffect(() => {
     return () => {
@@ -169,6 +180,30 @@ function BlossomHead({
       roughness: 0.62,
       emissive: petalColor,
       emissiveIntensity: Math.max(0.05, glowIntensity * 0.85),
+    });
+    // Gegenlicht-Transluzenz: Blütenblätter leuchten im Gegenlicht
+    // durch, statt als undurchsichtige Flächen zu wirken.
+    for (const mat of [
+      daisyPetalMat,
+      tulipOuterMat,
+      tulipInnerMat,
+      simplePetalMat,
+      simpleSecondaryMat,
+    ]) {
+      applyFoliageShader(mat, {
+        windAmplitude: 0.007,
+        windHeightMin: -0.05,
+        windHeightMax: 0.12,
+        flutterAmplitude: 0.004,
+        translucency: 0.55,
+      });
+    }
+    applyFoliageShader(herbalBudMat, {
+      windAmplitude: 0.007,
+      windHeightMin: -0.05,
+      windHeightMax: 0.12,
+      flutterAmplitude: 0.003,
+      translucency: 0.32,
     });
     return {
       daisyPetalMat,
@@ -504,9 +539,68 @@ export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
       ? [0.013, 0.5, 0]
       : [0.017, 0.42, 0];
 
+  // Stängel-/Blattmaterialien mit Transluzenz und leichter
+  // Farbvariation je Pflanze (deterministisch aus der ID), statt
+  // identischem Grün an jeder Pflanze.
+  const plantMaterials = useMemo(() => {
+    let hash = 2166136261;
+    for (let i = 0; i < plant.id.length; i++) {
+      hash ^= plant.id.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    const jitter = ((hash >>> 8) % 100) / 100 - 0.5;
+    const makeLeafMat = (base: string, lightness: number) => {
+      const color = new THREE.Color(base);
+      color.offsetHSL(jitter * 0.02, 0, lightness + jitter * 0.03);
+      const mat = new THREE.MeshStandardMaterial({
+        color,
+        normalMap: foliageTex.normalMap,
+        normalScale: LEAF_NORMAL_SCALE,
+        roughnessMap: foliageTex.roughnessMap,
+        roughness: 0.7,
+        side: THREE.DoubleSide,
+      });
+      applyFoliageShader(mat, {
+        windAmplitude: 0.009,
+        windHeightMin: 0,
+        windHeightMax: 0.2,
+        flutterAmplitude: 0.005,
+        translucency: 0.48,
+      });
+      return mat;
+    };
+    const stemMat = new THREE.MeshStandardMaterial({
+      color: '#588c46',
+      normalMap: foliageTex.normalMap,
+      normalScale: LEAF_NORMAL_SCALE,
+      roughness: 0.72,
+    });
+    applyFoliageShader(stemMat, {
+      windAmplitude: 0.006,
+      windHeightMin: 0.05,
+      windHeightMax: 0.5,
+      flutterAmplitude: 0.002,
+      translucency: 0.25,
+    });
+    return {
+      stemMat,
+      leafMatA: makeLeafMat('#5f944b', 0),
+      leafMatB: makeLeafMat('#679e51', 0.015),
+      leafMatC: makeLeafMat('#70a757', 0.03),
+      sepalMat: makeLeafMat('#578843', -0.02),
+    };
+  }, [foliageTex, plant.id]);
+
+  useEffect(() => {
+    return () => {
+      Object.values(plantMaterials).forEach((mat) => mat.dispose());
+    };
+  }, [plantMaterials]);
+
   useFrame(({ camera, clock }, rawDelta) => {
     const delta = Math.min(rawDelta, 0.1);
     const t = clock.getElapsedTime();
+    refreshSharedFoliageUniforms(useGameStore.getState(), t);
 
     const dx = camera.position.x - plant.position[0];
     const dz = camera.position.z - plant.position[2];
@@ -576,11 +670,16 @@ export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
 
   if (!species) return null;
 
-  const petalColor = plant.traits.petalColor || species.defaultTraits.petalColor;
-  const secondaryColor =
+  // Helle Blütenfarben auf warmes Off-White deckeln, damit sie im
+  // Sonnenlicht nicht ausbrennen (nur Anzeige, Save bleibt gleich).
+  const petalColor = softenBrightColor(
+    plant.traits.petalColor || species.defaultTraits.petalColor,
+  );
+  const secondaryColor = softenBrightColor(
     plant.traits.secondaryColor ||
-    species.defaultTraits.secondaryColor ||
-    '#f6d46b';
+      species.defaultTraits.secondaryColor ||
+      '#f6d46b',
+  );
   const glowIntensity = plant.traits.glowIntensity ?? 0;
 
   const handleClick = (event: ThreeEvent<MouseEvent>) => {
@@ -711,14 +810,12 @@ export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
           {/* Stage 2+: Curved Stem + Unfurling Leaves */}
           {stage !== 'seed' && (
             <group scale={[1, stemHeightScale, 1]}>
-              <mesh geometry={stemGeometry} castShadow receiveShadow>
-                <meshStandardMaterial
-                  color="#588c46"
-                  normalMap={foliageTex.normalMap}
-                  normalScale={LEAF_NORMAL_SCALE}
-                  roughness={0.72}
-                />
-              </mesh>
+              <mesh
+                geometry={stemGeometry}
+                material={plantMaterials.stemMat}
+                castShadow
+                receiveShadow
+              />
 
               {isHerbal ? (
                 <>
@@ -757,56 +854,33 @@ export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
                   {/* Basal Leaves */}
                   <mesh
                     geometry={bank.leafBroad}
+                    material={plantMaterials.leafMatA}
                     position={[0, 0.06, 0]}
                     rotation={[0.25, 0.35, 0]}
                     scale={0.55 + sproutFactor * 0.45}
                     castShadow
                     receiveShadow
-                  >
-                    <meshStandardMaterial
-                      color="#5f944b"
-                      normalMap={foliageTex.normalMap}
-                      normalScale={LEAF_NORMAL_SCALE}
-                      roughnessMap={foliageTex.roughnessMap}
-                      roughness={0.72}
-                      side={THREE.DoubleSide}
-                    />
-                  </mesh>
+                  />
                   <mesh
                     geometry={bank.leafBroad}
+                    material={plantMaterials.leafMatB}
                     position={[0, 0.07, 0]}
                     rotation={[0.25, Math.PI + 0.55, 0]}
                     scale={0.5 + sproutFactor * 0.45}
                     castShadow
                     receiveShadow
-                  >
-                    <meshStandardMaterial
-                      color="#679e51"
-                      normalMap={foliageTex.normalMap}
-                      normalScale={LEAF_NORMAL_SCALE}
-                      roughnessMap={foliageTex.roughnessMap}
-                      roughness={0.72}
-                      side={THREE.DoubleSide}
-                    />
-                  </mesh>
+                  />
 
                   {/* Mid-stem tender leaf */}
                   {sproutFactor > 0.4 && (
                     <mesh
                       geometry={bank.leafSmall}
+                      material={plantMaterials.leafMatC}
                       position={[0.01, 0.21, 0]}
                       rotation={[0.3, -1.2, 0]}
                       scale={sproutFactor}
                       castShadow
-                    >
-                      <meshStandardMaterial
-                        color="#70a757"
-                        normalMap={foliageTex.normalMap}
-                        normalScale={LEAF_NORMAL_SCALE}
-                        roughness={0.7}
-                        side={THREE.DoubleSide}
-                      />
-                    </mesh>
+                    />
                   )}
                 </>
               )}
@@ -846,11 +920,10 @@ export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
                 <mesh
                   key={idx}
                   geometry={bank.leafSmall}
+                  material={plantMaterials.sepalMat}
                   rotation={[-0.45, a, 0]}
                   scale={[0.45, 0.42, 0.45]}
-                >
-                  <meshStandardMaterial color="#578843" roughness={0.75} side={THREE.DoubleSide} />
-                </mesh>
+                />
               ))}
             </group>
           )}

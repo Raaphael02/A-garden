@@ -9,13 +9,19 @@ import {
 } from '../../core/graphics';
 import { useGameStore } from '../../state/useGameStore';
 import {
+  createFallenLeafGeometry,
+  createLeafBladeGeometry,
+  createMossCushionGeometry,
+  createOrganicFernGeometry,
   createOrganicGrassClusterGeometry,
-  smoothVertexNormals,
+  createTaperedBranchGeometry,
 } from '../organicGeometries';
+import {
+  applyFoliageShader,
+  refreshSharedFoliageUniforms,
+} from '../foliageMaterial';
 import { getProceduralTextureSet } from '../proceduralTextures';
-import { getAtmosphereElapsedSec } from '../atmosphereCatalog';
 import { getFirstMeadowHeight, getNormalizedPondDistance } from '../terrainMath';
-import { resolveWindForStoreState } from '../windSystem';
 import {
   FIRST_MEADOW_FENCES,
   FIRST_MEADOW_TREES,
@@ -23,73 +29,93 @@ import {
   MEADOW_HERO_TREE_POS,
 } from './firstMeadowPropLayout';
 
-function createWildflowerStemGeometry(): THREE.BufferGeometry {
-  const curve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(0.015, 0.14, 0.01),
-    new THREE.Vector3(0.03, 0.28, 0.015),
-  ]);
-  const geom = new THREE.TubeGeometry(curve, 6, 0.008, 5, false);
-  geom.computeBoundingSphere();
-  return geom;
+/** Vertexfarben als flacher Multiplikator auf eine Geometrie legen. */
+function tintGeometry(
+  geo: THREE.BufferGeometry,
+  r: number,
+  g: number,
+  b: number,
+): THREE.BufferGeometry {
+  const count = geo.attributes.position.count;
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    colors[i * 3] = r;
+    colors[i * 3 + 1] = g;
+    colors[i * 3 + 2] = b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
 }
 
-function createWildflowerBlossomGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const petalCount = 6;
-
-  for (let i = 0; i < petalCount; i++) {
-    const angle = (i / petalCount) * Math.PI * 2;
-    const petal = new THREE.SphereGeometry(0.028, 8, 6);
-    petal.scale(0.65, 0.26, 1.35);
-    petal.rotateX(-0.18);
-    petal.translate(0, 0.0, 0.038);
-    petal.rotateY(angle);
-    parts.push(petal);
-  }
-
-  const center = new THREE.SphereGeometry(0.022, 8, 6);
-  center.scale(1, 0.6, 1);
-  center.translate(0, 0.008, 0);
-  parts.push(center);
-
-  const merged = mergeGeometries(parts, false);
-  parts.forEach((p) => p.dispose());
-  merged.translate(0.03, 0.285, 0.015);
-  merged.computeVertexNormals();
+function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const normalized = parts.map((part) =>
+    part.index ? part.toNonIndexed() : part,
+  );
+  const merged = mergeGeometries(normalized, false);
+  parts.forEach((part) => part.dispose());
+  normalized.forEach((part) => part.dispose());
   merged.computeBoundingSphere();
   return merged;
 }
 
-function createMossCushionGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(0.32, 2);
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const n = 1 + 0.15 * Math.sin(x * 11 + z * 9);
-    pos.setXYZ(i, x * n * 1.15, (y < 0 ? 0 : y * 0.22) * n, z * n * 0.95);
+/** Wildblumen-Stängel mit Blattpaar statt nackter Röhre. */
+function createWildflowerStemGeometry(): THREE.BufferGeometry {
+  const stem = createTaperedBranchGeometry(
+    [
+      [0, 0, 0],
+      [0.015, 0.14, 0.01],
+      [0.03, 0.28, 0.015],
+    ],
+    0.009,
+    0.005,
+    { tubularSegments: 6, radialSegments: 5, ridgeAmplitude: 0.02, seed: 2.2 },
+  );
+  const parts: THREE.BufferGeometry[] = [stem];
+  for (const [ang, y, len] of [
+    [0.7, 0.09, 0.11],
+    [3.6, 0.16, 0.085],
+  ] as const) {
+    const leaf = createLeafBladeGeometry(len, len * 0.42);
+    leaf.rotateX(-0.55);
+    leaf.rotateY(ang);
+    leaf.translate(0.012, y, 0.008);
+    parts.push(tintGeometry(leaf, 0.92, 1.05, 0.88));
   }
-  smoothVertexNormals(geo);
-  geo.computeBoundingSphere();
-  return geo;
+  return mergeParts(parts);
 }
 
-function createFallenLeafGeometry(): THREE.BufferGeometry {
-  const g = new THREE.PlaneGeometry(0.075, 0.11, 1, 2);
-  g.rotateX(-Math.PI / 2);
-  const pos = g.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    const t = Math.abs(z) / 0.055;
-    pos.setX(i, x * (1 - t * 0.72));
-    pos.setY(i, 0.006 * Math.cos(z * 22));
+/**
+ * Wildblüte aus gebogenen Einzelblättern mit warmem Zentrum und
+ * grünem Kelch darunter. Vertexfarben sind Multiplikatoren, die
+ * Instanzfarbe bestimmt die Blütenfarbe.
+ */
+function createWildflowerBlossomGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const petalCount = 7;
+  for (let i = 0; i < petalCount; i++) {
+    const angle = (i / petalCount) * Math.PI * 2;
+    const petal = createLeafBladeGeometry(0.072, 0.046);
+    petal.rotateX(-0.32 - (i % 2) * 0.14);
+    petal.rotateY(angle);
+    parts.push(petal);
   }
-  g.computeVertexNormals();
-  g.computeBoundingSphere();
-  return g;
+  for (let i = 0; i < 5; i++) {
+    const angle = (i / 5) * Math.PI * 2 + 0.4;
+    const sepal = createLeafBladeGeometry(0.04, 0.02);
+    sepal.rotateX(0.55);
+    sepal.rotateY(angle);
+    sepal.translate(0, -0.006, 0);
+    parts.push(tintGeometry(sepal, 0.45, 0.68, 0.4));
+  }
+  const center = new THREE.SphereGeometry(0.021, 9, 7);
+  center.scale(1, 0.62, 1);
+  center.translate(0, 0.007, 0);
+  parts.push(tintGeometry(center, 0.98, 0.74, 0.36));
+
+  const merged = mergeParts(parts);
+  merged.translate(0.03, 0.285, 0.015);
+  merged.computeBoundingSphere();
+  return merged;
 }
 
 function isBlockedPlacement(x: number, z: number): boolean {
@@ -125,31 +151,60 @@ function isBlockedPlacement(x: number, z: number): boolean {
   return false;
 }
 
+/**
+ * Schilf-/Rohrkolben-Büschel: verjüngte Halme, lange bogenförmige
+ * Blätter und braune Kolben mit Spitze. Vertexfarben tragen die
+ * echten Farben, Instanzfarbe ist nur eine helle Nuance.
+ */
 function createPondReedGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const offsets: Array<[number, number, number, number]> = [
-    [0, 0.42, 0, 0.04],
-    [0.06, 0.36, 0.04, -0.07],
-    [-0.05, 0.38, 0.05, 0.06],
+  const stalks: Array<[number, number, number, number]> = [
+    [0, 0.86, 0, 0.04],
+    [0.07, 0.74, 0.045, -0.08],
+    [-0.06, 0.78, 0.05, 0.07],
+    [0.03, 0.66, -0.06, -0.04],
   ];
-  offsets.forEach(([ox, h, oz, lean], idx) => {
-    const stalk = new THREE.CylinderGeometry(0.011, 0.018, h * 2, 6);
-    stalk.translate(ox, h, oz);
-    stalk.rotateZ(lean);
-    parts.push(stalk);
+  stalks.forEach(([ox, h, oz, lean], idx) => {
+    const stalk = createTaperedBranchGeometry(
+      [
+        [ox, -0.05, oz],
+        [ox + lean * h * 0.5, h * 0.55, oz],
+        [ox + lean * h, h, oz],
+      ],
+      0.016,
+      0.007,
+      { tubularSegments: 7, radialSegments: 6, ridgeAmplitude: 0.03, seed: 4 + idx },
+    );
+    parts.push(tintGeometry(stalk, 0.42, 0.6, 0.36));
 
-    if (idx === 0 || idx === 1) {
-      const head = new THREE.CapsuleGeometry(0.028, 0.13, 5, 8);
-      head.translate(ox, h * 1.78, oz);
-      head.rotateZ(lean);
-      parts.push(head);
+    if (idx < 2) {
+      const head = new THREE.CapsuleGeometry(0.027, 0.14, 5, 8);
+      head.translate(ox + lean * h * 0.92, h * 0.9, oz);
+      parts.push(tintGeometry(head, 0.42, 0.3, 0.2));
+      const spike = new THREE.CylinderGeometry(0.003, 0.006, 0.12, 5);
+      spike.translate(ox + lean * h, h + 0.03, oz);
+      parts.push(tintGeometry(spike, 0.62, 0.55, 0.38));
     }
   });
-  const merged = mergeGeometries(parts, false);
-  parts.forEach((p) => p.dispose());
-  merged.computeVertexNormals();
-  merged.computeBoundingSphere();
-  return merged;
+  // Lange Schilfblätter
+  for (let i = 0; i < 5; i++) {
+    const ang = i * 1.26 + 0.4;
+    const leaf = createLeafBladeGeometry(0.62, 0.04);
+    leaf.rotateX(-1.05 - (i % 3) * 0.16);
+    leaf.rotateY(ang);
+    leaf.translate(Math.cos(ang) * 0.04, 0.02, Math.sin(ang) * 0.04);
+    parts.push(tintGeometry(leaf, 0.5, 0.72, 0.42));
+  }
+  return mergeParts(parts);
+}
+
+interface Placement {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+  rotY: number;
+  color: THREE.Color;
 }
 
 export function MeadowFoliage() {
@@ -160,31 +215,35 @@ export function MeadowFoliage() {
     highQuality,
   );
 
-  const grassRef = useRef<THREE.InstancedMesh>(null);
+  const grassRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const stemRef = useRef<THREE.InstancedMesh>(null);
   const blossomRef = useRef<THREE.InstancedMesh>(null);
   const reedsRef = useRef<THREE.InstancedMesh>(null);
   const mossRef = useRef<THREE.InstancedMesh>(null);
   const leavesRef = useRef<THREE.InstancedMesh>(null);
+  const fernRef = useRef<THREE.InstancedMesh>(null);
 
-  const windTimeRef = useRef<{ value: number }>({ value: 0 });
-  const windSwayRef = useRef<{ value: number }>({ value: 0.56 });
-  const windDirRef = useRef<{ value: THREE.Vector2 }>({
-    value: new THREE.Vector2(-1, 0),
-  });
-
-  const grassGeo = useMemo(
-    () =>
-      createOrganicGrassClusterGeometry(
-        qualityProfile.grassBladesPerCluster,
-      ),
+  // Zwei Gras-Formvarianten gegen sichtbare Wiederholung
+  const grassGeos = useMemo(
+    () => [
+      createOrganicGrassClusterGeometry(qualityProfile.grassBladesPerCluster, 3.1),
+      createOrganicGrassClusterGeometry(qualityProfile.grassBladesPerCluster, 11.7),
+    ],
     [qualityProfile.grassBladesPerCluster],
   );
   const stemGeo = useMemo(() => createWildflowerStemGeometry(), []);
   const blossomGeo = useMemo(() => createWildflowerBlossomGeometry(), []);
   const reedGeo = useMemo(() => createPondReedGeometry(), []);
-  const mossGeo = useMemo(() => createMossCushionGeometry(), []);
-  const leafGeo = useMemo(() => createFallenLeafGeometry(), []);
+  const mossGeo = useMemo(() => createMossCushionGeometry(6.1), []);
+  const leafGeo = useMemo(() => createFallenLeafGeometry(8.3), []);
+  const fernGeo = useMemo(
+    () =>
+      createOrganicFernGeometry(
+        qualityProfile.tier === 'high' ? 9 : qualityProfile.tier === 'medium' ? 7 : 5,
+        5.9,
+      ),
+    [qualityProfile.tier],
+  );
 
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
@@ -201,122 +260,99 @@ export function MeadowFoliage() {
       metalness: 0.0,
       side: THREE.DoubleSide,
     });
-
-    mat.onBeforeCompile = (shader) => {
-      shader.uniforms.uTime = windTimeRef.current;
-      shader.uniforms.uWindSway = windSwayRef.current;
-      shader.uniforms.uWindDir = windDirRef.current;
-      shader.vertexShader =
-        'uniform float uTime;\nuniform float uWindSway;\nuniform vec2 uWindDir;\n' +
-        shader.vertexShader;
-      shader.vertexShader = shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `
-        #include <begin_vertex>
-        float tipWeight = smoothstep(0.05, 0.36, position.y);
-        vec4 instWorld = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-        float gust = 0.78 + 0.35 * sin(uTime * 0.42 + instWorld.x * 0.25);
-        float sway = sin(uTime * 1.65 + instWorld.x * 0.7 + instWorld.z * 0.5) * 0.058 * gust * uWindSway;
-        transformed.x += sway * tipWeight * uWindDir.x;
-        transformed.z += sway * tipWeight * uWindDir.y;
-        `,
-      );
-    };
-
+    applyFoliageShader(mat, {
+      windAmplitude: 0.055,
+      windHeightMin: 0.04,
+      windHeightMax: 0.36,
+      flutterAmplitude: 0.01,
+      translucency: 0.45,
+    });
     return mat;
   }, [foliageTex, foliageNormalScale]);
 
   const stemMaterial = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
       normalMap: foliageTex.normalMap,
       normalScale: foliageNormalScale,
       roughnessMap: foliageTex.roughnessMap,
       roughness: 0.8,
       metalness: 0.0,
+      side: THREE.DoubleSide,
     });
-    mat.onBeforeCompile = (shader) => {
-      shader.uniforms.uTime = windTimeRef.current;
-      shader.uniforms.uWindSway = windSwayRef.current;
-      shader.uniforms.uWindDir = windDirRef.current;
-      shader.vertexShader =
-        'uniform float uTime;\nuniform float uWindSway;\nuniform vec2 uWindDir;\n' +
-        shader.vertexShader;
-      shader.vertexShader = shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `
-        #include <begin_vertex>
-        float tipW = smoothstep(0.03, 0.3, position.y);
-        vec4 iw = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-        float swayF = sin(uTime * 1.45 + iw.x * 0.7 + iw.z * 0.5) * 0.032 * uWindSway;
-        transformed.x += swayF * tipW * uWindDir.x;
-        transformed.z += swayF * tipW * uWindDir.y;
-        `,
-      );
-    };
+    applyFoliageShader(mat, {
+      windAmplitude: 0.03,
+      windHeightMin: 0.03,
+      windHeightMax: 0.3,
+      flutterAmplitude: 0.004,
+      translucency: 0.3,
+    });
     return mat;
   }, [foliageTex, foliageNormalScale]);
 
   const blossomMaterial = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
       normalMap: foliageTex.normalMap,
       normalScale: foliageNormalScale,
-      roughness: 0.52,
+      roughness: 0.54,
       metalness: 0.0,
+      side: THREE.DoubleSide,
     });
-    mat.onBeforeCompile = (shader) => {
-      shader.uniforms.uTime = windTimeRef.current;
-      shader.uniforms.uWindSway = windSwayRef.current;
-      shader.uniforms.uWindDir = windDirRef.current;
-      shader.vertexShader =
-        'uniform float uTime;\nuniform float uWindSway;\nuniform vec2 uWindDir;\n' +
-        shader.vertexShader;
-      shader.vertexShader = shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `
-        #include <begin_vertex>
-        vec4 iw = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-        float swayF = sin(uTime * 1.45 + iw.x * 0.7 + iw.z * 0.5) * 0.032 * uWindSway;
-        transformed.x += swayF * uWindDir.x;
-        transformed.z += swayF * uWindDir.y;
-        `,
-      );
-    };
+    applyFoliageShader(mat, {
+      windAmplitude: 0.03,
+      windHeightMin: 0.18,
+      windHeightMax: 0.32,
+      flutterAmplitude: 0.006,
+      translucency: 0.55,
+    });
     return mat;
   }, [foliageTex, foliageNormalScale]);
 
   const reedMaterial = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
       normalMap: foliageTex.normalMap,
       normalScale: foliageNormalScale,
       roughnessMap: foliageTex.roughnessMap,
       roughness: 0.84,
       metalness: 0.0,
+      side: THREE.DoubleSide,
     });
-    mat.onBeforeCompile = (shader) => {
-      shader.uniforms.uTime = windTimeRef.current;
-      shader.uniforms.uWindSway = windSwayRef.current;
-      shader.uniforms.uWindDir = windDirRef.current;
-      shader.vertexShader =
-        'uniform float uTime;\nuniform float uWindSway;\nuniform vec2 uWindDir;\n' +
-        shader.vertexShader;
-      shader.vertexShader = shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `
-        #include <begin_vertex>
-        float reedW = smoothstep(0.08, 0.85, position.y);
-        vec4 iw = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-        float swayR = sin(uTime * 1.25 + iw.x * 0.6 + iw.z * 0.6) * 0.045 * uWindSway;
-        transformed.x += swayR * reedW * uWindDir.x;
-        transformed.z += swayR * reedW * uWindDir.y;
-        `,
-      );
-    };
+    applyFoliageShader(mat, {
+      windAmplitude: 0.045,
+      windHeightMin: 0.08,
+      windHeightMax: 0.85,
+      flutterAmplitude: 0.008,
+      translucency: 0.35,
+    });
+    return mat;
+  }, [foliageTex, foliageNormalScale]);
+
+  const fernMaterial = useMemo(() => {
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      normalMap: foliageTex.normalMap,
+      normalScale: foliageNormalScale,
+      roughnessMap: foliageTex.roughnessMap,
+      roughness: 0.82,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+    });
+    applyFoliageShader(mat, {
+      windAmplitude: 0.032,
+      windHeightMin: 0.05,
+      windHeightMax: 0.35,
+      flutterAmplitude: 0.008,
+      translucency: 0.42,
+    });
     return mat;
   }, [foliageTex, foliageNormalScale]);
 
   const mossMaterial = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
+        vertexColors: true,
         map: mossTex.map,
         normalMap: mossTex.normalMap,
         normalScale: mossNormalScale,
@@ -332,6 +368,7 @@ export function MeadowFoliage() {
   const leafMaterial = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
+        vertexColors: true,
         roughness: 0.78,
         metalness: 0.0,
         side: THREE.DoubleSide,
@@ -340,18 +377,19 @@ export function MeadowFoliage() {
   );
 
   const grassPlacements = useMemo(() => {
-    const items: Array<{ x: number; y: number; z: number; scale: number; rotY: number; tint: THREE.Color }> = [];
+    const items: Placement[] = [];
     let seed = 9187;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
       return (seed - 1) / 2147483646;
     };
 
+    // Off-White-Nuancen statt Reinweiß (kein Ausbrennen im Sonnenlicht)
     const tints = [
-      new THREE.Color('#ffffff'),
+      new THREE.Color('#f3f7e2'),
       new THREE.Color('#eef7de'),
       new THREE.Color('#e3f0d3'),
-      new THREE.Color('#f7f6dc'),
+      new THREE.Color('#f7f3d8'),
       new THREE.Color('#d7ebc7'),
     ];
 
@@ -388,28 +426,30 @@ export function MeadowFoliage() {
 
       if (isBlockedPlacement(x, z)) continue;
 
+      const tint = tints[items.length % tints.length].clone();
+      tint.offsetHSL((rand() * 2 - 1) * 0.012, 0, (rand() * 2 - 1) * 0.03);
       items.push({
         x,
         y: getFirstMeadowHeight(x, z) - 0.02,
         z,
-        scale: 0.72 + rand() * 0.72,
+        scale: 0.68 + Math.pow(rand(), 1.4) * 0.85,
         rotY: rand() * Math.PI * 2,
-        tint: tints[items.length % tints.length],
+        color: tint,
       });
     }
     return items;
   }, []);
 
-  const wildflowerPlacements = useMemo(() => {
-    const items: Array<{
-      x: number;
-      y: number;
-      z: number;
-      scale: number;
-      rotY: number;
-      color: THREE.Color;
-    }> = [];
+  const grassBuckets = useMemo(
+    () => [
+      grassPlacements.filter((_, idx) => idx % 2 === 0),
+      grassPlacements.filter((_, idx) => idx % 2 === 1),
+    ],
+    [grassPlacements],
+  );
 
+  const wildflowerPlacements = useMemo(() => {
+    const items: Placement[] = [];
     let seed = 5519;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
@@ -417,10 +457,10 @@ export function MeadowFoliage() {
     };
 
     const blossomColors = [
-      new THREE.Color('#fff9eb'),
-      new THREE.Color('#f7d56b'),
-      new THREE.Color('#d7c2f0'),
-      new THREE.Color('#f8c7d4'),
+      new THREE.Color('#fbf3df'),
+      new THREE.Color('#f2cf63'),
+      new THREE.Color('#cdb2ec'),
+      new THREE.Color('#f4bccb'),
     ];
 
     // Natural meadow flower colonies instead of uniform spacing
@@ -460,21 +500,22 @@ export function MeadowFoliage() {
 
       if (isBlockedPlacement(x, z)) continue;
 
+      const color = blossomColors[clusterIdx % blossomColors.length].clone();
+      color.offsetHSL((rand() * 2 - 1) * 0.01, 0, (rand() * 2 - 1) * 0.035);
       items.push({
         x,
         y: getFirstMeadowHeight(x, z) - 0.015,
         z,
         scale: 0.78 + rand() * 0.52,
         rotY: rand() * Math.PI * 2,
-        color: blossomColors[clusterIdx % blossomColors.length],
+        color,
       });
     }
-
     return items;
   }, []);
 
   const mossPlacements = useMemo(() => {
-    const items: Array<{ x: number; y: number; z: number; scale: number; rotY: number; color: THREE.Color }> = [];
+    const items: Array<Placement & { scaleZ: number }> = [];
     let seed = 4421;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
@@ -485,34 +526,55 @@ export function MeadowFoliage() {
       new THREE.Color('#689451'),
       new THREE.Color('#4f7a41'),
     ];
-    // Around tree roots (hero + first ring of trees)
-    const anchors: Array<[number, number, number]> = [
+    // Moos bevorzugt an der Nordseite (lokal -Z) der Baumstämme,
+    // wo es schattig und feucht bleibt; an Zäunen gleichmäßig.
+    const treeAnchors: Array<[number, number, number]> = [
       [MEADOW_HERO_TREE_POS.x, MEADOW_HERO_TREE_POS.z, 1.5],
-      ...FIRST_MEADOW_TREES.slice(0, 12).map((t): [number, number, number] => [t.x, t.z, 1.4]),
-      ...FIRST_MEADOW_FENCES.slice(0, 8).map((f): [number, number, number] => [f.x, f.z, 1.1]),
+      ...FIRST_MEADOW_TREES.slice(0, 12).map(
+        (t): [number, number, number] => [t.x, t.z, 1.4],
+      ),
     ];
-    for (const [ax, az, rad] of anchors) {
+    for (const [ax, az, rad] of treeAnchors) {
       for (let k = 0; k < 3; k++) {
-        const ang = rand() * Math.PI * 2;
+        const ang = -Math.PI / 2 + (rand() * 2 - 1) * 1.15;
         const d = 0.48 + rand() * rad;
         const x = ax + Math.cos(ang) * d;
         const z = az + Math.sin(ang) * d;
         if (getNormalizedPondDistance(x, z) < 1.06) continue;
+        const color = mossPalette[items.length % mossPalette.length].clone();
+        color.offsetHSL(0, 0, (rand() * 2 - 1) * 0.03);
         items.push({
           x,
           y: getFirstMeadowHeight(x, z) - 0.01,
           z,
           scale: 0.75 + rand() * 0.85,
+          scaleZ: 0.7 + rand() * 0.6,
           rotY: rand() * Math.PI * 2,
-          color: mossPalette[items.length % mossPalette.length],
+          color,
         });
       }
+    }
+    for (const fence of FIRST_MEADOW_FENCES.slice(0, 8)) {
+      const ang = rand() * Math.PI * 2;
+      const d = 0.4 + rand() * 0.7;
+      const x = fence.x + Math.cos(ang) * d;
+      const z = fence.z + Math.sin(ang) * d;
+      if (getNormalizedPondDistance(x, z) < 1.06) continue;
+      items.push({
+        x,
+        y: getFirstMeadowHeight(x, z) - 0.01,
+        z,
+        scale: 0.7 + rand() * 0.7,
+        scaleZ: 0.7 + rand() * 0.6,
+        rotY: rand() * Math.PI * 2,
+        color: mossPalette[items.length % mossPalette.length].clone(),
+      });
     }
     return items;
   }, []);
 
   const leafPlacements = useMemo(() => {
-    const items: Array<{ x: number; y: number; z: number; scale: number; rotY: number; color: THREE.Color }> = [];
+    const items: Placement[] = [];
     let seed = 7713;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
@@ -521,7 +583,7 @@ export function MeadowFoliage() {
     const autumnAndBlossom = [
       new THREE.Color('#b68649'),
       new THREE.Color('#8ba659'),
-      new THREE.Color('#e7b6c4'),
+      new THREE.Color('#e2a9bc'),
       new THREE.Color('#c89c54'),
     ];
     const treeSources = [
@@ -529,23 +591,70 @@ export function MeadowFoliage() {
       ...FIRST_MEADOW_TREES.slice(0, 14),
     ];
     for (const t of treeSources) {
-      for (let k = 0; k < 7; k++) {
+      for (let k = 0; k < 10; k++) {
         const ang = rand() * Math.PI * 2;
-        const d = 0.65 + rand() * 2.25;
+        // Dichter unter der Krone, dünner nach außen
+        const d = 0.55 + Math.pow(rand(), 1.5) * 2.5;
         const x = t.x + Math.cos(ang) * d;
         const z = t.z + Math.sin(ang) * d;
         if (getNormalizedPondDistance(x, z) < 1.05) continue;
-        const col =
+        const base =
           t.kind === 'blossom'
             ? autumnAndBlossom[2]
-            : autumnAndBlossom[(items.length + k) % 2 === 0 ? 0 : 1];
+            : autumnAndBlossom[(items.length + k) % 3 === 0 ? 3 : (items.length + k) % 2];
+        const color = base.clone();
+        color.offsetHSL((rand() * 2 - 1) * 0.015, 0, (rand() * 2 - 1) * 0.04);
         items.push({
           x,
           y: getFirstMeadowHeight(x, z) + 0.012,
           z,
-          scale: 0.7 + rand() * 0.65,
+          scale: 0.75 + rand() * 0.8,
           rotY: rand() * Math.PI * 2,
-          color: col,
+          color,
+        });
+      }
+    }
+    return items;
+  }, []);
+
+  const fernPlacements = useMemo(() => {
+    const items: Placement[] = [];
+    let seed = 3313;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    const fernTints = [
+      new THREE.Color('#e8f2dc'),
+      new THREE.Color('#dcedd2'),
+      new THREE.Color('#f0f0d8'),
+    ];
+    // Farne im Schatten: Nordseiten der Bäume und Teichrand
+    const anchors: Array<[number, number]> = [
+      [MEADOW_HERO_TREE_POS.x - 0.9, MEADOW_HERO_TREE_POS.z - 1.3],
+      ...FIRST_MEADOW_TREES.slice(0, 10).map(
+        (t): [number, number] => [t.x + (rand() * 2 - 1) * 0.6, t.z - 1.25],
+      ),
+      [7.9, -3.6],
+      [6.2, 0.9],
+      [2.4, -5.3],
+      [-12.6, -8.2],
+    ];
+    for (const [ax, az] of anchors) {
+      const clusterSize = 2 + Math.floor(rand() * 3);
+      for (let k = 0; k < clusterSize; k++) {
+        const x = ax + (rand() * 2 - 1) * 0.85;
+        const z = az + (rand() * 2 - 1) * 0.85;
+        if (getNormalizedPondDistance(x, z) < 1.04) continue;
+        const color = fernTints[items.length % fernTints.length].clone();
+        color.offsetHSL(0, 0, (rand() * 2 - 1) * 0.03);
+        items.push({
+          x,
+          y: getFirstMeadowHeight(x, z) - 0.015,
+          z,
+          scale: 0.8 + rand() * 0.55,
+          rotY: rand() * Math.PI * 2,
+          color,
         });
       }
     }
@@ -569,53 +678,38 @@ export function MeadowFoliage() {
       y: getFirstMeadowHeight(x, z) - 0.04,
       scale,
       rotY: idx * 0.95,
+      color: new THREE.Color('#f2ecdf').offsetHSL(0, 0, (idx % 3) * -0.03),
     }));
   }, []);
 
   useEffect(() => {
-    const mesh = grassRef.current;
-    if (!mesh) return;
     const dummy = new THREE.Object3D();
-
-    grassPlacements.forEach((g, idx) => {
-      dummy.position.set(g.x, g.y, g.z);
-      dummy.rotation.set(0, g.rotY, 0);
-      dummy.scale.setScalar(g.scale);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(idx, dummy.matrix);
-      mesh.setColorAt(idx, g.tint);
+    grassBuckets.forEach((bucket, bucketIdx) => {
+      const mesh = grassRefs.current[bucketIdx];
+      if (!mesh) return;
+      bucket.forEach((g, idx) => {
+        dummy.position.set(g.x, g.y, g.z);
+        dummy.rotation.set(0, g.rotY, 0);
+        dummy.scale.setScalar(g.scale);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(idx, dummy.matrix);
+        mesh.setColorAt(idx, g.color);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      // Nur die hohe Stufe zeichnet die volle Dichte;
+      // medium/low bleiben bei ca. der bisherigen Instanzzahl.
+      mesh.count = Math.floor(
+        bucket.length * qualityProfile.vegetationDensityScale,
+      );
     });
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-  }, [grassPlacements]);
-
-  useEffect(() => {
-    const mesh = grassRef.current;
-    if (!mesh) return;
-    // Nur die hohe Stufe zeichnet die volle (erhöhte) Dichte;
-    // medium/low bleiben bei ca. der bisherigen Instanzzahl.
-    mesh.count = Math.floor(
-      grassPlacements.length * qualityProfile.vegetationDensityScale,
-    );
-  }, [qualityProfile.vegetationDensityScale, grassPlacements.length]);
+  }, [grassBuckets, grassGeos, qualityProfile.vegetationDensityScale]);
 
   useEffect(() => {
     const stems = stemRef.current;
     const blossoms = blossomRef.current;
     if (!stems || !blossoms) return;
-    const count = Math.floor(
-      wildflowerPlacements.length * qualityProfile.vegetationDensityScale,
-    );
-    stems.count = count;
-    blossoms.count = count;
-  }, [qualityProfile.vegetationDensityScale, wildflowerPlacements.length]);
-
-  useEffect(() => {
-    const stems = stemRef.current;
-    const blossoms = blossomRef.current;
-    if (!stems || !blossoms) return;
-
     const dummy = new THREE.Object3D();
     const stemTint = new THREE.Color('#5f8a4b');
 
@@ -631,26 +725,30 @@ export function MeadowFoliage() {
       blossoms.setColorAt(idx, f.color);
     });
 
+    const count = Math.floor(
+      wildflowerPlacements.length * qualityProfile.vegetationDensityScale,
+    );
+    stems.count = count;
+    blossoms.count = count;
     stems.instanceMatrix.needsUpdate = true;
     blossoms.instanceMatrix.needsUpdate = true;
     if (stems.instanceColor) stems.instanceColor.needsUpdate = true;
     if (blossoms.instanceColor) blossoms.instanceColor.needsUpdate = true;
     stems.computeBoundingSphere();
     blossoms.computeBoundingSphere();
-  }, [wildflowerPlacements]);
+  }, [wildflowerPlacements, qualityProfile.vegetationDensityScale]);
 
   useEffect(() => {
     const reeds = reedsRef.current;
     if (!reeds) return;
     const dummy = new THREE.Object3D();
-    const reedColor = new THREE.Color('#5a8446');
     pondReedPlacements.forEach((r, idx) => {
       dummy.position.set(r.x, r.y, r.z);
       dummy.rotation.set(0, r.rotY, 0);
       dummy.scale.setScalar(r.scale);
       dummy.updateMatrix();
       reeds.setMatrixAt(idx, dummy.matrix);
-      reeds.setColorAt(idx, reedColor);
+      reeds.setColorAt(idx, r.color);
     });
     reeds.instanceMatrix.needsUpdate = true;
     if (reeds.instanceColor) reeds.instanceColor.needsUpdate = true;
@@ -664,7 +762,7 @@ export function MeadowFoliage() {
     mossPlacements.forEach((m, idx) => {
       dummy.position.set(m.x, m.y, m.z);
       dummy.rotation.set(0, m.rotY, 0);
-      dummy.scale.set(m.scale, m.scale, m.scale * 0.9);
+      dummy.scale.set(m.scale, m.scale, m.scale * m.scaleZ);
       dummy.updateMatrix();
       moss.setMatrixAt(idx, dummy.matrix);
       moss.setColorAt(idx, m.color);
@@ -692,8 +790,35 @@ export function MeadowFoliage() {
   }, [leafPlacements]);
 
   useEffect(() => {
+    const ferns = fernRef.current;
+    if (!ferns || fernPlacements.length === 0) return;
+    const dummy = new THREE.Object3D();
+    fernPlacements.forEach((f, idx) => {
+      dummy.position.set(f.x, f.y, f.z);
+      dummy.rotation.set(0, f.rotY, 0);
+      dummy.scale.setScalar(f.scale);
+      dummy.updateMatrix();
+      ferns.setMatrixAt(idx, dummy.matrix);
+      ferns.setColorAt(idx, f.color);
+    });
+    ferns.count = Math.max(
+      1,
+      Math.floor(fernPlacements.length * qualityProfile.vegetationDensityScale),
+    );
+    ferns.instanceMatrix.needsUpdate = true;
+    if (ferns.instanceColor) ferns.instanceColor.needsUpdate = true;
+    ferns.computeBoundingSphere();
+  }, [fernPlacements, fernGeo, qualityProfile.vegetationDensityScale]);
+
+  useEffect(() => {
     return () => {
-      grassGeo.dispose();
+      grassGeos.forEach((geo) => geo.dispose());
+      fernGeo.dispose();
+    };
+  }, [grassGeos, fernGeo]);
+
+  useEffect(() => {
+    return () => {
       stemGeo.dispose();
       blossomGeo.dispose();
       reedGeo.dispose();
@@ -703,11 +828,11 @@ export function MeadowFoliage() {
       stemMaterial.dispose();
       blossomMaterial.dispose();
       reedMaterial.dispose();
+      fernMaterial.dispose();
       mossMaterial.dispose();
       leafMaterial.dispose();
     };
   }, [
-    grassGeo,
     stemGeo,
     blossomGeo,
     reedGeo,
@@ -717,49 +842,56 @@ export function MeadowFoliage() {
     stemMaterial,
     blossomMaterial,
     reedMaterial,
+    fernMaterial,
     mossMaterial,
     leafMaterial,
   ]);
 
   useFrame(({ clock }) => {
-    windTimeRef.current.value = clock.getElapsedTime();
-    const wind = resolveWindForStoreState(
-      useGameStore.getState(),
-      getAtmosphereElapsedSec(),
-    );
-    windSwayRef.current.value = wind.swayMultiplier;
-    windDirRef.current.value.set(wind.vectorX, wind.vectorZ);
+    refreshSharedFoliageUniforms(useGameStore.getState(), clock.getElapsedTime());
   });
 
   return (
     <group>
-      {/* Wind-swaying 5-blade meadow grass tufts */}
-      <instancedMesh
-        ref={grassRef}
-        args={[grassGeo, grassMaterial, grassPlacements.length]}
-        receiveShadow
-      />
+      {/* Grasbüschel in zwei Formvarianten, Wind/Gegenlicht im Shader */}
+      {grassBuckets.map((bucket, bucketIdx) => (
+        <instancedMesh
+          key={`grass-variant-${bucketIdx}`}
+          ref={(el) => {
+            grassRefs.current[bucketIdx] = el;
+          }}
+          args={[grassGeos[bucketIdx], grassMaterial, bucket.length]}
+          receiveShadow
+        />
+      ))}
 
-      {/* Ambient Meadow Wildflower Stems */}
+      {/* Wildblumen: Stängel mit Blättern und Blütenköpfe */}
       <instancedMesh
         ref={stemRef}
         args={[stemGeo, stemMaterial, wildflowerPlacements.length]}
       />
-
-      {/* Ambient Meadow Wildflower Blossoms */}
       <instancedMesh
         ref={blossomRef}
         args={[blossomGeo, blossomMaterial, wildflowerPlacements.length]}
       />
 
-      {/* Pondside Reed & Cattail Clumps */}
+      {/* Schilf und Rohrkolben am Teich */}
       <instancedMesh
         ref={reedsRef}
         args={[reedGeo, reedMaterial, pondReedPlacements.length]}
         castShadow
       />
 
-      {/* Ground Moss Cushions beneath Trees & Fences */}
+      {/* Farne im Schatten an Baum-Nordseiten und Teichrand */}
+      {fernPlacements.length > 0 && (
+        <instancedMesh
+          ref={fernRef}
+          args={[fernGeo, fernMaterial, fernPlacements.length]}
+          receiveShadow
+        />
+      )}
+
+      {/* Moos-Kissen an Nordseiten und Zäunen */}
       {mossPlacements.length > 0 && (
         <instancedMesh
           ref={mossRef}
@@ -768,7 +900,7 @@ export function MeadowFoliage() {
         />
       )}
 
-      {/* Fallen Leaves & Blossom Petals beneath Trees */}
+      {/* Gefallene Blätter und Blütenblätter unter den Kronen */}
       {leafPlacements.length > 0 && (
         <instancedMesh
           ref={leavesRef}
@@ -778,4 +910,3 @@ export function MeadowFoliage() {
     </group>
   );
 }
-

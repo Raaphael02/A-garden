@@ -232,7 +232,7 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
             skyColor = mix(uHorizonColor, uMidSkyColor, midMix);
             skyColor = mix(skyColor, uZenithColor, zenithMix);
             // Subtle warm/cool horizon airglow scatter band
-            skyColor = mix(uHorizonColor * 1.04, skyColor, lowScatter);
+            skyColor = mix(uHorizonColor * 1.02, skyColor, lowScatter);
           } else {
             float belowMix = smoothstep(0.0, -0.25, h);
             skyColor = mix(uHorizonColor, uGroundHazeColor, belowMix);
@@ -284,10 +284,12 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
 
             // Cloud color palette modulated by time-of-day sky & storm mood
             float silverLining = pow(sunDot, 5.5) * (1.0 - cumRaw * 0.45);
-            vec3 dayLit = mix(vec3(0.98, 0.99, 1.0), uSunGlowColor, 0.52);
+            // Wolkenweiß bleibt unter der Bloom-Schwelle (1,15):
+            // sonnenbeschienene Wolken sind keine Leuchtquelle.
+            vec3 dayLit = mix(vec3(0.92, 0.93, 0.95), uSunGlowColor, 0.45);
             vec3 nightLit = mix(uMidSkyColor * 1.55, vec3(0.70, 0.80, 0.96), 0.48);
             vec3 cloudLitCol = mix(dayLit, nightLit, moonWeight);
-            cloudLitCol += uSunGlowColor * silverLining * mix(0.62, 0.30, moonWeight);
+            cloudLitCol += uSunGlowColor * silverLining * mix(0.28, 0.18, moonWeight);
 
             vec3 dayShadow = mix(uMidSkyColor * 0.82, uHorizonColor * 0.92, 0.45);
             vec3 nightShadow = uZenithColor * 0.72;
@@ -347,14 +349,16 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
                 float sunlit = smoothstep(-0.08, 0.16, ndotl);
                 float limbDark = pow(max(0.0, mNorm.z), 0.28);
 
-                vec3 moonLit = regolith * (1.22 * sunlit + 0.085) * limbDark;
+                vec3 moonLit = regolith * (1.08 * sunlit + 0.085) * limbDark;
                 vec3 moonSkyBlend = mix(skyColor * 0.88, moonLit, sunlit * 0.94 + 0.28);
-                vec3 dayCol = uSunGlowColor * 1.38;
+                // Sonnenscheibe knapp über der Bloom-Schwelle: dezentes
+                // Glühen nur an der Scheibe selbst, nicht am Himmel.
+                vec3 dayCol = uSunGlowColor * 1.22;
                 vec3 finalDisc = mix(dayCol, moonSkyBlend, moonWeight);
                 skyColor = mix(skyColor, finalDisc, discMask);
               }
             } else {
-              skyColor = mix(skyColor, uSunGlowColor * 1.38, discMask * 0.92);
+              skyColor = mix(skyColor, uSunGlowColor * 1.22, discMask * 0.92);
             }
           }
 

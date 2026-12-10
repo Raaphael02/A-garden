@@ -207,6 +207,15 @@ interface TimePresetPalette {
   lanternGlowFactor: number;
 }
 
+/**
+ * Lichtintensitäten sind gegen das Weißflächen-Budget in
+ * `lightingCalibration.ts` kalibriert (Paket D): Sonne/Hemi/Rim/Env
+ * am Tag zusammen so begrenzt, dass diffuse Weißflächen unter der
+ * Bloom-Schwelle und außerhalb der ACES-Schulter bleiben. Rim ist
+ * ein schattenloses Gegenlicht und deshalb bewusst schwach – als
+ * zweite „Sonne" würde es weiße Flächen von hinten aufhellen.
+ * Nachtwerte unverändert (Mondlicht-Lesbarkeit).
+ */
 const PRESETS: Record<Exclude<TimeOfDayMode, 'auto'>, TimePresetPalette> = {
   morning: {
     zenith: new THREE.Color('#8ec1e2'),
@@ -216,13 +225,13 @@ const PRESETS: Record<Exclude<TimeOfDayMode, 'auto'>, TimePresetPalette> = {
     sunDir: new THREE.Vector3(14, 17, 12).normalize(),
     sunColor: new THREE.Color('#fff1d6'),
     sunGlow: new THREE.Color('#fff5dc'),
-    sunIntensity: 1.58,
+    sunIntensity: 1.44,
     hemiSky: new THREE.Color('#dff0ff'),
     hemiGround: new THREE.Color('#7b8c6b'),
-    hemiIntensity: 0.85,
+    hemiIntensity: 0.78,
     rimColor: new THREE.Color('#cde7f5'),
-    rimIntensity: 0.4,
-    envIntensity: 0.52,
+    rimIntensity: 0.3,
+    envIntensity: 0.42,
     starIntensity: 0.0,
     fireflyFactor: 0.1,
     butterflyFactor: 0.9,
@@ -236,13 +245,13 @@ const PRESETS: Record<Exclude<TimeOfDayMode, 'auto'>, TimePresetPalette> = {
     sunDir: new THREE.Vector3(8, 25, 11).normalize(),
     sunColor: new THREE.Color('#fff8eb'),
     sunGlow: new THREE.Color('#fffbe8'),
-    sunIntensity: 1.78,
+    sunIntensity: 1.62,
     hemiSky: new THREE.Color('#e6f4ff'),
     hemiGround: new THREE.Color('#7f946c'),
-    hemiIntensity: 0.92,
+    hemiIntensity: 0.84,
     rimColor: new THREE.Color('#d4ebfa'),
-    rimIntensity: 0.42,
-    envIntensity: 0.58,
+    rimIntensity: 0.3,
+    envIntensity: 0.46,
     starIntensity: 0.0,
     fireflyFactor: 0.0,
     butterflyFactor: 1.0,
@@ -256,13 +265,13 @@ const PRESETS: Record<Exclude<TimeOfDayMode, 'auto'>, TimePresetPalette> = {
     sunDir: new THREE.Vector3(-18, 6.5, 12).normalize(),
     sunColor: new THREE.Color('#ffc17d'),
     sunGlow: new THREE.Color('#ffe0ab'),
-    sunIntensity: 1.38,
+    sunIntensity: 1.26,
     hemiSky: new THREE.Color('#f6cda8'),
     hemiGround: new THREE.Color('#676850'),
-    hemiIntensity: 0.78,
+    hemiIntensity: 0.72,
     rimColor: new THREE.Color('#b6bfe8'),
-    rimIntensity: 0.35,
-    envIntensity: 0.45,
+    rimIntensity: 0.28,
+    envIntensity: 0.38,
     starIntensity: 0.25,
     fireflyFactor: 0.82,
     butterflyFactor: 0.65,
@@ -281,7 +290,7 @@ const PRESETS: Record<Exclude<TimeOfDayMode, 'auto'>, TimePresetPalette> = {
     hemiGround: new THREE.Color('#25332b'),
     hemiIntensity: 0.68,
     rimColor: new THREE.Color('#688dc4'),
-    rimIntensity: 0.36,
+    rimIntensity: 0.3,
     envIntensity: 0.26,
     starIntensity: 1.0,
     fireflyFactor: 1.0,
@@ -839,7 +848,9 @@ export function resolveAtmosphereFrame(
     out.rimColor.lerp(STAR_GARDEN_RIM, 0.72);
     out.sunIntensity = THREE.MathUtils.lerp(out.sunIntensity, 0.74, starMoodBlend * 0.7);
     out.hemiIntensity = THREE.MathUtils.lerp(out.hemiIntensity, 0.68, starMoodBlend * 0.65);
-    out.rimIntensity = Math.max(out.rimIntensity, 0.52);
+    // Mond-Rim bleibt sichtbar, aber unter dem Weißflächen-Budget
+    // (lightingCalibration.ts); vorher 0,52.
+    out.rimIntensity = Math.max(out.rimIntensity, 0.42);
     out.envIntensity = THREE.MathUtils.lerp(out.envIntensity, 0.3, starMoodBlend * 0.65);
     out.starIntensity = Math.max(
       out.starIntensity,
@@ -852,14 +863,19 @@ export function resolveAtmosphereFrame(
     out.lanternGlowFactor = Math.max(out.lanternGlowFactor, 1.42);
   }
 
-  // Momentary lightning flash boost during thunderstorm
+  // Momentary lightning flash boost during thunderstorm. Einzige
+  // Quelle des Blitz-Boosts: SceneEnvironment darf ihn nicht noch
+  // einmal addieren (tat es früher mit +3,4/+1,8 obendrauf – das
+  // ergab ein vollständig ausgebranntes Weißbild pro Blitz).
+  // Werte so gewählt, dass der Blitz als heller Moment lesbar
+  // bleibt, ohne jede Weißfläche in die Sättigung zu fahren.
   if (out.lightningFlash > 0.01) {
     out.horizonColor.lerp(LIGHTNING_FLASH_COLOR, out.lightningFlash * 0.85);
     out.midSkyColor.lerp(LIGHTNING_FLASH_COLOR, out.lightningFlash * 0.88);
     out.zenithColor.lerp(LIGHTNING_FLASH_COLOR, out.lightningFlash * 0.92);
     out.hemiSkyColor.lerp(LIGHTNING_FLASH_COLOR, out.lightningFlash * 0.9);
-    out.sunIntensity += out.lightningFlash * 2.8;
-    out.hemiIntensity += out.lightningFlash * 1.6;
+    out.sunIntensity += out.lightningFlash * 2.2;
+    out.hemiIntensity += out.lightningFlash * 1.2;
   }
 
   out.sunPosition.copy(out.sunDirection).multiplyScalar(28);

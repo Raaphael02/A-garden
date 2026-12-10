@@ -1,12 +1,37 @@
 import { describe, expect, it } from 'vitest';
+import type * as THREE from 'three';
 import {
+  createLeafBladeGeometry,
+  createLeafShellGeometry,
   createOrganicBoulderGeometry,
+  createOrganicFernGeometry,
   createOrganicGrassClusterGeometry,
+  createOrganicShrubGeometry,
   createSculptedTreeCrownGeometry,
+  createSculptedTreeTrunkGeometry,
+  createTaperedBranchGeometry,
+  resolveCrownLobeLayout,
   resolveVegetationLod,
   smoothVertexNormals,
   vegetationLodDetail,
 } from './organicGeometries';
+
+function positionArray(geo: THREE.BufferGeometry) {
+  return Array.from(geo.attributes.position.array);
+}
+
+function bounds(geo: THREE.BufferGeometry) {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  let minX = Infinity, maxX = -Infinity;
+  let minY = Infinity, maxY = -Infinity;
+  let minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    minX = Math.min(minX, pos.getX(i)); maxX = Math.max(maxX, pos.getX(i));
+    minY = Math.min(minY, pos.getY(i)); maxY = Math.max(maxY, pos.getY(i));
+    minZ = Math.min(minZ, pos.getZ(i)); maxZ = Math.max(maxZ, pos.getZ(i));
+  }
+  return { minX, maxX, minY, maxY, minZ, maxZ };
+}
 
 describe('smoothVertexNormals', () => {
   it('gives coincident vertices identical normals (no facets)', () => {
@@ -82,5 +107,146 @@ describe('vegetation LOD helpers', () => {
       sparseGrass.attributes.position.count,
     );
     hi.dispose(); lo.dispose(); denseGrass.dispose(); sparseGrass.dispose();
+  });
+});
+
+describe('deterministic vegetation variation', () => {
+  it('same seed gives identical trunk and crown, different seed differs', () => {
+    const trunkA = createSculptedTreeTrunkGeometry(7);
+    const trunkB = createSculptedTreeTrunkGeometry(7);
+    const trunkC = createSculptedTreeTrunkGeometry(8);
+    expect(positionArray(trunkA)).toEqual(positionArray(trunkB));
+    expect(positionArray(trunkA)).not.toEqual(positionArray(trunkC));
+
+    const crownA = createSculptedTreeCrownGeometry(7, 1, 2);
+    const crownB = createSculptedTreeCrownGeometry(7, 1, 2);
+    const crownC = createSculptedTreeCrownGeometry(8, 1, 2);
+    expect(positionArray(crownA)).toEqual(positionArray(crownB));
+    expect(positionArray(crownA)).not.toEqual(positionArray(crownC));
+    [trunkA, trunkB, trunkC, crownA, crownB, crownC].forEach((g) => g.dispose());
+  });
+
+  it('grass and fern vary by seed but stay in their footprint', () => {
+    const grassA = createOrganicGrassClusterGeometry(7, 3);
+    const grassB = createOrganicGrassClusterGeometry(7, 4);
+    expect(positionArray(grassA)).not.toEqual(positionArray(grassB));
+    expect(bounds(grassA).maxY).toBeLessThan(0.5);
+    expect(bounds(grassA).minY).toBeGreaterThanOrEqual(-0.05);
+
+    const fernA = createOrganicFernGeometry(8, 3);
+    const fernB = createOrganicFernGeometry(8, 4);
+    expect(positionArray(fernA)).not.toEqual(positionArray(fernB));
+    const fernBounds = bounds(fernA);
+    expect(fernBounds.maxY).toBeLessThan(0.55);
+    expect(Math.max(Math.abs(fernBounds.minX), fernBounds.maxX)).toBeLessThan(0.65);
+    [grassA, grassB, fernA, fernB].forEach((g) => g.dispose());
+  });
+});
+
+describe('tree species growth forms', () => {
+  it('birch is taller and narrower than blossom, generic keeps old proportions', () => {
+    const birchTrunk = createSculptedTreeTrunkGeometry(5, { species: 'birch' });
+    const blossomTrunk = createSculptedTreeTrunkGeometry(5, { species: 'blossom' });
+    const genericTrunk = createSculptedTreeTrunkGeometry(5);
+    expect(bounds(birchTrunk).maxY).toBeGreaterThan(bounds(blossomTrunk).maxY);
+    // Generisch: Stamm endet wie bisher bei ~2,95 m (Äste ragen in die Krone)
+    expect(bounds(genericTrunk).maxY).toBeGreaterThan(2.9);
+    expect(bounds(genericTrunk).maxY).toBeLessThan(3.9);
+    expect(bounds(genericTrunk).minY).toBeLessThan(0);
+
+    const birchCrown = createSculptedTreeCrownGeometry(5, 1, 1, { species: 'birch' });
+    const blossomCrown = createSculptedTreeCrownGeometry(5, 1, 1, { species: 'blossom' });
+    const birchWidth = bounds(birchCrown).maxX - bounds(birchCrown).minX;
+    const blossomWidth = bounds(blossomCrown).maxX - bounds(blossomCrown).minX;
+    expect(blossomWidth).toBeGreaterThan(birchWidth);
+    expect(bounds(birchCrown).maxY).toBeGreaterThan(bounds(blossomCrown).maxY);
+    [birchTrunk, blossomTrunk, genericTrunk, birchCrown, blossomCrown].forEach((g) =>
+      g.dispose(),
+    );
+  });
+
+  it('crown layout has depth layering from dark core to bright shell', () => {
+    const lobes = resolveCrownLobeLayout(3, 'oak', 1);
+    expect(lobes.length).toBeGreaterThanOrEqual(10);
+    expect(Math.min(...lobes.map((l) => l.depth))).toBeLessThan(0.2);
+    expect(Math.max(...lobes.map((l) => l.depth))).toBe(1);
+    // Kein Cluster ist eine identische Kopie eines anderen
+    const keys = new Set(lobes.map((l) => l.pos.map((v) => v.toFixed(3)).join(',')));
+    expect(keys.size).toBe(lobes.length);
+  });
+
+  it('leaf shell adds single leaves and respects the count budget', () => {
+    const lobes = resolveCrownLobeLayout(3, 'oak', 1);
+    const shell = createLeafShellGeometry(lobes, 3, 60, 0.19);
+    const blade = createLeafBladeGeometry(0.19, 0.09);
+    // 60 Blätter à Blatt-Vertexzahl, indiziert gemergt
+    expect(shell.attributes.position.count).toBe(
+      60 * blade.attributes.position.count,
+    );
+    expect(shell.attributes.color).toBeDefined();
+
+    const crownPlain = createSculptedTreeCrownGeometry(3, 1, 1, { species: 'oak' });
+    const crownLeaves = createSculptedTreeCrownGeometry(3, 1, 1, {
+      species: 'oak',
+      leafCount: 60,
+    });
+    expect(crownLeaves.attributes.position.count).toBeGreaterThan(
+      crownPlain.attributes.position.count,
+    );
+    [shell, blade, crownPlain, crownLeaves].forEach((g) => g.dispose());
+  });
+
+  it('shrub keeps its footprint with and without leaf shell', () => {
+    for (const leafCount of [0, 48]) {
+      const shrub = createOrganicShrubGeometry(9, 2, { leafCount });
+      const b = bounds(shrub);
+      expect(Math.max(Math.abs(b.minX), b.maxX)).toBeLessThan(0.95);
+      expect(b.maxY).toBeLessThan(0.95);
+      expect(b.minY).toBeGreaterThan(-0.35);
+      shrub.dispose();
+    }
+  });
+});
+
+describe('tapered branch with moss', () => {
+  it('tapers toward the tip and tints the north side mossy', () => {
+    const branch = createTaperedBranchGeometry(
+      [
+        [0, 0, 0],
+        [0, 1.2, 0],
+        [0, 2.4, 0],
+      ],
+      0.3,
+      0.08,
+      { tubularSegments: 12, radialSegments: 10, rootFlare: 0.5, mossAmount: 1, seed: 2 },
+    );
+    const pos = branch.attributes.position as THREE.BufferAttribute;
+    const color = branch.attributes.color as THREE.BufferAttribute;
+    expect(color).toBeDefined();
+    let baseRadius = 0;
+    let tipRadius = 0;
+    let northGreen = 0;
+    let northCount = 0;
+    let southGreen = 0;
+    let southCount = 0;
+    for (let i = 0; i < pos.count; i++) {
+      const r = Math.hypot(pos.getX(i), pos.getZ(i));
+      if (pos.getY(i) < 0.15) baseRadius = Math.max(baseRadius, r);
+      if (pos.getY(i) > 2.25) tipRadius = Math.max(tipRadius, r);
+      if (pos.getY(i) < 0.7 && pos.getZ(i) < -0.05) {
+        northGreen += color.getY(i) - color.getX(i);
+        northCount++;
+      }
+      if (pos.getY(i) < 0.7 && pos.getZ(i) > 0.05) {
+        southGreen += color.getY(i) - color.getX(i);
+        southCount++;
+      }
+    }
+    expect(baseRadius).toBeGreaterThan(tipRadius * 2.5);
+    expect(northCount).toBeGreaterThan(0);
+    expect(southCount).toBeGreaterThan(0);
+    // Nordseite (lokal -Z) ist grüner als die Südseite
+    expect(northGreen / northCount).toBeGreaterThan(southGreen / southCount + 0.05);
+    branch.dispose();
   });
 });

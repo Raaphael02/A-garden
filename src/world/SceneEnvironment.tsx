@@ -12,6 +12,10 @@ import {
   resolveAtmosphereFrame,
 } from './atmosphereCatalog';
 import { SKY_HORIZON_HEX } from './SkyDome';
+import {
+  outdoorBrightnessEnvScale,
+  outdoorBrightnessLightScale,
+} from './lightingCalibration';
 import { weatherRuntimeState } from './WeatherAtmosphere';
 
 const HERB_HORIZON_TINT = new THREE.Color('#eeddc6');
@@ -51,7 +55,11 @@ export function SceneEnvironment({
     const previousEnv = scene.environment;
 
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.52;
+    // Startwert = Tag-Preset; useFrame lerpt danach pro Tageszeit.
+    // RoomEnvironment ist ein heller Studio-Raum – zu hohe Env-
+    // Intensität lässt weiße/glatte Flächen unnatürlich aufleuchten
+    // (lightingCalibration.ts).
+    scene.environmentIntensity = 0.46;
 
     roomEnv.dispose();
     pmremGenerator.dispose();
@@ -101,17 +109,17 @@ export function SceneEnvironment({
       targetRef.hemiSkyColor.lerp(HERB_SKY_TINT, herbStrength * 0.22);
       targetRef.sunColor.lerp(HERB_SUN_TINT, herbStrength * 0.28);
       targetRef.rimColor.lerp(HERB_SKY_TINT, herbStrength * 0.35);
-      targetRef.rimIntensity += herbStrength * 0.24;
-      targetRef.envIntensity += herbStrength * 0.14;
+      // Effekt bleibt spürbar, sprengt aber das Weißflächen-Budget nicht.
+      targetRef.rimIntensity += herbStrength * 0.16;
+      targetRef.envIntensity += herbStrength * 0.08;
     }
 
     const worldLighting = storeState.worldLighting;
     const rawBrightness = worldLighting?.outdoorBrightness ?? 1.0;
-    const ambientBrightnessScale = THREE.MathUtils.clamp(
-      0.72 + rawBrightness * 0.28,
-      0.74,
-      1.28,
-    );
+    // Komprimierte Abbildung (lightingCalibration): Maximum ×1,22,
+    // damit Weißflächen auch bei 200 % Nutzer-Helligkeit nicht
+    // ausbrennen oder über die Bloom-Schwelle laufen.
+    const ambientBrightnessScale = outdoorBrightnessLightScale(rawBrightness);
     const warmthKey = worldLighting?.outdoorWarmth ?? 'amber';
     if (warmthKey === 'candle') {
       targetRef.sunColor.lerp(WARMTH_CANDLE_TINT, 0.18);
@@ -129,7 +137,7 @@ export function SceneEnvironment({
 
     targetRef.hemiIntensity *= ambientBrightnessScale;
     targetRef.sunIntensity *= ambientBrightnessScale;
-    targetRef.envIntensity *= 0.8 + rawBrightness * 0.2;
+    targetRef.envIntensity *= outdoorBrightnessEnvScale(rawBrightness);
 
     if (bgColorRef.current) {
       bgColorRef.current.lerp(targetRef.horizonColor, blend);
@@ -161,10 +169,11 @@ export function SceneEnvironment({
     if (hemiRef.current) {
       hemiRef.current.color.lerp(targetRef.hemiSkyColor, blend);
       hemiRef.current.groundColor.lerp(targetRef.hemiGroundColor, blend);
-      const hemiFlash = weatherRuntimeState.lightningFlash * 1.8;
+      // Blitz-Boost steckt bereits in targetRef (atmosphereCatalog);
+      // hier nicht noch einmal addieren (früher +1,8 obendrauf).
       hemiRef.current.intensity = THREE.MathUtils.lerp(
         hemiRef.current.intensity,
-        targetRef.hemiIntensity + hemiFlash,
+        targetRef.hemiIntensity,
         blend,
       );
     }
@@ -172,10 +181,11 @@ export function SceneEnvironment({
     if (keyLightRef.current) {
       keyLightRef.current.position.lerp(targetRef.sunPosition, blend);
       keyLightRef.current.color.lerp(targetRef.sunColor, blend);
-      const sunFlash = weatherRuntimeState.lightningFlash * 3.4;
+      // Blitz-Boost steckt bereits in targetRef (atmosphereCatalog);
+      // hier nicht noch einmal addieren (früher +3,4 obendrauf).
       keyLightRef.current.intensity = THREE.MathUtils.lerp(
         keyLightRef.current.intensity,
-        targetRef.sunIntensity + sunFlash,
+        targetRef.sunIntensity,
         blend,
       );
     }
@@ -202,13 +212,13 @@ export function SceneEnvironment({
       <fog ref={fogRef} attach="fog" args={[SKY_HORIZON_HEX, 32, 86]} />
 
       {/* Sky / earth hemisphere fill */}
-      <hemisphereLight ref={hemiRef} args={['#dff0ff', '#7b8c6b', 0.85]} />
+      <hemisphereLight ref={hemiRef} args={['#dff0ff', '#7b8c6b', 0.78]} />
 
       {/* Sun / Moon directional key light */}
       <directionalLight
         ref={keyLightRef}
         position={[14, 20, 12]}
-        intensity={1.65}
+        intensity={1.44}
         color="#fff1d6"
         castShadow={shadowsEnabled}
         shadow-mapSize-width={shadowMapSize}
@@ -228,7 +238,7 @@ export function SceneEnvironment({
       <directionalLight
         ref={rimLightRef}
         position={[-12, 8, -14]}
-        intensity={0.4}
+        intensity={0.3}
         color="#cde7f5"
       />
     </>
