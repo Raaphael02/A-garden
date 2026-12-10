@@ -12,6 +12,10 @@ import {
   resolveAtmosphereFrame,
 } from '../atmosphereCatalog';
 import {
+  lanternPointLightIntensity,
+  scaledLanternEmissive,
+} from '../lightingCalibration';
+import {
   getAreaHeight,
   SECRET_GROVE_SPRING_CENTER,
   TREEHOUSE_CORNER_POST_OFFSET,
@@ -21,6 +25,23 @@ import {
   TREEHOUSE_STAIR_Z_TOP,
 } from '../terrainMath';
 import { GREENHOUSE_RADIUS } from '../weatherShelter';
+import {
+  getGreenhouseVentGlassGap,
+  getHammockFabricLocalY,
+  GREENHOUSE_GLASS_BOTTOM_Y,
+  GREENHOUSE_GLASS_RADIUS,
+  GREENHOUSE_GLASS_TOP_Y,
+  GREENHOUSE_VENT_BOTTOM_Y,
+  GREENHOUSE_VENT_TOP_Y,
+  HAMMOCK_ANCHOR_LOCAL_Y,
+  HAMMOCK_HALF_WIDTH,
+  HAMMOCK_POS,
+  HAMMOCK_POST_OFFSET_Z,
+  HAMMOCK_SEAT_YAW,
+  HAMMOCK_SEAT_Y_OFFSET,
+  HAMMOCK_SPREADER_LOCAL_Y,
+  HAMMOCK_SPREADER_OFFSET_Z,
+} from '../placementGeometry';
 import {
   WATER_LEVEL_BASIN_SCALE,
   getScaledWaterLevelOffset,
@@ -167,6 +188,8 @@ function MemoryForestScenery() {
         normalMap: foliageTex.normalMap,
         normalScale: SHARED_FOLIAGE_N,
         roughnessMap: foliageTex.roughnessMap,
+        aoMap: foliageTex.aoMap,
+        aoMapIntensity: 0.45,
         roughness: 0.78,
         metalness: 0.0,
         sheen: 0.2,
@@ -242,6 +265,8 @@ function MemoryForestScenery() {
                 normalMap={barkTex.normalMap}
                 normalScale={SHARED_BARK_N}
                 roughnessMap={barkTex.roughnessMap}
+                aoMap={barkTex.aoMap}
+                aoMapIntensity={0.45}
                 roughness={0.92}
               />
             </mesh>
@@ -257,6 +282,8 @@ function MemoryForestScenery() {
                 normalMap={foliageTex.normalMap}
                 normalScale={SHARED_FOLIAGE_N}
                 roughnessMap={foliageTex.roughnessMap}
+                aoMap={foliageTex.aoMap}
+                aoMapIntensity={0.45}
                 roughness={0.82}
                 sheen={0.3}
                 sheenColor="#b4dc94"
@@ -294,6 +321,8 @@ function MemoryForestScenery() {
               normalMap={stoneTex.normalMap}
               normalScale={SHARED_STONE_N}
               roughnessMap={stoneTex.roughnessMap}
+              aoMap={stoneTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.9}
             />
           </mesh>
@@ -309,6 +338,8 @@ function MemoryForestScenery() {
               normalMap={mossTex.normalMap}
               normalScale={SHARED_MOSS_N}
               roughnessMap={mossTex.roughnessMap}
+              aoMap={mossTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.93}
             />
           </mesh>
@@ -331,6 +362,8 @@ function MemoryForestScenery() {
             normalMap={stoneTex.normalMap}
             normalScale={SHARED_STONE_N}
             roughnessMap={stoneTex.roughnessMap}
+            aoMap={stoneTex.aoMap}
+            aoMapIntensity={0.45}
             roughness={0.9}
           />
         </mesh>
@@ -410,6 +443,8 @@ function EveningFieldScenery() {
         normalMap: foliageTex.normalMap,
         normalScale: SHARED_FOLIAGE_N,
         roughnessMap: foliageTex.roughnessMap,
+        aoMap: foliageTex.aoMap,
+        aoMapIntensity: 0.45,
         roughness: 0.72,
         sheen: 0.35,
         sheenColor: '#e4d8ff',
@@ -462,10 +497,10 @@ function EveningFieldScenery() {
     resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, elapsed, atmosphereState);
     const glow = Math.max(0.2, atmosphereState.lanternGlowFactor);
 
-    if (lanternLightARef.current) lanternLightARef.current.intensity = 0.85 * glow;
-    if (lanternLightBRef.current) lanternLightBRef.current.intensity = 0.85 * glow;
-    if (lanternGlassARef.current) lanternGlassARef.current.emissiveIntensity = 1.75 * glow;
-    if (lanternGlassBRef.current) lanternGlassBRef.current.emissiveIntensity = 1.75 * glow;
+    if (lanternLightARef.current) lanternLightARef.current.intensity = lanternPointLightIntensity(glow);
+    if (lanternLightBRef.current) lanternLightBRef.current.intensity = lanternPointLightIntensity(glow);
+    if (lanternGlassARef.current) lanternGlassARef.current.emissiveIntensity = scaledLanternEmissive(1.75, glow);
+    if (lanternGlassBRef.current) lanternGlassBRef.current.emissiveIntensity = scaledLanternEmissive(1.75, glow);
   });
 
   return (
@@ -689,6 +724,8 @@ function StarGardenScenery() {
         normalMap: stoneTex.normalMap,
         normalScale: SHARED_STONE_N,
         roughnessMap: stoneTex.roughnessMap,
+        aoMap: stoneTex.aoMap,
+        aoMapIntensity: 0.45,
         roughness: 0.76,
         metalness: 0.08,
       }),
@@ -1006,6 +1043,8 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
           normalMap={stoneTex.normalMap}
           normalScale={SHARED_STONE_N}
           roughnessMap={stoneTex.roughnessMap}
+          aoMap={stoneTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.9}
           side={THREE.DoubleSide}
         />
@@ -1118,30 +1157,76 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
       <InstancedBoxes items={plinthStones} surface="stone" tint="#a89d8c" roughness={0.92} />
       <InstancedBoxes items={pillarBases} surface="stone" tint="#9a917e" roughness={0.9} />
 
-      {/* Translucent Botanical Glass Wall Cylinder with South Entrance Opening */}
-      <mesh position={[0, 1.98, 0]} renderOrder={4}>
-        <cylinderGeometry
-          args={[
-            radius - 0.04,
-            radius - 0.04,
-            3.25,
-            40,
-            1,
-            true,
-            (5 * Math.PI) / 8,
-            (7 * Math.PI) / 4,
-          ]}
-        />
-        <meshPhysicalMaterial
-          color="#dff2ea"
-          transparent
-          opacity={isSoftwareGl ? 0.22 : 0.16}
-          roughness={0.08}
-          metalness={0.05}
-          depthWrite={false}
-          side={THREE.DoubleSide}
-        />
-      </mesh>
+      {/* Glaswand mit Eingangsoeffnung; im Hoehenband der
+          Lueftungsklappe ist die Verglasung ausgespart, damit der
+          Fluegel in einer echten Oeffnung sitzt statt vor dem Glas. */}
+      {(() => {
+        const gap = getGreenhouseVentGlassGap();
+        const wallStart = (5 * Math.PI) / 8;
+        const wallLength = (7 * Math.PI) / 4;
+        const bands: Array<{
+          centerY: number;
+          height: number;
+          thetaStart: number;
+          thetaLength: number;
+        }> = [
+          {
+            centerY: (GREENHOUSE_GLASS_BOTTOM_Y + GREENHOUSE_VENT_BOTTOM_Y) / 2,
+            height: GREENHOUSE_VENT_BOTTOM_Y - GREENHOUSE_GLASS_BOTTOM_Y,
+            thetaStart: wallStart,
+            thetaLength: wallLength,
+          },
+          {
+            centerY: (GREENHOUSE_VENT_TOP_Y + GREENHOUSE_GLASS_TOP_Y) / 2,
+            height: GREENHOUSE_GLASS_TOP_Y - GREENHOUSE_VENT_TOP_Y,
+            thetaStart: wallStart,
+            thetaLength: wallLength,
+          },
+          // Klappenband: zwei Segmente links/rechts der Aussparung
+          {
+            centerY: (GREENHOUSE_VENT_BOTTOM_Y + GREENHOUSE_VENT_TOP_Y) / 2,
+            height: GREENHOUSE_VENT_TOP_Y - GREENHOUSE_VENT_BOTTOM_Y,
+            thetaStart: wallStart,
+            thetaLength: gap.thetaStart - wallStart,
+          },
+          {
+            centerY: (GREENHOUSE_VENT_BOTTOM_Y + GREENHOUSE_VENT_TOP_Y) / 2,
+            height: GREENHOUSE_VENT_TOP_Y - GREENHOUSE_VENT_BOTTOM_Y,
+            thetaStart: gap.thetaStart + gap.thetaLength,
+            thetaLength:
+              wallStart + wallLength - (gap.thetaStart + gap.thetaLength),
+          },
+        ];
+        return bands.map((band, bandIdx) => (
+          <mesh
+            key={`gh-glass-band-${bandIdx}`}
+            position={[0, band.centerY, 0]}
+            renderOrder={4}
+          >
+            <cylinderGeometry
+              args={[
+                GREENHOUSE_GLASS_RADIUS,
+                GREENHOUSE_GLASS_RADIUS,
+                band.height,
+                40,
+                1,
+                true,
+                band.thetaStart,
+                band.thetaLength,
+              ]}
+            />
+            <meshPhysicalMaterial
+              color="#dff2ea"
+              transparent
+              opacity={isSoftwareGl ? 0.22 : 0.16}
+              roughness={0.08}
+              metalness={0.05}
+              depthWrite={false}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+        ));
+      })()}
 
       <mesh position={[0, 3.65, 0]} scale={[1, 0.29, 1]} renderOrder={5}>
         <sphereGeometry args={[radius - 0.02, 40, 14, 0, Math.PI * 2, 0, Math.PI * 0.5]} />
@@ -1303,6 +1388,40 @@ function TreehouseScenery() {
   const leftShutterRef = useRef<THREE.Group>(null);
   const rightShutterRef = useRef<THREE.Group>(null);
   const floorLidRef = useRef<THREE.Group>(null);
+  const hammockSwayRef = useRef<THREE.Group>(null);
+  // Stoffflaeche mit Laengs-Durchhang und Muldenform (placementGeometry)
+  const hammockFabricGeo = useMemo(() => {
+    const segX = 10;
+    const segZ = 18;
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    for (let iz = 0; iz <= segZ; iz++) {
+      const z =
+        -HAMMOCK_SPREADER_OFFSET_Z +
+        (iz / segZ) * HAMMOCK_SPREADER_OFFSET_Z * 2;
+      for (let ix = 0; ix <= segX; ix++) {
+        const x = -HAMMOCK_HALF_WIDTH + (ix / segX) * HAMMOCK_HALF_WIDTH * 2;
+        positions.push(x, getHammockFabricLocalY(x, z), z);
+        uvs.push(ix / segX, iz / segZ);
+      }
+    }
+    for (let iz = 0; iz < segZ; iz++) {
+      for (let ix = 0; ix < segX; ix++) {
+        const a = iz * (segX + 1) + ix;
+        const b = a + 1;
+        const c = a + segX + 1;
+        const d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  }, []);
   const atmosphereState = useMemo(() => createAtmosphereFrameState(), []);
   const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
@@ -1377,11 +1496,12 @@ function TreehouseScenery() {
 
   useEffect(() => {
     return () => {
+      hammockFabricGeo.dispose();
       oakLobeGeos.forEach((g) => g.dispose());
       oakTrunkGeo.dispose();
       oakBranchGeos.forEach((g) => g.dispose());
     };
-  }, [oakLobeGeos, oakTrunkGeo, oakBranchGeos]);
+  }, [hammockFabricGeo, oakLobeGeos, oakTrunkGeo, oakBranchGeos]);
 
   const plankAngles = useMemo(
     () => [-3.1, -2.5, -1.9, -1.3, -0.7, -0.1, 0.5, 1.1, 1.7, 2.3, 2.9],
@@ -1546,9 +1666,9 @@ function TreehouseScenery() {
     );
     resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, elapsed, atmosphereState);
     const glow = Math.max(0.32, atmosphereState.lanternGlowFactor);
-    if (lanternARef.current) lanternARef.current.emissiveIntensity = 1.65 * glow;
-    if (lanternBRef.current) lanternBRef.current.emissiveIntensity = 1.65 * glow;
-    if (lightRef.current) lightRef.current.intensity = 1.15 * glow;
+    if (lanternARef.current) lanternARef.current.emissiveIntensity = scaledLanternEmissive(1.65, glow);
+    if (lanternBRef.current) lanternBRef.current.emissiveIntensity = scaledLanternEmissive(1.65, glow);
+    if (lightRef.current) lightRef.current.intensity = lanternPointLightIntensity(glow);
 
     const shutterTarget = shutterOpen ? 1.38 : 0;
     if (leftShutterRef.current) {
@@ -1575,6 +1695,11 @@ function TreehouseScenery() {
         dt,
       );
     }
+    if (hammockSwayRef.current) {
+      // Sanftes Pendeln um die Aufhaengeachse (klein, Sitzpunkt bleibt passend)
+      hammockSwayRef.current.rotation.z =
+        Math.sin(elapsed * 1.1) * 0.018;
+    }
   });
 
   return (
@@ -1589,6 +1714,8 @@ function TreehouseScenery() {
             normalMap={barkTex.normalMap}
             normalScale={SHARED_BARK_N}
             roughnessMap={barkTex.roughnessMap}
+            aoMap={barkTex.aoMap}
+            aoMapIntensity={0.45}
             roughness={0.91}
             vertexColors
           />
@@ -1629,6 +1756,8 @@ function TreehouseScenery() {
               normalMap={foliageTex.normalMap}
               normalScale={SHARED_FOLIAGE_N}
               roughnessMap={foliageTex.roughnessMap}
+              aoMap={foliageTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.82}
               sheen={0.3}
               sheenColor="#cbe89b"
@@ -2055,9 +2184,11 @@ function TreehouseScenery() {
           </group>
         </group>
 
-        {/* Grounded Post-Supported Cozy Woven Reading Hammock inside SW Deck Nook */}
+        {/* Lesehaengematte im SW-Deck: einzige Konstruktion (Pfosten,
+            Seilfaecher, Spreizstaebe, durchhaengender Stoff). Sitzpunkt
+            und Blickrichtung aus placementGeometry. */}
         <group
-          position={[-1.75, 0, 0.75]}
+          position={[HAMMOCK_POS.x, 0, HAMMOCK_POS.z]}
           onClick={(e) => {
             if (e.delta > 6) return;
             e.stopPropagation();
@@ -2069,10 +2200,10 @@ function TreehouseScenery() {
             }
             useGameStore.getState().sitOnTarget({
               label: 'die Lesehängematte',
-              seatX: -1.75,
-              seatY: deckY + 0.54,
-              seatZ: 0.75,
-              seatYaw: 0.35,
+              seatX: HAMMOCK_POS.x,
+              seatY: deckY + HAMMOCK_SEAT_Y_OFFSET,
+              seatZ: HAMMOCK_POS.z,
+              seatYaw: HAMMOCK_SEAT_YAW,
               returnX: -0.75,
               returnZ: 0.85,
             });
@@ -2085,8 +2216,8 @@ function TreehouseScenery() {
             document.body.style.cursor = 'auto';
           }}
         >
-          {/* Two Sturdy Timber Hammock Posts Anchored to Deck Planks with Base Shoes */}
-          {[-0.85, 0.85].map((hz, idx) => (
+          {/* Pfosten mit Basisschuhen auf den Deckplanken */}
+          {[-HAMMOCK_POST_OFFSET_Z, HAMMOCK_POST_OFFSET_Z].map((hz, idx) => (
             <group key={`hammock-post-${idx}`} position={[0, 0, hz]}>
               <mesh position={[0, 0.04, 0]} castShadow>
                 <boxGeometry args={[0.22, 0.08, 0.22]} />
@@ -2096,45 +2227,75 @@ function TreehouseScenery() {
                 <cylinderGeometry args={[0.065, 0.08, 1.16, 10]} />
                 <meshStandardMaterial color="#67462e" map={woodTex.map} roughness={0.86} />
               </mesh>
-              <mesh position={[0, 1.06, hz < 0 ? 0.07 : -0.07]} rotation={[Math.PI / 2, 0, 0]}>
+              <mesh
+                position={[0, HAMMOCK_ANCHOR_LOCAL_Y, hz < 0 ? 0.07 : -0.07]}
+                rotation={[Math.PI / 2, 0, 0]}
+              >
                 <torusGeometry args={[0.04, 0.011, 6, 12]} />
                 <meshStandardMaterial color="#2f3236" roughness={0.4} metalness={0.82} />
               </mesh>
             </group>
           ))}
-          {/* Diagonal Taut Suspension Ropes connecting Iron Eyehooks to Hammock Spreader Bars */}
-          {[-1, 1].map((dir, rIdx) => {
-            const rope = computeBeamBetween(0, 1.04, dir * 0.79, 0, 0.66, dir * 0.52);
-            return (
-              <mesh key={`hammock-rope-${rIdx}`} position={rope.position} quaternion={rope.quaternion}>
-                <cylinderGeometry args={[0.014, 0.014, rope.length, 6]} />
-                <meshStandardMaterial color="#b39a74" roughness={0.92} />
+          {/* Pendelnder Teil: Drehpunkt auf Ankerhoehe */}
+          <group ref={hammockSwayRef} position={[0, HAMMOCK_ANCHOR_LOCAL_Y, 0]}>
+            <group position={[0, -HAMMOCK_ANCHOR_LOCAL_Y, 0]}>
+              {/* Seilfaecher: Augbolzen -> Spreizstab-Enden und -Mitte */}
+              {[-1, 1].flatMap((dir) =>
+                [-0.3, 0, 0.3].map((rx) => {
+                  const rope = computeBeamBetween(
+                    0,
+                    HAMMOCK_ANCHOR_LOCAL_Y,
+                    dir * (HAMMOCK_POST_OFFSET_Z - 0.07),
+                    rx,
+                    HAMMOCK_SPREADER_LOCAL_Y,
+                    dir * HAMMOCK_SPREADER_OFFSET_Z,
+                  );
+                  return (
+                    <mesh
+                      key={`hammock-rope-${dir}-${rx}`}
+                      position={rope.position}
+                      quaternion={rope.quaternion}
+                    >
+                      <cylinderGeometry args={[0.011, 0.011, rope.length, 6]} />
+                      <meshStandardMaterial color="#b39a74" roughness={0.92} />
+                    </mesh>
+                  );
+                }),
+              )}
+              {/* Spreizstaebe */}
+              {[-HAMMOCK_SPREADER_OFFSET_Z, HAMMOCK_SPREADER_OFFSET_Z].map((sz, bIdx) => (
+                <mesh
+                  key={`spreader-${bIdx}`}
+                  position={[0, HAMMOCK_SPREADER_LOCAL_Y, sz]}
+                  rotation={[0, 0, Math.PI / 2]}
+                  castShadow
+                >
+                  <cylinderGeometry args={[0.025, 0.025, 0.68, 8]} />
+                  <meshStandardMaterial color="#7b5538" map={woodTex.map} roughness={0.84} />
+                </mesh>
+              ))}
+              {/* Durchhaengende Stoffflaeche zwischen den Spreizstaeben */}
+              <mesh geometry={hammockFabricGeo} castShadow receiveShadow>
+                <meshPhysicalMaterial
+                  color="#d8c5aa"
+                  map={textileTex.map}
+                  normalScale={SHARED_TEXTILE_N}
+                  roughness={0.92}
+                  sheen={0.35}
+                  side={THREE.DoubleSide}
+                />
               </mesh>
-            );
-          })}
-          {/* Wooden Spreader Bars */}
-          {[-0.52, 0.52].map((sz, bIdx) => (
-            <mesh key={`spreader-${bIdx}`} position={[0, 0.66, sz]} rotation={[0, 0, Math.PI / 2]} castShadow>
-              <cylinderGeometry args={[0.025, 0.025, 0.64, 8]} />
-              <meshStandardMaterial color="#7b5538" map={woodTex.map} roughness={0.84} />
-            </mesh>
-          ))}
-          {/* Curved Woven Hammock Sling */}
-          <mesh position={[0, 0.56, 0]} rotation={[Math.PI / 2, 0, Math.PI / 2]} castShadow>
-            <cylinderGeometry args={[0.31, 0.31, 1.04, 12, 1, false, 0, Math.PI]} />
-            <meshPhysicalMaterial
-              color="#d8c5aa"
-              map={textileTex.map}
-              normalScale={SHARED_TEXTILE_N}
-              roughness={0.92}
-              side={THREE.DoubleSide}
-            />
-          </mesh>
-          {/* Hammock Pillow */}
-          <mesh position={[0, 0.44, -0.32]} rotation={[0.32, 0, 0]} castShadow>
-            <boxGeometry args={[0.3, 0.11, 0.22]} />
-            <meshPhysicalMaterial color="#c27d6d" roughness={0.9} />
-          </mesh>
+              {/* Kissen am Kopfende, auf der Stoffflaeche liegend */}
+              <mesh
+                position={[0, getHammockFabricLocalY(0, -0.33) + 0.045, -0.33]}
+                rotation={[-0.5, 0, 0]}
+                castShadow
+              >
+                <boxGeometry args={[0.34, 0.09, 0.24]} />
+                <meshPhysicalMaterial color="#c27d6d" roughness={0.9} sheen={0.3} />
+              </mesh>
+            </group>
+          </group>
         </group>
 
         {/* Secret Loose Floorboard Compartment on the Deck */}
@@ -2486,6 +2647,8 @@ function SecretGroveScenery() {
             normalMap={stoneTex.normalMap}
             normalScale={SHARED_STONE_N}
             roughnessMap={stoneTex.roughnessMap}
+            aoMap={stoneTex.aoMap}
+            aoMapIntensity={0.45}
             roughness={0.86}
           />
         </mesh>
@@ -2584,6 +2747,8 @@ function SecretGroveScenery() {
               normalMap={barkTex.normalMap}
               normalScale={SHARED_BARK_N}
               roughnessMap={barkTex.roughnessMap}
+              aoMap={barkTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.9}
             />
           </mesh>

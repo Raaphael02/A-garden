@@ -327,3 +327,65 @@ bereits LOD (> 14,5 m) und Sway-Abschaltung (> 19 m), Partikel sind
 instanziiert und mobil reduziert (Regen/Schnee 0,62×), Schatten
 wurden in Abschnitt 5 auditiert. Draw Calls lassen sich ohne Gerät
 nur über das Overlay (Abschnitt 2) beziffern.
+
+## 9. Paket E: Hochformat-UI, Sound je Welt, Bundle/Framebuffer
+
+Stand: Paket E. Keine FPS-/Gerätemessung möglich (Abschnitt 2 gilt
+weiter); Angaben unten sind Code-Befunde, Logik-Tests und
+Bundle-Größen aus dem Produktions-Build.
+
+### Hochformat-UI
+
+- Reine Layout-Logik in `src/ui/responsiveLayout.ts` (Modi
+  portrait-compact/portrait/landscape-compact/landscape/desktop,
+  Panel-Höhen in dvh, Touch-Ziele ≥ 44 px, Kamera-FOV je
+  Seitenverhältnis: 44° quer, bis 58° im schmalen Hochformat statt
+  Tunnelblick). Hook re-rendert nur bei Moduswechsel.
+- Schmales Hochformat: Kopfbereich zeigt vier Primäraktionen,
+  sekundäre (Kamera/Reset/Vollbild/Ausblenden) liegen im
+  einklappbaren „Mehr“-Menü; Werkzeuge als vier gleich breite
+  Spalten (Icon über Label, 48 px hoch); Kontext-Panels als
+  höhenbegrenzte Sheets (42 dvh, intern scrollbar) statt
+  bildfüllender Karten; Touch-Controls über dem Dock bzw. quer in
+  den Ecken, immer mit Safe-Area (`env(safe-area-inset-*)`).
+- Auf grobem Zeiger (`pointer: coarse`) erzwingt CSS global
+  mindestens 44×44 px für Bedienelemente; Maus bleibt dicht.
+- Der Querformat-Hinweis ist kein blockierendes Modal mehr,
+  sondern eine schmale, wegklickbare Leiste; Vollbild erzwingt aus
+  dem Hochformat kein Drehen mehr.
+- Nicht visuell geprüft: tatsächliche Überlagerungen auf echten
+  Geräten (Notch, Gestenbalken, kleine Displays) – bitte auf dem
+  Handy in beiden Ausrichtungen ansehen.
+
+### Sound je Welt
+
+- `src/audio/worldSoundscape.ts`: Profil je Area (Tempo, Pausen,
+  Wellenform/Filter, Pad-Dichte, Wind-/Blätter-/Regencharakter,
+  Tier-/Ereignisraten, Vogelarten) plus reine Mix-Logik für
+  Tageszeit (Morgenchor, Abendgrillen, Nacht-Eulen, leisere/
+  langsamere Nachtmusik), Wetter und Innen/Außen.
+- Verdrahtet über das vorhandene Audiosystem in `gentleSounds.ts`:
+  generative Melodie als Random-Walk mit Phrasen-Atempausen statt
+  festem 2,1-s-Loop, eigene Blätter-Schicht mit Böen-Modulation,
+  Regenoberfläche je Welt (Glas hell, Wald dumpf, Dach im Haus),
+  Stereo-Panning von Teich/Quelle/Bach/Wasserfall aus der
+  tatsächlichen Quellenposition relativ zur Blickrichtung,
+  Musik-Crossfade beim Weltwechsel, Audio-Pause im Hintergrund.
+- Nicht akustisch geprüft: Lautstärke-Balance und ob die Profile
+  auf Handy-Lautsprecher/Kopfhörern angenehm wirken.
+
+### Performance
+
+- `@react-three/drei` wird nicht mehr importiert: OrbitControls war
+  die einzige Nutzung und kommt jetzt direkt aus
+  `three/examples` (imperativ erzeugt, Listener-Cleanup bei
+  Unmount, gleiche Grenzen/Gesten). Die Dependency steht noch in
+  `package.json` und kann beim nächsten Lockfile-Update entfernt
+  werden.
+- Canvas ohne Alpha-/Stencil-Buffer (Szene rendert opak).
+- Kleine Render-Einsparungen: Aufgaben-Zähler und
+  Verbrauchsgegenstand memoisiert, Herb-Timer ohne
+  Gleichstand-Re-Renders, Audio-Intervall pausiert im Hintergrund.
+- Bewusst nicht angefasst: pauschale Qualitätsreduzierung,
+  Schatten-/Partikel-Reduktion ohne Gerätemessung, Draw Calls
+  (nur über das Perf-Overlay auf dem Gerät bezifferbar).

@@ -40,7 +40,7 @@ export function HudHousePanel() {
     <>
             {/* Garden House Interior Customizer Card */}
             {playerInsideGardenHouse && houseCustomizerOpen && (
-              <div className="pointer-events-auto relative z-30 flex w-[calc(100vw-1.75rem)] max-w-md flex-col gap-2.5 rounded-2xl border border-[#26332b]/15 bg-[#f6f4ee]/98 p-3.5 shadow-lg">
+              <div className="pointer-events-auto relative z-30 flex hud-context-panel w-full max-w-md flex-col gap-2.5 rounded-2xl border border-[#26332b]/15 bg-[#f6f4ee]/98 p-3.5 shadow-lg">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <h2 className="font-display text-base font-semibold text-[#1f2e24]">
@@ -182,7 +182,7 @@ export function HudHousePanel() {
               !hasActiveMemory &&
               !hasActiveCustomMoment &&
               !hasActiveSurprise && (
-                <div className="pointer-events-auto relative z-30 flex w-[calc(100vw-1.75rem)] max-w-md flex-col gap-2.5 rounded-2xl border border-[#26332b]/15 bg-[#f6f4ee]/98 px-3.5 py-3 shadow-md backdrop-blur-sm">
+                <div className="pointer-events-auto relative z-30 flex hud-context-panel w-full max-w-md flex-col gap-2.5 rounded-2xl border border-[#26332b]/15 bg-[#f6f4ee]/98 px-3.5 py-3 shadow-md backdrop-blur-sm">
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="flex items-center gap-2.5">
                       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#e7efe4] text-[#3b6b4c]">

@@ -200,3 +200,32 @@ export function getSpatialAudio(
     occlusion,
   };
 }
+
+/**
+ * Stereo-Pan einer Quelle relativ zur Blickrichtung des Hörers
+ * (-1 links .. 1 rechts). `listenerYawRad` folgt der Figuren-Konvention
+ * (Blickvektor = sin(yaw), cos(yaw) in XZ). Quelle direkt ahead → 0,
+ * rechts → positiv, hinter dem Hörer gedämpft Richtung Mitte.
+ */
+export function getStereoPan(
+  sourceX: number,
+  sourceZ: number,
+  listenerX: number,
+  listenerZ: number,
+  listenerYawRad: number,
+): number {
+  const dx = sourceX - listenerX;
+  const dz = sourceZ - listenerZ;
+  const dist = Math.hypot(dx, dz);
+  if (dist < 0.001 || !Number.isFinite(listenerYawRad)) return 0;
+  const fwdX = Math.sin(listenerYawRad);
+  const fwdZ = Math.cos(listenerYawRad);
+  // Rechtsvektor der Figur (Modell blickt bei yaw=0 nach +Z, rechte
+  // Hand dann nach -X): R_y(yaw) auf (-1, 0).
+  const rightX = -Math.cos(listenerYawRad);
+  const rightZ = Math.sin(listenerYawRad);
+  const rightAmount = (dx * rightX + dz * rightZ) / dist;
+  const forwardAmount = (dx * fwdX + dz * fwdZ) / dist;
+  const behindDamp = forwardAmount < 0 ? 0.55 : 1;
+  return Math.min(1, Math.max(-1, rightAmount * behindDamp));
+}

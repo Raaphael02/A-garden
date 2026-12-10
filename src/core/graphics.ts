@@ -70,6 +70,18 @@ export interface GraphicsQualityProfile {
   /** PCF-Soft-Radius; nur wirksam mit PCFSoftShadowMap. */
   shadowRadius: number;
   shadowNormalBias: number;
+  /**
+   * Halbe Kantenlänge der (der Spielfigur folgenden) Schattenkamera
+   * in Metern. Enger als die früheren festen ±20 m um den Ursprung:
+   * schärfere Schatten (kleinere Texel) bei gleicher Map-Größe.
+   */
+  shadowCameraExtent: number;
+  /**
+   * Opazität der Blob-Kontaktschatten. Low hat keine echten
+   * Schatten, dort trägt der Blob die Bodenhaftung allein und ist
+   * entsprechend stärker; High ergänzt nur den Bodenkontakt.
+   */
+  contactShadowOpacity: number;
   /** Anteil der instanzierten Vegetation, der gezeichnet wird. */
   vegetationDensityScale: number;
   /** Halme pro instanziertem Grasbüschel (Geometrie-Detail). */
@@ -96,6 +108,8 @@ export function resolveGraphicsQualityProfile(
       shadowMapSize: Math.min(1024, capabilities.shadowMapSize),
       shadowRadius: 2.4,
       shadowNormalBias: 0.03,
+      shadowCameraExtent: 15,
+      contactShadowOpacity: 0.44,
       vegetationDensityScale: 0.5,
       grassBladesPerCluster: 5,
       textureAnisotropy: 4,
@@ -110,6 +124,10 @@ export function resolveGraphicsQualityProfile(
       shadowMapSize: capabilities.shadowMapSize,
       shadowRadius: 3.2,
       shadowNormalBias: 0.024,
+      // Mobil: 1024er-Map auf ±15 m statt ±20 m = ~33 % feinere
+      // Texel, ohne einen Byte mehr Shadow-Map-Speicher.
+      shadowCameraExtent: 15,
+      contactShadowOpacity: 0.34,
       vegetationDensityScale: 0.55,
       grassBladesPerCluster: 5,
       textureAnisotropy: 4,
@@ -126,6 +144,8 @@ export function resolveGraphicsQualityProfile(
     // ohne Panning-Artefakte auf den glatteren organischen Formen.
     shadowRadius: 4.6,
     shadowNormalBias: 0.032,
+    shadowCameraExtent: 16,
+    contactShadowOpacity: 0.27,
     vegetationDensityScale: 1,
     grassBladesPerCluster: 7,
     textureAnisotropy: 8,

@@ -6,10 +6,20 @@
 }
 
 @layer base {
+  :root {
+    /* Safe-Areas (Notch/Home-Indikator) zentral, damit HUD, Touch-
+       Controls und Modals dieselben Ränder respektieren. */
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+  }
+
   html,
   body,
   #root {
     height: 100%;
+    height: 100dvh;
     width: 100%;
     margin: 0;
     padding: 0;
@@ -20,10 +30,107 @@
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
   }
+
+  /*
+   * Touch-Ziele: Auf Geräten mit grobem Zeiger ist jedes Bedienelement
+   * mindestens 44×44 px groß (Daumen-Erreichbarkeit), unabhängig von
+   * der kompakten visuellen Gestaltung. Maus-Geräte bleiben unverändert
+   * dicht. Ausnahmen sind reine Farb-/Bildflächen mit eigener Größe
+   * über .touch-target-exempt.
+   */
+  @media (pointer: coarse) {
+    button:not(.touch-target-exempt),
+    [role="button"]:not(.touch-target-exempt),
+    input[type="range"] {
+      min-height: 44px;
+      min-width: 44px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
 }
 
 .canvas-touch-surface {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/*
+ * HUD-Rahmen: kompakte Ränder im Hochformat, Safe-Area immer dazu.
+ * Die Spielwelt bleibt in der Mitte frei; Leisten sitzen an den Rändern.
+ */
+.garden-hud-shell {
+  padding-top: calc(var(--safe-top) + 0.5rem);
+  padding-right: calc(var(--safe-right) + 0.5rem);
+  padding-bottom: calc(var(--safe-bottom) + 0.5rem);
+  padding-left: calc(var(--safe-left) + 0.5rem);
+}
+
+@media (orientation: landscape) {
+  .garden-hud-shell {
+    padding-top: calc(var(--safe-top) + 0.625rem);
+    padding-right: calc(var(--safe-right) + 0.75rem);
+    padding-bottom: calc(var(--safe-bottom) + 0.625rem);
+    padding-left: calc(var(--safe-left) + 0.75rem);
+  }
+}
+
+@media (min-width: 640px) and (min-height: 501px) {
+  .garden-hud-shell {
+    padding-top: calc(var(--safe-top) + 1.25rem);
+    padding-right: calc(var(--safe-right) + 1.5rem);
+    padding-bottom: calc(var(--safe-bottom) + 1.25rem);
+    padding-left: calc(var(--safe-left) + 1.5rem);
+  }
+}
+
+/*
+ * Kontext-Panels (Pflanze/Deko/Haus/Karten): im Hochformat als
+ * höhenbegrenztes Bottom-Sheet, damit sie nie die Bildmitte füllen;
+ * im Querformat darf mehr Höhe genutzt werden. Scrollen im Panel
+ * statt Wachsen über den Bildschirm.
+ */
+.hud-context-panel {
+  max-height: 42dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+@media (orientation: landscape) {
+  .hud-context-panel {
+    max-height: 58dvh;
+  }
+}
+
+@media (min-width: 640px) and (orientation: portrait) {
+  .hud-context-panel {
+    max-height: 46dvh;
+  }
+}
+
+/* Horizontale Auswahlleisten ohne sichtbare Scrollbar (Touch-Wischen). */
+.scrollbar-none {
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* Modal-Rahmen mit Safe-Area-Abstand zu allen Kanten. */
+.modal-safe-padding {
+  padding-top: calc(var(--safe-top) + 0.75rem);
+  padding-right: calc(var(--safe-right) + 0.75rem);
+  padding-bottom: calc(var(--safe-bottom) + 0.75rem);
+  padding-left: calc(var(--safe-left) + 0.75rem);
 }

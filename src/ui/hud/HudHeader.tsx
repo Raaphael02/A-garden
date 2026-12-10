@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Camera,
@@ -14,6 +14,7 @@ import {
   Map as MapIcon,
   Maximize,
   Moon,
+  MoreHorizontal,
   RotateCcw,
   Sparkles,
   Sun,
@@ -27,12 +28,19 @@ import { getGardenArea } from '../../world/areasCatalog';
 import { HudAreasPanel } from './HudAreasPanel';
 import { HudAtmospherePanel } from './HudAtmospherePanel';
 import { HudStatusChips } from './HudStatusChips';
+import { useHudLayout } from '../responsiveLayout';
 
 /** Kopfbereich: Marke, Bereichs-/Atmosphären-Panels und Schnellzugriffe (Karte, Buch, Foto, Kamera). */
 export function HudHeader() {
   const [atmosphereOpen, setAtmosphereOpen] = useState(false);
   const [areasOpen, setAreasOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const { isPortraitCompact } = useHudLayout();
+  // Schmales Hochformat: sekundäre Aktionen (Kamera, Reset, Vollbild,
+  // Ausblenden) erst auf Wunsch – die Welt bleibt im Mittelpunkt,
+  // statt dass acht Schaltflächen die ganze Breite belegen.
   const hudVisible = useGameStore((state) => state.hudVisible);
+  const showSecondary = !isPortraitCompact || moreOpen || !hudVisible;
   const currentArea = useGameStore((state) => state.currentArea);
   const cameraMode = useGameStore((state) => state.cameraMode);
   const timeOfDay = useGameStore((state) => state.timeOfDay);
@@ -70,7 +78,10 @@ export function HudHeader() {
                     : timeOfDay === 'golden'
                       ? Sunset
                       : Sun;
-  const readyTasksCount = countReadyTasks(gardenSave);
+  const readyTasksCount = useMemo(
+    () => countReadyTasks(gardenSave),
+    [gardenSave],
+  );
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -98,13 +109,13 @@ export function HudHeader() {
         <header className="flex flex-col gap-2">
           <div className="flex items-start justify-between gap-2">
             <div
-              className={`rounded-2xl border border-[#26332b]/10 bg-[#f6f4ee]/92 px-3 py-1.5 shadow-sm transition-opacity duration-200 sm:px-3.5 sm:py-2 ${
+              className={`shrink-0 rounded-2xl border border-[#26332b]/10 bg-[#f6f4ee]/92 px-2.5 py-1 shadow-sm transition-opacity duration-200 sm:px-3.5 sm:py-2 ${
                 hudVisible
                   ? 'pointer-events-auto opacity-100'
                   : 'pointer-events-none opacity-0'
               }`}
             >
-              <h1 className="font-display text-base font-semibold tracking-tight text-[#1f2e24] sm:text-xl">
+              <h1 className="font-display text-sm font-semibold tracking-tight text-[#1f2e24] sm:text-xl">
                 A Garden for You
               </h1>
               <button
@@ -117,8 +128,8 @@ export function HudHeader() {
                 aria-label="Gartenbereiche öffnen"
                 className="mt-0.5 flex min-h-[28px] items-center gap-1 rounded-lg px-1 -ml-1 text-left text-[11px] font-medium text-[#3b5243] transition-colors hover:bg-[#e6ece4] sm:text-xs"
               >
-                <span>Für Vanessa</span>
-                <span aria-hidden="true">·</span>
+                <span className="portrait:max-sm:hidden">Für Vanessa</span>
+                <span aria-hidden="true" className="portrait:max-sm:hidden">·</span>
                 <span className="font-semibold text-[#2b5239]">
                   {currentAreaDef.shortName}
                 </span>
@@ -131,7 +142,7 @@ export function HudHeader() {
               </button>
             </div>
 
-            <div className="pointer-events-auto flex items-center gap-0.5 rounded-2xl border border-[#26332b]/10 bg-[#f6f4ee]/95 p-1 shadow-sm sm:gap-1">
+            <div className="pointer-events-auto flex max-w-[62dvw] flex-wrap items-center justify-end gap-0.5 rounded-2xl border border-[#26332b]/10 bg-[#f6f4ee]/95 p-1 shadow-sm sm:max-w-none sm:gap-1">
               {hudVisible && (
                 <>
                   <button
@@ -142,7 +153,7 @@ export function HudHeader() {
                     }}
                     aria-label="Tageszeit und Wetter"
                     title="Tageszeit & Wetter"
-                    className={`flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl transition-colors sm:min-h-[44px] sm:min-w-[44px] ${
+                    className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl transition-colors sm:min-h-[44px] sm:min-w-[44px] ${
                       atmosphereOpen
                         ? 'bg-[#3b6b4c] text-white'
                         : 'text-[#26332b] hover:bg-[#e6ece4]'
@@ -160,7 +171,7 @@ export function HudHeader() {
                     }}
                     aria-label="Gartenkarte und Schnellreise öffnen"
                     title="Gartenkarte & Teleport (M)"
-                    className={`flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-1.5 text-xs font-medium transition-colors active:scale-[0.98] sm:min-h-[44px] sm:min-w-[44px] sm:px-3 sm:text-sm ${
+                    className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-1.5 text-xs font-medium transition-colors active:scale-[0.98] sm:min-h-[44px] sm:min-w-[44px] sm:px-3 sm:text-sm ${
                       teleportMapOpen
                         ? 'bg-[#3b6b4c] text-white'
                         : 'text-[#26332b] hover:bg-[#e6ece4]'
@@ -179,7 +190,7 @@ export function HudHeader() {
                     }}
                     aria-label="Gartenbuch öffnen"
                     title="Gartenbuch"
-                    className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-1.5 text-xs font-medium text-[#26332b] transition-colors hover:bg-[#e6ece4] active:scale-[0.98] sm:min-h-[44px] sm:min-w-[44px] sm:px-3 sm:text-sm"
+                    className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-1.5 text-xs font-medium text-[#26332b] transition-colors hover:bg-[#e6ece4] active:scale-[0.98] sm:min-h-[44px] sm:min-w-[44px] sm:px-3 sm:text-sm"
                   >
                     <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span className="hidden sm:inline">Buch</span>
@@ -199,12 +210,31 @@ export function HudHeader() {
                     }}
                     aria-label="Fotomodus öffnen"
                     title="Fotomodus"
-                    className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-1.5 text-xs font-medium text-[#26332b] transition-colors hover:bg-[#e6ece4] active:scale-[0.98] sm:min-h-[44px] sm:min-w-[44px] sm:px-3 sm:text-sm"
+                    className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-1.5 text-xs font-medium text-[#26332b] transition-colors hover:bg-[#e6ece4] active:scale-[0.98] sm:min-h-[44px] sm:min-w-[44px] sm:px-3 sm:text-sm"
                   >
                     <Camera className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span className="hidden md:inline">Foto</span>
                   </button>
 
+                  {isPortraitCompact && (
+                    <button
+                      type="button"
+                      onClick={() => setMoreOpen((open) => !open)}
+                      aria-expanded={moreOpen}
+                      aria-label="Weitere Aktionen"
+                      title="Weitere Aktionen"
+                      className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl transition-colors ${
+                        moreOpen
+                          ? 'bg-[#3b6b4c] text-white'
+                          : 'text-[#26332b] hover:bg-[#e6ece4]'
+                      }`}
+                    >
+                      <MoreHorizontal className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    </button>
+                  )}
+
+                  {showSecondary && (
+                    <>
                   <button
                     type="button"
                     onClick={toggleCameraMode}
@@ -218,7 +248,7 @@ export function HudHeader() {
                         ? 'Freie Kamera (V)'
                         : 'Spielfigur-Kamera (V)'
                     }
-                    className={`flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-1.5 text-xs font-medium transition-colors sm:min-h-[44px] sm:min-w-[44px] sm:px-2.5 sm:text-sm ${
+                    className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-1.5 text-xs font-medium transition-colors sm:min-h-[44px] sm:min-w-[44px] sm:px-2.5 sm:text-sm ${
                       cameraMode === 'free'
                         ? 'bg-[#3b6b4c] text-white'
                         : 'text-[#26332b] hover:bg-[#e6ece4]'
@@ -249,13 +279,17 @@ export function HudHeader() {
                         ? 'Kamera hinter Figur ausrichten'
                         : 'Kamera zurücksetzen'
                     }
-                    className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl text-[#26332b] transition-colors hover:bg-[#e6ece4] active:scale-[0.98] sm:min-h-[44px] sm:min-w-[44px]"
+                    className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-[#26332b] transition-colors hover:bg-[#e6ece4] active:scale-[0.98] sm:min-h-[44px] sm:min-w-[44px]"
                   >
                     <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
                   </button>
+                    </>
+                  )}
                 </>
               )}
 
+              {showSecondary && (
+                <>
               <button
                 type="button"
                 onClick={async () => {
@@ -265,6 +299,7 @@ export function HudHeader() {
                         await document.documentElement.requestFullscreen();
                       }
                       if (
+                        window.innerWidth > window.innerHeight &&
                         'orientation' in screen &&
                         'lock' in
                           (
@@ -286,9 +321,9 @@ export function HudHeader() {
                     // Non-blocking
                   }
                 }}
-                aria-label="Vollbild-Querformat"
-                title="Vollbild / Querformat"
-                className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl text-[#26332b] transition-colors hover:bg-[#e6ece4] active:scale-[0.98] sm:min-h-[44px] sm:min-w-[44px]"
+                aria-label="Vollbild"
+                title="Vollbild"
+                className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-[#26332b] transition-colors hover:bg-[#e6ece4] active:scale-[0.98] sm:min-h-[44px] sm:min-w-[44px]"
               >
                 <Maximize className="h-4 w-4 shrink-0" aria-hidden="true" />
               </button>
@@ -302,7 +337,7 @@ export function HudHeader() {
                 }}
                 aria-label={hudVisible ? 'Oberfläche ausblenden' : 'Oberfläche einblenden'}
                 title={hudVisible ? 'Ansicht frei' : 'Menü zeigen'}
-                className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-1.5 text-xs font-medium text-[#3b5243] transition-colors hover:bg-[#e6ece4] active:scale-[0.98] sm:min-h-[44px] sm:min-w-[44px] sm:px-2.5 sm:text-sm"
+                className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-1.5 text-xs font-medium text-[#3b5243] transition-colors hover:bg-[#e6ece4] active:scale-[0.98] sm:min-h-[44px] sm:min-w-[44px] sm:px-2.5 sm:text-sm"
               >
                 {hudVisible ? (
                   <EyeOff className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -313,6 +348,8 @@ export function HudHeader() {
                   </>
                 )}
               </button>
+                </>
+              )}
             </div>
           </div>
           {hudVisible && areasOpen && (

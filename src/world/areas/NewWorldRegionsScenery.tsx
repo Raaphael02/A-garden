@@ -10,6 +10,10 @@ import {
   resolveAtmosphereFrame,
 } from '../atmosphereCatalog';
 import {
+  lanternPointLightIntensity,
+  scaledLanternEmissive,
+} from '../lightingCalibration';
+import {
   evalWhisperingBrookWaterfallCascade,
   getAreaHeight,
   getWhisperingBrookBridgeDeckY,
@@ -168,8 +172,8 @@ export function SunlitGladeScenery() {
     );
     resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, elapsed, atmosphereState);
     const glow = Math.max(0.28, atmosphereState.lanternGlowFactor);
-    if (lanternMatRef.current) lanternMatRef.current.emissiveIntensity = 1.55 * glow;
-    if (lanternLightRef.current) lanternLightRef.current.intensity = 1.0 * glow;
+    if (lanternMatRef.current) lanternMatRef.current.emissiveIntensity = scaledLanternEmissive(1.55, glow);
+    if (lanternLightRef.current) lanternLightRef.current.intensity = lanternPointLightIntensity(glow);
   });
 
   const overlookY = SUNLIT_GLADE_OVERLOOK_HEIGHT + 0.08;
@@ -256,6 +260,8 @@ export function SunlitGladeScenery() {
                 normalMap={foliageTex.normalMap}
                 normalScale={SHARED_FOLIAGE_N}
                 roughnessMap={foliageTex.roughnessMap}
+                aoMap={foliageTex.aoMap}
+                aoMapIntensity={0.45}
                 roughness={0.8}
                 sheen={0.32}
                 sheenColor="#d4efaa"
@@ -1063,6 +1069,8 @@ export function WhisperingBrookScenery() {
         normalMap: stoneTex.normalMap,
         normalScale: SHARED_STONE_N,
         roughnessMap: stoneTex.roughnessMap,
+        aoMap: stoneTex.aoMap,
+        aoMapIntensity: 0.45,
         roughness: 0.86,
       }),
     [stoneTex],
@@ -1769,7 +1777,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
     );
     resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, atmosphereElapsed, atmosphereState);
     const glow = Math.max(0.3, atmosphereState.lanternGlowFactor);
-    if (lanternMatRef.current) lanternMatRef.current.emissiveIntensity = 1.6 * glow;
+    if (lanternMatRef.current) lanternMatRef.current.emissiveIntensity = scaledLanternEmissive(1.6, glow);
   });
 
   return (
@@ -2142,6 +2150,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
                 normalMap={stoneTex.normalMap}
                 normalScale={SHARED_STONE_N}
                 roughnessMap={stoneTex.roughnessMap}
+                aoMap={stoneTex.aoMap}
+                aoMapIntensity={0.45}
                 roughness={0.9}
               />
             </mesh>
@@ -2259,6 +2269,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               normalMap={stoneTex.normalMap}
               normalScale={SHARED_STONE_N}
               roughnessMap={stoneTex.roughnessMap}
+              aoMap={stoneTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.92}
             />
           </mesh>
@@ -2276,6 +2288,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               normalMap={stoneTex.normalMap}
               normalScale={SHARED_STONE_N}
               roughnessMap={stoneTex.roughnessMap}
+              aoMap={stoneTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.92}
             />
           </mesh>
@@ -2293,6 +2307,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               normalMap={stoneTex.normalMap}
               normalScale={SHARED_STONE_N}
               roughnessMap={stoneTex.roughnessMap}
+              aoMap={stoneTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.92}
             />
           </mesh>
@@ -2335,6 +2351,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
                 normalMap={stoneTex.normalMap}
                 normalScale={SHARED_STONE_N}
                 roughnessMap={stoneTex.roughnessMap}
+                aoMap={stoneTex.aoMap}
+                aoMapIntensity={0.45}
                 roughness={0.91}
               />
             </mesh>
@@ -2355,6 +2373,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               normalMap={stoneTex.normalMap}
               normalScale={SHARED_STONE_N}
               roughnessMap={stoneTex.roughnessMap}
+              aoMap={stoneTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.86}
             />
           </mesh>
@@ -2374,6 +2394,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               normalMap={stoneTex.normalMap}
               normalScale={SHARED_STONE_N}
               roughnessMap={stoneTex.roughnessMap}
+              aoMap={stoneTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.86}
             />
           </mesh>
@@ -2393,6 +2415,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               normalMap={stoneTex.normalMap}
               normalScale={SHARED_STONE_N}
               roughnessMap={stoneTex.roughnessMap}
+              aoMap={stoneTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.84}
             />
           </mesh>
@@ -2412,6 +2436,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               normalMap={stoneTex.normalMap}
               normalScale={SHARED_STONE_N}
               roughnessMap={stoneTex.roughnessMap}
+              aoMap={stoneTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.92}
             />
           </mesh>
@@ -2429,6 +2455,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               normalMap={stoneTex.normalMap}
               normalScale={SHARED_STONE_N}
               roughnessMap={stoneTex.roughnessMap}
+              aoMap={stoneTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.92}
             />
           </mesh>
@@ -2475,6 +2503,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               normalMap={stoneTex.normalMap}
               normalScale={SHARED_STONE_N}
               roughnessMap={stoneTex.roughnessMap}
+              aoMap={stoneTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.92}
             />
           </mesh>
@@ -2491,6 +2521,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               normalMap={stoneTex.normalMap}
               normalScale={SHARED_STONE_N}
               roughnessMap={stoneTex.roughnessMap}
+              aoMap={stoneTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.92}
             />
           </mesh>
@@ -2573,6 +2605,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
                 normalMap={barkTex.normalMap}
                 normalScale={SHARED_BARK_N}
                 roughnessMap={barkTex.roughnessMap}
+                aoMap={barkTex.aoMap}
+                aoMapIntensity={0.45}
                 roughness={0.92}
               />
             </mesh>
@@ -2584,6 +2618,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
                 normalMap={foliageTex.normalMap}
                 normalScale={SHARED_FOLIAGE_N}
                 roughnessMap={foliageTex.roughnessMap}
+                aoMap={foliageTex.aoMap}
+                aoMapIntensity={0.45}
                 roughness={0.82}
                 sheen={0.28}
                 sheenColor="#b4dc94"

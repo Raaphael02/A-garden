@@ -37,10 +37,18 @@ export function HudStatusChips() {
         setHerbTimerState(null);
         return;
       }
-      setHerbTimerState({
+      const next = {
         remainingSec: Math.ceil(remainingMs / 1000),
         pct: Math.round((remainingMs / total) * 100),
-      });
+      };
+      // Kein Re-Render, wenn sich die Anzeige nicht geändert hat.
+      setHerbTimerState((prev) =>
+        prev &&
+        prev.remainingSec === next.remainingSec &&
+        prev.pct === next.pct
+          ? prev
+          : next,
+      );
     };
     update();
     const timer = window.setInterval(update, 500);
@@ -49,7 +57,7 @@ export function HudStatusChips() {
   return (
     <>
           {hudVisible && actionFeedback && (
-            <div className="self-center rounded-xl border border-[#26332b]/10 bg-[#f6f4ee]/95 px-3.5 py-1.5 text-xs font-medium text-[#26332b] shadow-sm">
+            <div className="self-center max-w-full rounded-xl border border-[#26332b]/10 bg-[#f6f4ee]/95 px-3 py-1.5 text-center text-xs font-medium text-[#26332b] shadow-sm">
               {actionFeedback}
             </div>
           )}

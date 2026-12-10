@@ -7,9 +7,14 @@ import {
   playGentleSurpriseSound,
   playHerbGatherSound,
   playPaperRustleSound,
+  playSpatialSpringSound,
   playWaterMechanismSound,
   playWoodenLatchSound,
 } from '../audio/gentleSounds';
+import {
+  getSpatialAudio,
+  getStereoPan,
+} from '../audio/acousticSimulation';
 import {
   INTERACTIVE_GATHER_SPOTS,
   INTERACTIVE_INSPECTABLES,
@@ -18,7 +23,9 @@ import {
   INTERACTIVE_OPENABLES,
   INTERACTIVE_PICKUPS,
   INTERACTIVE_PLACE_SPOTS,
+  isRepeatableMechanism,
   resolvePropWorldY,
+  shouldPlayCrystalToneOnToggle,
 } from '../world/props/worldInteractionCatalog';
 import {
   PAPER_BOAT_SPECS,
@@ -156,16 +163,40 @@ export const createWorldInteractionSlice: GameStateSlice<
     if (!def) return;
     set((prev) => {
       const current = Boolean(prev.activatedMechanisms[mechanismId]);
-      const next = def.kind === 'wind-harp' || def.kind === 'moon-fountain' || def.kind === 'water-touch' ? true : !current;
-      if (def.soundKind === 'water') {
+      const next = isRepeatableMechanism(def) ? true : !current;
+      if (def.kind === 'moon-well') {
+        // Quelle: räumliches Rinnsal von der Austrittsstelle her,
+        // nicht der generische Wasser-Klang aus der Mitte.
+        const spatial = getSpatialAudio(
+          def.x,
+          def.z,
+          characterMotionState.x,
+          characterMotionState.z,
+          [],
+          1.6,
+          12,
+        );
+        playSpatialSpringSound({
+          pan: getStereoPan(
+            def.x,
+            def.z,
+            characterMotionState.x,
+            characterMotionState.z,
+            characterMotionState.yaw,
+          ),
+          gain: spatial.gain,
+          lowpassHz: spatial.lowpassHz,
+        });
+      } else if (def.soundKind === 'water') {
         playWaterMechanismSound();
       } else if (def.soundKind === 'harp') {
         playAeolianHarpSound();
-      } else if (def.soundKind === 'crystal') {
+      } else if (shouldPlayCrystalToneOnToggle(def, next)) {
+        // Kristalllicht dimmen / Kristallklang beenden bleibt still.
         playCrystalResonanceSound(def.crystalIndex ?? 0);
       } else if (def.soundKind === 'latch') {
         playWoodenLatchSound(next);
-      } else {
+      } else if (def.soundKind !== 'crystal') {
         playGentleSurpriseSound('wind-bell');
       }
 
@@ -180,7 +211,12 @@ export const createWorldInteractionSlice: GameStateSlice<
           [mechanismId]: next,
         },
         worldInteractionRevision: prev.worldInteractionRevision + 1,
-        actionFeedback: next ? def.feedbackOn : (def.feedbackOff ?? def.feedbackOn),
+        actionFeedback:
+          current && next && def.feedbackRepeat
+            ? def.feedbackRepeat
+            : next
+              ? def.feedbackOn
+              : (def.feedbackOff ?? def.feedbackOn),
       };
     });
   },

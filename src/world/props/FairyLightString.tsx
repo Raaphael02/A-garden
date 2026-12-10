@@ -9,6 +9,7 @@ import {
   getEffectiveAtmosphereModes,
   getLanternGlowFactor,
 } from '../atmosphereCatalog';
+import { fairyBulbEmissiveIntensity } from '../lightingCalibration';
 import { resolveWindForStoreState } from '../windSystem';
 
 export interface FairyLightStringProps {
@@ -236,9 +237,14 @@ export function FairyLightString({
     _emissiveColor.set(palette.emissive);
     bulbMat.color.lerp(_color, 0.2);
     bulbMat.emissive.lerp(_emissiveColor, 0.2);
-    bulbMat.emissiveIntensity = isEnabled
-      ? (0.48 + glow * 1.95) * brightness * twinkle
-      : 0.02;
+    // Gedeckelt + komprimierte Nutzer-Helligkeit: vorher bis ~6,7
+    // Emissive (Bloom-Hof statt Lichtpunkt), siehe lightingCalibration.
+    bulbMat.emissiveIntensity = fairyBulbEmissiveIntensity({
+      glowFactor: glow,
+      rawBrightness: brightness,
+      twinkle,
+      enabled: isEnabled,
+    });
 
     // Gentle wind-synchronized sway along cord & bulbs (zero GC allocations)
     const wind = resolveWindForStoreState(storeState, atmosphereElapsed);

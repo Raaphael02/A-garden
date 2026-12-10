@@ -12,6 +12,15 @@ import {
   getHiddenSidePathFeaturePosition,
   HIDDEN_SIDE_PATHS,
 } from '../hiddenSidePaths';
+import {
+  GREENHOUSE_VENT_POS,
+  GREENHOUSE_VENT_ROT_Y,
+  HAMMOCK_POS,
+  HAMMOCK_SEAT_YAW,
+  HAMMOCK_SEAT_Y_OFFSET,
+  EASEL_POS,
+  PULLEY_HOIST_POS,
+} from '../placementGeometry';
 
 export interface InteractiveLightDef {
   id: string;
@@ -76,6 +85,8 @@ export interface InteractiveMechanismDef {
   crystalIndex?: number;
   feedbackOn: string;
   feedbackOff?: string;
+  /** Rückmeldung bei erneuter Auslösung, wenn der Mechanismus aktiv bleibt (z. B. Quelle). */
+  feedbackRepeat?: string;
   radius?: number;
   absoluteY?: number;
   /** Optional collider so solid fountains/pillars/mechanisms can't be walked through */
@@ -493,9 +504,11 @@ export const INTERACTIVE_OPENABLES: InteractiveOpenableDef[] = [
   {
     id: 'open-ghs-vent',
     areaId: 'greenhouse',
-    x: 0.1,
-    z: -6.85,
-    rotY: 0,
+    // In der Glaswand (Nordfeld), nicht freistehend davor:
+    // Position/Ausrichtung aus placementGeometry.
+    x: GREENHOUSE_VENT_POS.x,
+    z: GREENHOUSE_VENT_POS.z,
+    rotY: GREENHOUSE_VENT_ROT_Y,
     title: 'Gewächshaus-Lüftungsklappe',
     kind: 'vent',
     openLabel: 'Lüftungsklappe öffnen',
@@ -569,8 +582,8 @@ export const INTERACTIVE_MECHANISMS: InteractiveMechanismDef[] = [
   {
     id: 'mech-th-pulley',
     areaId: 'treehouse',
-    x: 2.85,
-    z: 2.45,
+    x: PULLEY_HOIST_POS.x,
+    z: PULLEY_HOIST_POS.z,
     title: 'Eichen-Seilwinde',
     actionLabel: 'Korb hinablassen / hochziehen',
     activeActionLabel: 'Korb wieder einholen',
@@ -614,8 +627,8 @@ export const INTERACTIVE_MECHANISMS: InteractiveMechanismDef[] = [
     x: -5.4,
     z: -5.4,
     title: 'Sternenpfeiler Nordwest',
-    actionLabel: 'Sternenkristall aktivieren',
-    activeActionLabel: 'Kristall dimmen',
+    actionLabel: 'Kristalllicht einschalten',
+    activeActionLabel: 'Kristalllicht dimmen',
     kind: 'rune-pillar',
     soundKind: 'crystal',
     crystalIndex: 0,
@@ -629,8 +642,8 @@ export const INTERACTIVE_MECHANISMS: InteractiveMechanismDef[] = [
     x: 5.4,
     z: 5.4,
     title: 'Sternenpfeiler Südost',
-    actionLabel: 'Sternenkristall aktivieren',
-    activeActionLabel: 'Kristall dimmen',
+    actionLabel: 'Kristalllicht einschalten',
+    activeActionLabel: 'Kristalllicht dimmen',
     kind: 'rune-pillar',
     soundKind: 'crystal',
     crystalIndex: 2,
@@ -659,13 +672,13 @@ export const INTERACTIVE_MECHANISMS: InteractiveMechanismDef[] = [
     areaId: 'secret-grove',
     x: 0.9,
     z: -1.45,
-    title: 'Heiliger Mondbrunnen',
-    actionLabel: 'Quelle erwecken',
-    activeActionLabel: 'Quelle beruhigen',
+    title: 'Kristallquelle der geheimen Lichtung',
+    actionLabel: 'Aus der Quelle trinken',
+    activeActionLabel: 'Erneut aus der Quelle trinken',
     kind: 'moon-well',
     soundKind: 'water',
-    feedbackOn: 'Die verborgene Kristallquelle pulsiert und lässt alle Seerosen blühen!',
-    feedbackOff: 'Der Mondbrunnen kehrt in sein stilles Schimmern zurück.',
+    feedbackOn: 'Klares Quellwasser rinnt über den Stein in deine Hände – die Quelle sprudelt kräftiger und die Seerosen öffnen sich.',
+    feedbackRepeat: 'Du trinkst noch einen Schluck; das Wasser schmeckt nach Moos und Mondlicht.',
   },
   {
     id: 'mech-sec-crystal-1',
@@ -673,12 +686,13 @@ export const INTERACTIVE_MECHANISMS: InteractiveMechanismDef[] = [
     x: -5.2,
     z: -2.2,
     title: 'Klangkristall (Quarz)',
-    actionLabel: 'Kristall berühren',
-    activeActionLabel: 'Klang beenden',
+    actionLabel: 'Kristallklang erklingen lassen',
+    activeActionLabel: 'Kristallklang beenden',
     kind: 'harmony-crystal',
     soundKind: 'crystal',
     crystalIndex: 0,
     feedbackOn: 'Ein heller Kristallton schwingt durch die geheime Lichtung.',
+    feedbackOff: 'Der Quarz-Kristallklang verklingt sanft über der Lichtung.',
     colliderRadius: 0.36,
   },
   {
@@ -687,12 +701,13 @@ export const INTERACTIVE_MECHANISMS: InteractiveMechanismDef[] = [
     x: 5.8,
     z: -4.2,
     title: 'Klangkristall (Amethyst)',
-    actionLabel: 'Kristall berühren',
-    activeActionLabel: 'Klang beenden',
+    actionLabel: 'Kristallklang erklingen lassen',
+    activeActionLabel: 'Kristallklang beenden',
     kind: 'harmony-crystal',
     soundKind: 'crystal',
     crystalIndex: 1,
     feedbackOn: 'Der violette Kristall antwortet in reiner Harmonie.',
+    feedbackOff: 'Der Amethyst-Kristallklang verklingt sanft über der Lichtung.',
     colliderRadius: 0.36,
   },
   {
@@ -701,12 +716,13 @@ export const INTERACTIVE_MECHANISMS: InteractiveMechanismDef[] = [
     x: 4.8,
     z: 3.4,
     title: 'Klangkristall (Smaragd)',
-    actionLabel: 'Kristall berühren',
-    activeActionLabel: 'Klang beenden',
+    actionLabel: 'Kristallklang erklingen lassen',
+    activeActionLabel: 'Kristallklang beenden',
     kind: 'harmony-crystal',
     soundKind: 'crystal',
     crystalIndex: 2,
     feedbackOn: 'Ein grüner Schimmer legt sich über das Moos rund um die Quelle.',
+    feedbackOff: 'Der Smaragd-Kristallklang verklingt sanft über der Lichtung.',
     colliderRadius: 0.36,
   },
   {
@@ -773,12 +789,14 @@ export const INTERACTIVE_SEATS: InteractiveSeatDef[] = [
   {
     id: 'seat-th-hammock',
     areaId: 'treehouse',
-    x: -1.75,
-    z: 0.75,
-    seatX: -1.75,
-    seatZ: 0.75,
-    seatYOffset: 0.54,
-    seatYaw: 0.35,
+    x: HAMMOCK_POS.x,
+    z: HAMMOCK_POS.z,
+    seatX: HAMMOCK_POS.x,
+    seatZ: HAMMOCK_POS.z,
+    // Sitzpunkt knapp über der durchhängenden Stoffmitte, Blick +X
+    // (seitlich in der Matte) — siehe placementGeometry.
+    seatYOffset: HAMMOCK_SEAT_Y_OFFSET,
+    seatYaw: HAMMOCK_SEAT_YAW,
     returnX: -0.75,
     returnZ: 0.85,
     title: 'Lesehängematte',
@@ -1247,8 +1265,8 @@ export const INTERACTIVE_INSPECTABLES: InteractiveInspectableDef[] = [
   {
     id: 'inspect-slg-easel',
     areaId: 'sunlit-glade',
-    x: -5.4,
-    z: 3.8,
+    x: EASEL_POS.x,
+    z: EASEL_POS.z,
     title: 'Künstler-Staffelei mit Aquarell',
     actionLabel: 'Gemälde betrachten',
     subtitle: 'Skizze einer Sommerwiese',
@@ -1323,4 +1341,53 @@ export function resolvePropWorldY(
     return options.absoluteY + (options.yOffset ?? 0);
   }
   return getAreaHeight(areaId, x, z) + (options?.yOffset ?? 0);
+}
+
+/**
+ * Kristall-Toggles sind zwei verschiedene Dinge und werden getrennt
+ * beschriftet/verdrahtet (Punkt 15):
+ * - `rune-pillar` = Kristall**licht** (Leuchten an/dimmen),
+ * - `harmony-crystal` = Kristall**klang** (Ton an/aus).
+ * Früher hießen beide sinngemäß „Kristall aus“/„Klang beenden“ und
+ * beim Ausschalten spielte trotzdem der Kristallton.
+ */
+export type MechanismToggleKind = 'crystal-light' | 'crystal-sound' | 'other';
+
+export function getMechanismToggleKind(
+  def: Pick<InteractiveMechanismDef, 'kind'>,
+): MechanismToggleKind {
+  if (def.kind === 'rune-pillar') return 'crystal-light';
+  if (def.kind === 'harmony-crystal') return 'crystal-sound';
+  return 'other';
+}
+
+/** Beschriftung passend zum aktuellen Zustand (einzige Quelle für HUD/Touch). */
+export function getMechanismActionLabel(
+  def: InteractiveMechanismDef,
+  isActive: boolean,
+): string {
+  return isActive && def.activeActionLabel ? def.activeActionLabel : def.actionLabel;
+}
+
+/**
+ * Ob beim Umschalten der Kristallton erklingen darf: nur beim
+ * Einschalten/Erklingenlassen, nie beim Dimmen oder Klang-Beenden.
+ */
+export function shouldPlayCrystalToneOnToggle(
+  def: Pick<InteractiveMechanismDef, 'kind' | 'soundKind'>,
+  nextActive: boolean,
+): boolean {
+  return def.soundKind === 'crystal' && nextActive;
+}
+
+/** Mechanismen, die aktiv bleiben und bei jedem Druck erneut wirken. */
+export function isRepeatableMechanism(
+  def: Pick<InteractiveMechanismDef, 'kind'>,
+): boolean {
+  return (
+    def.kind === 'wind-harp' ||
+    def.kind === 'moon-fountain' ||
+    def.kind === 'water-touch' ||
+    def.kind === 'moon-well'
+  );
 }

@@ -18,6 +18,7 @@ import {
   stepGroundWetness,
 } from './wildlifeActivity';
 import { AnimalCoatFlakes, AnimalEyes } from './animalDetail';
+import { ContactShadowDisc } from './ContactShadow';
 
 /**
  * Zusätzliche Ambient-Fauna, die Texte/Statuen bisher nur versprachen:
@@ -547,6 +548,7 @@ export function AmbientFauna() {
           }}
           visible={false}
         >
+          <ContactShadowDisc radius={0.075} stretchZ={1.5} y={0.004} />
           <mesh position={[0, 0.02, 0.01]} scale={[0.75, 0.45, 1.5]}>
             <sphereGeometry args={[0.045, 20, 14]} />
             <meshPhysicalMaterial color="#cbb59a" roughness={0.38} clearcoat={0.55} clearcoatRoughness={0.3} sheen={0.3} />

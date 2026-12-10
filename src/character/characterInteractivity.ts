@@ -58,6 +58,7 @@ import {
   INTERACTIVE_GATHER_SPOTS,
   INTERACTIVE_INSPECTABLES,
   INTERACTIVE_LIGHTS,
+  getMechanismActionLabel,
   INTERACTIVE_MECHANISMS,
   INTERACTIVE_OPENABLES,
   INTERACTIVE_PICKUPS,
@@ -864,7 +865,7 @@ function findNearestInteractiveTarget(
             kind: 'world-mechanism',
             id: mech.id,
             title: mech.title,
-            actionLabel: isActive && mech.activeActionLabel ? mech.activeActionLabel : mech.actionLabel,
+            actionLabel: getMechanismActionLabel(mech, isActive),
             distance: dist,
           };
         }

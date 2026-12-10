@@ -30,7 +30,7 @@ export function HudDecorationPanel() {
     <>
             {/* Selected Decoration Editor Card */}
             {activeTool === 'edit' && selectedDecoration && selectedDecorationDef && (
-              <div className="pointer-events-auto relative z-30 flex w-[calc(100vw-1.75rem)] max-w-md landscape:max-h-[58vh] overflow-y-auto flex-col gap-2.5 rounded-2xl border border-[#26332b]/15 bg-[#f6f4ee]/98 px-3.5 py-3 shadow-md backdrop-blur-sm">
+              <div className="pointer-events-auto relative z-30 flex hud-context-panel w-full max-w-md flex-col gap-2.5 rounded-2xl border border-[#26332b]/15 bg-[#f6f4ee]/98 px-3.5 py-3 shadow-md backdrop-blur-sm">
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <h2 className="font-display text-base font-semibold text-[#1f2e24]">

@@ -1,6 +1,10 @@
 /* eslint-disable react-hooks/immutability -- R3F scene component: three.js objects are created once (useMemo/refs) and mutated imperatively in useFrame. The React Compiler is not used; making this immutable would require rewriting the render loop. */
-import { useCallback, useEffect, useRef, type ComponentRef } from 'react';
-import { OrbitControls } from '@react-three/drei';
+import { useCallback, useEffect, useRef } from 'react';
+// Direkt aus three/examples statt @react-three/drei: OrbitControls war
+// die einzige drei-Nutzung im Projekt; der Umweg über drei/three-stdlib
+// kostete Bundle- und Parse-Zeit auf dem Handy ohne Mehrfunktion
+// (makeDefault wurde nirgends gelesen).
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
@@ -27,6 +31,7 @@ import {
   CAMERA_PRESETS,
   WORLD_PLAYABLE_RADIUS,
 } from './cameraPresets';
+import { cameraFovForAspect } from '../ui/responsiveLayout';
 
 interface GardenCameraProps {
   isSoftwareGl: boolean;
@@ -104,7 +109,7 @@ function computeBehindCharacterPose(
 }
 
 export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
-  const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
+  const controlsRef = useRef<OrbitControls | null>(null);
   const transitionActiveRef = useRef(false);
   const recenterActiveRef = useRef(false);
   const interiorGlideActiveRef = useRef(false);
@@ -119,7 +124,7 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
   const appliedObstructionScaleRef = useRef(1);
   const skyGazeLiftRef = useRef(0);
 
-  const { camera } = useThree();
+  const { camera, gl } = useThree();
   const currentArea = useGameStore((state) => state.currentArea);
   const cameraMode = useGameStore((state) => state.cameraMode);
   const photoModeActive = useGameStore((state) => state.photoModeActive);
@@ -159,6 +164,105 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
       presetId: state.activeCameraPreset,
     });
   }, [camera, persistCameraPose]);
+
+  const isFollowMode = cameraMode === 'character' && !photoModeActive;
+  const insideCottageFollow =
+    isFollowMode && currentArea === 'first-meadow' && playerInsideGardenHouse;
+  const insideTreehouseFollow = isFollowMode && currentArea === 'treehouse';
+
+  // OrbitControls imperativ erzeugen (früher drei-Komponente). Der
+  // Effekt steht vor dem Initial-Pose-Effekt, damit controlsRef dort
+  // bereits gesetzt ist; Cleanup entfernt alle DOM-Listener.
+  useEffect(() => {
+    const controls = new OrbitControls(camera, gl.domElement);
+    const initialTarget =
+      useGameStore.getState().savedCameraPose?.target ?? INITIAL_POSE.target;
+    controls.target.set(...initialTarget);
+    controls.enableDamping = !isSoftwareGl;
+    controls.dampingFactor = 0.08;
+    controls.rotateSpeed = 0.78;
+    controls.zoomSpeed = 0.85;
+    controls.panSpeed = 0.8;
+    controls.screenSpacePanning = false;
+    const onStart = () => {
+      if (transitionActiveRef.current) {
+        transitionActiveRef.current = false;
+        useGameStore.getState().clearCameraTransition();
+      }
+      recenterActiveRef.current = false;
+      interiorGlideActiveRef.current = false;
+      exteriorExitGlideRef.current = false;
+      const state = useGameStore.getState();
+      if (state.cameraMode !== 'character' && !state.photoModeActive) {
+        state.markCameraManualMove();
+      }
+    };
+    const onEnd = () => {
+      saveCurrentPose();
+    };
+    controls.addEventListener('start', onStart);
+    controls.addEventListener('end', onEnd);
+    controlsRef.current = controls;
+    controls.update();
+    return () => {
+      controls.removeEventListener('start', onStart);
+      controls.removeEventListener('end', onEnd);
+      controls.dispose();
+      if (controlsRef.current === controls) {
+        controlsRef.current = null;
+      }
+    };
+    // isSoftwareGl/saveCurrentPose sind stabil genug; Neuerzeugung nur
+    // bei Kamera/Canvas-Wechsel, sonst gingen Pose und Dämpfung verloren.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [camera, gl]);
+
+  // Modusabhängige Grenzen bei jedem Render synchronisieren (wie
+  // früher die JSX-Props der drei-Komponente).
+  useEffect(() => {
+    const controls = controlsRef.current;
+    if (!controls) return;
+    controls.enablePan = !isFollowMode;
+    controls.enableDamping = !isSoftwareGl;
+    controls.minDistance = photoModeActive
+      ? 1.5
+      : insideCottageFollow
+        ? gardenHouseFloor === 'attic'
+          ? 0.78
+          : 0.95
+        : isFollowMode
+          ? 2.2
+          : CAMERA_MIN_DISTANCE;
+    controls.maxDistance = photoModeActive
+      ? 28
+      : insideCottageFollow
+        ? gardenHouseFloor === 'attic'
+          ? 3.25
+          : 3.45
+        : insideTreehouseFollow
+          ? 8.5
+          : isFollowMode
+            ? 12.5
+            : CAMERA_MAX_DISTANCE;
+    controls.minPolarAngle = photoModeActive
+      ? 0.15
+      : insideCottageFollow
+        ? gardenHouseFloor === 'attic'
+          ? 0.56
+          : 0.42
+        : 0.25;
+    controls.maxPolarAngle = photoModeActive
+      ? Math.PI * 0.88
+      : insideCottageFollow
+        ? gardenHouseFloor === 'attic'
+          ? Math.PI * 0.58
+          : Math.PI / 2 - 0.06
+        : Math.PI * 0.88;
+    controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: isFollowMode ? THREE.TOUCH.DOLLY_ROTATE : THREE.TOUCH.DOLLY_PAN,
+    };
+  });
 
   // Set starting camera behind character or from saved free-camera pose
   useEffect(() => {
@@ -373,9 +477,14 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
         herbStrength > 0.005 && !state.photoModeActive
           ? Math.sin(elapsed * 0.62) * 1.45 * herbStrength
           : 0;
+      const baseFov = cameraFovForAspect(camera.aspect);
       const targetFov = state.photoModeActive
-        ? THREE.MathUtils.clamp(44 / Math.max(0.5, state.photoZoom), 24, 68)
-        : 44 + herbFovOffset;
+        ? THREE.MathUtils.clamp(
+            baseFov / Math.max(0.5, state.photoZoom),
+            24,
+            72,
+          )
+        : baseFov + herbFovOffset;
       if (Math.abs(camera.fov - targetFov) > 0.01) {
         camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 9.5, delta);
         camera.updateProjectionMatrix();
@@ -928,90 +1037,5 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
     }
   });
 
-  const isFollowMode = cameraMode === 'character' && !photoModeActive;
-  const insideCottageFollow =
-    isFollowMode && currentArea === 'first-meadow' && playerInsideGardenHouse;
-  const insideTreehouseFollow = isFollowMode && currentArea === 'treehouse';
-
-  return (
-    <OrbitControls
-      ref={controlsRef}
-      makeDefault
-      target={savedCameraPose?.target ?? INITIAL_POSE.target}
-      enablePan={!isFollowMode}
-      enableDamping={!isSoftwareGl}
-      dampingFactor={0.08}
-      rotateSpeed={0.78}
-      zoomSpeed={0.85}
-      panSpeed={0.8}
-      screenSpacePanning={false}
-      minDistance={
-        photoModeActive
-          ? 1.5
-          : insideCottageFollow
-            ? gardenHouseFloor === 'attic'
-              ? 0.78
-              : 0.95
-            : isFollowMode
-              ? 2.2
-              : CAMERA_MIN_DISTANCE
-      }
-      maxDistance={
-        photoModeActive
-          ? 28
-          : insideCottageFollow
-            ? gardenHouseFloor === 'attic'
-              ? 3.25
-              : 3.45
-            : insideTreehouseFollow
-              ? 8.5
-              : isFollowMode
-                ? 12.5
-                : CAMERA_MAX_DISTANCE
-      }
-      minPolarAngle={
-        photoModeActive
-          ? 0.15
-          : insideCottageFollow
-            ? gardenHouseFloor === 'attic'
-              ? 0.56
-              : 0.42
-            : 0.25
-      }
-      maxPolarAngle={
-        photoModeActive
-          ? Math.PI * 0.88
-          : insideCottageFollow
-            ? gardenHouseFloor === 'attic'
-              ? Math.PI * 0.58
-              : Math.PI / 2 - 0.06
-            : Math.PI * 0.88
-      }
-      touches={{
-        ONE: THREE.TOUCH.ROTATE,
-        TWO: isFollowMode ? THREE.TOUCH.DOLLY_ROTATE : THREE.TOUCH.DOLLY_PAN,
-      }}
-      onStart={() => {
-        if (transitionActiveRef.current) {
-          transitionActiveRef.current = false;
-          clearCameraTransition();
-        }
-        if (recenterActiveRef.current) {
-          recenterActiveRef.current = false;
-        }
-        if (interiorGlideActiveRef.current) {
-          interiorGlideActiveRef.current = false;
-        }
-        if (exteriorExitGlideRef.current) {
-          exteriorExitGlideRef.current = false;
-        }
-        if (!isFollowMode && !photoModeActive) {
-          markCameraManualMove();
-        }
-      }}
-      onEnd={() => {
-        saveCurrentPose();
-      }}
-    />
-  );
+  return null;
 }

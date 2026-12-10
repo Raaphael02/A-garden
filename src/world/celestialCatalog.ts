@@ -9,6 +9,9 @@ export interface CelestialConstellation {
   story: string;
   /** Approximate sky direction hint shown in the observatory view */
   azimuthLabel: string;
+  /** Echte Himmelskoordinate fürs Teleskop-Okular (0=Nord, 90=Ost). */
+  azimuthDeg: number;
+  altitudeDeg: number;
 }
 
 export const GARDEN_CONSTELLATIONS: CelestialConstellation[] = [
@@ -21,6 +24,8 @@ export const GARDEN_CONSTELLATIONS: CelestialConstellation[] = [
     story:
       'Sieben feine Lichtpunkte biegen sich wie ein junges Farnblatt nach Westen und weisen Nachtfaltern den Weg zurück zu den Blüten.',
     azimuthLabel: 'Nordwest · 58° Höhe',
+    azimuthDeg: 315,
+    altitudeDeg: 58,
   },
   {
     id: 'gartenlaterne',
@@ -31,6 +36,8 @@ export const GARDEN_CONSTELLATIONS: CelestialConstellation[] = [
     story:
       'Ein warm goldener Stern bildet die Flamme in einem Viereck aus blassblauen Ecksternen – alte Gärtner sagten, sie bewache späte Keimlinge.',
     azimuthLabel: 'Nordost · 44° Höhe',
+    azimuthDeg: 45,
+    altitudeDeg: 44,
   },
   {
     id: 'mondboot',
@@ -41,6 +48,8 @@ export const GARDEN_CONSTELLATIONS: CelestialConstellation[] = [
     story:
       'Eine geschwungene Kette aus fünf Sternen gleicht einem hölzernen Ruderboot, das lautlos durch das Sternenband der Milchstraße treibt.',
     azimuthLabel: 'Südost · 36° Höhe',
+    azimuthDeg: 135,
+    altitudeDeg: 36,
   },
   {
     id: 'taukrone',
@@ -51,6 +60,8 @@ export const GARDEN_CONSTELLATIONS: CelestialConstellation[] = [
     story:
       'Ein zarter Halbkreis über der Sternenterrasse, der nur in klaren Nächten vollständig funkelt und Morgentau ankündigt.',
     azimuthLabel: 'Zenit · 76° Höhe',
+    azimuthDeg: 20,
+    altitudeDeg: 76,
   },
   {
     id: 'bachschwan',
@@ -61,6 +72,8 @@ export const GARDEN_CONSTELLATIONS: CelestialConstellation[] = [
     story:
       'Ausgebreitete Sternenschwingen spannen sich mitten durch den Staubgraben der Milchstraße, genau über dem Wasser.',
     azimuthLabel: 'Nord · 62° Höhe',
+    azimuthDeg: 0,
+    altitudeDeg: 62,
   },
 ];
 

@@ -12,6 +12,7 @@ export type ProceduralSurfaceKind =
   | 'meadow'
   | 'moss'
   | 'earth'
+  | 'gravel'
   | 'metal'
   | 'water-normal';
 
@@ -849,6 +850,83 @@ function generateSurfaceBuffersBase(
     };
   }
 
+  if (kind === 'gravel') {
+    // Kiesweg: viele kleine, abgerundete Steinchen (Voronoi-Zellen
+    // mit Kuppen-Relief) in sandigen Fugen. Albedo bleibt ein warmer
+    // Multiplikator nahe 1, damit die Vertex-Farben des Wegs
+    // (Sand-Mitte, Moos-Rand) den Übergang ins Gras bestimmen; die
+    // Fugen sind relativ wärmer/dunkler als die Steinchen.
+    const macro = createTileableField(size, 4409, 5, 4);
+    const fine = createTileableField(size, 4513, 26, 4);
+    const rand = createPrng(4603);
+    const cellCount = 110;
+    const pts: Array<{ x: number; y: number; tint: number; warm: number }> = [];
+    for (let k = 0; k < cellCount; k++) {
+      pts.push({
+        x: rand(),
+        y: rand(),
+        tint: 0.8 + rand() * 0.3,
+        warm: rand(),
+      });
+    }
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        let d1 = 9;
+        let d2 = 9;
+        let best = pts[0];
+        for (let k = 0; k < cellCount; k++) {
+          const pt = pts[k];
+          let dx = Math.abs(u - pt.x);
+          let dy = Math.abs(v - pt.y);
+          if (dx > 0.5) dx = 1 - dx;
+          if (dy > 0.5) dy = 1 - dy;
+          // Leicht elliptische Steinchen statt perfekter Kreise.
+          const dist = Math.hypot(dx * 1.18, dy * 0.86);
+          if (dist < d1) {
+            d2 = d1;
+            d1 = dist;
+            best = pt;
+          } else if (dist < d2) {
+            d2 = dist;
+          }
+        }
+        const i = y * size + x;
+        const edgeDist = d2 - d1;
+        const pebble = THREE.MathUtils.smoothstep(edgeDist, 0.004, 0.03);
+        // Kuppe: in Zellmitte hoch, zur Fuge hin abfallend.
+        const dome = Math.max(0, 1 - d1 * 7.5);
+        const h = THREE.MathUtils.clamp(
+          pebble * (0.34 + dome * 0.42 + fine[i] * 0.16 + macro[i] * 0.08),
+          0,
+          1,
+        );
+        const pebbleShade = best.tint * (0.84 + h * 0.24);
+        const gapShade = 0.66 + fine[i] * 0.18;
+        const shade = THREE.MathUtils.lerp(gapShade, pebbleShade, pebble);
+        height[i] = h;
+        rough[i] = THREE.MathUtils.lerp(0.98, 0.72, pebble * (0.5 + fine[i] * 0.5));
+        // Steinchen: kühl-grau bis warm-beige je nach Zelle;
+        // Fugen: sandig-warm.
+        r[i] = Math.min(1, shade * THREE.MathUtils.lerp(1.06, 0.96 + best.warm * 0.1, pebble));
+        g[i] = shade * THREE.MathUtils.lerp(0.97, 0.95 + best.warm * 0.04, pebble);
+        b[i] = shade * THREE.MathUtils.lerp(0.82, 0.9 - best.warm * 0.06, pebble);
+      }
+    }
+    return {
+      size,
+      height,
+      rough,
+      r,
+      g,
+      b,
+      normalStrength: 2.4,
+      roughMin: 0.7,
+      roughMax: 0.99,
+    };
+  }
+
   // 'meadow' lush natural turf micro-relief with grass blades, clover & subtle soil flecks
   const macro = createTileableField(size, 1511, 5, 4);
   const fine = createTileableField(size, 1607, 22, 4);
@@ -894,14 +972,14 @@ function generateSurfaceBuffersBase(
 const MACRO_SEED: Record<ProceduralSurfaceKind, number> = {
   wood: 3101, shingle: 3203, stone: 3301, bark: 3407, plaster: 3511,
   foliage: 3607, fur: 3701, meadow: 3803, moss: 3907, earth: 4001,
-  metal: 4099, 'water-normal': 4201,
+  metal: 4099, 'water-normal': 4201, gravel: 4307,
 };
 
 /** AO-Stärke je Oberfläche: tiefe Strukturen (Rinde/Stein) mehr, Metall/Wasser fast keine. */
 const AO_STRENGTH: Record<ProceduralSurfaceKind, number> = {
   wood: 0.55, shingle: 0.7, stone: 0.85, bark: 1, plaster: 0.35,
   foliage: 0.75, fur: 0.4, meadow: 0.5, moss: 0.8, earth: 0.85,
-  metal: 0.3, 'water-normal': 0,
+  metal: 0.3, 'water-normal': 0, gravel: 0.9,
 };
 
 /**

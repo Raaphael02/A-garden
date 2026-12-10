@@ -20,6 +20,13 @@ import {
   isInsideGardenHouse,
 } from './gardenHouseLayout';
 import { GardenHouseInterior } from './GardenHouseInterior';
+import { buildAtticDetailLayout } from './houseInteriorDetail';
+import {
+  GARDEN_HOUSE_DOOR_INTERIOR_TRIM,
+  GARDEN_HOUSE_DOOR_LEAF,
+  GARDEN_HOUSE_DOOR_OPEN_ANGLE,
+  GARDEN_HOUSE_DOOR_OPENING,
+} from './placementGeometry';
 import {
   buildFoundationStoneLayout,
   buildMossSkirtLayout,
@@ -85,6 +92,8 @@ export function GardenHouseScene() {
   const atticGroupRef = useRef<THREE.Group>(null);
   const indoorLightRef = useRef<THREE.PointLight>(null);
   const atticLightRef = useRef<THREE.PointLight>(null);
+  const atticWindowSpotRef = useRef<THREE.SpotLight>(null);
+  const atticSpotTarget = useMemo(() => new THREE.Object3D(), []);
   const motesGroupRef = useRef<THREE.Group>(null);
   const southWinLeftRef = useRef<THREE.Group>(null);
   const southWinRightRef = useRef<THREE.Group>(null);
@@ -257,9 +266,10 @@ export function GardenHouseScene() {
       state.setPlayerInsideGardenHouse(inside);
     }
 
-    // Smoothly swing hinged front door inward along west interior wall
+    // Tuer schwingt nach innen; Winkel so begrenzt, dass das Blatt
+    // weder Moebel im Eingangsbereich noch die Innenzierleiste trifft
     if (doorPivotRef.current) {
-      const targetRot = state.gardenHouseDoorOpen ? Math.PI * 0.54 : 0;
+      const targetRot = state.gardenHouseDoorOpen ? GARDEN_HOUSE_DOOR_OPEN_ANGLE : 0;
       doorPivotRef.current.rotation.y = THREE.MathUtils.damp(
         doorPivotRef.current.rotation.y,
         targetRot,
@@ -378,6 +388,16 @@ export function GardenHouseScene() {
       );
     }
 
+    if (atticWindowSpotRef.current) {
+      const targetSpot =
+        inside && state.gardenHouseFloor === 'attic' ? 1.15 : 0;
+      atticWindowSpotRef.current.intensity = THREE.MathUtils.damp(
+        atticWindowSpotRef.current.intensity,
+        targetSpot,
+        6,
+        delta,
+      );
+    }
     if (motesGroupRef.current && state.gardenHouseFloor === 'attic') {
       const t = stateFrame.clock.elapsedTime;
       for (let i = 0; i < motesGroupRef.current.children.length; i++) {
@@ -726,6 +746,13 @@ export function GardenHouseScene() {
     return items;
   }, []);
 
+  // Punkt 11: instanzierte Dachboden-Detail-Lage (Binder, Pfetten,
+  // Giebel-Fachwerk, Drempel, Traufen-Lager, Regal, Bilder).
+  const atticDetailLayout = useMemo(
+    () => buildAtticDetailLayout(detailTier),
+    [detailTier],
+  );
+
   const handleDoorClick = (event: ThreeEvent<MouseEvent>) => {
     if (event.delta > 6) return;
     event.stopPropagation();
@@ -767,6 +794,8 @@ export function GardenHouseScene() {
           normalMap={stoneTex.normalMap}
           normalScale={stoneNormalScale}
           roughnessMap={stoneTex.roughnessMap}
+          aoMap={stoneTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.92}
         />
       </mesh>
@@ -805,6 +834,8 @@ export function GardenHouseScene() {
           normalMap={woodTex.normalMap}
           normalScale={woodNormalScale}
           roughnessMap={woodTex.roughnessMap}
+          aoMap={woodTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.84}
         />
       </mesh>
@@ -839,6 +870,8 @@ export function GardenHouseScene() {
               normalMap={woodTex.normalMap}
               normalScale={woodNormalScale}
               roughnessMap={woodTex.roughnessMap}
+              aoMap={woodTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.86}
             />
           </mesh>
@@ -911,6 +944,8 @@ export function GardenHouseScene() {
           normalMap={woodTex.normalMap}
           normalScale={woodNormalScale}
           roughnessMap={woodTex.roughnessMap}
+          aoMap={woodTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.82}
         />
       </mesh>
@@ -939,6 +974,8 @@ export function GardenHouseScene() {
           normalMap={woodTex.normalMap}
           normalScale={woodNormalScale}
           roughnessMap={woodTex.roughnessMap}
+          aoMap={woodTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.82}
         />
       </mesh>
@@ -977,6 +1014,8 @@ export function GardenHouseScene() {
           normalMap={woodTex.normalMap}
           normalScale={woodNormalScale}
           roughnessMap={woodTex.roughnessMap}
+          aoMap={woodTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.82}
         />
       </mesh>
@@ -1015,6 +1054,8 @@ export function GardenHouseScene() {
           normalMap={woodTex.normalMap}
           normalScale={woodNormalScale}
           roughnessMap={woodTex.roughnessMap}
+          aoMap={woodTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.82}
         />
       </mesh>
@@ -1049,6 +1090,8 @@ export function GardenHouseScene() {
           normalMap={woodTex.normalMap}
           normalScale={woodNormalScale}
           roughnessMap={woodTex.roughnessMap}
+          aoMap={woodTex.aoMap}
+          aoMapIntensity={0.45}
           roughness={0.82}
         />
       </mesh>
@@ -1160,6 +1203,64 @@ export function GardenHouseScene() {
         <meshStandardMaterial color="#5d4029" roughness={0.82} />
       </mesh>
 
+      {/* Innere Tuerzierleisten (Architrav) auf der Raumseite: decken den
+          Uebergang Zarge/Wandverkleidung ab, statt roher Wandkanten */}
+      {[GARDEN_HOUSE_DOOR_INTERIOR_TRIM.leftCenterX, GARDEN_HOUSE_DOOR_INTERIOR_TRIM.rightCenterX].map(
+        (trimX, i) => (
+          <mesh
+            key={`door-interior-trim-${i}`}
+            position={[
+              trimX,
+              GARDEN_HOUSE_FLOOR_LOCAL_Y + GARDEN_HOUSE_DOOR_HEIGHT / 2,
+              GARDEN_HOUSE_DOOR_INTERIOR_TRIM.faceZ,
+            ]}
+            castShadow
+            receiveShadow
+          >
+            <boxGeometry
+              args={[
+                GARDEN_HOUSE_DOOR_INTERIOR_TRIM.width,
+                GARDEN_HOUSE_DOOR_HEIGHT,
+                GARDEN_HOUSE_DOOR_INTERIOR_TRIM.depth,
+              ]}
+            />
+            <meshStandardMaterial
+              color={wallPalette.trim}
+              map={woodTex.map}
+              normalMap={woodTex.normalMap}
+              normalScale={woodNormalScale}
+              roughness={0.8}
+            />
+          </mesh>
+        ),
+      )}
+      <mesh
+        position={[
+          GARDEN_HOUSE_DOOR_LOCAL_X,
+          GARDEN_HOUSE_DOOR_INTERIOR_TRIM.headCenterY,
+          GARDEN_HOUSE_DOOR_INTERIOR_TRIM.faceZ,
+        ]}
+        castShadow
+        receiveShadow
+      >
+        <boxGeometry
+          args={[
+            GARDEN_HOUSE_DOOR_OPENING.rightX -
+              GARDEN_HOUSE_DOOR_OPENING.leftX +
+              GARDEN_HOUSE_DOOR_INTERIOR_TRIM.width * 2 + 0.04,
+            GARDEN_HOUSE_DOOR_INTERIOR_TRIM.width,
+            GARDEN_HOUSE_DOOR_INTERIOR_TRIM.depth,
+          ]}
+        />
+        <meshStandardMaterial
+          color={wallPalette.trim}
+          map={woodTex.map}
+          normalMap={woodTex.normalMap}
+          normalScale={woodNormalScale}
+          roughness={0.8}
+        />
+      </mesh>
+
       {/* Tür-Einfassung: Sturzbalken mit Konsolen + Wandlaterne daneben */}
       <mesh
         position={[GARDEN_HOUSE_DOOR_LOCAL_X, GARDEN_HOUSE_FLOOR_LOCAL_Y + GARDEN_HOUSE_DOOR_HEIGHT + 0.055, wallZ + 0.03]}
@@ -1218,13 +1319,13 @@ export function GardenHouseScene() {
       {/* Interactive Hinged Plank Entrance Door (Planken, Leisten, Beschläge) */}
       <group
         ref={doorPivotRef}
-        position={[doorLeftEdge, GARDEN_HOUSE_FLOOR_LOCAL_Y, wallZ]}
+        position={[GARDEN_HOUSE_DOOR_LEAF.pivotX, GARDEN_HOUSE_DOOR_LEAF.pivotY, wallZ]}
         onClick={handleDoorClick}
         {...pointerHandlers}
       >
         <PlankDoor
-          width={0.95}
-          height={1.68}
+          width={GARDEN_HOUSE_DOOR_LEAF.width}
+          height={GARDEN_HOUSE_DOOR_LEAF.height}
           color={gardenHouseDoorOpen ? '#7a5638' : '#6b4a30'}
           glassEmissive={lightPalette.emissive}
         />
@@ -1418,6 +1519,8 @@ export function GardenHouseScene() {
             normalMap={woodTex.normalMap}
             normalScale={woodNormalScale}
             roughnessMap={woodTex.roughnessMap}
+            aoMap={woodTex.aoMap}
+            aoMapIntensity={0.45}
             roughness={0.78}
           />
         </mesh>
@@ -1496,7 +1599,7 @@ export function GardenHouseScene() {
         >
           <mesh position={[0, 0.22, 0]} castShadow receiveShadow>
             <boxGeometry args={[0.68, 0.44, 0.46]} />
-            <meshStandardMaterial color="#67462d" roughness={0.78} />
+            <meshStandardMaterial color="#67462d" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={woodNormalScale} roughness={0.78} />
           </mesh>
           <mesh position={[0, 0.46, 0]} castShadow>
             <boxGeometry args={[0.72, 0.07, 0.49]} />
@@ -1543,7 +1646,7 @@ export function GardenHouseScene() {
         >
           <mesh position={[0, 0.08, 0]} castShadow receiveShadow>
             <cylinderGeometry args={[0.42, 0.45, 0.14, 16]} />
-            <meshStandardMaterial color="#e7dcc9" roughness={0.94} />
+            <meshStandardMaterial color="#e7dcc9" map={plasterTex.map} normalMap={plasterTex.normalMap} normalScale={plasterNormalScale} roughness={0.94} />
           </mesh>
           <mesh position={[0.14, 0.16, -0.08]} rotation={[0.25, 0.2, 0.1]} castShadow>
             <boxGeometry args={[0.28, 0.1, 0.26]} />
@@ -1616,7 +1719,7 @@ export function GardenHouseScene() {
         >
           <mesh position={[0, 0.18, 0]} castShadow receiveShadow>
             <boxGeometry args={[0.42, 0.36, 0.42]} />
-            <meshStandardMaterial color="#6a4931" roughness={0.82} />
+            <meshStandardMaterial color="#6a4931" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={woodNormalScale} roughness={0.82} />
           </mesh>
           <mesh position={[0, 0.41, 0]} castShadow>
             <cylinderGeometry args={[0.14, 0.14, 0.03, 14]} />
@@ -1734,6 +1837,48 @@ export function GardenHouseScene() {
           ))}
         </group>
 
+        {/* Punkt 11: Detail-Lage (instanziert je Material) */}
+        <InstancedBoxes items={atticDetailLayout.timber} surface="wood" tint="#e9e2d4" roughness={0.84} />
+        <InstancedBoxes items={atticDetailLayout.textile} surface="plaster" tint="#e9e2d4" roughness={0.94} castShadow={false} />
+        <InstancedBoxes items={atticDetailLayout.ceramic} surface="plaster" tint="#e9e2d4" roughness={0.45} />
+        <InstancedBoxes items={atticDetailLayout.metal} surface="metal" tint="#c9c2b2" roughness={0.45} metalness={0.7} />
+        <InstancedBoxes items={atticDetailLayout.paper} surface="plaster" tint="#e9e2d4" roughness={0.88} castShadow={false} />
+        <InstancedBoxes items={atticDetailLayout.stone} surface="stone" tint="#e9e2d4" roughness={0.92} />
+
+        {/* Gerollte Teppiche unter der Ost-Traufe (auf dem Boden) */}
+        {[
+          [1.88, 0.13, -0.92, '#b67878'],
+          [1.9, 0.11, -1.18, '#6a7c96'],
+        ].map(([rx, ry, rz, col], i) => (
+          <group key={i} position={[rx as number, ry as number, rz as number]}>
+            <mesh rotation={[Math.PI / 2, 0, 0]} castShadow receiveShadow>
+              <cylinderGeometry args={[ry as number, ry as number, 0.85, 12]} />
+              <meshStandardMaterial color={col as string} map={plasterTex.map} normalMap={plasterTex.normalMap} normalScale={plasterNormalScale} roughness={0.94} />
+            </mesh>
+            {[-0.25, 0.25].map((dz, j) => (
+              <mesh key={j} position={[0, 0, dz]} rotation={[0, 0, 0]}>
+                <torusGeometry args={[(ry as number) + 0.004, 0.012, 6, 16]} />
+                <meshStandardMaterial color="#6e4f33" roughness={0.85} />
+              </mesh>
+            ))}
+          </group>
+        ))}
+
+        {/* Warmes Fensterlicht vom Südgiebel + Laternenlicht */}
+        <primitive object={atticSpotTarget} position={[-0.15, 0, 0.1]} />
+        <spotLight
+          ref={atticWindowSpotRef}
+          position={[0, 1.05, 1.92]}
+          target={atticSpotTarget}
+          color="#ffe0ae"
+          intensity={0}
+          distance={6.5}
+          angle={0.72}
+          penumbra={0.85}
+          decay={1.6}
+        />
+        <pointLight position={[0.1, 0.42, 1.24]} color={lightPalette.color} intensity={0.3} distance={2.4} decay={1.9} />
+
         <pointLight
           ref={atticLightRef}
           position={[0, 1.15, 0.2]}
@@ -1754,6 +1899,8 @@ export function GardenHouseScene() {
             normalMap={shingleTex.normalMap}
             normalScale={shingleNormalScale}
             roughnessMap={shingleTex.roughnessMap}
+            aoMap={shingleTex.aoMap}
+            aoMapIntensity={0.45}
             roughness={0.78}
           />
         </mesh>
@@ -1823,6 +1970,8 @@ export function GardenHouseScene() {
             normalMap={woodTex.normalMap}
             normalScale={woodNormalScale}
             roughnessMap={woodTex.roughnessMap}
+            aoMap={woodTex.aoMap}
+            aoMapIntensity={0.45}
             roughness={0.82}
           />
         </mesh>
@@ -1851,6 +2000,8 @@ export function GardenHouseScene() {
             normalMap={woodTex.normalMap}
             normalScale={woodNormalScale}
             roughnessMap={woodTex.roughnessMap}
+            aoMap={woodTex.aoMap}
+            aoMapIntensity={0.45}
             roughness={0.82}
           />
         </mesh>
@@ -1978,6 +2129,8 @@ export function GardenHouseScene() {
               normalMap={stoneTex.normalMap}
               normalScale={stoneNormalScale}
               roughnessMap={stoneTex.roughnessMap}
+              aoMap={stoneTex.aoMap}
+              aoMapIntensity={0.45}
               roughness={0.92}
             />
           </mesh>

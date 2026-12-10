@@ -286,6 +286,8 @@ export function InstancedRidgeTiles({ items }: { items: BoxTransform[] }) {
       normalMap: tex.normalMap,
       normalScale: SHINGLE_N,
       roughnessMap: tex.roughnessMap,
+      aoMap: tex.aoMap,
+      aoMapIntensity: 0.45,
       roughness: 0.82,
       envMapIntensity: 0.45,
     });
@@ -904,6 +906,17 @@ export function PlankDoor({ width, height, color, glassEmissive }: PlankDoorProp
         <boxGeometry args={[Math.hypot(width - 0.1, height * 0.36), 0.09, 0.032]} />
         {battenMat}
       </mesh>
+      {/* Querleisten + Ringgriff auch innen, damit die Raumseite des
+          Blatts fertig wirkt statt wie eine blanke Kiste */}
+      {[0.14, 0.9].map((t, i) => (
+        <mesh key={`inner-batten-${i}`} position={[width / 2, height * t, -0.045]} castShadow>
+          <boxGeometry args={[width - 0.04, 0.11, 0.035]} />
+          {battenMat}
+        </mesh>
+      ))}
+      <group position={[width - 0.15, height * 0.52, -0.075]} rotation={[0, Math.PI, 0]}>
+        <RingHandle position={[0, 0, 0]} radius={0.045} />
+      </group>
       {/* Bandbeschläge vom Scharnier her */}
       <StrapHinge length={width * 0.52} position={[0.01, height * 0.9, 0.07]} />
       <StrapHinge length={width * 0.52} position={[0.01, height * 0.14, 0.07]} />

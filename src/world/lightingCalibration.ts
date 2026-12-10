@@ -142,3 +142,104 @@ export function estimateWhiteDiffuseRadiance(input: {
     input.envIntensity * (input.envMeanRadiance ?? 0.7);
   return ((input.albedo ?? 0.9) / Math.PI) * irradiance * (input.lightScale ?? 1);
 }
+
+/**
+ * Laternen-/Lichterketten-Budget (Paket D).
+ *
+ * Problem vorher: Emissive und Point-Light-Intensität wuchsen linear
+ * mit dem Glow-Faktor (Nacht 1,35, Sternengarten 1,42) und bei den
+ * Lichterketten zusätzlich mit der rohen Nutzer-Helligkeit (bis
+ * ×2,0). Ergebnis: Fairy-Bulbs bis Emissive ≈ 6,7 (Bloom-Hof statt
+ * Lichtpunkt) und Laternen-Point-Lights bis ≈ 2,4 bei Decay 1,8 –
+ * am Boden darunter ein ausgebrannter, künstlicher Lichtfleck.
+ *
+ * Die Helfer unten deckeln beides auf Werte, die über der Bloom-
+ * Schwelle (1,15) warm glühen, aber weder ausbrennen noch einen
+ * harten Fleck werfen. Decay 2 (physisch) statt 1,8 lässt das Licht
+ * mit der Entfernung glaubwürdig abfallen; die Reichweite bleibt
+ * begrenzt, damit sich viele Laternen nicht zu einer Fläche
+ * aufsummieren.
+ */
+export const LANTERN_EMISSIVE_CAP = 2.0;
+export const LANTERN_POINT_LIGHT_CAP = 1.15;
+export const LANTERN_POINT_LIGHT_DISTANCE = 4.6;
+export const LANTERN_POINT_LIGHT_DECAY = 2;
+
+/** Emissive einer Laterne: Basis + Glow-Anteil, gedeckelt. */
+export function lanternEmissiveIntensity(
+  glowFactor: number,
+  flicker = 1,
+): number {
+  const glow = Number.isFinite(glowFactor) ? Math.max(0, glowFactor) : 0;
+  const f = Number.isFinite(flicker) ? flicker : 1;
+  return Math.min(LANTERN_EMISSIVE_CAP, (0.72 + glow * 0.95) * f);
+}
+
+/** Emissive für Szenen-Laternen mit eigener Basis (z. B. 1,65). */
+export function scaledLanternEmissive(
+  base: number,
+  glowFactor: number,
+): number {
+  const glow = Number.isFinite(glowFactor) ? Math.max(0, glowFactor) : 0;
+  return Math.min(LANTERN_EMISSIVE_CAP, Math.max(0, base) * glow);
+}
+
+/** Point-Light-Intensität einer Laterne, gedeckelt (s. o.). */
+export function lanternPointLightIntensity(
+  glowFactor: number,
+  flicker = 1,
+): number {
+  const glow = Number.isFinite(glowFactor) ? Math.max(0, glowFactor) : 0;
+  const f = Number.isFinite(flicker) ? flicker : 1;
+  return Math.min(LANTERN_POINT_LIGHT_CAP, (0.22 + glow * 0.68) * f);
+}
+
+/**
+ * Emissive eines Lichterketten-Bulbs. Die Nutzer-Helligkeit geht
+ * komprimiert ein (wie beim Umgebungslicht), nicht roh ×2,0.
+ */
+export function fairyBulbEmissiveIntensity(input: {
+  glowFactor: number;
+  rawBrightness: number;
+  twinkle?: number;
+  enabled: boolean;
+}): number {
+  if (!input.enabled) return 0.02;
+  const glow = Number.isFinite(input.glowFactor)
+    ? Math.max(0, input.glowFactor)
+    : 0;
+  const twinkle = Number.isFinite(input.twinkle ?? 1) ? (input.twinkle ?? 1) : 1;
+  const value =
+    (0.42 + glow * 1.05) *
+    outdoorBrightnessLightScale(input.rawBrightness) *
+    twinkle;
+  return Math.min(1.9, value);
+}
+
+/**
+ * Halo-Sprite-Opazität einer Laterne: tagsüber fast unsichtbar,
+ * nachts ein weicher Hof – statt konstant 0,45 auch im Sonnenschein.
+ */
+export function lanternHaloOpacity(glowFactor: number): number {
+  const glow = Number.isFinite(glowFactor) ? Math.max(0, glowFactor) : 0;
+  return Math.min(0.34, 0.05 + glow * 0.2);
+}
+
+/**
+ * Schattenkamera-Anker auf das Texel-Raster snappen. Die Kamera
+ * folgt der Spielfigur (engerer Frustum = schärfere Schatten);
+ * ohne Snapping würden Schattenkanten beim Laufen sichtbar
+ * „schwimmen", weil sich das Texel-Raster kontinuierlich verschiebt.
+ * Gerundet wird auf ganze Texel-Schritte der Welt-X/Z-Achsen –
+ * eine gute Näherung an exaktes Light-Space-Snapping ohne
+ * Matrix-Allokationen pro Frame.
+ */
+export function snapShadowAnchor(
+  value: number,
+  extent: number,
+  shadowMapSize: number,
+): number {
+  if (!Number.isFinite(value)) return 0;
+  const texel = (2 * Math.max(1, extent)) / Math.max(1, shadowMapSize);
+  return Math.round(value / texel) * texel;
+}

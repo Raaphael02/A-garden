@@ -298,6 +298,11 @@ export function GardenCanvas() {
         camera={{ position: initialCameraPosition, fov: 44, near: 0.2, far: 240 }}
         gl={{
           antialias: canvasAntialias,
+          // Szene rendert opak (Himmel als Hintergrundfarbe/Dome):
+          // kein Alpha- und kein Stencil-Buffer nötig – spart
+          // Framebuffer-Bandbreite auf Tile-GPUs (Android).
+          alpha: false,
+          stencil: false,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
           // 0,95 statt 1,05: Weißflächen bleiben außerhalb der
@@ -334,6 +339,7 @@ export function GardenCanvas() {
           shadowMapSize={shadowMapSize}
           shadowRadius={qualityProfile.shadowRadius}
           shadowNormalBias={qualityProfile.shadowNormalBias}
+          shadowCameraExtent={qualityProfile.shadowCameraExtent}
         />
         <SkyDome detail={qualityProfile.skyDetail} />
         <PhotoCaptureBridge />

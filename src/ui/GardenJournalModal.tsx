@@ -193,7 +193,7 @@ export function GardenJournalModal() {
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-end justify-center bg-[#1c2820]/40 sm:items-center sm:p-4"
+      className="fixed inset-0 z-30 modal-safe-padding flex items-end justify-center bg-[#1c2820]/40 sm:items-center"
       onClick={closeJournal}
     >
       <section

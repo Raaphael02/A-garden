@@ -6,9 +6,17 @@ import {
   EXPOSURE_BOUNDS,
   LIGHT_INTENSITY_BOUNDS,
   TONE_MAPPING_EXPOSURE,
+  LANTERN_EMISSIVE_CAP,
+  LANTERN_POINT_LIGHT_CAP,
   estimateWhiteDiffuseRadiance,
+  fairyBulbEmissiveIntensity,
+  lanternEmissiveIntensity,
+  lanternHaloOpacity,
+  lanternPointLightIntensity,
   outdoorBrightnessEnvScale,
   outdoorBrightnessLightScale,
+  scaledLanternEmissive,
+  snapShadowAnchor,
 } from './lightingCalibration';
 import {
   createAtmosphereFrameState,
@@ -132,5 +140,81 @@ describe('preset light intensities (atmosphereCatalog)', () => {
     expect(radiance * TONE_MAPPING_EXPOSURE).toBeLessThan(0.85);
     // Aber nicht so dunkel, dass Weiß grau wirkt.
     expect(radiance * TONE_MAPPING_EXPOSURE).toBeGreaterThan(0.45);
+  });
+});
+
+describe('lantern / fairy light budget', () => {
+  // Glow-Faktoren: Tag 0,2 · Nacht 1,35 · Sternengarten 1,42.
+  const GLOWS = [0.2, 0.35, 0.92, 1.35, 1.42];
+
+  it('caps lantern emissive and point light at every time of day', () => {
+    for (const glow of GLOWS) {
+      expect(lanternEmissiveIntensity(glow, 1.04)).toBeLessThanOrEqual(
+        LANTERN_EMISSIVE_CAP,
+      );
+      expect(lanternPointLightIntensity(glow, 1.04)).toBeLessThanOrEqual(
+        LANTERN_POINT_LIGHT_CAP,
+      );
+      expect(scaledLanternEmissive(1.75, glow)).toBeLessThanOrEqual(
+        LANTERN_EMISSIVE_CAP,
+      );
+    }
+    // Nachts klar über der Bloom-Schwelle (warm glühen), tagsüber darunter.
+    expect(lanternEmissiveIntensity(1.35)).toBeGreaterThan(
+      BLOOM_DEFAULT.threshold,
+    );
+    expect(lanternEmissiveIntensity(0.2)).toBeLessThan(BLOOM_DEFAULT.threshold);
+    // Point-Light wächst mit dem Glow, bleibt aber im Budget.
+    expect(lanternPointLightIntensity(1.35)).toBeGreaterThan(
+      lanternPointLightIntensity(0.2),
+    );
+  });
+
+  it('caps fairy bulbs even at max user brightness (was ~6.7)', () => {
+    const max = fairyBulbEmissiveIntensity({
+      glowFactor: 1.42,
+      rawBrightness: 2,
+      twinkle: 1.08,
+      enabled: true,
+    });
+    expect(max).toBeLessThanOrEqual(1.9);
+    expect(max).toBeGreaterThan(BLOOM_DEFAULT.threshold);
+    expect(
+      fairyBulbEmissiveIntensity({
+        glowFactor: 1.35,
+        rawBrightness: 1,
+        enabled: false,
+      }),
+    ).toBe(0.02);
+    // Tagsüber kein Bloom, nur ein warmes Glimmen.
+    expect(
+      fairyBulbEmissiveIntensity({
+        glowFactor: 0.25,
+        rawBrightness: 1,
+        enabled: true,
+      }),
+    ).toBeLessThan(BLOOM_DEFAULT.threshold);
+  });
+
+  it('keeps the halo subtle by day and soft at night', () => {
+    expect(lanternHaloOpacity(0.2)).toBeLessThan(0.12);
+    expect(lanternHaloOpacity(1.35)).toBeLessThanOrEqual(0.34);
+    expect(lanternHaloOpacity(1.35)).toBeGreaterThan(lanternHaloOpacity(0.2));
+  });
+});
+
+describe('snapShadowAnchor', () => {
+  it('snaps to whole shadow texels', () => {
+    const texel = (2 * 15) / 1024;
+    const snapped = snapShadowAnchor(3.14159, 15, 1024);
+    expect(Math.abs(snapped / texel - Math.round(snapped / texel))).toBeLessThan(1e-9);
+    expect(Math.abs(snapped - 3.14159)).toBeLessThanOrEqual(texel / 2 + 1e-9);
+    expect(snapShadowAnchor(0, 16, 2048)).toBe(0);
+    expect(snapShadowAnchor(Number.NaN, 16, 2048)).toBe(0);
+  });
+
+  it('is stable for small movements within one texel', () => {
+    const a = snapShadowAnchor(1.0, 15, 1024);
+    expect(snapShadowAnchor(1.0 + 0.001, 15, 1024)).toBe(a);
   });
 });

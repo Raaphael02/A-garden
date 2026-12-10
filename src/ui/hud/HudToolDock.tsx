@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Compass, Droplets, Hammer, Moon, Sparkles, Sprout, User } from 'lucide-react';
 import { CAMERA_PRESETS, type CameraPresetId } from '../../camera/cameraPresets';
 import { DECORATION_LIST, getDecorationInventoryKey } from '../../editor/decorationCatalog';
@@ -59,10 +60,14 @@ export function HudToolDock() {
   const hasSelectedDecoration = useHasSelectedDecoration();
   const bredSeeds = gardenSave.bredSeeds ?? [];
   const inventory = gardenSave.inventory;
-  const ownedConsumables = WORKBENCH_RECIPES.filter(
-    (r) => Boolean(r.consumable) && (inventory[r.outputInventoryKey] ?? 0) > 0,
+  const firstOwnedConsumable = useMemo(
+    () =>
+      WORKBENCH_RECIPES.find(
+        (r) =>
+          Boolean(r.consumable) && (inventory[r.outputInventoryKey] ?? 0) > 0,
+      ) ?? null,
+    [inventory],
   );
-  const firstOwnedConsumable = ownedConsumables[0] ?? null;
   return (
     <>
             {/* Contextual Strip */}
@@ -70,12 +75,12 @@ export function HudToolDock() {
               <div
                 role="group"
                 aria-label="Kameraansichten"
-                className="pointer-events-auto flex max-w-[94vw] items-center gap-1 overflow-x-auto rounded-xl border border-[#26332b]/10 bg-[#f6f4ee]/92 p-1 shadow-sm"
+                className="pointer-events-auto flex scrollbar-none w-full max-w-full items-center gap-1 overflow-x-auto landscape:w-auto landscape:max-w-[min(560px,64dvw)] rounded-xl border border-[#26332b]/10 bg-[#f6f4ee]/92 p-1 shadow-sm"
               >
                 <button
                   type="button"
                   onClick={() => setCameraMode('character')}
-                  className={`flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                  className={`flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
                     cameraMode === 'character'
                       ? 'bg-[#3b6b4c] text-white'
                       : 'text-[#36473c] hover:bg-[#e6ece4]'
@@ -96,7 +101,7 @@ export function HudToolDock() {
                       key={presetId}
                       type="button"
                       onClick={() => focusCameraPreset(presetId)}
-                      className={`min-h-[36px] shrink-0 whitespace-nowrap rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
+                      className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
                         isActive
                           ? 'bg-[#3b6b4c] text-white'
                           : 'text-[#36473c] hover:bg-[#e6ece4]'
@@ -110,7 +115,7 @@ export function HudToolDock() {
                 <button
                   type="button"
                   onClick={() => startGardenActivity('stargaze')}
-                  className={`flex min-h-[36px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                  className={`flex min-h-[44px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
                     activeGardenActivity === 'stargaze'
                       ? 'bg-[#3b6b4c] text-white'
                       : 'text-[#36473c] hover:bg-[#e6ece4]'
@@ -126,7 +131,7 @@ export function HudToolDock() {
                       type="button"
                       onClick={() => consumeHerbalItem(firstOwnedConsumable.id)}
                       title={firstOwnedConsumable.consumable.effectLabel}
-                      className="flex min-h-[36px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[#e9e3f0] px-2.5 py-1 text-xs font-medium text-[#4e3b63] transition-colors hover:bg-[#dfd6ea]"
+                      className="flex min-h-[44px] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-[#e9e3f0] px-2.5 py-1 text-xs font-medium text-[#4e3b63] transition-colors hover:bg-[#dfd6ea]"
                     >
                       <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span>
@@ -143,7 +148,7 @@ export function HudToolDock() {
               <div
                 role="group"
                 aria-label="Samenauswahl"
-                className="pointer-events-auto flex max-w-[94vw] items-center gap-1 overflow-x-auto rounded-xl border border-[#26332b]/10 bg-[#f6f4ee]/95 p-1 shadow-sm"
+                className="pointer-events-auto flex scrollbar-none w-full max-w-full items-center gap-1 overflow-x-auto landscape:w-auto landscape:max-w-[min(560px,64dvw)] rounded-xl border border-[#26332b]/10 bg-[#f6f4ee]/95 p-1 shadow-sm"
               >
                 {bredSeeds.map((packet) => {
                   const isSelected = selectedBredSeedId === packet.id;
@@ -152,7 +157,7 @@ export function HudToolDock() {
                       key={packet.id}
                       type="button"
                       onClick={() => setSelectedBredSeedId(packet.id)}
-                      className={`flex min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-colors tabular-nums ${
+                      className={`flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-colors tabular-nums ${
                         isSelected
                           ? 'bg-[#3b6b4c] text-white'
                           : 'text-[#26332b] hover:bg-[#e6ece4]'
@@ -181,7 +186,7 @@ export function HudToolDock() {
                       type="button"
                       disabled={count <= 0}
                       onClick={() => setSelectedSeedSpeciesId(species.id)}
-                      className={`flex min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-colors tabular-nums ${
+                      className={`flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-colors tabular-nums ${
                         isSelected
                           ? 'bg-[#3b6b4c] text-white'
                           : count > 0
@@ -212,7 +217,7 @@ export function HudToolDock() {
               <div
                 role="group"
                 aria-label="Dekorationsauswahl"
-                className="pointer-events-auto flex max-w-[94vw] items-center gap-1 overflow-x-auto rounded-xl border border-[#26332b]/10 bg-[#f6f4ee]/95 p-1 shadow-sm"
+                className="pointer-events-auto flex scrollbar-none w-full max-w-full items-center gap-1 overflow-x-auto landscape:w-auto landscape:max-w-[min(560px,64dvw)] rounded-xl border border-[#26332b]/10 bg-[#f6f4ee]/95 p-1 shadow-sm"
               >
                 {DECORATION_LIST.map((deco) => {
                   const count = inventory[getDecorationInventoryKey(deco.id)] ?? 0;
@@ -224,7 +229,7 @@ export function HudToolDock() {
                       type="button"
                       disabled={count <= 0}
                       onClick={() => setSelectedDecorationItemId(deco.id)}
-                      className={`flex min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-colors tabular-nums ${
+                      className={`flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-colors tabular-nums ${
                         isSelected
                           ? 'bg-[#3b6b4c] text-white'
                           : count > 0
@@ -246,8 +251,8 @@ export function HudToolDock() {
             )}
 
             {/* Primary 4-Tool Thumb Bar */}
-            <div className="pointer-events-auto flex max-w-[96vw] items-center gap-1 rounded-2xl border border-[#26332b]/10 bg-[#f6f4ee]/95 p-1.5 shadow-sm">
-              <div role="group" aria-label="Werkzeuge" className="flex items-center gap-1">
+            <div className="pointer-events-auto w-full max-w-full rounded-2xl border border-[#26332b]/10 bg-[#f6f4ee]/95 p-1 shadow-sm landscape:w-auto sm:p-1.5">
+              <div role="group" aria-label="Werkzeuge" className="grid grid-cols-4 items-stretch gap-1 landscape:flex landscape:items-center">
                 {TOOL_ITEMS.map(({ id, label, Icon }) => {
                   const isActive = activeTool === id;
                   return (
@@ -255,7 +260,7 @@ export function HudToolDock() {
                       key={id}
                       type="button"
                       onClick={() => setActiveTool(id)}
-                      className={`flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-medium transition-colors active:scale-[0.98] sm:px-4 sm:text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3b6b4c] ${
+                      className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 whitespace-nowrap rounded-xl px-1 py-1.5 text-[11px] font-medium transition-colors active:scale-[0.98] landscape:min-h-[44px] landscape:flex-row landscape:gap-1.5 landscape:px-3 landscape:py-2 landscape:text-xs sm:px-4 sm:text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3b6b4c] ${
                         isActive
                           ? 'bg-[#3b6b4c] text-white'
                           : 'text-[#26332b] hover:bg-[#e6ece4]'

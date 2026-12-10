@@ -17,12 +17,12 @@ export function GardenHud() {
 
   return (
     <>
-      <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3.5 sm:p-6">
+      <div className="garden-hud-shell pointer-events-none fixed inset-0 z-10 flex flex-col justify-between gap-2">
         <HudHeader />
 
         {/* Bottom thumb-zone control dock */}
         {hudVisible && (
-          <div className="flex flex-col items-center gap-2 pb-[env(safe-area-inset-bottom)] landscape:pb-1 landscape:max-w-[48vw] landscape:self-center">
+          <div className="flex w-full flex-col items-center gap-1.5 self-center landscape:w-auto landscape:max-w-[min(560px,64dvw)] sm:gap-2">
             <HudPersonalCards />
             <HudPlantPanel />
             <HudDecorationPanel />

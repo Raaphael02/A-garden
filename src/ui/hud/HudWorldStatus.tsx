@@ -87,7 +87,7 @@ export function HudWorldStatus() {
               !journalOpen &&
               !teleportMapOpen &&
               !telescopeModalOpen && (
-                <div className="pointer-events-auto relative z-30 flex w-[calc(100vw-1.75rem)] max-w-md flex-col gap-2 rounded-2xl border border-[#26332b]/15 bg-[#f6f4ee]/98 px-4 py-3 shadow-md">
+                <div className="pointer-events-auto relative z-30 flex hud-context-panel w-full max-w-md flex-col gap-2 rounded-2xl border border-[#26332b]/15 bg-[#f6f4ee]/98 px-4 py-3 shadow-md">
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
                       <div className="mb-1 flex flex-wrap items-center gap-1.5">
@@ -123,13 +123,30 @@ export function HudWorldStatus() {
                 </div>
               )}
 
+            {/* Contextual Proximity Interaction Chip (PC [E] / Click) –
+                bewusst oberhalb der Abstell-Leiste, damit die
+                Kontextaktion nicht unter „Abstellen“ rutscht. */}
+            {nearbyTarget && !hasActiveMemory && !hasActiveCustomMoment && !hasActiveSurprise && (
+              <button
+                type="button"
+                onClick={() => triggerNearestCharacterInteraction()}
+                className="pointer-events-auto hidden items-center gap-2 rounded-xl border border-[#3b6b4c]/25 bg-[#f6f4ee]/95 min-h-[44px] px-3 py-1.5 text-xs font-medium text-[#1f2e24] shadow-sm transition-colors hover:bg-[#e6ece4] active:scale-[0.98] md:flex"
+              >
+                <span className="flex h-5 min-w-[20px] items-center justify-center rounded-md border border-[#26332b]/20 bg-white px-1 font-mono text-[11px] font-semibold text-[#2b5239]">
+                  E
+                </span>
+                <span>{nearbyTarget.actionLabel}</span>
+                <span className="text-[#556b5d]">· {nearbyTarget.title}</span>
+              </button>
+            )}
+
             {/* Carried World Item Bar */}
             {heldWorldItem &&
               characterPose === 'stand' &&
               !hasActiveMemory &&
               !hasActiveCustomMoment &&
               !hasActiveSurprise && (
-                <div className="pointer-events-auto flex w-[calc(100vw-1.75rem)] max-w-md items-center justify-between gap-2.5 rounded-xl border border-[#3b6b4c]/25 bg-[#f6f4ee]/95 px-3 py-2 shadow-sm">
+                <div className="pointer-events-auto flex w-full max-w-md items-center justify-between gap-2.5 rounded-xl border border-[#3b6b4c]/25 bg-[#f6f4ee]/95 px-3 py-2 shadow-sm">
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-semibold text-[#1f2e24]">
                       In der Hand: {heldWorldItem.title}
@@ -141,7 +158,7 @@ export function HudWorldStatus() {
                   <button
                     type="button"
                     onClick={dropHeldWorldItemAtCharacter}
-                    className="min-h-[36px] shrink-0 whitespace-nowrap rounded-lg bg-[#3b6b4c] px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-[#31593f] active:scale-[0.98]"
+                    className="min-h-[44px] shrink-0 whitespace-nowrap rounded-lg bg-[#3b6b4c] px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-[#31593f] active:scale-[0.98]"
                   >
                     Abstellen
                   </button>
@@ -154,7 +171,7 @@ export function HudWorldStatus() {
               !hasActiveMemory &&
               !hasActiveCustomMoment &&
               !hasActiveSurprise && (
-                <div className="pointer-events-auto flex w-[calc(100vw-1.75rem)] max-w-md items-center justify-between gap-2.5 rounded-xl border border-[#3b6b4c]/25 bg-[#f6f4ee]/95 px-3 py-2 shadow-sm">
+                <div className="pointer-events-auto flex w-full max-w-md items-center justify-between gap-2.5 rounded-xl border border-[#3b6b4c]/25 bg-[#f6f4ee]/95 px-3 py-2 shadow-sm">
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-semibold text-[#1f2e24]">
                       In der Hand: {heldPaperBoat.title}
@@ -166,7 +183,7 @@ export function HudWorldStatus() {
                   <button
                     type="button"
                     onClick={launchHeldPaperBoatNearCharacter}
-                    className="min-h-[36px] shrink-0 whitespace-nowrap rounded-lg bg-[#3b6b4c] px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-[#31593f] active:scale-[0.98]"
+                    className="min-h-[44px] shrink-0 whitespace-nowrap rounded-lg bg-[#3b6b4c] px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-[#31593f] active:scale-[0.98]"
                   >
                     Ins Wasser setzen
                   </button>
@@ -188,21 +205,6 @@ export function HudWorldStatus() {
                   <span className="text-[#556b5d]">({activePaperBoatIds.length}/3)</span>
                 </button>
               )}
-
-            {/* Contextual Proximity Interaction Chip (PC [E] / Click) */}
-            {nearbyTarget && !hasActiveMemory && !hasActiveCustomMoment && !hasActiveSurprise && (
-              <button
-                type="button"
-                onClick={() => triggerNearestCharacterInteraction()}
-                className="pointer-events-auto hidden items-center gap-2 rounded-xl border border-[#3b6b4c]/25 bg-[#f6f4ee]/95 px-3 py-1.5 text-xs font-medium text-[#1f2e24] shadow-sm transition-colors hover:bg-[#e6ece4] active:scale-[0.98] md:flex"
-              >
-                <span className="flex h-5 min-w-[20px] items-center justify-center rounded-md border border-[#26332b]/20 bg-white px-1 font-mono text-[11px] font-semibold text-[#2b5239]">
-                  E
-                </span>
-                <span>{nearbyTarget.actionLabel}</span>
-                <span className="text-[#556b5d]">· {nearbyTarget.title}</span>
-              </button>
-            )}
 
             {/* Active Serene Garden Activity Banner */}
             {activeGardenActivity !== 'none' && (

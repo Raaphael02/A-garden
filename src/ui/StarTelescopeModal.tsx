@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Compass, Eye, Moon, Sparkles, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Compass, Eye, Minus, Moon, Plus, Sparkles, X } from 'lucide-react';
 import { useGameStore } from '../state/useGameStore';
 import {
   GARDEN_CONSTELLATIONS,
@@ -11,6 +11,21 @@ import {
   getEffectiveTimeOfDay,
   resolveAtmosphereFrame,
 } from '../world/atmosphereCatalog';
+import {
+  nextCosmicEvent,
+  sampleCosmicEvents,
+  scheduleCosmicNight,
+} from '../ecosystem/cosmicEvents';
+import {
+  azimuthDeltaDeg,
+  compassLabel,
+  moonSkyPosition,
+  panTelescopeView,
+  projectToEyepiece,
+  telescopeStarVisibility,
+  zoomTelescopeView,
+  type TelescopeViewState,
+} from './telescopeView';
 
 const CONSTELLATION_PATTERNS: Record<
   string,
@@ -110,6 +125,13 @@ export function StarTelescopeModal() {
   const setActionFeedback = useGameStore((state) => state.setActionFeedback);
 
   const [selectedId, setSelectedId] = useState(GARDEN_CONSTELLATIONS[0].id);
+  // Echte Blickrichtung der Röhre (Azimut/Höhe/Zoom), Start: Silberfarn.
+  const [view, setView] = useState<TelescopeViewState>({
+    azimuthDeg: GARDEN_CONSTELLATIONS[0].azimuthDeg,
+    altitudeDeg: GARDEN_CONSTELLATIONS[0].altitudeDeg,
+    zoom: 1,
+  });
+  const dragRef = useRef<{ id: number; x: number; y: number } | null>(null);
   const [tickSec, setTickSec] = useState(() =>
     Math.floor(getAtmosphereElapsedSec()),
   );
@@ -125,6 +147,22 @@ export function StarTelescopeModal() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         closeTelescopeModal();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setView((v) => panTelescopeView(v, -42, 0, 340));
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setView((v) => panTelescopeView(v, 42, 0, 340));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setView((v) => panTelescopeView(v, 0, 42, 340));
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setView((v) => panTelescopeView(v, 0, -42, 340));
+      } else if (e.key === '+' || e.key === '=') {
+        setView((v) => zoomTelescopeView(v, 1.25));
+      } else if (e.key === '-') {
+        setView((v) => zoomTelescopeView(v, 0.8));
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -134,18 +172,63 @@ export function StarTelescopeModal() {
     };
   }, [open, closeTelescopeModal]);
 
-  const snapshot = useMemo(() => {
+  const { snapshot, starIntensity, cloudFactor } = useMemo(() => {
     const atmo = createAtmosphereFrameState();
     resolveAtmosphereFrame(timeOfDay, weatherMode, tickSec, atmo, currentArea);
-    return getCelestialSkySnapshot(tickSec, currentArea, atmo.starIntensity);
+    return {
+      snapshot: getCelestialSkySnapshot(tickSec, currentArea, atmo.starIntensity),
+      starIntensity: atmo.starIntensity,
+      cloudFactor: atmo.cloudFactor,
+    };
   }, [tickSec, timeOfDay, weatherMode, currentArea]);
+
+  // Deterministisches Hintergrund-Sternfeld über den ganzen Himmel;
+  // ins Okular projiziert wird nur, was im Sichtfeld liegt.
+  const starField = useMemo(
+    () =>
+      Array.from({ length: 260 }, (_, i) => ({
+        azimuthDeg: (i * 137.508) % 360,
+        altitudeDeg: 13 + ((i * 53.7) % 69),
+        r: 0.55 + ((i * 29) % 10) / 9,
+        warm: i % 5 === 0,
+      })),
+    [],
+  );
 
   if (!open) return null;
 
   const activeConstellation =
     GARDEN_CONSTELLATIONS.find((c) => c.id === selectedId) ?? GARDEN_CONSTELLATIONS[0];
-  const pattern =
-    CONSTELLATION_PATTERNS[activeConstellation.id] ?? CONSTELLATION_PATTERNS.silberfarn;
+  const visibility = telescopeStarVisibility(starIntensity, cloudFactor);
+  const moonPos = moonSkyPosition(snapshot.siderealDegrees);
+  const moonPoint = projectToEyepiece(view, moonPos.azimuthDeg, moonPos.altitudeDeg);
+  const toSvg = (pt: { x: number; y: number }) => ({
+    cx: 106 + pt.x * 80,
+    cy: 84 + pt.y * 80,
+  });
+  const moonSvg = toSvg(moonPoint);
+  // Kosmische Ereignisse der laufenden Nacht (deterministischer Plan).
+  const cosmicSchedule = scheduleCosmicNight('a-garden', Math.floor(tickSec / 600));
+  const cosmic = sampleCosmicEvents(cosmicSchedule, tickSec % 600, {
+    starIntensity,
+    cloudCover: cloudFactor,
+    moonIllumination: snapshot.moonIlluminationPct / 100,
+  });
+  const upcomingCosmic = nextCosmicEvent(cosmicSchedule, tickSec % 600);
+  const meteorVisible =
+    visibility > 0.15 &&
+    (snapshot.meteorShowerActive || cosmic.meteorRatePerMin > 4);
+  // Was steht gerade in der Okularmitte?
+  const candidates = [
+    ...GARDEN_CONSTELLATIONS.map((c) => ({
+      label: c.name,
+      dist: projectToEyepiece(view, c.azimuthDeg, c.altitudeDeg).angularDistanceDeg,
+    })),
+    { label: snapshot.moonPhaseName, dist: moonPoint.angularDistanceDeg },
+  ].sort((a, b) => a.dist - b.dist);
+  const inEyepiece = candidates[0] && candidates[0].dist < 9 ? candidates[0].label : null;
+  const slewTo = (azimuthDeg: number, altitudeDeg: number) =>
+    setView((v) => ({ ...v, azimuthDeg, altitudeDeg }));
 
   // Waxing/waning visual shadow offset for the lunar disc preview
   const phaseCos = Math.cos(snapshot.moonPhase * Math.PI * 2);
@@ -156,7 +239,7 @@ export function StarTelescopeModal() {
       role="dialog"
       aria-modal="true"
       aria-label="Sternwarten-Teleskop"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#090f1d]/78 p-3 sm:p-5"
+      className="fixed inset-0 z-50 modal-safe-padding flex items-center justify-center bg-[#090f1d]/78"
       onClick={closeTelescopeModal}
     >
       <div
@@ -194,69 +277,220 @@ export function StarTelescopeModal() {
           <div className="flex flex-col gap-3">
             <div className="relative overflow-hidden rounded-2xl border border-[#7ea4db]/30 bg-gradient-to-b from-[#070d1c] via-[#0e1b35] to-[#162749] p-3">
               <div className="mb-1.5 flex items-center justify-between text-[11px] text-[#a7bfe3]">
-                <span>{activeConstellation.name}</span>
-                <span>{activeConstellation.azimuthLabel}</span>
+                <span>
+                  {inEyepiece ? `Im Okular: ${inEyepiece}` : `${compassLabel(view.azimuthDeg)} · ${Math.round(view.altitudeDeg)}° Höhe`}
+                </span>
+                <span>{view.zoom.toFixed(1)}× · Azimut {Math.round(view.azimuthDeg)}°</span>
               </div>
-              <svg
-                viewBox="0 0 212 168"
-                className="h-44 w-full rounded-xl bg-[#070c18]/80"
-                role="img"
-                aria-label={`Sternbild ${activeConstellation.name}`}
+              {/* Okular: ziehen schwenkt die Röhre, Rad/Buttons zoomen */}
+              <div
+                role="application"
+                aria-label="Teleskop-Okular: ziehen zum Schwenken, Pfeiltasten und Plus/Minus gehen auch"
+                className="touch-none select-none"
+                style={{ cursor: 'grab' }}
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  dragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+                }}
+                onPointerMove={(e) => {
+                  const drag = dragRef.current;
+                  if (!drag || drag.id !== e.pointerId) return;
+                  const dx = e.clientX - drag.x;
+                  const dy = e.clientY - drag.y;
+                  drag.x = e.clientX;
+                  drag.y = e.clientY;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setView((v) => panTelescopeView(v, dx, dy, rect.width));
+                }}
+                onPointerUp={(e) => {
+                  if (dragRef.current?.id === e.pointerId) dragRef.current = null;
+                }}
+                onPointerCancel={() => {
+                  dragRef.current = null;
+                }}
+                onWheel={(e) => {
+                  setView((v) => zoomTelescopeView(v, e.deltaY < 0 ? 1.12 : 0.89));
+                }}
               >
-                {/* Faint background star dust */}
-                {[
-                  [22, 24],
-                  [46, 40],
-                  [174, 28],
-                  [192, 136],
-                  [28, 130],
-                  [90, 22],
-                  [160, 146],
-                  [122, 148],
-                  [188, 52],
-                  [18, 86],
-                ].map(([bx, by], idx) => (
-                  <circle
-                    key={idx}
-                    cx={bx}
-                    cy={by}
-                    r={idx % 2 === 0 ? 0.9 : 1.3}
-                    fill="#9ab8e8"
-                    opacity={0.45}
-                  />
-                ))}
-                {/* Constellation Lines */}
-                {pattern.lines.map(([a, b], idx) => {
-                  const p1 = pattern.points[a];
-                  const p2 = pattern.points[b];
-                  if (!p1 || !p2) return null;
-                  return (
-                    <line
-                      key={idx}
-                      x1={p1.x}
-                      y1={p1.y}
-                      x2={p2.x}
-                      y2={p2.y}
-                      stroke="#7ea9eb"
-                      strokeOpacity={0.45}
-                      strokeWidth={1.3}
-                      strokeDasharray="3 3"
-                    />
-                  );
-                })}
-                {/* Constellation Stars */}
-                {pattern.points.map((pt, idx) => (
-                  <g key={idx}>
-                    <circle cx={pt.x} cy={pt.y} r={pt.r * 2.2} fill={pt.color} opacity={0.18} />
-                    <circle cx={pt.x} cy={pt.y} r={pt.r} fill={pt.color} />
+                <svg
+                  viewBox="0 0 212 168"
+                  className="h-52 w-full rounded-xl bg-[#04070f]"
+                  role="img"
+                  aria-label={`Blick durchs Teleskop Richtung ${compassLabel(view.azimuthDeg)}`}
+                >
+                  <defs>
+                    <clipPath id="eyepiece-clip">
+                      <circle cx="106" cy="84" r="80" />
+                    </clipPath>
+                    <radialGradient id="eyepiece-vignette" cx="50%" cy="50%" r="50%">
+                      <stop offset="72%" stopColor="#000000" stopOpacity="0" />
+                      <stop offset="100%" stopColor="#000000" stopOpacity="0.72" />
+                    </radialGradient>
+                  </defs>
+                  <g clipPath="url(#eyepiece-clip)">
+                    <rect x="26" y="4" width="160" height="160" fill={visibility > 0.15 ? '#081226' : '#2a3850'} />
+                    {/* Polarlicht-Bogen, wenn aktiv und Blick nach Norden */}
+                    {snapshot.auroraActive && Math.abs(azimuthDeltaDeg(view.azimuthDeg, 0)) < 70 && (
+                      <path
+                        d="M 30 62 Q 106 18 182 62 L 182 84 Q 106 42 30 84 Z"
+                        fill="#3fe0b0"
+                        opacity={0.1 + snapshot.auroraStrength * 0.22 * visibility}
+                      />
+                    )}
+                    {/* Hintergrundsterne (nur im Sichtfeld, Sichtbarkeit je Tageszeit/Wetter) */}
+                    {visibility > 0.03 &&
+                      starField.map((star, idx) => {
+                        const pt = projectToEyepiece(view, star.azimuthDeg, star.altitudeDeg);
+                        if (!pt.inside) return null;
+                        const { cx, cy } = toSvg(pt);
+                        return (
+                          <circle
+                            key={idx}
+                            cx={cx}
+                            cy={cy}
+                            r={star.r * (0.8 + view.zoom * 0.25)}
+                            fill={star.warm ? '#ffe6ba' : '#cfe0ff'}
+                            opacity={visibility * 0.85}
+                          />
+                        );
+                      })}
+                    {/* Sternbilder an ihren Himmelskoordinaten */}
+                    {visibility > 0.03 &&
+                      GARDEN_CONSTELLATIONS.map((c) => {
+                        const pat = CONSTELLATION_PATTERNS[c.id];
+                        if (!pat) return null;
+                        const pts = pat.points.map((pt) =>
+                          projectToEyepiece(
+                            view,
+                            c.azimuthDeg + (pt.x - 106) / 6,
+                            c.altitudeDeg - (pt.y - 84) / 6,
+                          ),
+                        );
+                        if (!pts.some((pt) => pt.inside)) return null;
+                        const isSelected = c.id === activeConstellation.id;
+                        return (
+                          <g key={c.id} opacity={visibility}>
+                            {pat.lines.map(([a, b], idx) => {
+                              const p1 = pts[a];
+                              const p2 = pts[b];
+                              if (!p1 || !p2) return null;
+                              const s1 = toSvg(p1);
+                              const s2 = toSvg(p2);
+                              return (
+                                <line
+                                  key={idx}
+                                  x1={s1.cx}
+                                  y1={s1.cy}
+                                  x2={s2.cx}
+                                  y2={s2.cy}
+                                  stroke="#7ea9eb"
+                                  strokeOpacity={isSelected ? 0.55 : 0.28}
+                                  strokeWidth={1.1}
+                                  strokeDasharray="3 3"
+                                />
+                              );
+                            })}
+                            {pat.points.map((pt, idx) => {
+                              const proj = pts[idx];
+                              if (!proj.inside) return null;
+                              const { cx, cy } = toSvg(proj);
+                              return (
+                                <g key={idx}>
+                                  <circle cx={cx} cy={cy} r={pt.r * view.zoom * 1.7} fill={pt.color} opacity={0.16} />
+                                  <circle cx={cx} cy={cy} r={pt.r * (0.75 + view.zoom * 0.3)} fill={pt.color} />
+                                </g>
+                              );
+                            })}
+                          </g>
+                        );
+                      })}
+                    {/* Mond an seiner wandernden Position, mit Phase */}
+                    {moonPoint.inside && (
+                      <g>
+                        <circle cx={moonSvg.cx} cy={moonSvg.cy} r={13 * view.zoom} fill="#e9f0ff" opacity={0.16} />
+                        <circle cx={moonSvg.cx} cy={moonSvg.cy} r={9 * view.zoom} fill="#eef3ff" />
+                        <circle
+                          cx={moonSvg.cx + (phaseCos * 9 * view.zoom)}
+                          cy={moonSvg.cy}
+                          r={8.4 * view.zoom}
+                          fill="#0a1428"
+                          opacity={0.92}
+                        />
+                      </g>
+                    )}
+                    {/* Meteore, wenn Schauer/Ereignis aktiv */}
+                    {meteorVisible &&
+                      [0, 1, 2].map((i) => {
+                        const mx = 50 + ((tickSec * 37 + i * 61) % 110);
+                        const my = 34 + ((tickSec * 23 + i * 41) % 70);
+                        return (
+                          <line
+                            key={i}
+                            x1={mx}
+                            y1={my}
+                            x2={mx + 16}
+                            y2={my + 7}
+                            stroke="#ffe9b8"
+                            strokeWidth={1.6}
+                            strokeLinecap="round"
+                            opacity={0.75 * visibility}
+                          />
+                        );
+                      })}
+                    <circle cx="106" cy="84" r="80" fill="url(#eyepiece-vignette)" />
+                    {/* Fadenkreuz */}
+                    <line x1="98" y1="84" x2="114" y2="84" stroke="#9fc5ff" strokeOpacity={0.35} />
+                    <line x1="106" y1="76" x2="106" y2="92" stroke="#9fc5ff" strokeOpacity={0.35} />
                   </g>
-                ))}
-              </svg>
+                  <circle cx="106" cy="84" r="80" fill="none" stroke="#7ea4db" strokeOpacity={0.5} strokeWidth={2} />
+                </svg>
+              </div>
+              <div className="mt-2 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-label="Vergrößerung verringern"
+                  onClick={() => setView((v) => zoomTelescopeView(v, 0.8))}
+                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-[#d7e5fa] hover:bg-white/15"
+                >
+                  <Minus className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Vergrößerung erhöhen"
+                  onClick={() => setView((v) => zoomTelescopeView(v, 1.25))}
+                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-white/5 text-[#d7e5fa] hover:bg-white/15"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => slewTo(moonPos.azimuthDeg, moonPos.altitudeDeg)}
+                  className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-2 text-xs font-medium text-[#d7e5fa] hover:bg-white/15"
+                >
+                  <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+                  Mond anfahren
+                </button>
+                <span className="px-1 text-[10px] leading-tight text-[#91aad0]">
+                  Ziehen schwenkt
+                </span>
+              </div>
+              {visibility <= 0.15 && (
+                <p className="mt-2 text-[11px] leading-relaxed text-[#c8d6f2]">
+                  {starIntensity <= 0.15
+                    ? 'Es ist zu hell für Sterne – das Teleskop zeigt erst in der Dämmerung und Nacht sein Bild.'
+                    : 'Bewölkung verdeckt den Himmel – Sterne sind gerade kaum zu sehen.'}
+                </p>
+              )}
               <p className="mt-2.5 text-xs leading-relaxed text-[#d3e0f5]">
                 {activeConstellation.story}
               </p>
               <p className="mt-1.5 text-[11px] text-[#91aad0]">
                 Leitstern: <span className="text-[#eef4ff]">{activeConstellation.brightestStar}</span>
+                {cosmic.active.length > 0
+                  ? ` · Ereignis aktiv: ${cosmic.active[0].kind === 'aurora' ? 'Polarlicht' : cosmic.active[0].kind === 'meteor-shower' ? 'Meteorschauer' : 'Sternschnuppe'}`
+                  : upcomingCosmic
+                    ? ` · Nächstes Ereignis in ${Math.max(1, Math.round(upcomingCosmic.startSec - (tickSec % 600)))} s`
+                    : ''}
               </p>
             </div>
 
@@ -316,7 +550,7 @@ export function StarTelescopeModal() {
                   <button
                     key={c.id}
                     type="button"
-                    onClick={() => setSelectedId(c.id)}
+                    onClick={() => { setSelectedId(c.id); slewTo(c.azimuthDeg, c.altitudeDeg); }}
                     className={`flex min-h-[46px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
                       isSelected
                         ? 'border-[#88b3f5]/60 bg-[#20335a] text-white'

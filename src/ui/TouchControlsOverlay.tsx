@@ -139,14 +139,17 @@ export function TouchControlsOverlay() {
     setJoystickEngaged(false);
   };
 
-  // Responsive thumb placement: in landscape, controls hug bottom corners naturally
+  // Daumen-Zonen an den Rändern, Safe-Area inklusive. Im Hochformat
+  // sitzen Joystick/Aktionen über dem Dock (Werkzeuge + Kontextleiste
+  // ≈ 132 px, siehe responsiveLayout.bottomReservePx), damit sie weder
+  // Menüs verdecken noch von ihnen verdeckt werden; quer rücken sie in
+  // die unteren Ecken, weil das Dock dort schmal in der Mitte liegt.
   const leftJoystickPosition =
-    'bottom-24 sm:bottom-28 left-3.5 sm:left-6 landscape:bottom-3.5 landscape:left-4';
+    'bottom-[calc(var(--safe-bottom)+8.75rem)] left-[calc(var(--safe-left)+0.625rem)] landscape:bottom-[calc(var(--safe-bottom)+0.75rem)] landscape:left-[calc(var(--safe-left)+1rem)]';
 
-  // In landscape, cards are centered so right controls stay comfortably in lower-right thumb zone
   const rightControlsPosition = hasActiveInteractionCard
-    ? 'bottom-[14.5rem] sm:bottom-[15.5rem] right-3.5 sm:right-6 landscape:bottom-3.5 landscape:right-4'
-    : 'bottom-24 sm:bottom-28 right-3.5 sm:right-6 landscape:bottom-3.5 landscape:right-4';
+    ? 'bottom-[calc(var(--safe-bottom)+15rem)] right-[calc(var(--safe-right)+0.625rem)] landscape:bottom-[calc(var(--safe-bottom)+0.75rem)] landscape:right-[calc(var(--safe-right)+1rem)]'
+    : 'bottom-[calc(var(--safe-bottom)+8.75rem)] right-[calc(var(--safe-right)+0.625rem)] landscape:bottom-[calc(var(--safe-bottom)+0.75rem)] landscape:right-[calc(var(--safe-right)+1rem)]';
 
   return (
     <>
@@ -154,7 +157,7 @@ export function TouchControlsOverlay() {
       <div
         role="application"
         aria-label="Bewegungs-Joystick"
-        className={`pointer-events-auto fixed ${leftJoystickPosition} z-20 flex h-24 w-24 sm:h-28 sm:w-28 landscape:h-22 landscape:w-22 touch-none select-none items-center justify-center rounded-full border border-[#26332b]/18 bg-[#f6f4ee]/75 shadow-sm transition-opacity`}
+        className={`pointer-events-auto fixed ${leftJoystickPosition} z-20 flex h-[88px] w-[88px] sm:h-24 sm:w-24 landscape:h-[88px] landscape:w-[88px] touch-none select-none items-center justify-center rounded-full border border-[#26332b]/18 bg-[#f6f4ee]/75 shadow-sm transition-opacity`}
         onPointerDown={(e) => {
           if (joyPointerIdRef.current !== null) return;
           e.stopPropagation();
@@ -213,7 +216,7 @@ export function TouchControlsOverlay() {
           role="application"
           aria-label="Kamera drehen"
           title="Wischen zum Kamera drehen"
-          className="flex h-14 w-20 landscape:h-11 landscape:w-18 touch-none items-center justify-center rounded-2xl border border-[#26332b]/15 bg-[#f6f4ee]/70 text-[#36473c] shadow-sm active:bg-[#e8efe5]/85"
+          className="flex h-12 w-[76px] landscape:h-11 landscape:w-[72px] touch-none items-center justify-center rounded-2xl border border-[#26332b]/15 bg-[#f6f4ee]/70 text-[#36473c] shadow-sm active:bg-[#e8efe5]/85"
           onPointerDown={(e) => {
             if (lookPointerIdRef.current !== null) return;
             e.stopPropagation();

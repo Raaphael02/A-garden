@@ -53,7 +53,7 @@ export function TeleportMapModal() {
       role="dialog"
       aria-modal="true"
       aria-label="Gartenkarte und Schnellreise"
-      className="fixed inset-0 z-40 flex items-center justify-center bg-[#1b2820]/45 p-2.5 sm:p-5"
+      className="fixed inset-0 z-40 modal-safe-padding flex items-center justify-center bg-[#1b2820]/45"
       onClick={closeTeleportMap}
     >
       <div

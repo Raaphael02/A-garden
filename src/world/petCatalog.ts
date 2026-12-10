@@ -4,6 +4,11 @@ import type {
   PetGrowthStage,
 } from '../storage/personalContentSchema';
 import type { AreaId } from '../storage/saveSchema';
+import { getStarGardenBowlPositions } from './placementGeometry';
+
+// Sterngarten-Näpfe stehen unter der Mondsteinbank (placementGeometry),
+// damit Rendering, Tierverhalten und Interaktion dieselbe Position nutzen.
+const STAR_GARDEN_BOWLS = getStarGardenBowlPositions();
 
 export type PetPersonalityId =
   | 'curious'
@@ -165,8 +170,8 @@ export const AREA_ANIMAL_STATIONS: Record<AreaId, AreaAnimalStation> = {
   },
   'star-garden': {
     areaId: 'star-garden',
-    foodBowl: [2.3, 2.6],
-    waterBowl: [2.95, 2.2],
+    foodBowl: STAR_GARDEN_BOWLS.food,
+    waterBowl: STAR_GARDEN_BOWLS.water,
     foodBowlLabel: 'Sternenlicht-Napf',
     waterBowlLabel: 'Mondspiegel-Schale',
     habitats: [

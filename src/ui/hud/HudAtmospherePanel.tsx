@@ -13,7 +13,7 @@ export function HudAtmospherePanel({ onClose }: { onClose: () => void }) {
   const setTimeOfDay = useGameStore((state) => state.setTimeOfDay);
   const setWeatherMode = useGameStore((state) => state.setWeatherMode);
   return (
-                <div className="pointer-events-auto self-end rounded-2xl border border-[#26332b]/10 bg-[#f6f4ee]/95 p-3 shadow-md">
+                <div className="hud-context-panel pointer-events-auto w-full max-w-sm self-end rounded-2xl border border-[#26332b]/10 bg-[#f6f4ee]/95 p-2.5 shadow-md sm:p-3">
               <div className="flex items-center justify-between gap-4">
                 <p className="text-xs font-semibold text-[#1f2e24]">
                   Licht & Tageszeit
