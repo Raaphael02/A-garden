@@ -97,10 +97,19 @@
  * Kontext-Panels (Pflanze/Deko/Haus/Karten): im Hochformat als
  * höhenbegrenztes Bottom-Sheet, damit sie nie die Bildmitte füllen;
  * im Querformat darf mehr Höhe genutzt werden. Scrollen im Panel
- * statt Wachsen über den Bildschirm.
+ * statt Wachsen über den Bildschirm. Die dvh-Grenze allein reichte
+ * auf niedrigen Bildschirmen nicht: Kopfleiste + Dock kamen dazu
+ * und der Stapel lief über den oberen Rand. Deshalb zusätzlich die
+ * tatsächlich freie Höhe zwischen Safe-Areas, Kopf und Dock.
  */
 .hud-context-panel {
-  max-height: 42dvh;
+  max-height: min(
+    42dvh,
+    max(
+      9rem,
+      calc(100dvh - var(--safe-top) - var(--safe-bottom) - 14.5rem)
+    )
+  );
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -108,13 +117,25 @@
 
 @media (orientation: landscape) {
   .hud-context-panel {
-    max-height: 58dvh;
+    max-height: min(
+      58dvh,
+      max(
+        8rem,
+        calc(100dvh - var(--safe-top) - var(--safe-bottom) - 9.5rem)
+      )
+    );
   }
 }
 
 @media (min-width: 640px) and (orientation: portrait) {
   .hud-context-panel {
-    max-height: 46dvh;
+    max-height: min(
+      46dvh,
+      max(
+        10rem,
+        calc(100dvh - var(--safe-top) - var(--safe-bottom) - 15.5rem)
+      )
+    );
   }
 }
 

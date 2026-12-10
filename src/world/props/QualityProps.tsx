@@ -969,7 +969,7 @@ export function ForgedLanternProp({
         <meshStandardMaterial
           color="#fff2cb"
           emissive="#ffb84d"
-          emissiveIntensity={2.2}
+          emissiveIntensity={2.0}
           roughness={0.3}
         />
       </mesh>

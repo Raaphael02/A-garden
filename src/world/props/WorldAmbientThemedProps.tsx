@@ -35,6 +35,7 @@ import {
   WheelbarrowProp,
 } from './QualityProps';
 import {
+  AMBIENT_RUIN_MATERIALS,
   MEMORY_FOREST_RUIN,
   SECRET_GROVE_RUINS,
   SUNLIT_GLADE_WALLS,
@@ -231,12 +232,12 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
             {[0.32, 0.95, 1.55].map((cy, i) => (
               <mesh key={i} position={[i % 2 === 0 ? 0.015 : -0.015, cy, 0]} castShadow receiveShadow>
                 <boxGeometry args={[0.42, 0.62, 0.42]} />
-                <meshStandardMaterial color={i % 2 === 0 ? '#68736a' : '#5d685f'} map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.92} />
+                <meshStandardMaterial color={i % 2 === 0 ? AMBIENT_RUIN_MATERIALS.memoryForestGate.stoneAlt : AMBIENT_RUIN_MATERIALS.memoryForestGate.stone} map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.92} />
               </mesh>
             ))}
             <mesh position={[0, 1.92, 0]} rotation={[0, 0.06, 0.03]} castShadow>
               <boxGeometry args={[0.56, 0.14, 0.56]} />
-              <meshStandardMaterial color="#778275" map={stoneTex.map} roughness={0.92} />
+              <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.memoryForestGate.cap} map={stoneTex.map} roughness={0.92} />
             </mesh>
           </group>
           {/* Gebrochener Pfeiler: nur zwei Lagen + schiefer Bruchstein */}
@@ -244,12 +245,12 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
             {[0.26, 0.76].map((cy, i) => (
               <mesh key={i} position={[i % 2 === 0 ? -0.012 : 0.012, cy, 0]} castShadow receiveShadow>
                 <boxGeometry args={[0.42, 0.5, 0.42]} />
-                <meshStandardMaterial color="#626e63" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.94} />
+                <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.memoryForestGate.stone} map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.94} />
               </mesh>
             ))}
             <mesh position={[0.06, 1.06, 0.03]} rotation={[0.12, 0.4, 0.18]} castShadow>
               <boxGeometry args={[0.34, 0.16, 0.36]} />
-              <meshStandardMaterial color="#778275" map={stoneTex.map} roughness={0.94} />
+              <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.memoryForestGate.cap} map={stoneTex.map} roughness={0.94} />
             </mesh>
           </group>
           {/* Gefallener Sturzbalken vor dem Tor (eigener Collider) */}
@@ -260,7 +261,7 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
             receiveShadow
           >
             <boxGeometry args={[1.7, 0.34, 0.46]} />
-            <meshStandardMaterial color="#5d685f" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.94} />
+            <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.memoryForestGate.stone} map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.94} />
           </mesh>
           <mesh position={[-0.3, 0.37, 0.78]} scale={[1.6, 0.35, 0.8]}>
             <sphereGeometry args={[0.22, 8, 6]} />
@@ -400,11 +401,11 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
                 <group>
                   <mesh position={[0, 0.1, 0]} castShadow receiveShadow>
                     <cylinderGeometry args={[0.34, 0.4, 0.2, 14]} />
-                    <meshStandardMaterial color="#6b7a74" map={stoneTex.map} roughness={0.9} />
+                    <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.secretGroveColumn.stoneAlt} map={stoneTex.map} roughness={0.9} />
                   </mesh>
                   <mesh position={[0, 0.2 + (ruin.height - 0.2) / 2, 0]} castShadow receiveShadow>
                     <cylinderGeometry args={[0.23, 0.29, ruin.height - 0.2, 14]} />
-                    <meshStandardMaterial color="#74847a" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.9} />
+                    <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.secretGroveColumn.stone} map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.9} />
                   </mesh>
                   <group position={[0, ruin.height / 2 + 0.1, 0]}>
                     <ColumnFluting radius={0.27} height={ruin.height - 0.3} tier={detailTier} />
@@ -412,12 +413,12 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
                   {/* Schief abgebrochene Trommel obenauf */}
                   <mesh position={[0.05, ruin.height + 0.08, 0.02]} rotation={[0.16, 0.3, 0.22]} castShadow>
                     <cylinderGeometry args={[0.2, 0.22, 0.24, 12]} />
-                    <meshStandardMaterial color="#66756c" map={stoneTex.map} roughness={0.92} />
+                    <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.secretGroveColumn.cap} map={stoneTex.map} roughness={0.92} />
                   </mesh>
                   {/* Kapitell-Fragment am Fuß */}
                   <mesh position={[0.48, 0.12, 0.3]} rotation={[0.4, 0.8, 0.2]} castShadow receiveShadow>
                     <boxGeometry args={[0.42, 0.16, 0.42]} />
-                    <meshStandardMaterial color="#7d8b80" map={stoneTex.map} roughness={0.92} />
+                    <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.secretGroveColumn.stoneAlt} map={stoneTex.map} roughness={0.92} />
                   </mesh>
                 </group>
               ) : (
@@ -426,12 +427,12 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
                   {[0.26, 0.72, 1.18].map((cy, i) => (
                     <mesh key={i} position={[i % 2 === 0 ? 0.012 : -0.012, cy, 0]} castShadow receiveShadow>
                       <boxGeometry args={[0.56, 0.45, 0.56]} />
-                      <meshStandardMaterial color={i % 2 === 0 ? '#7a8478' : '#6d7a6e'} map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.92} />
+                      <meshStandardMaterial color={i % 2 === 0 ? AMBIENT_RUIN_MATERIALS.secretGroveNichePier.stoneAlt : AMBIENT_RUIN_MATERIALS.secretGroveNichePier.stone} map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.92} />
                     </mesh>
                   ))}
                   <mesh position={[0, ruin.height + 0.05, 0]} rotation={[0, 0.04, 0.02]} castShadow>
                     <boxGeometry args={[0.68, 0.12, 0.68]} />
-                    <meshStandardMaterial color="#87917f" map={stoneTex.map} roughness={0.92} />
+                    <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.secretGroveNichePier.cap} map={stoneTex.map} roughness={0.92} />
                   </mesh>
                   <mesh position={[0, ruin.height + 0.14, 0]} scale={[1.4, 0.3, 1.4]}>
                     <sphereGeometry args={[0.24, 8, 6]} />
@@ -444,7 +445,7 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
                   </mesh>
                   <mesh position={[0, 1.21, 0.28]} rotation={[0, 0, 0]}>
                     <torusGeometry args={[0.16, 0.035, 7, 14, Math.PI]} />
-                    <meshStandardMaterial color="#87917f" map={stoneTex.map} roughness={0.92} />
+                    <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.secretGroveNichePier.cap} map={stoneTex.map} roughness={0.92} />
                   </mesh>
                   <mesh position={[0, 0.92, 0.3]} geometry={crystalGeo} scale={0.85}>
                     <meshPhysicalMaterial
@@ -490,7 +491,7 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
                 position: [sx, 0.075 + row * 0.145, (detailHash01(row * 31 + i * 7) - 0.5) * 0.03],
                 rotation: [0, (detailHash01(row * 17 + i * 11) - 0.5) * 0.06, 0],
                 scale: [0.3, 0.135, 0.4],
-                color: ['#a8a296', '#97917f', '#b0aa9c', '#8f8c82'][(row + i) % 4],
+                color: (wall.kind === 'coped' ? AMBIENT_RUIN_MATERIALS.sunlitCopedWall : AMBIENT_RUIN_MATERIALS.sunlitCollapsedWall)[(row + i) % 4],
               });
             }
           }

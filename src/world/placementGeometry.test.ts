@@ -1,6 +1,31 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ARMCHAIR_CUSHION,
+  ATTIC_CUSHIONS,
+  BED_MATTRESS_TOP_Y,
+  BED_PILLOWS,
+  cushionHalfExtentsXZ,
+  DECK_CUSHIONS,
+  DECK_CUSHION_TOP_Y,
+  DECO_BENCH_CUSHION,
   EASEL_CANVAS,
+  EASEL_FRAME,
+  EASEL_TRAY,
+  getEaselCanvasFrameBottomY,
+  getEaselCanvasFrameTopY,
+  getEaselTrayCenterY,
+  getHammockPillowPlacement,
+  getSitRootYForSurface,
+  getSkirtSitHemRootY,
+  HAMMOCK_OCCUPIED_SEAT_FABRIC_Y,
+  HAMMOCK_SEAT_POS,
+  PICNIC_CUSHIONS,
+  SEAT_SURFACE_Y,
+  SIT_HIP_ABOVE_SURFACE,
+  SIT_HIP_LOCAL_Y,
+  SIT_BODY_PIVOT_Y,
+  SKIRT_SIT_ROT_X,
+  STAR_BENCH_CUSHION,
   EASEL_FRONT_FEET,
   EASEL_FRONT_TOPS,
   EASEL_REAR_FOOT,
@@ -12,6 +37,8 @@ import {
   benchLocalToWorld,
   getEaselFrontPlaneZ,
   getGardenHouseDoorSwingRadius,
+  getGreenhouseGlassWallSegments,
+  getGreenhouseVentOpenerArm,
   getGreenhouseVentGlassGap,
   greenhouseThetaToPhi,
   isGreenhouseEntrancePhi,
@@ -22,12 +49,18 @@ import {
   getPulleyRopeLength,
   getStarGardenBowlPositions,
   GREENHOUSE_ENTRANCE_HALF_ANGLE,
+  GREENHOUSE_ENTRANCE_HALF_WIDTH,
+  GREENHOUSE_ENTRANCE_HEADER_BOTTOM_Y,
+  GREENHOUSE_GLAZING_RING_ARC,
+  GREENHOUSE_GLASS_BOTTOM_Y,
+  GREENHOUSE_GLASS_TOP_Y,
   GREENHOUSE_ENTRANCE_PHI,
   GREENHOUSE_GLAZING_RING_ROT_Y,
   GREENHOUSE_GLAZING_RING_YS,
   GREENHOUSE_GLASS_RADIUS,
   GREENHOUSE_VENT_BOTTOM_Y,
   GREENHOUSE_VENT_FIELD_ANGLE,
+  GREENHOUSE_VENT_OPEN_ANGLE,
   GREENHOUSE_VENT_POS,
   GREENHOUSE_VENT_ROT_Y,
   GREENHOUSE_VENT_TOP_Y,
@@ -126,16 +159,62 @@ describe('2. Hängematte: Durchhang, Anker, Sitzposition', () => {
     );
   });
 
-  it('Sitzpunkt liegt knapp über der Stoffmitte, Blick seitlich (+X)', () => {
-    expect(HAMMOCK_SEAT_Y_OFFSET).toBeGreaterThan(HAMMOCK_FABRIC_CENTER_LOCAL_Y);
-    expect(HAMMOCK_SEAT_Y_OFFSET).toBeLessThan(HAMMOCK_FABRIC_CENTER_LOCAL_Y + 0.1);
+  it('Durchhang vertieft sich unter Gewicht, Vorderkante gibt nach', () => {
+    const unoccupied = getHammockFabricLocalY(0.12, 0, 0);
+    const occupied = getHammockFabricLocalY(0.12, 0, 1);
+    expect(occupied).toBeLessThan(unoccupied - 0.05);
+    // An den Spreizstäben bleibt der Stoff auf Stabhöhe (verankert)
+    expect(getHammockFabricLocalY(0, HAMMOCK_SPREADER_OFFSET_Z, 1)).toBeCloseTo(
+      HAMMOCK_SPREADER_LOCAL_Y,
+      6,
+    );
+    // Vorderkante unter den Oberschenkeln flacher als unbesetzt
+    expect(getHammockFabricLocalY(HAMMOCK_HALF_WIDTH, 0, 1)).toBeLessThan(
+      getHammockFabricLocalY(HAMMOCK_HALF_WIDTH, 0, 0) - 0.1,
+    );
+    // Teilbesetzung liegt dazwischen (sanftes Einsinken)
+    const half = getHammockFabricLocalY(0.12, 0, 0.5);
+    expect(half).toBeLessThan(unoccupied);
+    expect(half).toBeGreaterThan(occupied);
+  });
+
+  it('Sitzhöhe: Hüfte ruht auf der besetzten Stofffläche statt zu schweben', () => {
+    // Hüfte = Sitzpunkt + Pivot-Offset + Hüftgelenkhöhe
+    const hipY = HAMMOCK_SEAT_Y_OFFSET + SIT_BODY_PIVOT_Y + SIT_HIP_LOCAL_Y;
+    expect(hipY - HAMMOCK_OCCUPIED_SEAT_FABRIC_Y).toBeCloseTo(
+      SIT_HIP_ABOVE_SURFACE,
+      6,
+    );
+    // Oberschenkel-Unterseite (Kapselradius 0,056) nahe am Stoff,
+    // nicht wie früher ~0,14 m darüber
+    expect(hipY - 0.056 - HAMMOCK_OCCUPIED_SEAT_FABRIC_Y).toBeLessThan(0.05);
     expect(HAMMOCK_SEAT_YAW).toBeCloseTo(Math.PI / 2, 6);
     const seat = INTERACTIVE_SEATS.find((s) => s.id === 'seat-th-hammock');
     expect(seat).toBeDefined();
-    expect(seat!.seatX).toBe(HAMMOCK_POS.x);
-    expect(seat!.seatZ).toBe(HAMMOCK_POS.z);
+    expect(seat!.seatX).toBe(HAMMOCK_SEAT_POS.x);
+    expect(seat!.seatZ).toBe(HAMMOCK_SEAT_POS.z);
     expect(seat!.seatYOffset).toBe(HAMMOCK_SEAT_Y_OFFSET);
     expect(seat!.seatYaw).toBe(HAMMOCK_SEAT_YAW);
+    expect(seat!.absoluteY).toBe(TREEHOUSE_DECK_HEIGHT);
+    // Gesäß zur Vorderkante versetzt, Knie an der Stoffkante
+    expect(HAMMOCK_SEAT_POS.x).toBeGreaterThan(HAMMOCK_POS.x);
+    expect(HAMMOCK_SEAT_POS.x - HAMMOCK_POS.x + 0.21).toBeGreaterThan(
+      HAMMOCK_HALF_WIDTH - 0.02,
+    );
+  });
+
+  it('Kopfkissen liegt tangential auf der Stoffkurve und sinkt mit', () => {
+    const pillow = getHammockPillowPlacement(0);
+    // Positive X-Rotation: Normale zur Mattenmitte, kein Eingraben
+    expect(pillow.rotation[0]).toBeGreaterThan(0.3);
+    const fabricY = getHammockFabricLocalY(0, pillow.position[2], 0);
+    expect(pillow.position[1]).toBeGreaterThan(fabricY);
+    expect(pillow.position[1] - fabricY).toBeLessThan(pillow.size[1]);
+    // Besetzt sinkt das Kissen mit der Stofffläche
+    const occupiedPillow = getHammockPillowPlacement(1);
+    expect(occupiedPillow.position[1]).toBeLessThan(pillow.position[1] - 0.02);
+    // Vollständig innerhalb der Stoffbreite
+    expect(pillow.size[0] / 2).toBeLessThan(HAMMOCK_HALF_WIDTH);
   });
 });
 
@@ -191,6 +270,21 @@ describe('6. Gewächshaus-Lüftungsklappe in der Glaswand', () => {
     expect(GREENHOUSE_VENT_TOP_Y).toBeLessThan(GREENHOUSE_GLAZING_RING_YS[1]);
   });
 
+  it('Ausstellarm verbindet Rahmen und Flügel in jeder Lage', () => {
+    for (const angle of [0, -GREENHOUSE_VENT_OPEN_ANGLE / 2, -GREENHOUSE_VENT_OPEN_ANGLE]) {
+      const arm = getGreenhouseVentOpenerArm(angle);
+      expect(arm.length).toBeGreaterThan(0.1);
+      expect(arm.from[1]).toBeGreaterThan(GREENHOUSE_VENT_BOTTOM_Y);
+      expect(arm.to[1]).toBeGreaterThan(GREENHOUSE_VENT_BOTTOM_Y);
+      expect(arm.to[1]).toBeLessThan(GREENHOUSE_VENT_TOP_Y);
+    }
+    // Offen schwingt der Flügel-Anlenkpunkt nach außen (+Z lokal).
+    const closed = getGreenhouseVentOpenerArm(0);
+    const open = getGreenhouseVentOpenerArm(-GREENHOUSE_VENT_OPEN_ANGLE);
+    expect(open.to[2]).toBeGreaterThan(closed.to[2] + 0.2);
+    expect(open.length).toBeGreaterThan(closed.length);
+  });
+
   it('Glasaussparung deckt die Klappenbreite ab', () => {
     const gap = getGreenhouseVentGlassGap();
     const arcWidth = gap.thetaLength * GREENHOUSE_GLASS_RADIUS;
@@ -220,6 +314,36 @@ describe('10. Sonnenlichtung-Staffelei', () => {
     expect(EASEL_CANVAS.centerY + EASEL_CANVAS.height / 2).toBeLessThan(
       EASEL_FRONT_TOPS[0].y,
     );
+  });
+
+  it('Ablage trägt die geneigte Rahmenunterkante, ohne sie zu durchdringen', () => {
+    const trayTopY = getEaselTrayCenterY() + EASEL_TRAY.thickness / 2;
+    expect(trayTopY).toBeCloseTo(getEaselCanvasFrameBottomY(), 6);
+    // Rahmenunterkante liegt durch die Neigung unter centerY - height/2
+    expect(getEaselCanvasFrameBottomY()).toBeLessThan(
+      EASEL_CANVAS.centerY - EASEL_CANVAS.height / 2,
+    );
+    // Ablage breiter als der Rahmen, Lippe vor der Bildfläche
+    expect(EASEL_TRAY.width).toBeGreaterThan(
+      EASEL_CANVAS.width + EASEL_FRAME.overhang * 2,
+    );
+    // Rahmenoberkante unter den Beinspitzen (Oberklemme erreichbar)
+    expect(getEaselCanvasFrameTopY()).toBeLessThan(EASEL_FRONT_TOPS[0].y);
+  });
+
+  it('Füße folgen dem Gelände (Staffelei steht auf Hang)', () => {
+    const heights = [...EASEL_FRONT_FEET, EASEL_REAR_FOOT].map((foot) => {
+      const cos = Math.cos(0.55);
+      const sin = Math.sin(0.55);
+      return getAreaHeight(
+        'sunlit-glade',
+        -5.4 + foot.x * cos + foot.z * sin,
+        3.8 - foot.x * sin + foot.z * cos,
+      );
+    });
+    // Echte Höhendifferenz zwischen den Füßen -> Fußhöhen müssen
+    // einzeln aus dem Gelände kommen, nicht aus einer Ebene.
+    expect(Math.max(...heights) - Math.min(...heights)).toBeGreaterThan(0.02);
   });
 });
 
@@ -282,7 +406,7 @@ describe('Sterngarten-Truhe steht vollständig auf dem Gelände', () => {
     expect(chest!.colliderRadius).toBe(STAR_GARDEN_CHEST.colliderRadius);
   });
 
-  it('Unterkante liegt an Position und allen Ecken >= Geländehöhe', () => {
+  it('Sockel/Korpus an Position und allen Ecken: kein Versinken, kein Schweben', () => {
     const groundY = getAreaHeight(
       'star-garden',
       STAR_GARDEN_CHEST_POS.x,
@@ -295,7 +419,9 @@ describe('Sterngarten-Truhe steht vollständig auf dem Gelände', () => {
     );
     const bottomY = originY + STAR_GARDEN_CHEST.bodyBottomLocalY;
     expect(bottomY).toBeGreaterThanOrEqual(groundY);
-    expect(bottomY - groundY).toBeCloseTo(0.01, 6);
+    // Korpus auf dem Sockel, deutlich über Gelände/Bewuchs
+    expect(bottomY - groundY).toBeCloseTo(STAR_GARDEN_CHEST.plinthTopLocalY, 6);
+    expect(STAR_GARDEN_CHEST.plinthBottomLocalY).toBeLessThan(0);
     for (const lx of [-STAR_GARDEN_CHEST.halfWidth, STAR_GARDEN_CHEST.halfWidth]) {
       for (const lz of [-STAR_GARDEN_CHEST.halfDepth, STAR_GARDEN_CHEST.halfDepth]) {
         const corner = benchLocalToWorld(
@@ -308,6 +434,29 @@ describe('Sterngarten-Truhe steht vollständig auf dem Gelände', () => {
         );
       }
     }
+    // Sockel-Unterkante an allen Ecken im Gelände eingelassen,
+    // Sockel-Oberkante = Korpusunterkante
+    for (const lx of [
+      -STAR_GARDEN_CHEST.plinthHalfWidth,
+      STAR_GARDEN_CHEST.plinthHalfWidth,
+    ]) {
+      for (const lz of [
+        -STAR_GARDEN_CHEST.plinthHalfDepth,
+        STAR_GARDEN_CHEST.plinthHalfDepth,
+      ]) {
+        const corner = benchLocalToWorld(
+          STAR_GARDEN_CHEST_POS,
+          STAR_GARDEN_CHEST_ROT_Y,
+          { x: lx, z: lz },
+        );
+        expect(
+          originY + STAR_GARDEN_CHEST.plinthBottomLocalY,
+        ).toBeLessThanOrEqual(getAreaHeight('star-garden', corner.x, corner.z));
+      }
+    }
+    expect(STAR_GARDEN_CHEST.bodyBottomLocalY).toBe(
+      STAR_GARDEN_CHEST.plinthTopLocalY,
+    );
     // Nicht im Mondbecken (Rim-Collider r = 2,28) und nicht in der Bank
     expect(
       Math.hypot(STAR_GARDEN_CHEST_POS.x, STAR_GARDEN_CHEST_POS.z),
@@ -322,8 +471,8 @@ describe('Sterngarten-Truhe steht vollständig auf dem Gelände', () => {
 
   it('Collider deckt die Grundfläche ab und schiebt die Figur heraus', () => {
     const halfDiagonal = Math.hypot(
-      STAR_GARDEN_CHEST.halfWidth,
-      STAR_GARDEN_CHEST.halfDepth,
+      STAR_GARDEN_CHEST.plinthHalfWidth,
+      STAR_GARDEN_CHEST.plinthHalfDepth,
     );
     expect(STAR_GARDEN_CHEST.colliderRadius).toBeGreaterThanOrEqual(
       halfDiagonal - 0.01,
@@ -348,36 +497,40 @@ describe('6b. Gewächshaus-Südeingang: Glas-, Sprossen- und Türlücke deckungs
   const deg = (rad: number) => (rad * 180) / Math.PI;
   const normDeg = (rad: number) => ((deg(rad) % 360) + 360) % 360;
 
-  it('Glaswand-/Sockellücke liegt bei phi = 90° (Süden), nicht im Osten', () => {
-    // Wandkanten als Phi: thetaStart -> 67,5°, thetaEnde -> 112,5°
-    expect(normDeg(greenhouseThetaToPhi(GREENHOUSE_WALL_THETA_START))).toBeCloseTo(67.5, 6);
+  it('Glaswand-/Sockellücke ist nur die Türöffnung im Süden, nicht die ganze Bucht', () => {
+    const halfDeg = deg(GREENHOUSE_ENTRANCE_HALF_ANGLE);
+    // Regression: Früher 45° Lücke (~6,5 m) bei nur ~3,2 m Tür —
+    // beidseits der Tür fehlte die Wand. Jetzt Türbreite.
+    expect(halfDeg).toBeLessThan(12);
+    expect(
+      Math.sin(GREENHOUSE_ENTRANCE_HALF_ANGLE) * GREENHOUSE_GLASS_RADIUS,
+    ).toBeCloseTo(GREENHOUSE_ENTRANCE_HALF_WIDTH, 6);
+    expect(normDeg(greenhouseThetaToPhi(GREENHOUSE_WALL_THETA_START))).toBeCloseTo(90 - halfDeg, 6);
     expect(
       normDeg(
         greenhouseThetaToPhi(
           GREENHOUSE_WALL_THETA_START + GREENHOUSE_WALL_THETA_LENGTH,
         ),
       ),
-    ).toBeCloseTo(112.5, 6);
-    // Lückenmitte = Eingangsmittelachse (Tür bei [0, r], phi = 90°)
+    ).toBeCloseTo(90 + halfDeg, 6);
     expect(deg(GREENHOUSE_ENTRANCE_PHI)).toBeCloseTo(90, 6);
-    expect(deg(GREENHOUSE_ENTRANCE_HALF_ANGLE)).toBeCloseTo(22.5, 6);
-    expect(Math.cos(GREENHOUSE_ENTRANCE_PHI)).toBeCloseTo(0, 6);
-    expect(Math.sin(GREENHOUSE_ENTRANCE_PHI)).toBeCloseTo(1, 6);
-    // Säulen idx 1/2 (22,5° + idx·45°) flankieren die Lücke exakt
-    expect(22.5 + 1 * 45).toBeCloseTo(90 - 22.5, 6);
-    expect(22.5 + 2 * 45).toBeCloseTo(90 + 22.5, 6);
+    // Die flankierenden Säulen (67,5°/112,5°) stehen jetzt in der
+    // verglasten Bucht, nicht an der Lückenkante.
+    expect(isGreenhouseEntrancePhi((67.5 * Math.PI) / 180)).toBe(false);
+    expect(isGreenhouseEntrancePhi((112.5 * Math.PI) / 180)).toBe(false);
   });
 
   it('Sprossenpfosten und Sprossenringe lassen dieselbe Lücke frei', () => {
-    // 15°-Raster der Pfosten: 75/90/105 entfallen, 60/120 bleiben
-    for (const d of [75, 90, 105]) {
-      expect(isGreenhouseEntrancePhi((d * Math.PI) / 180)).toBe(true);
-    }
-    for (const d of [60, 120, 0, 180, 270]) {
+    // 15°-Raster: nur 90° (Türmitte) entfällt; 75°/105° stehen in
+    // den fest verglasten Seitenfeldern neben der Tür.
+    expect(isGreenhouseEntrancePhi(Math.PI / 2)).toBe(true);
+    for (const d of [60, 75, 105, 120, 0, 180, 270]) {
       expect(isGreenhouseEntrancePhi((d * Math.PI) / 180)).toBe(false);
     }
-    // Torus-Bogenlücke bei phi = −22,5°, rotY dreht sie auf 90°
-    const ringGapCenterDeg = -22.5 - deg(GREENHOUSE_GLAZING_RING_ROT_Y);
+    // Torus-Bogen = Wandlänge, Lückenmitte nach rotY bei phi = 90°
+    expect(GREENHOUSE_GLAZING_RING_ARC).toBeCloseTo(GREENHOUSE_WALL_THETA_LENGTH, 9);
+    const ringGapCenterDeg =
+      -deg(GREENHOUSE_ENTRANCE_HALF_ANGLE) - deg(GREENHOUSE_GLAZING_RING_ROT_Y);
     expect(ringGapCenterDeg).toBeCloseTo(90, 6);
   });
 
@@ -386,15 +539,200 @@ describe('6b. Gewächshaus-Südeingang: Glas-, Sprossen- und Türlücke deckungs
     const wallEnd = GREENHOUSE_WALL_THETA_START + GREENHOUSE_WALL_THETA_LENGTH;
     expect(gap.thetaStart).toBeGreaterThan(GREENHOUSE_WALL_THETA_START);
     expect(gap.thetaStart + gap.thetaLength).toBeLessThan(wallEnd);
-    // Beide Glasband-Segmente links/rechts der Klappe haben echte Länge
     expect(gap.thetaStart - GREENHOUSE_WALL_THETA_START).toBeGreaterThan(0);
     expect(wallEnd - (gap.thetaStart + gap.thetaLength)).toBeGreaterThan(0);
-    // Aussparungsmitte zeigt auf das Klappenfeld (phi = 277,5°, Norden)
     const gapCenterTheta = gap.thetaStart + gap.thetaLength / 2;
     expect(normDeg(greenhouseThetaToPhi(gapCenterTheta))).toBeCloseTo(
       normDeg(GREENHOUSE_VENT_FIELD_ANGLE),
       6,
     );
     expect(isGreenhouseEntrancePhi(greenhouseThetaToPhi(gapCenterTheta))).toBe(false);
+  });
+
+  it('Glaswand deckt 360° ab — außer Türöffnung und Klappe', () => {
+    const segments = getGreenhouseGlassWallSegments();
+    for (const seg of segments) {
+      expect(seg.thetaLength).toBeGreaterThan(0);
+      expect(seg.height).toBeGreaterThan(0);
+    }
+    const covered = (phi: number, y: number) => {
+      // Phi -> Theta (CylinderGeometry), auf Segmentbereiche prüfen.
+      const theta = Math.PI / 2 - phi;
+      return segments.some((seg) => {
+        if (y < seg.centerY - seg.height / 2 || y > seg.centerY + seg.height / 2) {
+          return false;
+        }
+        // Theta modulo 2π in [thetaStart, thetaStart+thetaLength] bringen
+        let t = theta;
+        while (t < seg.thetaStart) t += Math.PI * 2;
+        while (t >= seg.thetaStart + Math.PI * 2) t -= Math.PI * 2;
+        return t <= seg.thetaStart + seg.thetaLength + 1e-9;
+      });
+    };
+    const ventPhi = GREENHOUSE_VENT_FIELD_ANGLE;
+    for (let d = 0; d < 360; d += 1.5) {
+      const phi = (d * Math.PI) / 180;
+      const inEntrance = isGreenhouseEntrancePhi(phi);
+      // Unteres Band (unter Klappe): nur Türöffnung offen.
+      expect(covered(phi, 0.8), `phi=${d} y=0.8`).toBe(!inEntrance);
+      // Klappenband: zusätzlich Klappenfeld offen.
+      const inVent =
+        Math.abs(((d - deg(ventPhi) + 540) % 360) - 180) <
+        deg((GREENHOUSE_VENT_WIDTH / 2) / GREENHOUSE_GLASS_RADIUS);
+      expect(covered(phi, (GREENHOUSE_VENT_BOTTOM_Y + GREENHOUSE_VENT_TOP_Y) / 2), `phi=${d} vent`).toBe(
+        !inEntrance && !inVent,
+      );
+      // Oberes Band inkl. Kopfband über der Tür: rundum geschlossen.
+      expect(covered(phi, 3.3), `phi=${d} y=3.3`).toBe(true);
+      expect(covered(phi, GREENHOUSE_GLASS_TOP_Y - 0.02), `phi=${d} top`).toBe(true);
+      expect(covered(phi, GREENHOUSE_GLASS_BOTTOM_Y + 0.02), `phi=${d} bottom`).toBe(!inEntrance);
+    }
+    // Kopfband beginnt über dem Sturz und reicht bis zur Kuppel.
+    const header = segments.find((seg) => seg.kind === 'entrance-header');
+    expect(header).toBeDefined();
+    expect(header!.centerY - header!.height / 2).toBeCloseTo(
+      GREENHOUSE_ENTRANCE_HEADER_BOTTOM_Y,
+      6,
+    );
+    expect(header!.centerY + header!.height / 2).toBeCloseTo(GREENHOUSE_GLASS_TOP_Y, 6);
+  });
+});
+
+describe('Sitzpose & Rock', () => {
+  it('Sitzpunkt liegt unter der Sitzfläche, Hüfte knapp darüber', () => {
+    const surfaceY = 0.45;
+    const rootY = getSitRootYForSurface(surfaceY);
+    expect(rootY).toBeLessThan(surfaceY);
+    const hipY = rootY + SIT_BODY_PIVOT_Y + SIT_HIP_LOCAL_Y;
+    expect(hipY - surfaceY).toBeCloseTo(SIT_HIP_ABOVE_SURFACE, 6);
+  });
+
+  it('Rocksaum fällt vorn über die Oberschenkel, hinten nicht durch die Fläche', () => {
+    expect(SKIRT_SIT_ROT_X).toBeGreaterThan(0);
+    const frontHem = getSkirtSitHemRootY(true);
+    const backHem = getSkirtSitHemRootY(false);
+    // Vorn tiefer als hinten
+    expect(frontHem).toBeLessThan(backHem - 0.08);
+    // Relativ zur Sitzfläche (Root = Fläche - 0,105): hinterer Saum
+    // über der Fläche, vorderer Saum an der Flächenkante
+    const surfaceY = 0.45;
+    const rootY = getSitRootYForSurface(surfaceY);
+    expect(rootY + backHem).toBeGreaterThan(surfaceY);
+    expect(Math.abs(rootY + frontHem - surfaceY)).toBeLessThan(0.03);
+  });
+});
+
+describe('Kissen liegen vollständig auf ihrer Sitz-/Liegefläche', () => {
+  it('Bettkissen auf der Matratze, ohne Kopfteil/Bettkanten-Kontakt', () => {
+    for (const pillow of BED_PILLOWS) {
+      const { halfX, halfZ } = cushionHalfExtentsXZ(pillow);
+      // Drehung um Z hebt die Kopfkante: X-Ausdehnung wächst leicht
+      const tiltExtra = (pillow.size[1] / 2) * Math.abs(Math.sin(pillow.rotation[2]));
+      expect(pillow.position[0] - halfX - tiltExtra).toBeGreaterThan(-0.49);
+      expect(pillow.position[0] + halfX + tiltExtra).toBeLessThan(0.005);
+      expect(Math.abs(pillow.position[2]) + halfZ).toBeLessThan(0.33);
+      // Unterkante mit wenigen mm Kompression auf der Matratze
+      const bottom =
+        pillow.position[1] -
+        (pillow.size[1] / 2) * Math.cos(pillow.rotation[2]) -
+        (pillow.size[0] / 2) * Math.abs(Math.sin(pillow.rotation[2]));
+      expect(bottom).toBeLessThanOrEqual(BED_MATTRESS_TOP_Y);
+      expect(bottom).toBeGreaterThan(BED_MATTRESS_TOP_Y - 0.015);
+    }
+    // Kissen überlappen einander nicht
+    const gap =
+      Math.abs(BED_PILLOWS[1].position[2] - BED_PILLOWS[0].position[2]) -
+      (BED_PILLOWS[0].size[2] + BED_PILLOWS[1].size[2]) / 2;
+    expect(gap).toBeGreaterThan(0);
+  });
+
+  it('Sesselkissen zwischen Rückenlehne und Armlehnen', () => {
+    const c = ARMCHAIR_CUSHION;
+    expect(c.position[0] - c.size[0] / 2).toBeGreaterThanOrEqual(-0.17);
+    expect(c.position[0] + c.size[0] / 2).toBeLessThan(0.31);
+    expect(Math.abs(c.position[2]) + c.size[2] / 2).toBeLessThan(0.2);
+    const bottom = c.position[1] - c.size[1] / 2;
+    expect(bottom).toBeLessThanOrEqual(0.32);
+    expect(bottom).toBeGreaterThan(0.32 - 0.015);
+  });
+
+  it('Deck-Kissen direkt auf den Planken, Sitzhöhe aus Oberkante', () => {
+    for (const cushion of DECK_CUSHIONS) {
+      const bottom = cushion.position[1] - cushion.size[1] / 2;
+      expect(bottom).toBeLessThanOrEqual(0);
+      expect(bottom).toBeGreaterThan(-0.015);
+    }
+    expect(DECK_CUSHION_TOP_Y).toBeCloseTo(
+      DECK_CUSHIONS[0].position[1] + DECK_CUSHIONS[0].size[1] / 2,
+      6,
+    );
+  });
+
+  it('Dachboden-Kissen vollständig auf der Nest-Basis, ohne Überlappung', () => {
+    for (const cushion of ATTIC_CUSHIONS) {
+      const { halfX, halfZ } = cushionHalfExtentsXZ(cushion);
+      const cornerRadius = Math.hypot(
+        Math.abs(cushion.position[0]) + halfX,
+        Math.abs(cushion.position[2]) + halfZ,
+      );
+      // Ecken innerhalb der runden Basis (r = 0,42) — konservativ
+      // über die AABB-Ecke geprüft
+      expect(cornerRadius).toBeLessThan(0.52);
+      const centerDist = Math.hypot(cushion.position[0], cushion.position[2]);
+      const halfDiag = Math.hypot(cushion.size[0] / 2, cushion.size[2] / 2);
+      expect(centerDist + halfDiag).toBeLessThan(0.42);
+      const bottom = cushion.position[1] - cushion.size[1] / 2;
+      expect(bottom).toBeLessThanOrEqual(0.14);
+      expect(bottom).toBeGreaterThan(0.14 - 0.015);
+    }
+    const dist = Math.hypot(
+      ATTIC_CUSHIONS[0].position[0] - ATTIC_CUSHIONS[1].position[0],
+      ATTIC_CUSHIONS[0].position[2] - ATTIC_CUSHIONS[1].position[2],
+    );
+    expect(dist).toBeGreaterThan(0.3);
+  });
+
+  it('Picknick-Kissen vollständig auf der Decke', () => {
+    for (const cushion of PICNIC_CUSHIONS) {
+      const { halfX, halfZ } = cushionHalfExtentsXZ(cushion);
+      expect(Math.abs(cushion.position[0]) + halfX).toBeLessThan(0.84);
+      expect(Math.abs(cushion.position[2]) + halfZ).toBeLessThan(0.68);
+      const bottom = cushion.position[1] - cushion.size[1] / 2;
+      expect(bottom).toBeLessThanOrEqual(0.0275);
+      expect(bottom).toBeGreaterThan(0.0275 - 0.015);
+    }
+  });
+
+  it('Mondbank- und Deko-Bank-Kissen mit Randabstand auf der Fläche', () => {
+    const bench = STAR_BENCH_CUSHION;
+    expect(Math.abs(bench.position[0]) + bench.size[0] / 2).toBeLessThan(0.74);
+    expect(Math.abs(bench.position[2]) + bench.size[2] / 2).toBeLessThan(0.24);
+    expect(bench.position[1] - bench.size[1] / 2).toBeGreaterThan(0.46 - 0.015);
+    expect(bench.position[1] - bench.size[1] / 2).toBeLessThanOrEqual(0.46);
+
+    const deco = DECO_BENCH_CUSHION;
+    expect(Math.abs(deco.position[2]) + deco.size[2] / 2).toBeLessThanOrEqual(0.17);
+    expect(deco.position[1] - deco.size[1] / 2).toBeGreaterThan(0.4125 - 0.015);
+    expect(deco.position[1] - deco.size[1] / 2).toBeLessThanOrEqual(0.4125);
+  });
+});
+
+describe('Alle Katalog-Sitzpunkte passen zur Sitzfläche', () => {
+  it('Hüfte liegt bei jedem Sitz ~0,095 m über der Fläche', () => {
+    const surfaceByKind: Record<string, number> = {
+      'moss-log': SEAT_SURFACE_Y.mossLog,
+      hammock: HAMMOCK_OCCUPIED_SEAT_FABRIC_Y,
+      'stone-steps': SEAT_SURFACE_Y.stoneSteps,
+      'iron-bench': SEAT_SURFACE_Y.slatBench,
+      'toadstool-seat': SEAT_SURFACE_Y.toadstool,
+      'birch-bench': SEAT_SURFACE_Y.slatBench,
+      rowboat: SEAT_SURFACE_Y.rowboat,
+    };
+    for (const seat of INTERACTIVE_SEATS) {
+      const surface = surfaceByKind[seat.kind];
+      expect(surface, seat.id).toBeDefined();
+      const hipY = seat.seatYOffset + SIT_BODY_PIVOT_Y + SIT_HIP_LOCAL_Y;
+      expect(hipY - surface, seat.id).toBeCloseTo(SIT_HIP_ABOVE_SURFACE, 6);
+    }
   });
 });

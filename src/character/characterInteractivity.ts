@@ -55,6 +55,13 @@ import {
 } from '../world/areas/StarGardenAtmosphere';
 import { getAreaHeight, getFirstMeadowHeight } from '../world/terrainMath';
 import {
+  ARMCHAIR_CUSHION_TOP_Y,
+  ATTIC_NEST_SEAT_SURFACE_Y,
+  DECO_BENCH_CUSHION,
+  getSitRootYForSurface,
+  SEAT_SURFACE_Y,
+} from '../world/placementGeometry';
+import {
   INTERACTIVE_GATHER_SPOTS,
   INTERACTIVE_INSPECTABLES,
   INTERACTIVE_LIGHTS,
@@ -1360,7 +1367,11 @@ export function triggerNearestCharacterInteraction(): boolean {
         state.sitOnTarget({
           label: 'die Holzgartenbank',
           seatX: deco.position[0] + forwardX * 0.05,
-          seatY: deco.position[1] + 0.06,
+          seatY:
+            deco.position[1] +
+            getSitRootYForSurface(
+              DECO_BENCH_CUSHION.position[1] + DECO_BENCH_CUSHION.size[1] / 2,
+            ),
           seatZ: deco.position[2] + forwardZ * 0.05,
           seatYaw: deco.rotationY,
           returnX: deco.position[0] + forwardX * 0.85,
@@ -1378,7 +1389,7 @@ export function triggerNearestCharacterInteraction(): boolean {
       state.sitOnTarget({
         label: 'die Tee-Gartenbank',
         seatX: wx,
-        seatY: teaY + 0.38,
+        seatY: teaY + getSitRootYForSurface(SEAT_SURFACE_Y.teaBench),
         seatZ: wz,
         seatYaw: Math.PI / 2 - 0.1 + FIRST_MEADOW_TEA_NOOK.rotY,
         returnX: FIRST_MEADOW_TEA_NOOK.x,
@@ -1392,7 +1403,7 @@ export function triggerNearestCharacterInteraction(): boolean {
       state.sitOnTarget({
         label: expandedBench.label,
         seatX: expandedBench.x,
-        seatY: y + 0.42,
+        seatY: y + getSitRootYForSurface(SEAT_SURFACE_Y.expandedBench),
         seatZ: expandedBench.z,
         seatYaw: expandedBench.rotY,
         returnX: expandedBench.x + Math.sin(expandedBench.rotY) * 0.9,
@@ -1436,7 +1447,7 @@ export function triggerNearestCharacterInteraction(): boolean {
       state.sitOnTarget({
         label: 'das Dachboden-Kissennest',
         seatX: GARDEN_HOUSE_CENTER.x - 0.85,
-        seatY: atticFloorY + 0.02,
+        seatY: atticFloorY + getSitRootYForSurface(ATTIC_NEST_SEAT_SURFACE_Y),
         seatZ: GARDEN_HOUSE_CENTER.z + 1.05,
         seatYaw: 0.48,
         returnX: GARDEN_HOUSE_CENTER.x - 0.25,
@@ -1461,7 +1472,7 @@ export function triggerNearestCharacterInteraction(): boolean {
       state.sitOnTarget({
         label: 'den Lesesessel',
         seatX: GARDEN_HOUSE_CENTER.x - 1.88,
-        seatY: floorWorldY + 0.2,
+        seatY: floorWorldY + getSitRootYForSurface(ARMCHAIR_CUSHION_TOP_Y),
         seatZ: GARDEN_HOUSE_CENTER.z + 0.17,
         seatYaw: Math.PI / 2 + 0.32,
         returnX: GARDEN_HOUSE_CENTER.x - 1.28,

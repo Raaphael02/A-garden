@@ -45,19 +45,142 @@ export function monumentSeedHash(seed: string): number {
 }
 
 /**
- * Deterministische Monument-Auswahl je Welt + Standort. Koordinaten
- * werden auf 0,5 m gerundet, damit kleine Layout-Korrekturen die
- * Bauform nicht kippen.
+ * Explizite Monument-Zuordnung je Welt (Paket D, Punkt 11).
+ *
+ * Vorher entschied ein Hash über die Bauform: Das ergab zwar alle
+ * 5 Formen, aber 3× denselben Steinkreis (u. a. in den beiden
+ * zuerst besuchten Welten) und nur je 1× Obelisk/Bogen — zusammen
+ * mit der kleinen Fern-Größe und identischem Grau wirkte es wie
+ * „immer dasselbe Monument“. Die Zuordnung ist jetzt kuratiert und
+ * balanciert (max. 2× je Form, thematisch zur Welt) und hängt nicht
+ * mehr an Koordinaten, die bei Layout-Korrekturen kippen könnten.
  */
+export const MONUMENT_VARIANT_BY_AREA: Record<AreaId, MonumentVariant> = {
+  // Willkommensbogen am Horizont der ersten Wiese.
+  'first-meadow': 'ruin-arch',
+  // Wächter-Eule über dem Erinnerungswald.
+  'memory-forest': 'guardian-statue',
+  // Obelisk als Abendsonnen-Zeiger.
+  'evening-field': 'obelisk',
+  // Steinkreis unter den Sternen.
+  'star-garden': 'stone-circle',
+  // Brunnen-Säulen beim Gewächshaus (Wasser für die Pflanzen).
+  greenhouse: 'fountain-columns',
+  // Zweite Wächter-Eule am Baumhaus (dort lebt die Eule).
+  treehouse: 'guardian-statue',
+  // Steinkreis um die verborgene Quelle.
+  'secret-grove': 'stone-circle',
+  // Heller Obelisk auf der Sonnenlichtung.
+  'sunlit-glade': 'obelisk',
+  // Brunnen am Flüsterbach.
+  'whispering-brook': 'fountain-columns',
+};
+
 export function getMonumentVariant(
   areaId: AreaId,
-  x: number,
-  z: number,
+  // Koordinaten bleiben Teil der Signatur (Aufrufer/Tests), die
+  // Bauform ist aber standortfest je Welt zugeordnet.
+  _x?: number,
+  _z?: number,
 ): MonumentVariant {
-  // Seed-Version 7: verteilt alle 5 Bauformen über die 9 Welten
-  // (max. 2× dieselbe Form), statt zufällig nur 3 Formen zu treffen.
-  const seed = `monument7:${areaId}:${Math.round(x * 2)}:${Math.round(z * 2)}`;
-  return MONUMENT_VARIANTS[monumentSeedHash(seed) % MONUMENT_VARIANTS.length];
+  return MONUMENT_VARIANT_BY_AREA[areaId];
+}
+
+/**
+ * Sichtbare Fern-Größe je Welt: Die Monumente stehen 25–36 m vom
+ * Zentrum und waren nur 2–3,6 m hoch — aus der Spielzone kaum als
+ * unterschiedliche Silhouetten erkennbar. Skalen 1,55–2,05 machen
+ * sie zu echten Landmarken (3,5–7 m) und unterscheiden zusätzlich
+ * die Wiederholungen derselben Bauform. Collider werden mit
+ * derselben Skala erzeugt (getMonumentColliders).
+ */
+export const MONUMENT_SCALE_BY_AREA: Record<AreaId, number> = {
+  'first-meadow': 1.9,
+  'memory-forest': 1.7,
+  'evening-field': 2.05,
+  'star-garden': 1.8,
+  greenhouse: 1.55,
+  treehouse: 1.6,
+  'secret-grove': 1.65,
+  'sunlit-glade': 1.85,
+  'whispering-brook': 1.75,
+};
+
+export function getMonumentScale(areaId: AreaId): number {
+  return MONUMENT_SCALE_BY_AREA[areaId];
+}
+
+/**
+ * Material-/Stilprofil je Bauform: Vorher teilten alle fünf Formen
+ * dieselben Grautöne, denselben Sockel und dasselbe Moos, sodass
+ * sie aus der Ferne gleich wirkten. Jetzt hat jede Form eigenes
+ * Steinmaterial (Kalkstein, Basalt, Sandstein, Marmor, Granit),
+ * eigenes Moos und eine eigene Akzentfarbe.
+ */
+export interface MonumentStyle {
+  /** Stein-Tönung, in die alle Steinfarben der Form geblendet werden. */
+  stoneTint: string;
+  /** Moosfarbe der Form. */
+  mossTint: string;
+  /** Akzent (Bänder, Kapitelle, Verzierungen). */
+  accentTint: string;
+  /** Oberflächenrauheit des Steins. */
+  roughness: number;
+}
+
+export const MONUMENT_STYLES: Record<MonumentVariant, MonumentStyle> = {
+  obelisk: {
+    stoneTint: '#c8a877', // warmer Sandstein
+    mossTint: '#7d9a55',
+    accentTint: '#8a6f3f',
+    roughness: 0.86,
+  },
+  'stone-circle': {
+    stoneTint: '#7e8a94', // blaugrauer Granit
+    mossTint: '#5d8a5f',
+    accentTint: '#a8b8c4',
+    roughness: 0.95,
+  },
+  'guardian-statue': {
+    stoneTint: '#8a9484', // moosgrüner Kalkstein
+    mossTint: '#4d7a4a',
+    accentTint: '#6e7d68',
+    roughness: 0.92,
+  },
+  'fountain-columns': {
+    stoneTint: '#d8d2c4', // heller Marmor
+    mossTint: '#6d9a7d',
+    accentTint: '#b8a888',
+    roughness: 0.68,
+  },
+  'ruin-arch': {
+    stoneTint: '#a88a72', // verwitterter rötlicher Stein
+    mossTint: '#7d8a4f',
+    accentTint: '#8a6a52',
+    roughness: 0.97,
+  },
+};
+
+/**
+ * Fern-Pavillon: stand in jeder Welt als identisches Modell (nur
+ * Dachfarbe wechselte) und dominierte die Fern-Kulisse. Die Skala
+ * je Welt bricht die Wiederholung auf; Collider folgen derselben
+ * Skala (OuterWorldScenery.getOuterWorldColliders).
+ */
+export const PAVILION_SCALE_BY_AREA: Record<AreaId, number> = {
+  'first-meadow': 1.15,
+  'memory-forest': 0.92,
+  'evening-field': 1.05,
+  'star-garden': 0.88,
+  greenhouse: 0.85,
+  treehouse: 1.2,
+  'secret-grove': 0.95,
+  'sunlit-glade': 1.1,
+  'whispering-brook': 1.0,
+};
+
+export function getPavilionScale(areaId: AreaId): number {
+  return PAVILION_SCALE_BY_AREA[areaId];
 }
 
 export interface MonumentColliderCircle {
@@ -116,20 +239,21 @@ export const MONUMENT_LOCAL_COLLIDERS: Record<
   ],
 };
 
-/** Welt-Collider eines Monuments (Rotation wie die Render-Gruppe). */
+/** Welt-Collider eines Monuments (Rotation + Skala wie die Render-Gruppe). */
 export function getMonumentColliders(
   variant: MonumentVariant,
   x: number,
   z: number,
   rotY: number,
+  scale = 1,
 ): MonumentColliderCircle[] {
   const cos = Math.cos(rotY);
   const sin = Math.sin(rotY);
   return MONUMENT_LOCAL_COLLIDERS[variant].map((c) => ({
-    x: x + c.lx * cos + c.lz * sin,
-    z: z - c.lx * sin + c.lz * cos,
-    radius: c.radius,
-    height: c.height,
+    x: x + (c.lx * cos + c.lz * sin) * scale,
+    z: z + (-c.lx * sin + c.lz * cos) * scale,
+    radius: c.radius * scale,
+    height: c.height * scale,
   }));
 }
 
@@ -147,6 +271,21 @@ export type RuinDesign =
   | 'birch-arch'
   | 'spiral-mosaic';
 
+/**
+ * Boden-Einpassung je Entwurf: Vorher lagen fast alle Ruinen auf
+ * denselben vier grauen Platten — das war die sichtbarste
+ * Wiederholung. Jetzt hat jeder Entwurf seine eigene Basis
+ * (Platten nur noch bei der Säule, sonst Kiesbett, Steinring,
+ * Erdwall, Holzpodest oder gar keine Basis).
+ */
+export type RuinBaseKind =
+  | 'slabs'
+  | 'gravel-bed'
+  | 'stone-ring'
+  | 'earth-mound'
+  | 'wood-deck'
+  | 'none';
+
 export interface RuinWeathering {
   /** Stein-/Materialtönung des Entwurfs. */
   tint: string;
@@ -158,20 +297,30 @@ export interface RuinWeathering {
   rotY: number;
   /** Seed für Trümmer-/Moosverteilung. */
   seed: number;
+  /** Boden-Einpassung des Entwurfs. */
+  baseKind: RuinBaseKind;
+  /** Trümmermenge (0..8) — stark verwitterte Entwürfe streuen mehr. */
+  rubbleCount: number;
 }
 
 const RUIN_PROFILES: Record<
   RuinDesign,
-  { tint: string; moss: number; scale: number }
+  {
+    tint: string;
+    moss: number;
+    scale: number;
+    baseKind: RuinBaseKind;
+    rubbleCount: number;
+  }
 > = {
-  'rose-column': { tint: '#a79f8f', moss: 0.45, scale: 1.0 },
-  'sunken-gateway': { tint: '#7e8a7c', moss: 0.85, scale: 1.08 },
-  'slate-calendar': { tint: '#5d646e', moss: 0.25, scale: 0.96 },
-  'star-mosaic': { tint: '#8d99a8', moss: 0.3, scale: 1.02 },
-  'clay-lectern': { tint: '#b07a56', moss: 0.12, scale: 0.9 },
-  'stele-figure': { tint: '#8a9484', moss: 0.65, scale: 1.05 },
-  'birch-arch': { tint: '#b3aa97', moss: 0.35, scale: 1.12 },
-  'spiral-mosaic': { tint: '#7d8b84', moss: 0.55, scale: 1.0 },
+  'rose-column': { tint: '#b3a58c', moss: 0.45, scale: 1.08, baseKind: 'slabs', rubbleCount: 5 },
+  'sunken-gateway': { tint: '#6d7d6a', moss: 0.85, scale: 1.22, baseKind: 'earth-mound', rubbleCount: 8 },
+  'slate-calendar': { tint: '#4c545e', moss: 0.25, scale: 0.94, baseKind: 'gravel-bed', rubbleCount: 3 },
+  'star-mosaic': { tint: '#8d99a8', moss: 0.3, scale: 1.14, baseKind: 'stone-ring', rubbleCount: 2 },
+  'clay-lectern': { tint: '#b07a56', moss: 0.12, scale: 0.86, baseKind: 'wood-deck', rubbleCount: 2 },
+  'stele-figure': { tint: '#7d8f7a', moss: 0.65, scale: 1.12, baseKind: 'stone-ring', rubbleCount: 4 },
+  'birch-arch': { tint: '#c2b8a2', moss: 0.35, scale: 1.28, baseKind: 'gravel-bed', rubbleCount: 4 },
+  'spiral-mosaic': { tint: '#6d7f78', moss: 0.55, scale: 1.06, baseKind: 'none', rubbleCount: 6 },
 };
 
 /** Standortfestes Verwitterungsprofil (deterministisch aus der ID). */
@@ -189,6 +338,8 @@ export function getRuinWeathering(
     // Begrenzte Drehung, damit Front/Relief lesbar zum Weg zeigen.
     rotY: ((seed >> 8) % 120) / 100 - 0.6,
     seed,
+    baseKind: profile.baseKind,
+    rubbleCount: profile.rubbleCount,
   };
 }
 
@@ -219,3 +370,18 @@ export const SUNLIT_GLADE_WALLS = [
   { x: 6.8, z: -2.9, rotY: 0.42, height: 0.58, kind: 'coped' as const },
   { x: 3.6, z: -1.9, rotY: 0.42, height: 0.4, kind: 'collapsed' as const },
 ] as const;
+
+/**
+ * Materialprofile der Ambient-Ruinen (Paket D, Punkt 12): Vorher
+ * teilten sich alle Ambient-Ruinen dieselben Graugrün-Töne. Jetzt:
+ * dunkler Wald-Basalt (Memory Forest), heller Kalkstein vs.
+ * dunkler Schiefer (Secret Grove), heller Kalk vs. roter Sandstein
+ * (Sunlit Glade) — Umgebungseinpassung statt Einheitsgrau.
+ */
+export const AMBIENT_RUIN_MATERIALS = {
+  memoryForestGate: { stone: '#5d685f', stoneAlt: '#68736a', cap: '#778275', moss: '#52703f' },
+  secretGroveColumn: { stone: '#c9c2ae', stoneAlt: '#b8b09a', cap: '#d8d0ba', moss: '#6d8a56' },
+  secretGroveNichePier: { stone: '#4c565e', stoneAlt: '#5d686e', cap: '#6d7a82', moss: '#4d7a52' },
+  sunlitCopedWall: ['#c9c2b2', '#b8b09e', '#d4ccba', '#a89f8c'],
+  sunlitCollapsedWall: ['#b08a68', '#9a7558', '#c09a76', '#8a6a4e'],
+} as const;

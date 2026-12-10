@@ -68,6 +68,23 @@ import {
 } from './props/firstMeadowPropLayout';
 import { getExpandedAreaDynamicColliders } from './areas/expandedAreaPropLayout';
 import { getHiddenSidePathColliders } from './hiddenSidePaths';
+import {
+  MEMORY_FOREST_TREES,
+  SUNLIT_GLADE_BIRCHES,
+  WHISPERING_BROOK_TREES,
+  type SceneryTreeSpec,
+} from './sceneryTreeLayout';
+
+function treeColliders(
+  trees: readonly SceneryTreeSpec[],
+): CircleCollider[] {
+  return trees.map((t) => ({
+    x: t.x,
+    z: t.z,
+    radius: t.colliderRadius,
+    height: t.colliderHeight,
+  }));
+}
 import { getOuterWorldColliders } from './OuterWorldScenery';
 import {
   MEMORY_FOREST_RUIN,
@@ -249,14 +266,9 @@ const SECRET_GROVE_CIRCLES: CircleCollider[] = [
 ];
 
 const SUNLIT_GLADE_CIRCLES: CircleCollider[] = [
-  // Birch grove clusters
-  { x: -8.6, z: -5.4, radius: 0.42, height: 4.2 },
-  { x: -12.4, z: 3.8, radius: 0.44, height: 4.4 },
-  { x: -5.4, z: 11.8, radius: 0.4, height: 4.0 },
-  { x: 6.2, z: 10.6, radius: 0.45, height: 4.5 },
-  { x: 5.8, z: -12.4, radius: 0.42, height: 4.2 },
-  { x: -15.8, z: -11.2, radius: 0.46, height: 4.5 },
-  { x: 18.2, z: 7.4, radius: 0.44, height: 4.4 },
+  // Alle Birken inkl. Außenring aus sceneryTreeLayout (vorher nur
+  // 7 innere mit zu fetten Radien 0,40-0,46 statt Fuß ~0,26*scale)
+  ...treeColliders(SUNLIT_GLADE_BIRCHES),
   // Overlook deck corner timber posts
   { x: SUNLIT_GLADE_OVERLOOK_CENTER.x - 1.9, z: SUNLIT_GLADE_OVERLOOK_CENTER.z - 1.9, radius: 0.22, height: 1.5 },
   { x: SUNLIT_GLADE_OVERLOOK_CENTER.x + 1.9, z: SUNLIT_GLADE_OVERLOOK_CENTER.z - 1.9, radius: 0.22, height: 1.5 },
@@ -289,13 +301,9 @@ const WHISPERING_BROOK_CIRCLES: CircleCollider[] = [
   // Waterfall chute flank boulders flanking the lip
   { x: 14.36, z: -16.3, radius: 0.9, height: 2.2 },
   { x: 16.7, z: -13.96, radius: 0.9, height: 2.2 },
-  // Mossy valley boulders & trees
-  { x: -9.5, z: -7.8, radius: 0.52, height: 3.8 },
-  { x: -12.6, z: 7.2, radius: 0.46, height: 4.2 },
-  { x: 9.4, z: 7.6, radius: 0.48, height: 4.1 },
-  { x: -4.8, z: -13.5, radius: 0.48, height: 4.2 },
-  { x: 5.4, z: 14.2, radius: 0.46, height: 4.0 },
-  { x: -16.2, z: -1.4, radius: 0.5, height: 4.2 },
+  // Alle Talbäume inkl. Außenring aus sceneryTreeLayout (vorher
+  // nur 6 innere, Radien über dem sichtbaren Stammfuß)
+  ...treeColliders(WHISPERING_BROOK_TREES),
 ];
 
 const WHISPERING_BROOK_RAIL_OBBS: OrientedBoxCollider[] = [
@@ -312,6 +320,12 @@ const WHISPERING_BROOK_RAIL_OBBS: OrientedBoxCollider[] = [
   };
 });
 
+// Wiederverwendetes Ergebnis-Tupel: Push-out läuft pro Akteur und
+// Frame über alle Collider; frische [x,z]-Arrays je Collider waren
+// hunderte Allokationen pro Frame (Android-GC-Druck). Aufrufer
+// destrukturieren sofort, keine verschachtelten Aufrufe.
+const _pushResult: [number, number] = [0, 0];
+
 function pushOutFromCircle(
   x: number,
   z: number,
@@ -323,14 +337,20 @@ function pushOutFromCircle(
   const dz = z - cz;
   const distSq = dx * dx + dz * dz;
   if (distSq >= minDistance * minDistance) {
-    return [x, z];
+    _pushResult[0] = x;
+    _pushResult[1] = z;
+    return _pushResult;
   }
   const dist = Math.sqrt(distSq);
   if (dist < 0.0001) {
-    return [cx, cz + minDistance];
+    _pushResult[0] = cx;
+    _pushResult[1] = cz + minDistance;
+    return _pushResult;
   }
   const push = minDistance / dist;
-  return [cx + dx * push, cz + dz * push];
+  _pushResult[0] = cx + dx * push;
+  _pushResult[1] = cz + dz * push;
+  return _pushResult;
 }
 
 function pushOutFromObb(
@@ -356,7 +376,9 @@ function pushOutFromObb(
   const distSq = pushLocalX * pushLocalX + pushLocalZ * pushLocalZ;
 
   if (distSq >= radius * radius) {
-    return [x, z];
+    _pushResult[0] = x;
+    _pushResult[1] = z;
+    return _pushResult;
   }
 
   let resolvedLocalX = localX;
@@ -380,10 +402,9 @@ function pushOutFromObb(
   }
 
   // Transform back to world space
-  return [
-    box.x + resolvedLocalX * cos + resolvedLocalZ * sin,
-    box.z - resolvedLocalX * sin + resolvedLocalZ * cos,
-  ];
+  _pushResult[0] = box.x + resolvedLocalX * cos + resolvedLocalZ * sin;
+  _pushResult[1] = box.z - resolvedLocalX * sin + resolvedLocalZ * cos;
+  return _pushResult;
 }
 
 const GARDEN_HOUSE_APOTHECARY_OBB: OrientedBoxCollider = {
@@ -393,6 +414,20 @@ const GARDEN_HOUSE_APOTHECARY_OBB: OrientedBoxCollider = {
   halfDepth: 0.14,
   rotY: 0,
 };
+
+const CLOSED_GATE_COLLIDERS = INTERACTIVE_OPENABLES.filter(
+  (gate) => gate.closedCollider,
+).map((gate) => ({
+  id: gate.id,
+  areaId: gate.areaId,
+  obb: {
+    x: gate.x,
+    z: gate.z,
+    halfWidth: gate.closedCollider!.halfWidth,
+    halfDepth: gate.closedCollider!.halfDepth,
+    rotY: gate.closedCollider!.rotY,
+  } satisfies OrientedBoxCollider,
+}));
 
 function getInteractiveAreaCircles(areaId: AreaId): CircleCollider[] {
   const circles: CircleCollider[] = [];
@@ -514,7 +549,24 @@ const SUNLIT_GLADE_WALL_OBBS: OrientedBoxCollider[] = SUNLIT_GLADE_WALLS.map(
   }),
 );
 
+/**
+ * Statische Collider je Area werden einmal gebaut und gecacht.
+ * Vorher allokierte jeder Aufruf (Figur + jedes Pet + Kamera, pro
+ * Frame) neue Arrays und scannte alle Interaktions-Kataloge neu.
+ * Alle Quellen sind statische Layouts; dynamische Zustände (offene
+ * Tore/Türen, Dekorationen) werden getrennt behandelt.
+ */
+const _staticCirclesCache = new Map<AreaId, CircleCollider[]>();
+
 function getStaticAreaCircles(areaId: AreaId): CircleCollider[] {
+  const cached = _staticCirclesCache.get(areaId);
+  if (cached) return cached;
+  const built = buildStaticAreaCircles(areaId);
+  _staticCirclesCache.set(areaId, built);
+  return built;
+}
+
+function buildStaticAreaCircles(areaId: AreaId): CircleCollider[] {
   const interactive = [
     ...getInteractiveAreaCircles(areaId),
     ...(AMBIENT_PROP_CIRCLES[areaId] ?? []),
@@ -527,7 +579,7 @@ function getStaticAreaCircles(areaId: AreaId): CircleCollider[] {
     case 'first-meadow':
       return [...FIRST_MEADOW_CIRCLES, ...outer, ...interactive, ...sidePaths];
     case 'memory-forest':
-      return [...MEMORY_FOREST_BOULDERS, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive, ...sidePaths];
+      return [...MEMORY_FOREST_BOULDERS, ...treeColliders(MEMORY_FOREST_TREES), ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive, ...sidePaths];
     case 'evening-field':
       return [...EVENING_FIELD_PERGOLA_POSTS, ...getExpandedAreaDynamicColliders(areaId), ...outer, ...interactive, ...sidePaths];
     case 'star-garden':
@@ -701,24 +753,14 @@ function resolveActorWorldCollision(
       }
     }
 
-    // Closed gates block passage until opened
+    // Closed gates block passage until opened (OBBs vorgecacht,
+    // kein Objekt pro Tor und Frame)
     const openedWorldObjects = useGameStore.getState().openedWorldObjects;
-    for (let g = 0; g < INTERACTIVE_OPENABLES.length; g++) {
-      const gate = INTERACTIVE_OPENABLES[g];
-      if (gate.areaId !== areaId || !gate.closedCollider) continue;
+    for (let g = 0; g < CLOSED_GATE_COLLIDERS.length; g++) {
+      const gate = CLOSED_GATE_COLLIDERS[g];
+      if (gate.areaId !== areaId) continue;
       if (openedWorldObjects[gate.id]) continue;
-      [x, z] = pushOutFromObb(
-        x,
-        z,
-        {
-          x: gate.x,
-          z: gate.z,
-          halfWidth: gate.closedCollider.halfWidth,
-          halfDepth: gate.closedCollider.halfDepth,
-          rotY: gate.closedCollider.rotY,
-        },
-        actorRadius,
-      );
+      [x, z] = pushOutFromObb(x, z, gate.obb, actorRadius);
     }
 
     for (let i = 0; i < staticCircles.length; i++) {

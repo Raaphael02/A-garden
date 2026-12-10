@@ -7,7 +7,9 @@ import {
   GARDEN_HOUSE_DOOR_GLASS,
   GARDEN_HOUSE_DOOR_HANDLE,
   GARDEN_HOUSE_DOOR_OPEN_ANGLE,
+  GARDEN_HOUSE_WINDOW_SWING_SIGNS,
   rotateDoorLeafPoint,
+  sideWindowSashTipX,
   SOUTH_WINDOW_CURTAIN,
 } from './gardenHouseDoorCabinet';
 import {
@@ -220,5 +222,23 @@ describe('Südfenster-Vorhang', () => {
     // liegt bei negativem Offset raumseitig davon.
     expect(SOUTH_WINDOW_CURTAIN.zOffsetFromWallCenter).toBeLessThan(-0.1);
     expect(SOUTH_WINDOW_CURTAIN.rodLength).toBeGreaterThan(1.24);
+  });
+});
+
+describe('Fensterflügel schwingen nach außen', () => {
+  it('Ost-Flügel nach +X, West-Flügel nach −X (nicht durch die Verkleidung)', () => {
+    // Regression: Ost/West-Vorzeichen waren vertauscht, beide
+    // Flügel schwangen ins Zimmer.
+    expect(sideWindowSashTipX('east', 0.74, 0.52)).toBeGreaterThan(0.3);
+    expect(sideWindowSashTipX('west', 0.66, 0.52)).toBeLessThan(-0.3);
+    expect(sideWindowSashTipX('east', 0.74, 0)).toBe(0);
+  });
+
+  it('Süd-Flügel: Schlossseiten drehen nach +Z (außen)', () => {
+    // Linker Flügel erstreckt sich +X: z = −x·sin(rotY) muss > 0 sein.
+    const leftZ = -0.59 * Math.sin(GARDEN_HOUSE_WINDOW_SWING_SIGNS.southLeft * 0.52);
+    const rightZ = 0.59 * Math.sin(GARDEN_HOUSE_WINDOW_SWING_SIGNS.southRight * 0.52);
+    expect(leftZ).toBeGreaterThan(0.25);
+    expect(rightZ).toBeGreaterThan(0.25);
   });
 });

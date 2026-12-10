@@ -63,7 +63,7 @@ function stdDev(values: Float32Array): number {
   return Math.sqrt(sum / values.length);
 }
 
-describe.each(['earth', 'metal', 'gravel'] as ProceduralSurfaceKind[])(
+describe.each(['earth', 'metal', 'gravel', 'birch-bark'] as ProceduralSurfaceKind[])(
   'generateSurfaceBuffers(%s)',
   (kind) => {
     const buffers = generateSurfaceBuffers(kind);
@@ -119,6 +119,24 @@ describe.each(['earth', 'metal', 'gravel'] as ProceduralSurfaceKind[])(
     });
   },
 );
+
+describe('birch-bark surface character (Paket E)', () => {
+  it('is pale with dark lenticel dashes, unlike furrowed bark', () => {
+    const birch = generateSurfaceBuffers('birch-bark');
+    const bark = generateSurfaceBuffers('bark');
+    // Heller als generische Rinde, aber mit dunklen Strichen (Minima).
+    expect(mean(birch.r)).toBeGreaterThan(mean(bark.r));
+    const sampledMin = Math.min(
+      ...Array.from(birch.r.filter((_, i) => i % 53 === 0)),
+    );
+    expect(sampledMin).toBeLessThan(0.45);
+    // Glatter als Eichenrinde: weniger Relief-Streuung, niedrigere
+    // Roughness-Untergrenze.
+    expect(stdDev(birch.height)).toBeLessThan(stdDev(bark.height));
+    expect(birch.roughMin).toBeLessThan(bark.roughMin);
+    expect(birch.normalStrength).toBeLessThan(bark.normalStrength);
+  });
+});
 
 describe('earth/metal surface character', () => {
   it('earth is warm-tinted (r > g > b) and rough like soil', () => {

@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
 import {
   buildBalusterLayout,
+  createCushionGeometry,
   buildBookRowLayout,
   buildFoundationStoneLayout,
   buildMossSkirtLayout,
   buildRoofTileLayout,
+  createInstancedBoxMesh,
   detailHash01,
   resolveArchitectureDetailTier,
 } from './architectureDetail';
@@ -107,5 +110,82 @@ describe('architectureDetail', () => {
     }
     // Deterministisch: gleicher Seed, gleiche Reihe.
     expect(buildBookRowLayout({ width: 0.9, seed: 7, tier: 'full' })).toEqual(books);
+  });
+
+  it('InstancedMesh hat ab Erzeugung gesetzte Matrizen (keine 1×1×1-Kiste am Ursprung)', () => {
+    // Regression Gartenhaustür: Neuerzeugung (z. B. Tint-Wechsel)
+    // darf nie ein Mesh mit Identitätsmatrizen liefern.
+    const items = [
+      { position: [1, 2, 3] as [number, number, number], scale: [0.2, 0.3, 0.4] as [number, number, number], color: '#ff0000' },
+      { position: [-1, 0.5, 0] as [number, number, number], rotation: [0, Math.PI / 2, 0] as [number, number, number], scale: [1, 2, 0.1] as [number, number, number] },
+    ];
+    const mesh = createInstancedBoxMesh(
+      items,
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshStandardMaterial(),
+    );
+    expect(mesh.count).toBe(2);
+    const m = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scl = new THREE.Vector3();
+    mesh.getMatrixAt(0, m);
+    m.decompose(pos, quat, scl);
+    expect(pos.toArray()).toEqual([1, 2, 3]);
+    expect(scl.x).toBeCloseTo(0.2, 6);
+    expect(scl.y).toBeCloseTo(0.3, 6);
+    mesh.getMatrixAt(1, m);
+    m.decompose(pos, quat, scl);
+    expect(pos.toArray()).toEqual([-1, 0.5, 0]);
+    expect(scl.y).toBeCloseTo(2, 6);
+    // Keine Instanz ist die Identitätsmatrix.
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, m);
+      expect(m.equals(new THREE.Matrix4())).toBe(false);
+    }
+    mesh.geometry.dispose();
+    (mesh.material as THREE.Material).dispose();
+    mesh.dispose();
+  });
+});
+
+describe('createCushionGeometry', () => {
+  it('Bounding-Box entspricht exakt der Zielgröße', () => {
+    for (const size of [
+      [0.42, 0.13, 0.36],
+      [0.62, 0.17, 0.62],
+      [1.16, 0.09, 0.38],
+      [0.42, 0.05, 0.3],
+    ] as Array<[number, number, number]>) {
+      const geo = createCushionGeometry(size);
+      geo.computeBoundingBox();
+      const box = geo.boundingBox!;
+      expect(box.max.x - box.min.x).toBeCloseTo(size[0], 5);
+      expect(box.max.y - box.min.y).toBeCloseTo(size[1], 5);
+      expect(box.max.z - box.min.z).toBeCloseTo(size[2], 5);
+      expect(box.min.y).toBeCloseTo(-size[1] / 2, 5);
+      geo.dispose();
+    }
+  });
+
+  it('Unterseite flach (liegt auf), Oberseite mit Mittelvertiefung', () => {
+    const geo = createCushionGeometry([0.6, 0.16, 0.6]);
+    const pos = geo.attributes.position;
+    let bottomFlatCount = 0;
+    let topCenterY = -Infinity;
+    let topEdgeY = -Infinity;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      if (y < -0.075) bottomFlatCount++;
+      if (Math.hypot(x, z) < 0.05) topCenterY = Math.max(topCenterY, y);
+      if (Math.hypot(x, z) > 0.22 && y > 0) topEdgeY = Math.max(topEdgeY, y);
+    }
+    // Viele Vertices nahe der Unterkante = flächige Auflage statt Punkt
+    expect(bottomFlatCount).toBeGreaterThan(10);
+    // Mitte oben tiefer als der aufgepolsterte Randbereich
+    expect(topCenterY).toBeLessThan(topEdgeY);
+    geo.dispose();
   });
 });

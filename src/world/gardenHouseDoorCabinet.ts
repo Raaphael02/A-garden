@@ -281,3 +281,32 @@ export const SOUTH_WINDOW_CURTAIN = {
   rodY: 2.04,
   rodLength: 1.56,
 } as const;
+
+/* ------------------------------------------------------------------ */
+/* Fensterflügel: Schwenkrichtung (alle nach außen)                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Vorzeichen der rotation.y beim Öffnen je Fenster. Ableitung:
+ * - Süd: linker Flügel erstreckt sich +X vom Scharnier, außen ist
+ *   +Z; rotY negativ dreht die Schlossseite nach +Z. Rechts umgekehrt.
+ * - Ost/West: Flügel erstreckt sich +Z vom Scharnier (Punkt
+ *   (0,0,L) -> x = L·sin(rotY)). Außen ist Ost +X (rotY positiv),
+ *   West −X (rotY negativ). Früher waren Ost/West vertauscht: beide
+ *   Flügel schwangen nach innen durch Verkleidung/Möbel.
+ */
+export const GARDEN_HOUSE_WINDOW_SWING_SIGNS = {
+  southLeft: -1,
+  southRight: 1,
+  east: 1,
+  west: -1,
+} as const;
+
+/** Schlossseiten-Versatz eines Ost-/West-Flügels bei Öffnungswinkel. */
+export function sideWindowSashTipX(
+  side: 'east' | 'west',
+  sashLength: number,
+  openAngle: number,
+): number {
+  return sashLength * Math.sin(GARDEN_HOUSE_WINDOW_SWING_SIGNS[side] * openAngle);
+}

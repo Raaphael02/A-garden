@@ -109,13 +109,17 @@ export function HudHeader() {
         <header className="flex flex-col gap-2">
           <div className="flex items-start justify-between gap-2">
             <div
-              className={`shrink-0 rounded-2xl border border-[#26332b]/10 bg-[#f6f4ee]/92 px-2.5 py-1 shadow-sm transition-opacity duration-200 sm:px-3.5 sm:py-2 ${
+              className={`min-w-0 shrink rounded-2xl border border-[#26332b]/10 bg-[#f6f4ee]/92 px-2.5 py-1 shadow-sm transition-opacity duration-200 sm:px-3.5 sm:py-2 ${
                 hudVisible
                   ? 'pointer-events-auto opacity-100'
                   : 'pointer-events-none opacity-0'
               }`}
             >
-              <h1 className="font-display text-sm font-semibold tracking-tight text-[#1f2e24] sm:text-xl">
+              <h1
+                className={`font-display text-sm font-semibold tracking-tight text-[#1f2e24] sm:text-xl ${
+                  isPortraitCompact ? 'sr-only' : ''
+                }`}
+              >
                 A Garden for You
               </h1>
               <button
@@ -126,11 +130,11 @@ export function HudHeader() {
                 }}
                 aria-expanded={areasOpen}
                 aria-label="Gartenbereiche öffnen"
-                className="mt-0.5 flex min-h-[28px] items-center gap-1 rounded-lg px-1 -ml-1 text-left text-[11px] font-medium text-[#3b5243] transition-colors hover:bg-[#e6ece4] sm:text-xs"
+                className="mt-0.5 flex min-h-[28px] min-w-0 max-w-full items-center gap-1 rounded-lg px-1 -ml-1 text-left text-[11px] font-medium text-[#3b5243] transition-colors hover:bg-[#e6ece4] sm:text-xs"
               >
                 <span className="portrait:max-sm:hidden">Für Vanessa</span>
                 <span aria-hidden="true" className="portrait:max-sm:hidden">·</span>
-                <span className="font-semibold text-[#2b5239]">
+                <span className="truncate font-semibold text-[#2b5239]">
                   {currentAreaDef.shortName}
                 </span>
                 <ChevronDown
@@ -142,7 +146,13 @@ export function HudHeader() {
               </button>
             </div>
 
-            <div className="pointer-events-auto flex max-w-[62dvw] flex-wrap items-center justify-end gap-0.5 rounded-2xl border border-[#26332b]/10 bg-[#f6f4ee]/95 p-1 shadow-sm sm:max-w-none sm:gap-1">
+            <div
+              className={`pointer-events-auto flex shrink-0 items-center justify-end gap-0.5 rounded-2xl border border-[#26332b]/10 bg-[#f6f4ee]/95 p-1 shadow-sm sm:max-w-none sm:gap-1 ${
+                isPortraitCompact && !moreOpen
+                  ? 'flex-nowrap'
+                  : 'max-w-[62dvw] flex-wrap sm:max-w-none'
+              }`}
+            >
               {hudVisible && (
                 <>
                   <button

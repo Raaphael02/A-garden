@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   azimuthDeltaDeg,
   clampTelescopeView,
+  moonIlluminatedPath,
   moonSkyPosition,
   panTelescopeView,
   projectToEyepiece,
+  skyAzimuthAt,
+  telescopeMoonVisibility,
   telescopeStarVisibility,
   zoomTelescopeView,
 } from './telescopeView';
@@ -68,6 +71,53 @@ describe('telescopeStarVisibility', () => {
     expect(telescopeStarVisibility(0, 0)).toBe(0);
     expect(telescopeStarVisibility(1, 1)).toBeLessThan(0.1);
     expect(telescopeStarVisibility(1, 0)).toBe(1);
+  });
+});
+
+describe('moonIlluminatedPath (Punkt 15)', () => {
+  it('Neumond leer, Viertel halb, Vollmond voll (Terminator-Radius)', () => {
+    // rx der Terminator-Ellipse steht als zweiter Bogen im Pfad.
+    const rxOf = (phase: number) => {
+      const path = moonIlluminatedPath(50, 50, 20, phase);
+      const arcs = [...path.matchAll(/A ([\d.]+) ([\d.]+)/g)];
+      return Number(arcs[1][1]);
+    };
+    expect(rxOf(0)).toBeCloseTo(20, 0); // Sichel-Entartung: kein Licht
+    expect(rxOf(0.25)).toBeLessThan(0.1); // Halbmond: gerader Terminator
+    expect(rxOf(0.5)).toBeCloseTo(20, 0); // Vollmond: volle Scheibe
+    expect(rxOf(0.75)).toBeLessThan(0.1);
+    expect(rxOf(0.125)).toBeGreaterThan(10);
+    expect(rxOf(0.125)).toBeLessThan(20);
+  });
+
+  it('zunehmend beleuchtet rechts, abnehmend links', () => {
+    // Äußerer Bogen: Sweep 1 = über rechts, Sweep 0 = über links.
+    const outerSweep = (phase: number) =>
+      moonIlluminatedPath(50, 50, 20, phase).match(/A 20 20 0 0 (\d)/)?.[1];
+    expect(outerSweep(0.25)).toBe('1');
+    expect(outerSweep(0.75)).toBe('0');
+  });
+});
+
+describe('skyAzimuthAt / telescopeMoonVisibility (Punkt 15)', () => {
+  it('Sternbilder driften mit derselben Rate wie der Mond', () => {
+    expect(skyAzimuthAt(315, 0)).toBe(315);
+    expect(skyAzimuthAt(315, 100)).toBeCloseTo(10, 5);
+    const moonDelta = azimuthDeltaDeg(
+      moonSkyPosition(100).azimuthDeg,
+      moonSkyPosition(0).azimuthDeg,
+    );
+    expect(azimuthDeltaDeg(skyAzimuthAt(0, 100), skyAzimuthAt(0, 0))).toBeCloseTo(
+      moonDelta,
+      5,
+    );
+  });
+
+  it('Mond tagsüber blass, hinter Wolken fast weg, nachts klar', () => {
+    expect(telescopeMoonVisibility(1, 0)).toBe(1);
+    expect(telescopeMoonVisibility(0, 0)).toBeGreaterThan(0.3);
+    expect(telescopeMoonVisibility(0, 0)).toBeLessThan(0.6);
+    expect(telescopeMoonVisibility(1, 1)).toBeLessThan(0.1);
   });
 });
 

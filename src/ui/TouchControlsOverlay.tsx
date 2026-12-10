@@ -17,7 +17,11 @@ function detectInitialTouchDevice(): boolean {
   return coarse || hasTouchPoints;
 }
 
-export function TouchControlsOverlay() {
+export function TouchControlsOverlay({
+  houseMenuCollapsed = false,
+}: {
+  houseMenuCollapsed?: boolean;
+}) {
   const [touchActive, setTouchActive] = useState<boolean>(detectInitialTouchDevice);
   const [knobOffset, setKnobOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [joystickEngaged, setJoystickEngaged] = useState(false);
@@ -32,6 +36,9 @@ export function TouchControlsOverlay() {
   );
   const activeSurpriseId = useGameStore((state) => state.activeSurpriseId);
   const houseCustomizerOpen = useGameStore((state) => state.houseCustomizerOpen);
+  const playerInsideGardenHouse = useGameStore(
+    (state) => state.playerInsideGardenHouse,
+  );
   const characterPose = useGameStore((state) => state.characterPose);
   const selectedPlantId = useGameStore((state) => state.selectedPlantId);
   const selectedDecorationId = useGameStore(
@@ -144,12 +151,24 @@ export function TouchControlsOverlay() {
   // ≈ 132 px, siehe responsiveLayout.bottomReservePx), damit sie weder
   // Menüs verdecken noch von ihnen verdeckt werden; quer rücken sie in
   // die unteren Ecken, weil das Dock dort schmal in der Mitte liegt.
-  const leftJoystickPosition =
-    'bottom-[calc(var(--safe-bottom)+8.75rem)] left-[calc(var(--safe-left)+0.625rem)] landscape:bottom-[calc(var(--safe-bottom)+0.75rem)] landscape:left-[calc(var(--safe-left)+1rem)]';
+  // Eingeklapptes Wohnhaus-Menü: kein Dock, Steuerung in die Ecken.
+  // Ausgeklappt im Haus ist der untere Stapel höher (Haus-Leiste +
+  // Kontextleiste + Werkzeuge ≈ 12 rem), sonst überlappten Joystick
+  // und Aktionen die Menüs im Hochformat.
+  // Vollständige Klassen-Literale (Tailwind-Scan), keine Interpolation.
+  const leftJoystickPosition = houseMenuCollapsed
+    ? 'bottom-[calc(var(--safe-bottom)+0.75rem)] left-[calc(var(--safe-left)+0.625rem)] landscape:bottom-[calc(var(--safe-bottom)+0.75rem)] landscape:left-[calc(var(--safe-left)+1rem)]'
+    : playerInsideGardenHouse
+      ? 'bottom-[calc(var(--safe-bottom)+12rem)] left-[calc(var(--safe-left)+0.625rem)] landscape:bottom-[calc(var(--safe-bottom)+0.75rem)] landscape:left-[calc(var(--safe-left)+1rem)]'
+      : 'bottom-[calc(var(--safe-bottom)+8.75rem)] left-[calc(var(--safe-left)+0.625rem)] landscape:bottom-[calc(var(--safe-bottom)+0.75rem)] landscape:left-[calc(var(--safe-left)+1rem)]';
 
-  const rightControlsPosition = hasActiveInteractionCard
-    ? 'bottom-[calc(var(--safe-bottom)+15rem)] right-[calc(var(--safe-right)+0.625rem)] landscape:bottom-[calc(var(--safe-bottom)+0.75rem)] landscape:right-[calc(var(--safe-right)+1rem)]'
-    : 'bottom-[calc(var(--safe-bottom)+8.75rem)] right-[calc(var(--safe-right)+0.625rem)] landscape:bottom-[calc(var(--safe-bottom)+0.75rem)] landscape:right-[calc(var(--safe-right)+1rem)]';
+  const rightControlsPosition = houseMenuCollapsed
+    ? 'bottom-[calc(var(--safe-bottom)+0.75rem)] right-[calc(var(--safe-right)+0.625rem)] landscape:bottom-[calc(var(--safe-bottom)+0.75rem)] landscape:right-[calc(var(--safe-right)+1rem)]'
+    : hasActiveInteractionCard
+      ? 'bottom-[calc(var(--safe-bottom)+15rem)] right-[calc(var(--safe-right)+0.625rem)] landscape:bottom-[calc(var(--safe-bottom)+0.75rem)] landscape:right-[calc(var(--safe-right)+1rem)]'
+      : playerInsideGardenHouse
+        ? 'bottom-[calc(var(--safe-bottom)+12rem)] right-[calc(var(--safe-right)+0.625rem)] landscape:bottom-[calc(var(--safe-bottom)+0.75rem)] landscape:right-[calc(var(--safe-right)+1rem)]'
+        : 'bottom-[calc(var(--safe-bottom)+8.75rem)] right-[calc(var(--safe-right)+0.625rem)] landscape:bottom-[calc(var(--safe-bottom)+0.75rem)] landscape:right-[calc(var(--safe-right)+1rem)]';
 
   return (
     <>
@@ -259,10 +278,10 @@ export function TouchControlsOverlay() {
               triggerNearestCharacterInteraction();
             }}
             aria-label={`${nearbyTarget.actionLabel}: ${nearbyTarget.title}`}
-            className="flex min-h-[46px] max-w-[172px] items-center gap-2 rounded-2xl border border-[#3b6b4c]/35 bg-[#3b6b4c] px-3.5 py-2 text-left text-xs font-medium text-white shadow-md active:scale-95"
+            className="flex min-h-[46px] max-w-[min(224px,56dvw)] items-center gap-2 rounded-2xl border border-[#3b6b4c]/35 bg-[#3b6b4c] px-3.5 py-2 text-left text-xs font-medium text-white shadow-md active:scale-95"
           >
             <Hand className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="truncate">{nearbyTarget.actionLabel}</span>
+            <span className="leading-tight">{nearbyTarget.actionLabel}</span>
           </button>
         )}
 

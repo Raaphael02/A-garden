@@ -99,7 +99,8 @@ const MOON_PHASE_NAMES: Array<{ max: number; label: string }> = [
   { max: 1.01, label: 'Neumond' },
 ];
 
-function getAreaBaseAuroraAffinity(areaId: AreaId): number {
+/** Polarlicht-Affinität je Welt (auch fürs Teleskop/kosmische Ereignisse). */
+export function getAreaBaseAuroraAffinity(areaId: AreaId): number {
   switch (areaId) {
     case 'star-garden':
       return 0.92;

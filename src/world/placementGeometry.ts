@@ -75,6 +75,239 @@ export function getPulleyRopeLength(basketLocalY: number): number {
 }
 
 // ---------------------------------------------------------------------------
+// 1b. Sitzpose der Figur & Kissen-Platzierungen
+// ---------------------------------------------------------------------------
+
+/**
+ * Sitzpose (GardenCharacter3D): Der Körper-Pivot senkt sich beim Sitzen
+ * um 0,24 m unter den Sitzpunkt (Root-Y), die Hüftgelenke liegen lokal
+ * bei y = 0,44. Die Hüfte sitzt also 0,20 m über dem Sitzpunkt. Damit
+ * Gesäß/Oberschenkel (Kapselradius 0,056 + Rock/Polsterung) auf der
+ * Sitzfläche aufliegen statt darüber zu schweben, gehört die Hüfte nur
+ * ~0,095 m über die Fläche — der Sitzpunkt liegt damit 0,105 m UNTER
+ * der Sitzfläche. Früher wurde der Sitzpunkt auf/über die Fläche
+ * gesetzt, was die Figur sichtbar in der Luft sitzen ließ.
+ */
+export const SIT_BODY_PIVOT_Y = -0.24;
+export const SIT_HIP_LOCAL_Y = 0.44;
+export const SIT_HIP_ABOVE_SURFACE = 0.095;
+
+/** Root-Y (Sitzpunkt) für eine Sitzfläche der Höhe `surfaceY`. */
+export function getSitRootYForSurface(surfaceY: number): number {
+  return (
+    surfaceY + SIT_HIP_ABOVE_SURFACE - (SIT_HIP_LOCAL_Y + SIT_BODY_PIVOT_Y)
+  );
+}
+
+/**
+ * Rock in der Sitzpose: Er muss vorn über die Oberschenkel fallen
+ * (Saum vorn tiefer) und hinten auf der Sitzfläche ruhen, statt mit
+ * negativer X-Rotation den hinteren Saum durch die Fläche zu drücken
+ * und den vorderen hochzuheben. Maße des Außenrocks: Mitte y = 0,57
+ * (relativ Körper-Pivot), Höhe 0,35, Saumradius 0,245.
+ */
+export const SKIRT_SIT_ROT_X = 0.26;
+export const SKIRT_SIT_FORWARD_Z = 0.04;
+export const SKIRT_SIT_FLARE = 1.07;
+export const SKIRT_CENTER_LOCAL_Y = 0.57;
+export const SKIRT_HEIGHT = 0.35;
+export const SKIRT_HEM_RADIUS = 0.245;
+
+/**
+ * Y des Rocksaums relativ zum Sitzpunkt (Root) in der Sitzpose.
+ * `front` = vorderer Saum (+Z, über den Oberschenkeln).
+ */
+export function getSkirtSitHemRootY(front: boolean): number {
+  const z = front ? SKIRT_HEM_RADIUS : -SKIRT_HEM_RADIUS;
+  const hemLocalY =
+    -(SKIRT_HEIGHT / 2) * Math.cos(SKIRT_SIT_ROT_X) -
+    z * Math.sin(SKIRT_SIT_ROT_X);
+  return SIT_BODY_PIVOT_Y + SKIRT_CENTER_LOCAL_Y + hemLocalY;
+}
+
+/**
+ * Sitzflächenhöhen (lokal über dem jeweiligen Gruppenursprung) der
+ * übrigen Sitzgelegenheiten, aus der gerenderten Geometrie abgelesen.
+ * Sitzpunkte werden daraus mit getSitRootYForSurface abgeleitet statt
+ * frei geschätzt — sonst schwebt die Figur über Bänken/Stufen oder
+ * sinkt in Pilzhut/Boot ein.
+ */
+export const SEAT_SURFACE_Y = {
+  /** Moosiger Baumstamm: Stammoberkante + Moospolster */
+  mossLog: 0.46,
+  /** Mondpool-Steinstufen: mittlere Stufe */
+  stoneSteps: 0.32,
+  /** Eisen-/Birkenbank: Sitzlatten-Oberkante */
+  slatBench: 0.4425,
+  /** Pilzsitz: Hutkuppel unter dem Gesäß */
+  toadstool: 0.58,
+  /** Ruderboot: Sitzbank im Rumpf (über Wasserlinie) */
+  rowboat: 0.205,
+  /** Gartenbank erste Wiese: Sitzlatten */
+  gardenBench: 0.47,
+  /** Bänke in den erweiterten Gebieten: Sitzbrett */
+  expandedBench: 0.4575,
+  /** Tee-Gartenbank: Sitzbrett */
+  teaBench: 0.4125,
+} as const;
+
+export interface CushionPlacement {
+  size: [number, number, number];
+  position: [number, number, number];
+  rotation: [number, number, number];
+  color: string;
+}
+
+/**
+ * Alle Sitz-/Liegekissen als Daten, damit Lage gegen die jeweilige
+ * Sitzfläche prüfbar ist: vollständig innerhalb der Fläche, Unterkante
+ * mit wenigen mm Stoff-Kompression auf der Fläche (kein Schweben, keine
+ * Durchdringung von Armlehnen/Bettkanten/Kopfteil).
+ *
+ * Bett (GardenHouseInterior, lokal): Matratze x -0,51..0,55,
+ * z -0,33..0,33, Oberkante y = 0,405; Kopfteil-Vorderfläche x = -0,49;
+ * umgeklappte Deckenkante ab x = 0,005. Die Kissen lehnen leicht zum
+ * Kopfteil (Rotation Z negativ hebt die -X-Kante), ohne es zu berühren.
+ */
+export const BED_PILLOWS: ReadonlyArray<CushionPlacement> = [
+  {
+    size: [0.3, 0.12, 0.28],
+    position: [-0.32, 0.472, -0.145],
+    rotation: [0, 0.06, -0.08],
+    color: '#f0e7d6',
+  },
+  {
+    size: [0.3, 0.12, 0.28],
+    position: [-0.32, 0.472, 0.145],
+    rotation: [0, -0.06, -0.08],
+    color: '#d8c3a5',
+  },
+];
+export const BED_MATTRESS_TOP_Y = 0.405;
+
+/**
+ * Lesesessel (lokal): Sitzbasis-Oberkante y = 0,32, Rückenlehne-
+ * Vorderfläche x = -0,17, Armlehnen-Innenflächen z = ±0,20.
+ */
+export const ARMCHAIR_CUSHION: CushionPlacement = {
+  size: [0.42, 0.13, 0.36],
+  position: [0.04, 0.377, 0],
+  rotation: [0, 0, 0],
+  color: '#a07c62',
+};
+export const ARMCHAIR_CUSHION_TOP_Y =
+  ARMCHAIR_CUSHION.position[1] + ARMCHAIR_CUSHION.size[1] / 2;
+
+/**
+ * Baumhaus-Deck-Kissen: liegen direkt auf den Deckplanken (lokal y = 0),
+ * nicht 2 cm darüber. Sitzpunkt aus der Kissenoberkante abgeleitet.
+ */
+export const DECK_CUSHIONS: ReadonlyArray<
+  CushionPlacement & { seatYaw: number }
+> = [
+  {
+    size: [0.62, 0.17, 0.62],
+    position: [-0.45, 0.079, 0.72],
+    rotation: [0, 0.3, 0],
+    color: '#d6827c',
+    seatYaw: 0.7,
+  },
+  {
+    size: [0.62, 0.17, 0.62],
+    position: [-0.65, 0.079, -0.25],
+    rotation: [0, -0.4, 0],
+    color: '#7ba388',
+    seatYaw: 0,
+  },
+  {
+    size: [0.62, 0.17, 0.62],
+    position: [0.25, 0.079, 1.15],
+    rotation: [0, 0.8, 0],
+    color: '#e2b96f',
+    seatYaw: 1.2,
+  },
+];
+export const DECK_CUSHION_TOP_Y = 0.079 + 0.17 / 2;
+
+/**
+ * Dachboden-Kissennest: runde Basis (r = 0,42) auf dem Boden,
+ * Oberkante y = 0,14;
+ * beide Kissen liegen vollständig auf der Basis und überlappen einander
+ * nicht. Gesessen wird in der Mitte auf der Basis (Fläche ~0,16).
+ */
+export const ATTIC_CUSHIONS: ReadonlyArray<CushionPlacement> = [
+  {
+    size: [0.28, 0.1, 0.26],
+    position: [0.16, 0.185, -0.09],
+    rotation: [0, 0.2, 0],
+    color: '#c99387',
+  },
+  {
+    size: [0.26, 0.09, 0.24],
+    position: [-0.16, 0.18, 0.09],
+    rotation: [0, -0.25, 0],
+    color: '#9fb39b',
+  },
+];
+export const ATTIC_NEST_SEAT_SURFACE_Y = 0.16;
+
+/**
+ * Picknickdecke (lokal): 1,68 × 1,36 m, Oberkante y = 0,0275.
+ */
+export const PICNIC_CUSHIONS: ReadonlyArray<CushionPlacement> = [
+  {
+    size: [0.38, 0.09, 0.34],
+    position: [-0.48, 0.0665, -0.34],
+    rotation: [0, 0.3, 0],
+    color: '#f5e6dc',
+  },
+  {
+    size: [0.36, 0.09, 0.34],
+    position: [-0.36, 0.0665, 0.32],
+    rotation: [0, -0.25, 0],
+    color: '#dfebd9',
+  },
+];
+
+/**
+ * Mondsteinbank (lokal): Sitzplatte 1,48 × 0,48 m, Oberkante y = 0,46.
+ * Das Kissen bleibt mit Randabstand auf der Platte statt bündig an der
+ * Vorderkante zu enden.
+ */
+export const STAR_BENCH_CUSHION: CushionPlacement = {
+  size: [1.16, 0.09, 0.38],
+  position: [0, 0.499, 0],
+  rotation: [0, 0, 0],
+  color: '#587094',
+};
+export const STAR_BENCH_CUSHION_TOP_Y =
+  STAR_BENCH_CUSHION.position[1] + STAR_BENCH_CUSHION.size[1] / 2;
+
+/**
+ * Platzierbare Gartenbank (DecorationItem3D, lokal): Sitzlatten-
+ * Oberkante y = 0,4125, Latten z -0,17..0,17, Rückenlehne ab z = -0,20.
+ */
+export const DECO_BENCH_CUSHION: CushionPlacement = {
+  size: [0.42, 0.05, 0.3],
+  position: [0.22, 0.4335, 0],
+  rotation: [0, 0, 0],
+  color: '#e8dfd0',
+};
+
+/** Halbe Ausdehnung eines nur um Y gedrehten Kissens in X/Z. */
+export function cushionHalfExtentsXZ(c: CushionPlacement): {
+  halfX: number;
+  halfZ: number;
+} {
+  const cos = Math.abs(Math.cos(c.rotation[1]));
+  const sin = Math.abs(Math.sin(c.rotation[1]));
+  return {
+    halfX: (c.size[0] / 2) * cos + (c.size[2] / 2) * sin,
+    halfZ: (c.size[0] / 2) * sin + (c.size[2] / 2) * cos,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // 2. Baumhaus-Lesehängematte
 // ---------------------------------------------------------------------------
 
@@ -96,31 +329,106 @@ export const HAMMOCK_SAG = 0.3;
 export const HAMMOCK_EDGE_LIFT = 0.1;
 
 /**
+ * Zusätzlicher Durchhang, wenn die Figur in der Matte sitzt: Das Gewicht
+ * vertieft die Mulde in der Mitte und drückt die vordere Stoffkante
+ * (+X, unter den Oberschenkeln) flach, statt dass die Figur über einer
+ * unveränderten Stofffläche schwebt.
+ */
+export const HAMMOCK_OCCUPIED_EXTRA_SAG = 0.08;
+/** Anteil der seitlichen Kantenanhebung, der unter den Beinen nachgibt. */
+export const HAMMOCK_OCCUPIED_EDGE_FLATTEN = 0.085;
+
+/**
  * Höhe der Stofffläche (lokal über Deck) für einen Punkt der Matte.
  * Längs Kettenlinien-artiger Durchhang zwischen den Spreizstäben,
  * quer muldenförmig angehobene Kanten; an den Spreizstäben endet der
- * Stoff exakt auf Stabhöhe.
+ * Stoff exakt auf Stabhöhe. `occupancy` (0..1) blendet die Verformung
+ * unter dem Gewicht der sitzenden Figur ein: Die Senke folgt dem
+ * Gesäß (leicht zur Vorderkante +X versetzt, wo die Figur sitzt) und
+ * die Vorderkante gibt unter den Oberschenkeln nach.
  */
-export function getHammockFabricLocalY(x: number, z: number): number {
+export function getHammockFabricLocalY(
+  x: number,
+  z: number,
+  occupancy = 0,
+): number {
   const tz = Math.min(1, Math.abs(z) / HAMMOCK_SPREADER_OFFSET_Z);
   const tx = Math.min(1, Math.abs(x) / HAMMOCK_HALF_WIDTH);
   const lengthSag = HAMMOCK_SAG * (1 - tz * tz);
   const edgeLift = HAMMOCK_EDGE_LIFT * tx * tx * (1 - tz * tz);
-  return HAMMOCK_SPREADER_LOCAL_Y - lengthSag + edgeLift;
+  let y = HAMMOCK_SPREADER_LOCAL_Y - lengthSag + edgeLift;
+  if (occupancy > 0) {
+    const along = 1 - tz * tz;
+    const seatDepression =
+      0.55 + 0.45 * Math.exp(-Math.pow((x - 0.06) / 0.22, 2));
+    y -= occupancy * HAMMOCK_OCCUPIED_EXTRA_SAG * along * seatDepression;
+    if (x > 0) {
+      y -= occupancy * HAMMOCK_OCCUPIED_EDGE_FLATTEN * tx * tx * along;
+    }
+  }
+  return y;
 }
 
-/** Stoffhöhe in der Mattenmitte. */
+/** Stoffhöhe in der Mattenmitte (unbesetzt). */
 export const HAMMOCK_FABRIC_CENTER_LOCAL_Y = getHammockFabricLocalY(0, 0);
 
 /**
- * Sitzpunkt: Die Sitzpose senkt die Hüfte um ~0,20 m unter den
- * Sitzpunkt (GardenCharacter3D: Hüfte 0,44, Sitz-Offset -0,24), also
- * liegt der Sitzpunkt knapp über der durchhängenden Stoffmitte.
- * Blickrichtung +X (seitlich in der Matte, Beine über die Kante zur
- * Deckmitte) statt längs der Mattenachse.
+ * Sitzposition in der Matte: Die Figur sitzt seitlich (Blick +X, Beine
+ * über die Vorderkante zur Deckmitte), das Gesäß leicht zur Vorderkante
+ * versetzt, damit die Knie an der Stoffkante liegen und die
+ * Unterschenkel frei vor der Matte hängen statt den Stoff zu
+ * durchdringen. Der Sitzpunkt (Root-Y) folgt aus der BESSETZTEN
+ * Stoffhöhe unter dem Gesäß (getSitRootYForSurface) — früher lag er
+ * über der unbesetzten Stoffmitte, die Hüfte damit ~0,22 m über dem
+ * Stoff: die Figur schwebte in der Luft.
  */
-export const HAMMOCK_SEAT_Y_OFFSET = HAMMOCK_FABRIC_CENTER_LOCAL_Y + 0.02;
+export const HAMMOCK_SEAT_X_OFFSET = 0.12;
+export const HAMMOCK_SEAT_POS = {
+  x: HAMMOCK_POS.x + HAMMOCK_SEAT_X_OFFSET,
+  z: HAMMOCK_POS.z,
+} as const;
+/** Besetzte Stoffhöhe unter dem Gesäß (lokal über Deck). */
+export const HAMMOCK_OCCUPIED_SEAT_FABRIC_Y = getHammockFabricLocalY(
+  HAMMOCK_SEAT_X_OFFSET,
+  0,
+  1,
+);
+export const HAMMOCK_SEAT_Y_OFFSET = getSitRootYForSurface(
+  HAMMOCK_OCCUPIED_SEAT_FABRIC_Y,
+);
 export const HAMMOCK_SEAT_YAW = Math.PI / 2;
+
+/**
+ * Kopfkissen am -Z-Ende der Matte: Es liegt tangential auf der
+ * ansteigenden Stofffläche. Die Stoffsteigung dy/dz ist dort negativ
+ * (Fläche steigt zu -Z), die Kissen-Rotation X muss positiv sein,
+ * damit die Oberflächennormale zur Mattenmitte zeigt — mit negativem
+ * Vorzeichen grub sich das Kissen in den Stoff. Position folgt der
+ * Stoffkurve inkl. Besetzt-Verformung.
+ */
+export const HAMMOCK_PILLOW_SIZE: [number, number, number] = [0.34, 0.09, 0.22];
+export const HAMMOCK_PILLOW_Z = -0.34;
+export function getHammockPillowPlacement(occupancy = 0): CushionPlacement {
+  const slope =
+    (getHammockFabricLocalY(0, HAMMOCK_PILLOW_Z + 0.02, occupancy) -
+      getHammockFabricLocalY(0, HAMMOCK_PILLOW_Z - 0.02, occupancy)) /
+    0.04;
+  const rotX = Math.atan(-slope);
+  // Entlang der Flächennormale um halbe Kissendicke (minus 6 mm
+  // Stoff-Kompression) über die Stofffläche gelegt.
+  const normalOffset = HAMMOCK_PILLOW_SIZE[1] / 2 - 0.006;
+  const fabricY = getHammockFabricLocalY(0, HAMMOCK_PILLOW_Z, occupancy);
+  return {
+    size: HAMMOCK_PILLOW_SIZE,
+    position: [
+      0,
+      fabricY + normalOffset * Math.cos(rotX),
+      HAMMOCK_PILLOW_Z + normalOffset * Math.sin(rotX),
+    ],
+    rotation: [rotX, 0, 0],
+    color: '#c27d6d',
+  };
+}
 
 // ---------------------------------------------------------------------------
 // 4. Sterngarten: Näpfe unter der Mondsteinbank
@@ -199,12 +507,26 @@ export const STAR_GARDEN_CHEST = {
   halfWidth: 0.38,
   /** inkl. Eisenbänder (0,485 m tief) */
   halfDepth: 0.2425,
-  /** Korpusunterkante über dem Gruppenursprung (= Geländehöhe) */
-  bodyBottomLocalY: 0.01,
+  /**
+   * Korpusunterkante über dem Gruppenursprung (= Geländehöhe). Die
+   * Truhe steht auf einem zweistufigen Steinsockel: Das Gelände ist
+   * hier exakt flach (y = 0 an Position und allen Ecken), aber die
+   * Eisenbänder reichten 5 mm unter die Korpusunterkante und Gras/
+   * Moos-Streuung plus Boden-Nebelring schnitten in den Korpus, sodass
+   * sie teilweise im Boden steckte. Der Sockel hebt den Korpus
+   * eindeutig über Bewuchs und Nebel und ist 2 cm ins Gelände
+   * eingelassen, damit er nirgends schwebt.
+   */
+  bodyBottomLocalY: 0.09,
+  /** Sockel: Unterkante (eingelassen) und Oberkante (= Korpusunterkante) */
+  plinthBottomLocalY: -0.02,
+  plinthTopLocalY: 0.09,
+  plinthHalfWidth: 0.44,
+  plinthHalfDepth: 0.3,
   /** Oberkante des geschlossenen Deckels über dem Ursprung */
-  height: 0.53,
-  /** deckt die Grundfläche inkl. Ecken ab (Halbdiagonale ≈ 0,45 m) */
-  colliderRadius: 0.45,
+  height: 0.61,
+  /** deckt Sockel-Grundfläche inkl. Ecken ab (Halbdiagonale ≈ 0,53 m) */
+  colliderRadius: 0.53,
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -226,32 +548,56 @@ export const GREENHOUSE_GLAZING_RING_YS = [1.15, 1.98, 2.78] as const;
  *   Sprossenpfosten rechnen so; Süden (+Z) ist phi = 90°.
  * - Theta (Three.js CylinderGeometry): x = r·sin(theta),
  *   z = r·cos(theta), also phi = 90° − theta; Süden ist theta = 0°.
- * Die Eingangslücke ist 45° breit und wird von den Säulen bei
- * phi = 67,5° und 112,5° flankiert. Als Zylinderwand (315°) beginnt
- * sie deshalb bei theta = +22,5° — nicht bei 112,5°, was die Lücke
- * auf phi = 0° (Osten, +X) legte, während Tür/Weg im Süden stehen.
+ * Die Säulen bei phi = 67,5° und 112,5° flankieren die Eingangsbucht,
+ * die Tür selbst ist aber nur ~3,2 m breit (Pfosten bei x = ±1,38,
+ * Sturzbalken 3,15 m). Früher war die Glas-/Sockel-/Ringlücke die
+ * ganze 45°-Bucht (~6,5 m Bogen): Beidseits der Tür fehlte die Wand
+ * über die volle Höhe — genau die von Raphael gemeldete fehlende
+ * Wand. Die Lücke ist jetzt exakt die Türöffnung; die Bucht daneben
+ * ist fest verglast (Sprossenpfosten bei 75°/105° stehen darin), und
+ * über dem Sturz schließt ein Kopfband die Wand bis zur Kuppel.
  */
 export const GREENHOUSE_ENTRANCE_PHI = Math.PI / 2;
-export const GREENHOUSE_ENTRANCE_HALF_ANGLE = Math.PI / 8;
-export const GREENHOUSE_WALL_THETA_START = Math.PI / 8;
-export const GREENHOUSE_WALL_THETA_LENGTH = (7 * Math.PI) / 4;
+/** Halbe Türöffnungsbreite inkl. Pfosten/Sturz (Türgruppe bei z = r). */
+export const GREENHOUSE_ENTRANCE_HALF_WIDTH = 1.6;
+export const GREENHOUSE_ENTRANCE_HALF_ANGLE = Math.asin(
+  GREENHOUSE_ENTRANCE_HALF_WIDTH / GREENHOUSE_GLASS_RADIUS,
+);
+/** Oberkante Sturzbalken; darüber verglastes Kopfband bis Kuppelansatz. */
+export const GREENHOUSE_ENTRANCE_HEADER_BOTTOM_Y = 2.96;
+export const GREENHOUSE_WALL_THETA_START = GREENHOUSE_ENTRANCE_HALF_ANGLE;
+export const GREENHOUSE_WALL_THETA_LENGTH =
+  Math.PI * 2 - GREENHOUSE_ENTRANCE_HALF_ANGLE * 2;
 /**
- * rotY der Sprossenring-Gruppe (Torus-Bogen 315°): Die Bogenlücke
- * liegt nach der X-Drehung des Torus bei phi = −22,5° und wird durch
- * rotY = −112,5° auf phi = 90° (Süden) gedreht (phi' = phi − rotY).
+ * Sprossenringe (Torus-Bogen): Die Bogenlücke liegt nach der
+ * X-Drehung des Torus bei phi = −Halbwinkel und wird durch
+ * rotY = −90° − Halbwinkel auf phi = 90° (Süden) gedreht
+ * (phi' = phi − rotY). Bogenlänge = Wandlänge, damit Ring- und
+ * Glaslücke deckungsgleich sind.
  */
-export const GREENHOUSE_GLAZING_RING_ROT_Y = (-112.5 * Math.PI) / 180;
+export const GREENHOUSE_GLAZING_RING_ARC = GREENHOUSE_WALL_THETA_LENGTH;
+export const GREENHOUSE_GLAZING_RING_ROT_Y =
+  -Math.PI / 2 - GREENHOUSE_ENTRANCE_HALF_ANGLE;
 
 /** Phi (x = r·cos, z = r·sin) zu einem Zylinder-Theta. */
 export function greenhouseThetaToPhi(theta: number): number {
   return Math.PI / 2 - theta;
 }
 
-/** Liegt phi in der Eingangslücke (Sprossen/Sockelsteine auslassen)? */
-export function isGreenhouseEntrancePhi(phi: number): boolean {
-  const deg = ((phi * 180) / Math.PI) % 360;
-  const normalized = deg < 0 ? deg + 360 : deg;
-  return Math.abs(normalized - 90) <= 22.5;
+/**
+ * Liegt phi in der Eingangslücke (Sprossen/Sockelsteine auslassen)?
+ * `clearanceRad` verbreitert die Lücke um die halbe Bauteilbreite,
+ * damit z. B. Sockelsteine nicht in die Türöffnung ragen.
+ */
+export function isGreenhouseEntrancePhi(
+  phi: number,
+  clearanceRad = 0,
+): boolean {
+  const twoPi = Math.PI * 2;
+  let delta = (phi - GREENHOUSE_ENTRANCE_PHI) % twoPi;
+  if (delta > Math.PI) delta -= twoPi;
+  if (delta < -Math.PI) delta += twoPi;
+  return Math.abs(delta) <= GREENHOUSE_ENTRANCE_HALF_ANGLE + clearanceRad;
 }
 
 /**
@@ -307,6 +653,103 @@ export function getGreenhouseVentGlassGap(): {
   };
 }
 
+/**
+ * Ausstellarm der Lüftungsklappe (lokal zur Klappengruppe): vom
+ * festen Rahmen unten innen zum Flügel. Endpunkte für jeden
+ * Flügelwinkel (rotation.x, 0 = geschlossen, negativ = offen),
+ * damit der Arm in jeder Lage beide Punkte verbindet statt frei
+ * zu schweben oder durch den Flügel zu laufen.
+ */
+export function getGreenhouseVentOpenerArm(lidAngleRad: number): {
+  from: [number, number, number];
+  to: [number, number, number];
+  length: number;
+} {
+  const from: [number, number, number] = [
+    GREENHOUSE_VENT_WIDTH / 2 - 0.1,
+    GREENHOUSE_VENT_BOTTOM_Y + 0.02,
+    -0.14,
+  ];
+  // Scharnierachse des Flügels + Anlenkpunkt am Flügel (lokal).
+  const hingeY = GREENHOUSE_VENT_TOP_Y - 0.06;
+  const localY = -(GREENHOUSE_VENT_HEIGHT - 0.28);
+  const localZ = -0.04;
+  const cos = Math.cos(lidAngleRad);
+  const sin = Math.sin(lidAngleRad);
+  const to: [number, number, number] = [
+    GREENHOUSE_VENT_WIDTH / 2 - 0.1,
+    hingeY + localY * cos - localZ * sin,
+    0.01 + localY * sin + localZ * cos,
+  ];
+  return {
+    from,
+    to,
+    length: Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]),
+  };
+}
+
+export interface GreenhouseGlassSegment {
+  kind: 'wall' | 'entrance-header';
+  centerY: number;
+  height: number;
+  thetaStart: number;
+  thetaLength: number;
+}
+
+/**
+ * Alle Glaswand-Segmente der zylindrischen Verglasung — die eine
+ * Quelle fürs Rendering (GreenhouseScenery) und die Abdeckungs-
+ * Tests: 360° geschlossen, außer der Türöffnung (unter dem
+ * Kopfband) und der Klappen-Aussparung im Klappen-Höhenband.
+ * Theta-Konvention wie CylinderGeometry (phi = 90° − theta).
+ */
+export function getGreenhouseGlassWallSegments(): GreenhouseGlassSegment[] {
+  const wallStart = GREENHOUSE_WALL_THETA_START;
+  const wallLength = GREENHOUSE_WALL_THETA_LENGTH;
+  const gap = getGreenhouseVentGlassGap();
+  const band = (
+    bottomY: number,
+    topY: number,
+    thetaStart: number,
+    thetaLength: number,
+    kind: GreenhouseGlassSegment['kind'] = 'wall',
+  ): GreenhouseGlassSegment => ({
+    kind,
+    centerY: (bottomY + topY) / 2,
+    height: topY - bottomY,
+    thetaStart,
+    thetaLength,
+  });
+  return [
+    // Unterhalb und oberhalb der Klappe: volle Wandlänge.
+    band(GREENHOUSE_GLASS_BOTTOM_Y, GREENHOUSE_VENT_BOTTOM_Y, wallStart, wallLength),
+    band(GREENHOUSE_VENT_TOP_Y, GREENHOUSE_GLASS_TOP_Y, wallStart, wallLength),
+    // Klappenband: zwei Segmente links/rechts der Aussparung.
+    band(
+      GREENHOUSE_VENT_BOTTOM_Y,
+      GREENHOUSE_VENT_TOP_Y,
+      wallStart,
+      gap.thetaStart - wallStart,
+    ),
+    band(
+      GREENHOUSE_VENT_BOTTOM_Y,
+      GREENHOUSE_VENT_TOP_Y,
+      gap.thetaStart + gap.thetaLength,
+      wallStart + wallLength - (gap.thetaStart + gap.thetaLength),
+    ),
+    // Kopfband über der Tür: schließt die Eingangslücke oberhalb
+    // des Sturzbalkens (theta um 0 = Süden, leicht überlappend an
+    // die Wandsegmente angeschlossen, damit keine Fuge bleibt).
+    band(
+      GREENHOUSE_ENTRANCE_HEADER_BOTTOM_Y,
+      GREENHOUSE_GLASS_TOP_Y,
+      -GREENHOUSE_ENTRANCE_HALF_ANGLE - 0.01,
+      GREENHOUSE_ENTRANCE_HALF_ANGLE * 2 + 0.02,
+      'entrance-header',
+    ),
+  ];
+}
+
 // ---------------------------------------------------------------------------
 // 10. Sonnenlichtung: Künstler-Staffelei
 // ---------------------------------------------------------------------------
@@ -348,6 +791,69 @@ export function getEaselFrontPlaneZ(y: number): number {
   const top = EASEL_FRONT_TOPS[0];
   return foot.z + ((top.z - foot.z) * y) / top.y;
 }
+
+/** Rahmenleisten des Bildes: Breite und Überstand über die Leinwand. */
+export const EASEL_FRAME = {
+  railWidth: 0.04,
+  /** Rahmen-Außenkante über Leinwandkante (Mitte der Leiste bei +0,01) */
+  overhang: 0.03,
+  depth: 0.04,
+} as const;
+
+/**
+ * Unterkante des geneigten Rahmens (Welt-Y lokal): Die Rahmenunterkante
+ * liegt durch die Neigung tiefer als centerY - height/2. Die
+ * Ablageleiste muss mit ihrer Oberkante exakt dort enden — früher lag
+ * sie ~1,5 cm zu hoch und der Rahmen steckte in der Leiste.
+ */
+export function getEaselCanvasFrameBottomY(): number {
+  const halfOuter = EASEL_CANVAS.height / 2 + EASEL_FRAME.overhang;
+  return EASEL_CANVAS.centerY - halfOuter * Math.cos(EASEL_CANVAS_TILT);
+}
+
+/** Oberkante des geneigten Rahmens (lokal), für die Oberklemme. */
+export function getEaselCanvasFrameTopY(): number {
+  const halfOuter = EASEL_CANVAS.height / 2 + EASEL_FRAME.overhang;
+  return EASEL_CANVAS.centerY + halfOuter * Math.cos(EASEL_CANVAS_TILT);
+}
+
+/** Z der Rahmenvorderseite an der Oberkante (lokal). */
+export function getEaselCanvasFrameTopFrontZ(): number {
+  const halfOuter = EASEL_CANVAS.height / 2 + EASEL_FRAME.overhang;
+  const centerZ =
+    getEaselFrontPlaneZ(EASEL_CANVAS.centerY) + EASEL_CANVAS.frontOffset;
+  return (
+    centerZ -
+    halfOuter * Math.sin(EASEL_CANVAS_TILT) +
+    EASEL_FRAME.depth / 2
+  );
+}
+
+/**
+ * Ablageleiste: Oberkante = Rahmenunterkante, Leiste trägt das Bild
+ * über seine ganze Breite und wird von zwei Konsolen an den
+ * Vorderbeinen abgestützt.
+ */
+export const EASEL_TRAY = {
+  width: 0.72,
+  thickness: 0.035,
+  depth: 0.12,
+  /** Vorderlippe gegen Abrutschen */
+  lipHeight: 0.055,
+  lipThickness: 0.018,
+} as const;
+
+export function getEaselTrayCenterY(): number {
+  return getEaselCanvasFrameBottomY() - EASEL_TRAY.thickness / 2;
+}
+
+/** Palette auf dem Boden neben der Staffelei (lokale XZ-Position). */
+export const EASEL_PALETTE = {
+  x: 0.48,
+  z: 0.28,
+  radius: 0.1,
+  thickness: 0.016,
+} as const;
 
 // ---------------------------------------------------------------------------
 // 14. Gartenhaustür: Blatt, Rahmen, Schwenkbereich

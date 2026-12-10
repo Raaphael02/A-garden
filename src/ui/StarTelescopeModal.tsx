@@ -3,6 +3,7 @@ import { Compass, Eye, Minus, Moon, Plus, Sparkles, X } from 'lucide-react';
 import { useGameStore } from '../state/useGameStore';
 import {
   GARDEN_CONSTELLATIONS,
+  getAreaBaseAuroraAffinity,
   getCelestialSkySnapshot,
 } from '../world/celestialCatalog';
 import {
@@ -19,9 +20,12 @@ import {
 import {
   azimuthDeltaDeg,
   compassLabel,
+  moonIlluminatedPath,
   moonSkyPosition,
   panTelescopeView,
   projectToEyepiece,
+  skyAzimuthAt,
+  telescopeMoonVisibility,
   telescopeStarVisibility,
   zoomTelescopeView,
   type TelescopeViewState,
@@ -141,6 +145,19 @@ export function StarTelescopeModal() {
     // Show the current second immediately, then tick via the interval.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setTickSec(Math.floor(getAtmosphereElapsedSec()));
+    // Röhre auf das Silberfarn an seiner aktuellen Himmelsposition
+    // schwenken (Sternbilder wandern mit der Himmelsdrehung, Punkt 15).
+    const sidereal = getCelestialSkySnapshot(
+      getAtmosphereElapsedSec(),
+      useGameStore.getState().currentArea,
+      1,
+    ).siderealDegrees;
+    setSelectedId(GARDEN_CONSTELLATIONS[0].id);
+    setView({
+      azimuthDeg: skyAzimuthAt(GARDEN_CONSTELLATIONS[0].azimuthDeg, sidereal),
+      altitudeDeg: GARDEN_CONSTELLATIONS[0].altitudeDeg,
+      zoom: 1,
+    });
     const timer = window.setInterval(() => {
       setTickSec(Math.floor(getAtmosphereElapsedSec()));
     }, 1000);
@@ -213,26 +230,40 @@ export function StarTelescopeModal() {
     starIntensity,
     cloudCover: cloudFactor,
     moonIllumination: snapshot.moonIlluminationPct / 100,
+    auroraAffinity: getAreaBaseAuroraAffinity(currentArea),
   });
   const upcomingCosmic = nextCosmicEvent(cosmicSchedule, tickSec % 600);
+  // Ereignisse erscheinen auch im Okular, nicht nur als Text (Punkt 15):
+  // Polarlicht aus Snapshot oder kosmischem Plan, Meteore schon bei
+  // einzelner Sternschnuppe statt erst ab Rate > 4.
+  const auroraStrength = Math.max(
+    snapshot.auroraActive ? snapshot.auroraStrength : 0,
+    cosmic.auroraStrength,
+  );
+  const meteorCount =
+    cosmic.meteorRatePerMin > 20 ? 3 : cosmic.meteorRatePerMin > 4 ? 2 : 1;
   const meteorVisible =
     visibility > 0.15 &&
-    (snapshot.meteorShowerActive || cosmic.meteorRatePerMin > 4);
+    (snapshot.meteorShowerActive || cosmic.meteorRatePerMin > 0.5);
+  const moonVisibility = telescopeMoonVisibility(starIntensity, cloudFactor);
+  // Sternbild-Positionen an der aktuellen Himmelsdrehung.
+  const constellationAzimuth = (baseAzimuthDeg: number) =>
+    skyAzimuthAt(baseAzimuthDeg, snapshot.siderealDegrees);
   // Was steht gerade in der Okularmitte?
   const candidates = [
     ...GARDEN_CONSTELLATIONS.map((c) => ({
       label: c.name,
-      dist: projectToEyepiece(view, c.azimuthDeg, c.altitudeDeg).angularDistanceDeg,
+      dist: projectToEyepiece(view, constellationAzimuth(c.azimuthDeg), c.altitudeDeg)
+        .angularDistanceDeg,
     })),
-    { label: snapshot.moonPhaseName, dist: moonPoint.angularDistanceDeg },
+    ...(moonVisibility > 0.05
+      ? [{ label: snapshot.moonPhaseName, dist: moonPoint.angularDistanceDeg }]
+      : []),
   ].sort((a, b) => a.dist - b.dist);
   const inEyepiece = candidates[0] && candidates[0].dist < 9 ? candidates[0].label : null;
   const slewTo = (azimuthDeg: number, altitudeDeg: number) =>
     setView((v) => ({ ...v, azimuthDeg, altitudeDeg }));
 
-  // Waxing/waning visual shadow offset for the lunar disc preview
-  const phaseCos = Math.cos(snapshot.moonPhase * Math.PI * 2);
-  const shadowOffsetPct = Math.round(phaseCos * 54);
 
   return (
     <div
@@ -330,17 +361,17 @@ export function StarTelescopeModal() {
                   <g clipPath="url(#eyepiece-clip)">
                     <rect x="26" y="4" width="160" height="160" fill={visibility > 0.15 ? '#081226' : '#2a3850'} />
                     {/* Polarlicht-Bogen, wenn aktiv und Blick nach Norden */}
-                    {snapshot.auroraActive && Math.abs(azimuthDeltaDeg(view.azimuthDeg, 0)) < 70 && (
+                    {auroraStrength > 0.04 && visibility > 0.03 && Math.abs(azimuthDeltaDeg(view.azimuthDeg, 0)) < 70 && (
                       <path
                         d="M 30 62 Q 106 18 182 62 L 182 84 Q 106 42 30 84 Z"
                         fill="#3fe0b0"
-                        opacity={0.1 + snapshot.auroraStrength * 0.22 * visibility}
+                        opacity={0.08 + auroraStrength * 0.3 * visibility}
                       />
                     )}
                     {/* Hintergrundsterne (nur im Sichtfeld, Sichtbarkeit je Tageszeit/Wetter) */}
                     {visibility > 0.03 &&
                       starField.map((star, idx) => {
-                        const pt = projectToEyepiece(view, star.azimuthDeg, star.altitudeDeg);
+                        const pt = projectToEyepiece(view, constellationAzimuth(star.azimuthDeg), star.altitudeDeg);
                         if (!pt.inside) return null;
                         const { cx, cy } = toSvg(pt);
                         return (
@@ -362,7 +393,7 @@ export function StarTelescopeModal() {
                         const pts = pat.points.map((pt) =>
                           projectToEyepiece(
                             view,
-                            c.azimuthDeg + (pt.x - 106) / 6,
+                            constellationAzimuth(c.azimuthDeg) + (pt.x - 106) / 6,
                             c.altitudeDeg - (pt.y - 84) / 6,
                           ),
                         );
@@ -405,22 +436,19 @@ export function StarTelescopeModal() {
                         );
                       })}
                     {/* Mond an seiner wandernden Position, mit Phase */}
-                    {moonPoint.inside && (
-                      <g>
+                    {moonPoint.inside && moonVisibility > 0.05 && (
+                      <g opacity={moonVisibility}>
                         <circle cx={moonSvg.cx} cy={moonSvg.cy} r={13 * view.zoom} fill="#e9f0ff" opacity={0.16} />
-                        <circle cx={moonSvg.cx} cy={moonSvg.cy} r={9 * view.zoom} fill="#eef3ff" />
-                        <circle
-                          cx={moonSvg.cx + (phaseCos * 9 * view.zoom)}
-                          cy={moonSvg.cy}
-                          r={8.4 * view.zoom}
-                          fill="#0a1428"
-                          opacity={0.92}
+                        <circle cx={moonSvg.cx} cy={moonSvg.cy} r={9 * view.zoom} fill="#2a3850" />
+                        <path
+                          d={moonIlluminatedPath(moonSvg.cx, moonSvg.cy, 9 * view.zoom, snapshot.moonPhase)}
+                          fill="#eef3ff"
                         />
                       </g>
                     )}
                     {/* Meteore, wenn Schauer/Ereignis aktiv */}
                     {meteorVisible &&
-                      [0, 1, 2].map((i) => {
+                      Array.from({ length: snapshot.meteorShowerActive ? 3 : meteorCount }, (_, i) => i).map((i) => {
                         const mx = 50 + ((tickSec * 37 + i * 61) % 110);
                         const my = 34 + ((tickSec * 23 + i * 41) % 70);
                         return (
@@ -496,12 +524,10 @@ export function StarTelescopeModal() {
 
             {/* Live Lunar & Sky Events Readout */}
             <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#17233b] p-3">
-              <div className="relative h-11 w-11 shrink-0 overflow-hidden rounded-full border border-[#c9dcf7]/35 bg-[#e6eeff]">
-                <div
-                  className="absolute inset-0 rounded-full bg-[#131d33]"
-                  style={{ transform: `translateX(${shadowOffsetPct}%)` }}
-                />
-              </div>
+              <svg viewBox="0 0 44 44" className="h-11 w-11 shrink-0" aria-hidden="true">
+                <circle cx="22" cy="22" r="20" fill="#131d33" stroke="#c9dcf7" strokeOpacity={0.35} />
+                <path d={moonIlluminatedPath(22, 22, 20, snapshot.moonPhase)} fill="#e6eeff" />
+              </svg>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-white">
@@ -550,7 +576,7 @@ export function StarTelescopeModal() {
                   <button
                     key={c.id}
                     type="button"
-                    onClick={() => { setSelectedId(c.id); slewTo(c.azimuthDeg, c.altitudeDeg); }}
+                    onClick={() => { setSelectedId(c.id); slewTo(constellationAzimuth(c.azimuthDeg), c.altitudeDeg); }}
                     className={`flex min-h-[46px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
                       isSelected
                         ? 'border-[#88b3f5]/60 bg-[#20335a] text-white'

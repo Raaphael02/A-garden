@@ -26,14 +26,18 @@ import {
 } from '../terrainMath';
 import { GREENHOUSE_RADIUS } from '../weatherShelter';
 import {
-  getGreenhouseVentGlassGap,
+  DECK_CUSHIONS,
+  DECK_CUSHION_TOP_Y,
+  getGreenhouseGlassWallSegments,
   getHammockFabricLocalY,
+  getHammockPillowPlacement,
+  getSitRootYForSurface,
+  GREENHOUSE_ENTRANCE_HEADER_BOTTOM_Y,
+  GREENHOUSE_ENTRANCE_PHI,
+  GREENHOUSE_GLAZING_RING_ARC,
   GREENHOUSE_GLAZING_RING_ROT_Y,
-  GREENHOUSE_GLASS_BOTTOM_Y,
   GREENHOUSE_GLASS_RADIUS,
   GREENHOUSE_GLASS_TOP_Y,
-  GREENHOUSE_VENT_BOTTOM_Y,
-  GREENHOUSE_VENT_TOP_Y,
   GREENHOUSE_WALL_THETA_LENGTH,
   GREENHOUSE_WALL_THETA_START,
   isGreenhouseEntrancePhi,
@@ -41,6 +45,7 @@ import {
   HAMMOCK_HALF_WIDTH,
   HAMMOCK_POS,
   HAMMOCK_POST_OFFSET_Z,
+  HAMMOCK_SEAT_POS,
   HAMMOCK_SEAT_YAW,
   HAMMOCK_SEAT_Y_OFFSET,
   HAMMOCK_SPREADER_LOCAL_Y,
@@ -51,6 +56,7 @@ import {
   getScaledWaterLevelOffset,
 } from '../waterLevel';
 import { getFireflyActivity } from '../wildlifeActivity';
+import { MEMORY_FOREST_TREES } from '../sceneryTreeLayout';
 import { ExpandedAreasDecorations } from './ExpandedAreasDecorations';
 import { StarGardenAtmosphere } from './StarGardenAtmosphere';
 import { ZoneStreamingSection } from './ZoneStreamingSection';
@@ -115,33 +121,16 @@ function seededRand(seedStart: number) {
 function MemoryForestScenery() {
   const fernMeshRef = useRef<THREE.InstancedMesh>(null);
 
-  const treeSpecs = useMemo(() => {
-    const rand = seededRand(4021);
-    const items: Array<{
-      x: number;
-      y: number;
-      z: number;
-      scale: number;
-      rotY: number;
-      hueShift: number;
-    }> = [];
-    for (let i = 0; i < 28; i++) {
-      const angle = (i / 28) * Math.PI * 2 + (rand() - 0.5) * 0.22;
-      const radius = i < 12 ? 12.6 + rand() * 5.2 : 24.5 + rand() * 8.5;
-      const x = Math.cos(angle) * radius;
-      const z = Math.sin(angle) * radius;
-      const y = getAreaHeight('memory-forest', x, z) - 0.12;
-      items.push({
-        x,
-        y,
-        z,
-        scale: 0.94 + rand() * 0.56,
-        rotY: rand() * Math.PI * 2,
-        hueShift: rand(),
-      });
-    }
-    return items;
-  }, []);
+  // Positionen aus sceneryTreeLayout (dieselbe Quelle wie die
+  // Collider in worldCollision – vorher fehlten alle 28).
+  const treeSpecs = useMemo(
+    () =>
+      MEMORY_FOREST_TREES.map((tree) => ({
+        ...tree,
+        y: getAreaHeight('memory-forest', tree.x, tree.z) - 0.12,
+      })),
+    [],
+  );
 
   const boulders = useMemo(() => {
     const coords: Array<[number, number, number]> = [
@@ -284,7 +273,7 @@ function MemoryForestScenery() {
               receiveShadow
             >
               <meshPhysicalMaterial
-                color={tree.hueShift > 0.5 ? '#5e8f54' : '#6c9c5e'}
+                color={tree.canopyColor}
                 vertexColors
                 map={foliageTex.map}
                 normalMap={foliageTex.normalMap}
@@ -899,9 +888,11 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
       const stones: BoxTransform[] = [];
       for (let i = 0; i < 44; i++) {
         const angle = (i / 44) * Math.PI * 2;
-        if (isGreenhouseEntrancePhi(angle)) continue; // Südeingang
         for (let course = 0; course < 2; course++) {
           const a = angle + course * 0.07;
+          // Kein Sockelstein in der Türöffnung (halbe Steinbreite
+          // 0,525 m als Winkel-Clearance), sonst blockiert er den Eingang.
+          if (isGreenhouseEntrancePhi(a, 0.525 / (radius + 0.16))) continue;
           stones.push({
             position: [
               Math.cos(a) * (radius + 0.16),
@@ -1061,7 +1052,7 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
       {[1.15, 1.98, 2.78].map((ringY, rIdx) => (
         <group key={`gh-glazing-ring-${rIdx}`} rotation={[0, GREENHOUSE_GLAZING_RING_ROT_Y, 0]}>
           <mesh position={[0, ringY, 0]} rotation={[Math.PI / 2, 0, 0]}>
-            <torusGeometry args={[radius - 0.02, 0.032, 8, 64, (7 * Math.PI) / 4]} />
+            <torusGeometry args={[radius - 0.02, 0.032, 8, 64, GREENHOUSE_GLAZING_RING_ARC]} />
             <meshStandardMaterial color="#364a42" roughness={0.42} metalness={0.62} />
           </mesh>
         </group>
@@ -1086,76 +1077,63 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
       <InstancedBoxes items={plinthStones} surface="stone" tint="#a89d8c" roughness={0.92} />
       <InstancedBoxes items={pillarBases} surface="stone" tint="#9a917e" roughness={0.9} />
 
-      {/* Glaswand mit Eingangsoeffnung; im Hoehenband der
-          Lueftungsklappe ist die Verglasung ausgespart, damit der
-          Fluegel in einer echten Oeffnung sitzt statt vor dem Glas. */}
-      {(() => {
-        const gap = getGreenhouseVentGlassGap();
-        const wallStart = GREENHOUSE_WALL_THETA_START;
-        const wallLength = GREENHOUSE_WALL_THETA_LENGTH;
-        const bands: Array<{
-          centerY: number;
-          height: number;
-          thetaStart: number;
-          thetaLength: number;
-        }> = [
-          {
-            centerY: (GREENHOUSE_GLASS_BOTTOM_Y + GREENHOUSE_VENT_BOTTOM_Y) / 2,
-            height: GREENHOUSE_VENT_BOTTOM_Y - GREENHOUSE_GLASS_BOTTOM_Y,
-            thetaStart: wallStart,
-            thetaLength: wallLength,
-          },
-          {
-            centerY: (GREENHOUSE_VENT_TOP_Y + GREENHOUSE_GLASS_TOP_Y) / 2,
-            height: GREENHOUSE_GLASS_TOP_Y - GREENHOUSE_VENT_TOP_Y,
-            thetaStart: wallStart,
-            thetaLength: wallLength,
-          },
-          // Klappenband: zwei Segmente links/rechts der Aussparung
-          {
-            centerY: (GREENHOUSE_VENT_BOTTOM_Y + GREENHOUSE_VENT_TOP_Y) / 2,
-            height: GREENHOUSE_VENT_TOP_Y - GREENHOUSE_VENT_BOTTOM_Y,
-            thetaStart: wallStart,
-            thetaLength: gap.thetaStart - wallStart,
-          },
-          {
-            centerY: (GREENHOUSE_VENT_BOTTOM_Y + GREENHOUSE_VENT_TOP_Y) / 2,
-            height: GREENHOUSE_VENT_TOP_Y - GREENHOUSE_VENT_BOTTOM_Y,
-            thetaStart: gap.thetaStart + gap.thetaLength,
-            thetaLength:
-              wallStart + wallLength - (gap.thetaStart + gap.thetaLength),
-          },
-        ];
-        return bands.map((band, bandIdx) => (
+      {/* Glaswand aus der gemeinsamen Segmentliste
+          (placementGeometry): 360° geschlossen außer Türöffnung
+          unter dem Kopfband und Klappen-Aussparung. */}
+      {getGreenhouseGlassWallSegments().map((band, bandIdx) => (
+        <mesh
+          key={`gh-glass-band-${bandIdx}`}
+          position={[0, band.centerY, 0]}
+          renderOrder={4}
+        >
+          <cylinderGeometry
+            args={[
+              GREENHOUSE_GLASS_RADIUS,
+              GREENHOUSE_GLASS_RADIUS,
+              band.height,
+              48,
+              1,
+              true,
+              band.thetaStart,
+              band.thetaLength,
+            ]}
+          />
+          <meshPhysicalMaterial
+            color="#dff2ea"
+            transparent
+            opacity={isSoftwareGl ? 0.22 : 0.16}
+            roughness={0.08}
+            metalness={0.05}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      ))}
+      {/* Sprossen im Kopfband über der Tür (Anschluss Sturz/Kuppel) */}
+      {[-0.095, 0, 0.095].map((dPhi, mIdx) => {
+        const phi = GREENHOUSE_ENTRANCE_PHI + dPhi;
+        return (
           <mesh
-            key={`gh-glass-band-${bandIdx}`}
-            position={[0, band.centerY, 0]}
-            renderOrder={4}
+            key={`gh-header-mullion-${mIdx}`}
+            position={[
+              Math.cos(phi) * (GREENHOUSE_GLASS_RADIUS - 0.01),
+              (GREENHOUSE_ENTRANCE_HEADER_BOTTOM_Y + GREENHOUSE_GLASS_TOP_Y) / 2,
+              Math.sin(phi) * (GREENHOUSE_GLASS_RADIUS - 0.01),
+            ]}
+            rotation={[0, Math.PI / 2 - phi, 0]}
+            castShadow
           >
-            <cylinderGeometry
+            <boxGeometry
               args={[
-                GREENHOUSE_GLASS_RADIUS,
-                GREENHOUSE_GLASS_RADIUS,
-                band.height,
-                40,
-                1,
-                true,
-                band.thetaStart,
-                band.thetaLength,
+                0.045,
+                GREENHOUSE_GLASS_TOP_Y - GREENHOUSE_ENTRANCE_HEADER_BOTTOM_Y,
+                0.06,
               ]}
             />
-            <meshPhysicalMaterial
-              color="#dff2ea"
-              transparent
-              opacity={isSoftwareGl ? 0.22 : 0.16}
-              roughness={0.08}
-              metalness={0.05}
-              depthWrite={false}
-              side={THREE.DoubleSide}
-            />
+            <meshStandardMaterial color="#364a42" roughness={0.42} metalness={0.62} />
           </mesh>
-        ));
-      })()}
+        );
+      })}
 
       <mesh position={[0, 3.65, 0]} scale={[1, 0.29, 1]} renderOrder={5}>
         <sphereGeometry args={[radius - 0.02, 40, 14, 0, Math.PI * 2, 0, Math.PI * 0.5]} />
@@ -1318,6 +1296,8 @@ function TreehouseScenery() {
   const rightShutterRef = useRef<THREE.Group>(null);
   const floorLidRef = useRef<THREE.Group>(null);
   const hammockSwayRef = useRef<THREE.Group>(null);
+  const hammockPillowRef = useRef<THREE.Group>(null);
+  const hammockOccupancyRef = useRef(0);
   // Stoffflaeche mit Laengs-Durchhang und Muldenform (placementGeometry)
   const hammockFabricGeo = useMemo(() => {
     const segX = 10;
@@ -1624,10 +1604,50 @@ function TreehouseScenery() {
         dt,
       );
     }
-    if (hammockSwayRef.current) {
-      // Sanftes Pendeln um die Aufhaengeachse (klein, Sitzpunkt bleibt passend)
-      hammockSwayRef.current.rotation.z =
-        Math.sin(elapsed * 1.1) * 0.018;
+    // Hängematte: Sitzt die Figur darin, vertieft sich der Durchhang
+    // unter ihrem Gewicht (Stoff-Geometrie folgt der Besetzt-Kurve aus
+    // placementGeometry) und das Kopfkissen sinkt mit der Stofffläche.
+    // Das Pendeln wird besetzt ruhiger, damit Figur und Stoff
+    // beieinander bleiben statt gegeneinander zu schwingen.
+    {
+      const seatedInHammock =
+        characterMotionState.pose === 'sit' &&
+        Math.abs(characterMotionState.x - HAMMOCK_SEAT_POS.x) < 0.35 &&
+        Math.abs(characterMotionState.z - HAMMOCK_SEAT_POS.z) < 0.35 &&
+        characterMotionState.y > TREEHOUSE_DECK_HEIGHT - 0.85;
+      const occupancy = THREE.MathUtils.damp(
+        hammockOccupancyRef.current,
+        seatedInHammock ? 1 : 0,
+        5,
+        dt,
+      );
+      if (Math.abs(occupancy - hammockOccupancyRef.current) > 0.0005) {
+        hammockOccupancyRef.current = occupancy;
+        const posAttr = hammockFabricGeo.attributes
+          .position as THREE.BufferAttribute;
+        for (let i = 0; i < posAttr.count; i++) {
+          posAttr.setY(
+            i,
+            getHammockFabricLocalY(
+              posAttr.getX(i),
+              posAttr.getZ(i),
+              occupancy,
+            ),
+          );
+        }
+        posAttr.needsUpdate = true;
+        hammockFabricGeo.computeVertexNormals();
+        if (hammockPillowRef.current) {
+          const pillow = getHammockPillowPlacement(occupancy);
+          hammockPillowRef.current.position.set(...pillow.position);
+          hammockPillowRef.current.rotation.set(...pillow.rotation);
+        }
+      }
+      if (hammockSwayRef.current) {
+        hammockSwayRef.current.rotation.z =
+          Math.sin(elapsed * 1.1) *
+          (0.018 - 0.009 * hammockOccupancyRef.current);
+      }
     }
   });
 
@@ -2129,9 +2149,9 @@ function TreehouseScenery() {
             }
             useGameStore.getState().sitOnTarget({
               label: 'die Lesehängematte',
-              seatX: HAMMOCK_POS.x,
+              seatX: HAMMOCK_SEAT_POS.x,
               seatY: deckY + HAMMOCK_SEAT_Y_OFFSET,
-              seatZ: HAMMOCK_POS.z,
+              seatZ: HAMMOCK_SEAT_POS.z,
               seatYaw: HAMMOCK_SEAT_YAW,
               returnX: -0.75,
               returnZ: 0.85,
@@ -2214,15 +2234,18 @@ function TreehouseScenery() {
                   side={THREE.DoubleSide}
                 />
               </mesh>
-              {/* Kissen am Kopfende, auf der Stoffflaeche liegend */}
-              <mesh
-                position={[0, getHammockFabricLocalY(0, -0.33) + 0.045, -0.33]}
-                rotation={[-0.5, 0, 0]}
-                castShadow
+              {/* Kissen am Kopfende, tangential auf der ansteigenden
+                  Stoffflaeche (placementGeometry); sinkt besetzt mit. */}
+              <group
+                ref={hammockPillowRef}
+                position={getHammockPillowPlacement(0).position}
+                rotation={getHammockPillowPlacement(0).rotation}
               >
-                <boxGeometry args={[0.34, 0.09, 0.24]} />
-                <meshPhysicalMaterial color="#c27d6d" roughness={0.9} sheen={0.3} />
-              </mesh>
+                <Cushion
+                  size={getHammockPillowPlacement(0).size}
+                  color={getHammockPillowPlacement(0).color}
+                />
+              </group>
             </group>
           </group>
         </group>
@@ -2261,15 +2284,13 @@ function TreehouseScenery() {
           </mesh>
         </group>
 
-        {/* Low Reading Cushions & Cozy Tea Table (with Strict Elevation Guard) */}
-        {[
-          [-0.45, 0.72, '#d6827c', 0.3],
-          [-0.65, -0.25, '#7ba388', -0.4],
-          [0.25, 1.15, '#e2b96f', 0.8],
-        ].map(([cx, cz, col, rot], idx) => (
+        {/* Low Reading Cushions & Cozy Tea Table: Kissen liegen direkt
+            auf den Deckplanken (placementGeometry), Sitzpunkt aus der
+            Kissenoberkante abgeleitet. */}
+        {DECK_CUSHIONS.map((cushion, idx) => (
           <group
             key={`deck-cushion-${idx}`}
-            position={[cx as number, 0.02, cz as number]}
+            position={[cushion.position[0], 0, cushion.position[2]]}
             onClick={(e) => {
               if (e.delta > 6) return;
               e.stopPropagation();
@@ -2281,12 +2302,12 @@ function TreehouseScenery() {
               }
               useGameStore.getState().sitOnTarget({
                 label: 'das Baumhaus-Kissen',
-                seatX: cx as number,
-                seatY: deckY + 0.05,
-                seatZ: cz as number,
-                seatYaw: (rot as number) + 0.4,
-                returnX: (cx as number) * 0.35,
-                returnZ: (cz as number) * 0.35,
+                seatX: cushion.position[0],
+                seatY: deckY + getSitRootYForSurface(DECK_CUSHION_TOP_Y),
+                seatZ: cushion.position[2],
+                seatYaw: cushion.seatYaw,
+                returnX: cushion.position[0] * 0.35,
+                returnZ: cushion.position[2] * 0.35,
               });
             }}
             onPointerOver={(e) => {
@@ -2298,10 +2319,10 @@ function TreehouseScenery() {
             }}
           >
             <Cushion
-              size={[0.62, 0.17, 0.62]}
-              color={col as string}
-              position={[0, 0.085, 0]}
-              rotation={[0, rot as number, 0]}
+              size={cushion.size}
+              color={cushion.color}
+              position={[0, cushion.position[1], 0]}
+              rotation={cushion.rotation}
             />
           </group>
         ))}
@@ -2373,6 +2394,13 @@ function TreehouseScenery() {
 
 function SecretGroveScenery() {
   const detailTier = useMemo(() => currentArchitectureDetailTier(), []);
+  // Quellteich reagiert auf die Quelle (Punkt 9): Nach dem Trinken
+  // fließt die Oberfläche sichtbar schneller und leuchtet stärker.
+  const springActive = useGameStore((s) =>
+    Boolean(s.activatedMechanisms['mech-sec-moonwell']),
+  );
+  const springFlowRef = useRef(0.45);
+  const springScrollRef = useRef(0);
   const springWaterRef = useRef<THREE.MeshPhysicalMaterial>(null);
   const springWaterMeshRef = useRef<THREE.Mesh>(null);
   const shrineCrystalRef = useRef<THREE.MeshPhysicalMaterial>(null);
@@ -2481,10 +2509,21 @@ function SecretGroveScenery() {
   useFrame(({ clock }, rawDelta) => {
     const t = clock.getElapsedTime();
     const delta = Math.min(rawDelta, 0.08);
-    waterTex.normalMap.offset.x = (t * 0.018) % 1;
-    waterTex.normalMap.offset.y = -(t * 0.014) % 1;
+    // Flow-Phase akkumulieren (kein Offset-Sprung beim Umschalten).
+    springFlowRef.current = THREE.MathUtils.damp(
+      springFlowRef.current,
+      springActive ? 1 : 0.45,
+      2.4,
+      delta,
+    );
+    const springFlow = springFlowRef.current;
+    springScrollRef.current =
+      (springScrollRef.current + delta * (0.014 + springFlow * 0.05)) % 1;
+    waterTex.normalMap.offset.x = springScrollRef.current * 1.3;
+    waterTex.normalMap.offset.y = -springScrollRef.current;
     if (springWaterRef.current) {
-      springWaterRef.current.emissiveIntensity = 0.13 + Math.sin(t * 1.5) * 0.04;
+      springWaterRef.current.emissiveIntensity =
+        0.08 + springFlow * 0.16 + Math.sin(t * (1.5 + springFlow)) * 0.04;
     }
     if (springWaterMeshRef.current) {
       springWaterMeshRef.current.position.y =

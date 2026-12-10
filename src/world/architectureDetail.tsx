@@ -7,7 +7,7 @@
  *   damit die Detaildichte auf Android nicht in Draw-Calls explodiert.
  * - Sprossenfenster mit Rahmen, Fensterbank, Glas (Reflexion über die
  *   Szene-Umgebung, leichte Transparenz, warmes Innenlicht).
- * - Plankentür mit Querleisten, Diagonalstrebe, Bandbeschlägen, Ringgriff.
+ * - (Gartenhaustür: eigenes Blatt in GardenHouseScene, kein zweiter Pfad.)
  * - Geländer mit Pfosten, Handlauf und Balustern.
  * - Detailstufen: Mobilgeräte/Software-GL bekommen gröbere Raster
  *   (weniger Instanzen), Desktop das volle Raster. Keine Allokationen
@@ -17,7 +17,7 @@
  * PBR-Texturen (proceduralTextures.ts wird nur gelesen, nicht geändert).
  * Helle Flächen sind bewusst off-white mit Struktur statt reinem Weiß.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { getGraphicsCapabilities } from '../core/graphics';
 import {
@@ -95,6 +95,53 @@ interface InstancedBoxesProps {
 }
 
 /**
+ * Erzeugt ein InstancedMesh mit bereits gesetzten Instanzmatrizen
+ * und -farben. Synchron bei der Erzeugung — nicht erst in einem
+ * Layout-Effekt nach dem Mount. Grund (Türblatt-/Kisten-Bug):
+ * R3F baut bei args-Wechsel (z. B. zustandsabhängiger Tint) ein
+ * neues InstancedMesh mit Identitätsmatrizen; hing das Setzen der
+ * Matrizen an Effekt-Deps/Ref-Timing, standen alle Instanzen als
+ * 1×1×1-Kiste am Ursprung und das eigentliche Bauteil fehlte.
+ * Hier existiert nie ein Mesh ohne gesetzte Matrizen.
+ */
+export function createInstancedBoxMesh(
+  items: ReadonlyArray<BoxTransform>,
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material,
+  options: { castShadow?: boolean; receiveShadow?: boolean } = {},
+): THREE.InstancedMesh {
+  const mesh = new THREE.InstancedMesh(geometry, material, items.length);
+  const matrix = new THREE.Matrix4();
+  const quaternion = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+  const pos = new THREE.Vector3();
+  const scl = new THREE.Vector3();
+  const col = new THREE.Color();
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    euler.set(
+      item.rotation?.[0] ?? 0,
+      item.rotation?.[1] ?? 0,
+      item.rotation?.[2] ?? 0,
+    );
+    quaternion.setFromEuler(euler);
+    pos.set(item.position[0], item.position[1], item.position[2]);
+    scl.set(item.scale[0], item.scale[1], item.scale[2]);
+    matrix.compose(pos, quaternion, scl);
+    mesh.setMatrixAt(i, matrix);
+    col.set(item.color ?? '#e9e2d4');
+    mesh.setColorAt(i, col);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.computeBoundingSphere();
+  mesh.castShadow = options.castShadow ?? true;
+  mesh.receiveShadow = options.receiveShadow ?? true;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+/**
  * Ein Draw-Call für beliebig viele gleichartige Bauteile (Ziegel, Balken,
  * Steine, Baluster …). Geometrie ist die Einheitsbox, Maße stecken in der
  * Instanz-Skalierung.
@@ -109,10 +156,9 @@ export function InstancedBoxes({
   castShadow = true,
   receiveShadow = true,
 }: InstancedBoxesProps) {
-  const meshRef = useRef<THREE.InstancedMesh>(null);
   const tex = useMemo(() => getProceduralTextureSet(surface, 1, 1), [surface]);
 
-  const { geometry, material } = useMemo(() => {
+  const mesh = useMemo(() => {
     const geometry = new THREE.BoxGeometry(1, 1, 1);
     const material = new THREE.MeshStandardMaterial({
       color: tint,
@@ -126,59 +172,23 @@ export function InstancedBoxes({
       metalness,
       envMapIntensity: metalness > 0.3 ? 0.9 : 0.45,
     });
-    return { geometry, material };
-  }, [tex, surface, tint, roughness, metalness, useMap]);
+    return createInstancedBoxMesh(items, geometry, material, {
+      castShadow,
+      receiveShadow,
+    });
+  }, [items, tex, surface, tint, roughness, metalness, useMap, castShadow, receiveShadow]);
 
   useEffect(
     () => () => {
-      geometry.dispose();
-      material.dispose();
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+      mesh.dispose();
     },
-    [geometry, material],
+    [mesh],
   );
-
-  useLayoutEffect(() => {
-    const mesh = meshRef.current;
-    if (!mesh) return;
-    const matrix = new THREE.Matrix4();
-    const quaternion = new THREE.Quaternion();
-    const euler = new THREE.Euler();
-    const pos = new THREE.Vector3();
-    const scl = new THREE.Vector3();
-    const col = new THREE.Color();
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      euler.set(
-        item.rotation?.[0] ?? 0,
-        item.rotation?.[1] ?? 0,
-        item.rotation?.[2] ?? 0,
-      );
-      quaternion.setFromEuler(euler);
-      pos.set(item.position[0], item.position[1], item.position[2]);
-      scl.set(item.scale[0], item.scale[1], item.scale[2]);
-      matrix.compose(pos, quaternion, scl);
-      mesh.setMatrixAt(i, matrix);
-      col.set(item.color ?? '#e9e2d4');
-      mesh.setColorAt(i, col);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-    // geometry/material in den Deps: args-Wechsel (z. B. Tint) erzeugt ein
-    // neues InstancedMesh mit Identitätsmatrizen – ohne erneutes Setzen
-    // stünden alle Instanzen als 1×1×1-Kiste am Ursprung (Türblatt-Bug).
-  }, [items, geometry, material]);
 
   if (items.length === 0) return null;
-  return (
-    <instancedMesh
-      ref={meshRef}
-      args={[geometry, material, items.length]}
-      castShadow={castShadow}
-      receiveShadow={receiveShadow}
-      frustumCulled={false}
-    />
-  );
+  return <primitive object={mesh} dispose={null} />;
 }
 
 /* ------------------------------------------------------------------ */
@@ -280,9 +290,8 @@ export function buildRoofTileLayout(options: {
 
 /** Halbrunde Firstziegel als instanzierte Zylinder (ein Draw-Call). */
 export function InstancedRidgeTiles({ items }: { items: BoxTransform[] }) {
-  const meshRef = useRef<THREE.InstancedMesh>(null);
   const tex = useMemo(() => getProceduralTextureSet('shingle', 1, 1), []);
-  const { geometry, material } = useMemo(() => {
+  const mesh = useMemo(() => {
     const geometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 12, 1, false);
     const material = new THREE.MeshStandardMaterial({
       color: '#e9e2d4',
@@ -294,53 +303,20 @@ export function InstancedRidgeTiles({ items }: { items: BoxTransform[] }) {
       roughness: 0.82,
       envMapIntensity: 0.45,
     });
-    return { geometry, material };
-  }, [tex]);
+    // Gleiche synchrone Matrizen-Erzeugung wie InstancedBoxes
+    // (kein Identitäts-Kisten-Zustand bei Neuerzeugung).
+    return createInstancedBoxMesh(items, geometry, material);
+  }, [items, tex]);
   useEffect(
     () => () => {
-      geometry.dispose();
-      material.dispose();
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+      mesh.dispose();
     },
-    [geometry, material],
+    [mesh],
   );
-  useLayoutEffect(() => {
-    const mesh = meshRef.current;
-    if (!mesh) return;
-    const matrix = new THREE.Matrix4();
-    const quaternion = new THREE.Quaternion();
-    const euler = new THREE.Euler();
-    const pos = new THREE.Vector3();
-    const scl = new THREE.Vector3();
-    const col = new THREE.Color();
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      euler.set(
-        item.rotation?.[0] ?? 0,
-        item.rotation?.[1] ?? 0,
-        item.rotation?.[2] ?? 0,
-      );
-      quaternion.setFromEuler(euler);
-      pos.set(item.position[0], item.position[1], item.position[2]);
-      scl.set(item.scale[0], item.scale[1], item.scale[2]);
-      matrix.compose(pos, quaternion, scl);
-      mesh.setMatrixAt(i, matrix);
-      col.set(item.color ?? '#8a5a44');
-      mesh.setColorAt(i, col);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-  }, [items, geometry, material]);
   if (items.length === 0) return null;
-  return (
-    <instancedMesh
-      ref={meshRef}
-      args={[geometry, material, items.length]}
-      castShadow
-      receiveShadow
-      frustumCulled={false}
-    />
-  );
+  return <primitive object={mesh} dispose={null} />;
 }
 
 const FOUNDATION_STONE_PALETTE = [
@@ -531,7 +507,9 @@ export function GlassPane({
   opacity?: number;
 }) {
   return (
-    <mesh>
+    // renderOrder nach opaken Teilen (Vorhang/Rahmen): Glas ist
+    // transparent ohne depthWrite und darf nie durch sie scheinen.
+    <mesh renderOrder={3}>
       <boxGeometry args={[width, height, 0.012]} />
       <meshPhysicalMaterial
         color="#d7e6e2"
@@ -850,123 +828,6 @@ export function RingHandle({
   );
 }
 
-interface PlankDoorProps {
-  width: number;
-  height: number;
-  color: string;
-  glassEmissive: string;
-}
-
-/**
- * Brettertür: Ursprung am Scharnier unten, Blatt erstreckt sich +X/+Y.
- * Senkrechte Planken mit Fugen, drei Querleisten + Diagonalstrebe auf der
- * Außenseite, Bandbeschläge, Ringgriff, verglastes Oberlicht mit Sprossen
- * und eine abgenutzte Trittkante unten.
- */
-export function PlankDoor({ width, height, color, glassEmissive }: PlankDoorProps) {
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  const planks = useMemo<BoxTransform[]>(() => {
-    const items: BoxTransform[] = [];
-    const count = 5;
-    const pw = width / count;
-    for (let i = 0; i < count; i++) {
-      const h = detailHash01(300 + i * 19);
-      items.push({
-        position: [pw * (i + 0.5), height / 2, (h - 0.5) * 0.006],
-        scale: [pw - 0.012, height - 0.02, 0.055],
-        color: h > 0.5 ? '#f2ead9' : '#ded2bd',
-      });
-    }
-    return items;
-  }, [width, height]);
-  const battenMat = (
-    <meshStandardMaterial
-      color={color}
-      map={woodTex.map}
-      normalMap={woodTex.normalMap}
-      normalScale={WOOD_N}
-      roughness={0.8}
-    />
-  );
-  const winW = width * 0.42;
-  const winH = height * 0.26;
-  const winY = height * 0.76;
-  return (
-    <group>
-      <InstancedBoxes items={planks} surface="wood" tint={color} roughness={0.8} />
-      {/* Querleisten außen */}
-      {[0.14, 0.5, 0.9].map((t, i) => (
-        <mesh key={i} position={[width / 2, height * t, 0.045]} castShadow>
-          <boxGeometry args={[width - 0.04, 0.11, 0.035]} />
-          {battenMat}
-        </mesh>
-      ))}
-      {/* Diagonalstrebe zwischen unterer und mittlerer Leiste */}
-      <mesh
-        position={[width / 2, height * 0.32, 0.045]}
-        rotation={[0, 0, Math.atan2(height * 0.36, width - 0.1)]}
-        castShadow
-      >
-        <boxGeometry args={[Math.hypot(width - 0.1, height * 0.36), 0.09, 0.032]} />
-        {battenMat}
-      </mesh>
-      {/* Querleisten + Ringgriff auch innen, damit die Raumseite des
-          Blatts fertig wirkt statt wie eine blanke Kiste */}
-      {[0.14, 0.9].map((t, i) => (
-        <mesh key={`inner-batten-${i}`} position={[width / 2, height * t, -0.045]} castShadow>
-          <boxGeometry args={[width - 0.04, 0.11, 0.035]} />
-          {battenMat}
-        </mesh>
-      ))}
-      <group position={[width - 0.15, height * 0.52, -0.075]} rotation={[0, Math.PI, 0]}>
-        <RingHandle position={[0, 0, 0]} radius={0.045} />
-      </group>
-      {/* Bandbeschläge vom Scharnier her */}
-      <StrapHinge length={width * 0.52} position={[0.01, height * 0.9, 0.07]} />
-      <StrapHinge length={width * 0.52} position={[0.01, height * 0.14, 0.07]} />
-      {/* Oberlicht mit Rahmen + Sprossenkreuz */}
-      <group position={[width / 2, winY, 0.02]}>
-        <GlassPane width={winW} height={winH} emissive={glassEmissive} opacity={0.5} />
-        {[-1, 1].map((s) => (
-          <mesh key={`wf-${s}`} position={[s * (winW / 2 + 0.02), 0, 0.01]} castShadow>
-            <boxGeometry args={[0.045, winH + 0.09, 0.05]} />
-            {battenMat}
-          </mesh>
-        ))}
-        {[-1, 1].map((s) => (
-          <mesh key={`wh-${s}`} position={[0, s * (winH / 2 + 0.02), 0.01]} castShadow>
-            <boxGeometry args={[winW + 0.09, 0.045, 0.05]} />
-            {battenMat}
-          </mesh>
-        ))}
-        <mesh position={[0, 0, 0.012]}>
-          <boxGeometry args={[0.026, winH, 0.03]} />
-          {battenMat}
-        </mesh>
-        <mesh position={[0, 0, 0.012]}>
-          <boxGeometry args={[winW, 0.026, 0.03]} />
-          {battenMat}
-        </mesh>
-      </group>
-      {/* Ringgriff + Schlüsselschild */}
-      <RingHandle position={[width - 0.15, height * 0.52, 0.075]} />
-      <mesh position={[width - 0.15, height * 0.52 - 0.17, 0.068]} castShadow>
-        <boxGeometry args={[0.045, 0.09, 0.014]} />
-        <meshStandardMaterial color="#6e5a33" roughness={0.34} metalness={0.86} />
-      </mesh>
-      {/* Abgenutzte Trittkante / Wetterschenkel unten */}
-      <mesh position={[width / 2, 0.045, 0.05]} rotation={[0.35, 0, 0]} castShadow>
-        <boxGeometry args={[width - 0.03, 0.07, 0.03]} />
-        <meshStandardMaterial
-          color="#4c3524"
-          map={woodTex.map}
-          roughness={0.72}
-        />
-      </mesh>
-    </group>
-  );
-}
-
 interface RailingProps {
   /** Länge entlang Z, zentriert um den Ursprung, Fuß bei y=0. */
   length: number;
@@ -1193,7 +1054,75 @@ export function TurnedLeg({
   );
 }
 
-/** Weiches Kissen: abgeflachte Kugel mit Paspel und Knopf. */
+/**
+ * Geformte Kissen-Geometrie statt Box/abgeflachter Kugel: Aus einer
+ * Kugel wird per Superellipsen-Verformung ein rechteckig aufgepolstertes
+ * Volumen mit gerundeten Ecken, abgeflachter Unterseite (liegt satt auf
+ * der Sitzfläche statt nur punktuell), leichter Mittelvertiefung oben
+ * (Stoff gibt nach) und feinen Falten an den Seiten. Die Bounding-Box
+ * entspricht exakt `size`, damit Platzierungen als Daten prüfbar sind.
+ */
+export function createCushionGeometry(
+  size: [number, number, number],
+): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(1, 28, 20);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const signedPow = (v: number, e: number) =>
+    Math.sign(v) * Math.pow(Math.abs(v), e);
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    // Rechteckiger aufpolstern: Ecken füllen sich, Kanten bleiben rund.
+    x = signedPow(x, 0.68);
+    z = signedPow(z, 0.68);
+    y = signedPow(y, 0.82);
+    // Unterseite abflachen, damit das Kissen flächig aufliegt.
+    if (y < -0.45) {
+      y = -0.45 + (y + 0.45) * 0.42;
+    }
+    // Oberseite abflachen und in der Mitte leicht vertiefen
+    // (eingesessener Stoff statt Kugeldom).
+    if (y > 0.45) {
+      y = 0.45 + (y - 0.45) * 0.55;
+    }
+    if (y > 0) {
+      const dimple = Math.exp(-(x * x + z * z) / 0.16) * 0.28;
+      y -= dimple * y;
+    }
+    // Stofffalten: kleine radiale Wellen, am stärksten an den Flanken.
+    const angle = Math.atan2(z, x);
+    const flank = 1 - Math.abs(y);
+    const wrinkle =
+      Math.sin(angle * 9 + y * 3.5) * 0.014 * flank +
+      Math.sin(angle * 5 - 1.3) * 0.008 * flank;
+    const radial = Math.hypot(x, z);
+    if (radial > 0.01) {
+      x += (x / radial) * wrinkle;
+      z += (z / radial) * wrinkle;
+    }
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  // Exakt auf die Zielgröße normieren (Bounding-Box = size).
+  geo.computeBoundingBox();
+  const box = geo.boundingBox!;
+  const scaleX = size[0] / (box.max.x - box.min.x);
+  const scaleY = size[1] / (box.max.y - box.min.y);
+  const scaleZ = size[2] / (box.max.z - box.min.z);
+  geo.scale(scaleX, scaleY, scaleZ);
+  geo.computeBoundingBox();
+  const centered = geo.boundingBox!;
+  geo.translate(
+    -(centered.max.x + centered.min.x) / 2,
+    -(centered.max.y + centered.min.y) / 2,
+    -(centered.max.z + centered.min.z) / 2,
+  );
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Weiches Kissen: geformtes Volumen mit Paspel und Knopf. */
 export function Cushion({
   size,
   color,
@@ -1206,10 +1135,18 @@ export function Cushion({
   rotation?: [number, number, number];
 }) {
   const textileTex = useMemo(() => getProceduralTextureSet('plaster', 2, 2), []);
+  const geometry = useMemo(
+    () => createCushionGeometry(size),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- size als Tupel stabil über Werte
+    [size[0], size[1], size[2]],
+  );
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  // Paspel-Rohrstärke proportional zur Kissendicke, damit sie bei
+  // flachen Kissen nicht über Ober-/Unterseite hinausragt.
+  const pipingTube = Math.min(0.011, size[1] * 0.16);
   return (
     <group position={position} rotation={rotation}>
-      <mesh scale={[size[0] / 2, size[1] / 2, size[2] / 2]} castShadow receiveShadow>
-        <sphereGeometry args={[1, 18, 12]} />
+      <mesh geometry={geometry} castShadow receiveShadow>
         <meshPhysicalMaterial
           color={color}
           normalMap={textileTex.normalMap}
@@ -1221,15 +1158,17 @@ export function Cushion({
       </mesh>
       <mesh
         rotation={[Math.PI / 2, 0, 0]}
-        scale={[size[0] / 2, size[2] / 2, 1]}
+        scale={[size[0] / 2 - pipingTube, size[2] / 2 - pipingTube, 1]}
       >
-        <torusGeometry args={[0.97, 0.045, 6, 28]} />
+        <torusGeometry args={[1, pipingTube, 6, 36]} />
         <meshPhysicalMaterial color={color} roughness={0.9} sheen={0.4} />
       </mesh>
-      <mesh position={[0, size[1] / 2 - 0.008, 0]}>
-        <cylinderGeometry args={[0.018, 0.018, 0.014, 10]} />
-        <meshPhysicalMaterial color={color} roughness={0.85} sheen={0.35} />
-      </mesh>
+      {size[1] >= 0.07 && (
+        <mesh position={[0, size[1] / 2 - 0.012, 0]}>
+          <cylinderGeometry args={[0.016, 0.016, 0.012, 10]} />
+          <meshPhysicalMaterial color={color} roughness={0.85} sheen={0.35} />
+        </mesh>
+      )}
     </group>
   );
 }

@@ -179,3 +179,43 @@ export function cameraFovForAspect(aspect: number): number {
   const t = Math.min(1, (1 - aspect) / 0.54);
   return 44 + t * 14;
 }
+
+/**
+ * Wohnhaus-Menü (Punkt 5): Kopfleiste (oben) und Dock (unten) lassen
+ * sich im Haus gemeinsam ausblenden, damit der kleine Innenraum
+ * sichtbar bleibt. Anders als das globale, persistierte
+ * `hudVisible` ist das sitzungsgebunden und nur im Haus wirksam:
+ * - Die Touch-Steuerung (Joystick/Kamera/Aktion) bleibt aktiv –
+ *   globales Ausblenden nahm sie bisher mit, sodass man im Haus auf
+ *   dem Handy weder laufen noch drehen konnte.
+ * - Beim Verlassen des Hauses und beim Neustart ist das Menü wieder
+ *   da (kein versteckter Zustand im Spielstand/den Einstellungen).
+ * - Ist das HUD global ausgeblendet, bleibt dessen eigene
+ *   „Menü zeigen“-Schaltfläche der Rückweg; der Haus-Toggle tritt
+ *   dann nicht zusätzlich auf.
+ */
+export interface HouseMenuVisibility {
+  /** Haus-Menü ist eingeklappt (nur im Haus und bei sichtbarem HUD). */
+  collapsed: boolean;
+  showTopBar: boolean;
+  showBottomDock: boolean;
+  showToggle: boolean;
+  /** Touch-Steuerung darf in die unteren Ecken rücken (kein Dock). */
+  touchControlsAtBottom: boolean;
+}
+
+export function resolveHouseMenuVisibility(options: {
+  insideHouse: boolean;
+  collapsed: boolean;
+  hudVisible: boolean;
+}): HouseMenuVisibility {
+  const collapsed =
+    options.insideHouse && options.collapsed && options.hudVisible;
+  return {
+    collapsed,
+    showTopBar: !collapsed,
+    showBottomDock: options.hudVisible && !collapsed,
+    showToggle: options.insideHouse && options.hudVisible,
+    touchControlsAtBottom: collapsed,
+  };
+}

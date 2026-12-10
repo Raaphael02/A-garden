@@ -137,6 +137,67 @@ export function moonSkyPosition(siderealDegrees: number): {
   return { azimuthDeg: az, altitudeDeg: clamp(alt, 14, 72) };
 }
 
+/**
+ * Himmelsdrehung: Sternbilder und Hintergrundsterne wandern mit
+ * derselben Rate wie der Mond (moonSkyPosition), statt starr zu
+ * stehen, während die Kopfzeile eine Himmelsdrehung behauptet.
+ */
+export const SKY_DRIFT_PER_SIDEREAL_DEG = 0.55;
+
+export function skyAzimuthAt(baseAzimuthDeg: number, siderealDegrees: number): number {
+  return normalizeAzimuthDeg(
+    baseAzimuthDeg + siderealDegrees * SKY_DRIFT_PER_SIDEREAL_DEG,
+  );
+}
+
+/**
+ * Mond-Sichtbarkeit im Okular (0..1): Der Mond ist auch tagsüber
+ * blass sichtbar, verschwindet aber hinter dichter Bewölkung —
+ * vorher strahlte er bei Tag und Wolken unverändert hell.
+ */
+export function telescopeMoonVisibility(
+  starIntensity: number,
+  cloudCover01: number,
+): number {
+  const stars = clamp(starIntensity, 0, 1);
+  const clouds = clamp(cloudCover01, 0, 1);
+  return clamp((0.45 + stars * 0.55) * (1 - clouds * 0.94), 0, 1);
+}
+
+/**
+ * Beleuchtete Mondfläche als SVG-Pfad (Terminator-Ellipse).
+ * phase 0 = Neumond (leer), 0,25 = erstes Viertel (rechte Hälfte),
+ * 0,5 = Vollmond (voll), 0,75 = letztes Viertel (linke Hälfte).
+ * Vorher wanderte eine Schattenscheibe mit cos(Phase) — bei Voll-
+ * und Neumond lag sie gleich weit daneben, der Mond war nie voll.
+ */
+export function moonIlluminatedPath(
+  cx: number,
+  cy: number,
+  r: number,
+  phase: number,
+): string {
+  const p = ((phase % 1) + 1) % 1;
+  const rx = Math.max(0.001, Math.abs(Math.cos(p * Math.PI * 2)) * r);
+  const waxing = p < 0.5;
+  // Äußerer Halbkreis auf der beleuchteten Seite, Terminator als
+  // Ellipsenbogen zurück. Sweep-Flags wählen die Wölbungsrichtung:
+  // zunehmende Sichel (p<0,25) wölbt sich nach innen, Dreiviertel
+  // (0,25<p<0,5) nach außen — spiegelbildlich beim Abnehmen.
+  const outerSweep = waxing ? 1 : 0;
+  // Sichel: Terminator wölbt sich zur Lichtseite, Dreiviertel: zur
+  // Schattenseite — je Viertelphase wechselnd.
+  const terminatorSweep = Math.floor(p * 4) % 2;
+  const top = `${cx} ${cy - r}`;
+  const bottom = `${cx} ${cy + r}`;
+  return [
+    `M ${top}`,
+    `A ${r} ${r} 0 0 ${outerSweep} ${bottom}`,
+    `A ${rx} ${r} 0 0 ${terminatorSweep} ${top}`,
+    'Z',
+  ].join(' ');
+}
+
 const COMPASS = ['Nord', 'Nordost', 'Ost', 'Südost', 'Süd', 'Südwest', 'West', 'Nordwest'];
 export function compassLabel(azimuthDeg: number): string {
   const idx = Math.round(normalizeAzimuthDeg(azimuthDeg) / 45) % 8;

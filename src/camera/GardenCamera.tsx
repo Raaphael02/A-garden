@@ -15,6 +15,7 @@ import { getHerbEffectStrength, useGameStore } from '../state/useGameStore';
 import {
   clampCameraInsideGardenHouse,
   GARDEN_HOUSE_CENTER,
+  getGardenHouseCameraFloorRange,
   GARDEN_HOUSE_DOOR_WORLD_X,
   GARDEN_HOUSE_DOOR_WORLD_Z,
   isInsideGardenHouse,
@@ -34,10 +35,17 @@ import {
 import { cameraFovForAspect } from '../ui/responsiveLayout';
 import {
   applyControlLimits,
+  clampCameraPoseToLimits,
+  houseCameraBoxFraction,
   houseFollowTarget,
+  HOUSE_CONTROL_LIMITS,
+  HOUSE_CAMERA_LIMITS,
   readControlLimits,
+  resolveHouseCameraDistance,
   shouldSnapCameraOnFloorChange,
+  shouldSnapCameraOnFollowResume,
   TRANSITION_CONTROL_LIMITS,
+  type GardenHouseFloor,
 } from './atticCamera';
 
 interface GardenCameraProps {
@@ -129,6 +137,13 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
   const prevInsideHouseRef = useRef(useGameStore.getState().playerInsideGardenHouse);
   const obstructionScaleRef = useRef(1);
   const appliedObstructionScaleRef = useRef(1);
+  // Wohnhaus: gewünschter Orbit-Offset (Target → Kamera) vor der
+  // Wand-Kollision. Er wird gespeichert statt aus der geklemmten
+  // Kameraposition zurückgerechnet – Letzteres verfälschte Radius
+  // und Azimut und ließ die Kamera beim Drehen springen.
+  const desiredHouseOffsetRef = useRef(new THREE.Vector3());
+  const desiredHouseOffsetValidRef = useRef(false);
+  const appliedHouseDistanceRef = useRef<number | null>(null);
   const skyGazeLiftRef = useRef(0);
 
   const { camera, gl } = useThree();
@@ -231,45 +246,81 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
     if (!controls) return;
     controls.enablePan = !isFollowMode;
     controls.enableDamping = !isSoftwareGl;
-    controls.minDistance = photoModeActive
-      ? 1.5
-      : insideCottageFollow
-        ? gardenHouseFloor === 'attic'
-          ? 0.78
-          : 0.95
+    if (insideCottageFollow && !photoModeActive) {
+      applyControlLimits(controls, HOUSE_CONTROL_LIMITS[gardenHouseFloor]);
+    } else {
+      controls.minDistance = photoModeActive
+        ? 1.5
         : isFollowMode
           ? 2.2
           : CAMERA_MIN_DISTANCE;
-    controls.maxDistance = photoModeActive
-      ? 28
-      : insideCottageFollow
-        ? gardenHouseFloor === 'attic'
-          ? 3.25
-          : 3.45
+      controls.maxDistance = photoModeActive
+        ? 28
         : insideTreehouseFollow
           ? 8.5
           : isFollowMode
             ? 12.5
             : CAMERA_MAX_DISTANCE;
-    controls.minPolarAngle = photoModeActive
-      ? 0.15
-      : insideCottageFollow
-        ? gardenHouseFloor === 'attic'
-          ? 0.56
-          : 0.42
-        : 0.25;
-    controls.maxPolarAngle = photoModeActive
-      ? Math.PI * 0.88
-      : insideCottageFollow
-        ? gardenHouseFloor === 'attic'
-          ? Math.PI * 0.58
-          : Math.PI / 2 - 0.06
+      controls.minPolarAngle = photoModeActive ? 0.15 : 0.25;
+      controls.maxPolarAngle = photoModeActive
+        ? Math.PI * 0.88
         : Math.PI * 0.88;
+    }
     controls.touches = {
       ONE: THREE.TOUCH.ROTATE,
       TWO: isFollowMode ? THREE.TOUCH.DOLLY_ROTATE : THREE.TOUCH.DOLLY_PAN,
     };
   });
+
+  // Kamera sofort auf die Figur der angegebenen Etage setzen
+  // (Etagenwechsel / Follow-Wiedereinstieg von der falschen Etage).
+  // Pose wird auf die Etagen-Grenzen geklemmt und OrbitControls-
+  // Dämpfungsreste (sphericalDelta/panOffset aus dem Orbit davor)
+  // werden mit einem update() ohne Dämpfung gelöscht — sonst dreht
+  // die Kamera nach dem Snap noch nach und das Target wandert.
+  const snapCameraToCharacterInsideHouse = useCallback(
+    (floor: GardenHouseFloor) => {
+      const controls = controlsRef.current;
+      if (!controls) return;
+      const houseGroundY =
+        getFirstMeadowHeight(GARDEN_HOUSE_CENTER.x, GARDEN_HOUSE_CENTER.z) -
+        0.04;
+      const target = houseFollowTarget(characterMotionState, floor, true);
+      _goalTarget.set(target.x, target.y, target.z);
+      findBestIndoorGardenHouseCameraPose(
+        _goalTarget,
+        characterMotionState.yaw,
+        houseGroundY,
+        floor,
+        _goalPosition,
+      );
+      clampCameraInsideGardenHouse(_goalPosition, houseGroundY, floor);
+      const clamped = clampCameraPoseToLimits(
+        _goalTarget,
+        _goalPosition,
+        HOUSE_CONTROL_LIMITS[floor],
+      );
+      _goalPosition.set(clamped.x, clamped.y, clamped.z);
+      clampCameraInsideGardenHouse(_goalPosition, houseGroundY, floor);
+      camera.position.copy(_goalPosition);
+      controls.target.copy(_goalTarget);
+      _prevFollowTargetPos.copy(_goalTarget);
+      followAnchorInitializedRef.current = true;
+      interiorGlideActiveRef.current = false;
+      exteriorExitGlideRef.current = false;
+      recenterActiveRef.current = false;
+      obstructionScaleRef.current = 1;
+      appliedObstructionScaleRef.current = 1;
+      const savedLimits = readControlLimits(controls);
+      applyControlLimits(controls, TRANSITION_CONTROL_LIMITS);
+      controls.enableDamping = false;
+      controls.update();
+      applyControlLimits(controls, savedLimits);
+      controls.enableDamping = !isSoftwareGl;
+      controls.update();
+    },
+    [camera, isSoftwareGl],
+  );
 
   // Set starting camera behind character or from saved free-camera pose
   useEffect(() => {
@@ -352,14 +403,45 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
   // Trigger smooth glide to behind character on recenter or switch to character mode
   useEffect(() => {
     if (cameraMode === 'character') {
-      recenterActiveRef.current = true;
-      transitionActiveRef.current = false;
-      followAnchorInitializedRef.current = false;
+      const state = useGameStore.getState();
+      const houseGroundY =
+        getFirstMeadowHeight(GARDEN_HOUSE_CENTER.x, GARDEN_HOUSE_CENTER.z) -
+        0.04;
+      const floorRange = getGardenHouseCameraFloorRange(
+        camera.position.x,
+        houseGroundY,
+        state.gardenHouseFloor,
+      );
+      if (
+        !photoModeActive &&
+        state.currentArea === 'first-meadow' &&
+        shouldSnapCameraOnFollowResume({
+          playerInsideHouse: state.playerInsideGardenHouse,
+          cameraY: camera.position.y,
+          floorMinY: floorRange.minY,
+          floorMaxY: floorRange.maxY,
+        })
+      ) {
+        // Kamera steht auf der anderen Etage: Snap statt Glide
+        // durch die Geschossdecke.
+        snapCameraToCharacterInsideHouse(state.gardenHouseFloor);
+        transitionActiveRef.current = false;
+      } else {
+        recenterActiveRef.current = true;
+        transitionActiveRef.current = false;
+        followAnchorInitializedRef.current = false;
+      }
     } else if (prevCameraModeRef.current === 'character') {
       recenterActiveRef.current = false;
     }
     prevCameraModeRef.current = cameraMode;
-  }, [cameraMode, recenterCameraNonce]);
+  }, [
+    cameraMode,
+    recenterCameraNonce,
+    camera,
+    photoModeActive,
+    snapCameraToCharacterInsideHouse,
+  ]);
 
   // Immediate collision-checked camera snap on teleport / area arrival (behind smooth fade veil)
   useEffect(() => {
@@ -403,6 +485,8 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
     exteriorExitGlideRef.current = false;
     obstructionScaleRef.current = 1;
     appliedObstructionScaleRef.current = 1;
+    desiredHouseOffsetValidRef.current = false;
+    appliedHouseDistanceRef.current = null;
     controls.update();
   }, [teleportSnapNonce, camera]);
 
@@ -430,46 +514,10 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
         followMode: true,
       })
     ) {
-      const controls = controlsRef.current;
-      if (controls) {
-        const houseGroundY =
-          getFirstMeadowHeight(GARDEN_HOUSE_CENTER.x, GARDEN_HOUSE_CENTER.z) -
-          0.04;
-        const target = houseFollowTarget(
-          characterMotionState,
-          gardenHouseFloor,
-          true,
-        );
-        _goalTarget.set(target.x, target.y, target.z);
-        findBestIndoorGardenHouseCameraPose(
-          _goalTarget,
-          characterMotionState.yaw,
-          houseGroundY,
-          gardenHouseFloor,
-          _goalPosition,
-        );
-        clampCameraInsideGardenHouse(
-          _goalPosition,
-          houseGroundY,
-          gardenHouseFloor,
-        );
-        camera.position.copy(_goalPosition);
-        controls.target.copy(_goalTarget);
-        _prevFollowTargetPos.copy(_goalTarget);
-        followAnchorInitializedRef.current = true;
-        interiorGlideActiveRef.current = false;
-        exteriorExitGlideRef.current = false;
-        recenterActiveRef.current = false;
-        obstructionScaleRef.current = 1;
-        appliedObstructionScaleRef.current = 1;
-        // Grenzen kurz öffnen, damit controls.update() die geprüfte
-        // Pose nicht per Mindestdistanz/Polarwinkel wieder verzieht.
-        const savedLimits = readControlLimits(controls);
-        applyControlLimits(controls, TRANSITION_CONTROL_LIMITS);
-        controls.update();
-        applyControlLimits(controls, savedLimits);
-        return;
-      }
+      snapCameraToCharacterInsideHouse(gardenHouseFloor);
+      desiredHouseOffsetValidRef.current = false;
+      appliedHouseDistanceRef.current = null;
+      return;
     }
 
     if (playerInsideGardenHouse) {
@@ -482,7 +530,7 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
       exteriorExitGlideRef.current = true;
       recenterActiveRef.current = false;
     }
-  }, [playerInsideGardenHouse, gardenHouseFloor, cameraMode, photoModeActive, camera]);
+  }, [playerInsideGardenHouse, gardenHouseFloor, cameraMode, photoModeActive, snapCameraToCharacterInsideHouse]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -561,14 +609,42 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
           ? getFirstMeadowHeight(GARDEN_HOUSE_CENTER.x, GARDEN_HOUSE_CENTER.z) - 0.04
           : 0;
 
-      // Restore unobstructed radius before OrbitControls processes orbit/zoom
-      if (appliedObstructionScaleRef.current < 0.999) {
+      // Restore unobstructed radius before OrbitControls processes orbit/zoom.
+      // Im Wohnhaus aus dem gespeicherten Wunsch-Offset, nicht aus der
+      // wandgeklemmten Position (die Rückrechnung verfälschte Radius
+      // und Drehrichtung). Während eines Glides besitzt der Glide die
+      // Position, also dort nicht restaurieren.
+      const houseTransitionActive =
+        interiorGlideActiveRef.current ||
+        exteriorExitGlideRef.current ||
+        recenterActiveRef.current;
+      if (
+        insideHouse &&
+        !houseTransitionActive &&
+        desiredHouseOffsetValidRef.current &&
+        appliedObstructionScaleRef.current < 0.999
+      ) {
+        camera.position
+          .copy(controls.target)
+          .add(desiredHouseOffsetRef.current);
+        appliedObstructionScaleRef.current = 1;
+      } else if (
+        !insideHouse &&
+        appliedObstructionScaleRef.current < 0.999
+      ) {
+        // Außerhalb wie bisher. Im Haus ohne gültigen Wunsch-Offset
+        // (z. B. direkt nach einem Glide) bleibt die Position stehen,
+        // statt sie aus der geklemmten Pose aufzublähen.
         _obstructionDir
           .copy(camera.position)
           .sub(controls.target)
           .multiplyScalar(1 / appliedObstructionScaleRef.current);
         camera.position.copy(controls.target).add(_obstructionDir);
         appliedObstructionScaleRef.current = 1;
+      }
+      if (!insideHouse || houseTransitionActive) {
+        desiredHouseOffsetValidRef.current = false;
+        appliedHouseDistanceRef.current = null;
       }
 
       const herbSwayY =
@@ -868,15 +944,11 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
         _lookOffset.copy(camera.position).sub(controls.target);
         _lookSpherical.setFromVector3(_lookOffset);
         _lookSpherical.theta -= characterVirtualInput.lookDeltaX * 0.0055;
-        const inAttic = insideHouse && state.gardenHouseFloor === 'attic';
+        const houseLimits = HOUSE_CAMERA_LIMITS[state.gardenHouseFloor];
         _lookSpherical.phi = THREE.MathUtils.clamp(
           _lookSpherical.phi - characterVirtualInput.lookDeltaY * 0.0045,
-          inAttic ? 0.56 : insideHouse ? 0.42 : 0.22,
-          inAttic
-            ? Math.PI * 0.58
-            : insideHouse
-              ? Math.PI / 2 - 0.06
-              : Math.PI * 0.88,
+          insideHouse ? houseLimits.minPolarAngle : 0.22,
+          insideHouse ? houseLimits.maxPolarAngle : Math.PI * 0.88,
         );
         _lookOffset.setFromSpherical(_lookSpherical);
         camera.position.copy(controls.target).add(_lookOffset);
@@ -906,26 +978,56 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
         camera.position,
         state.gardenHouseFloor,
       );
-      const obstructionLambda =
-        rawObstruction < obstructionScaleRef.current
-          ? insideHouse
-            ? 20
-            : 16
-          : 5.5;
-      obstructionScaleRef.current = THREE.MathUtils.damp(
-        obstructionScaleRef.current,
-        rawObstruction,
-        obstructionLambda,
-        delta,
-      );
-      if (obstructionScaleRef.current < 0.999) {
+      if (insideHouse && !inCameraTransition) {
+        // Wohnhaus: Wand-/Deckenkollision entlang der Blickachse
+        // (Richtung bleibt, nur Distanz schrumpft), Schrumpfen sofort
+        // gegen Wanddurchschauen, Wachsen gedämpft gegen Weitspringen.
+        // Möbel/Trennwand-Obstruction fließt über rawObstruction ein;
+        // deren Mindestdistanz darf die Wandgrenze nicht überstimmen.
         _obstructionDir.copy(camera.position).sub(controls.target);
+        const desiredDistance = _obstructionDir.length();
+        const boxFraction = houseCameraBoxFraction(
+          controls.target,
+          _obstructionDir,
+          state.gardenHouseFloor,
+          houseGroundY,
+        );
+        const allowedDistance =
+          desiredDistance * Math.min(rawObstruction, boxFraction);
+        const appliedDistance = resolveHouseCameraDistance(
+          appliedHouseDistanceRef.current,
+          desiredDistance,
+          allowedDistance,
+          delta,
+        );
+        appliedHouseDistanceRef.current = appliedDistance;
+        desiredHouseOffsetRef.current.copy(_obstructionDir);
+        desiredHouseOffsetValidRef.current = true;
+        const scale =
+          desiredDistance > 1e-6 ? appliedDistance / desiredDistance : 1;
         camera.position
           .copy(controls.target)
-          .addScaledVector(_obstructionDir, obstructionScaleRef.current);
-        appliedObstructionScaleRef.current = obstructionScaleRef.current;
+          .addScaledVector(_obstructionDir, scale);
+        obstructionScaleRef.current = scale;
+        appliedObstructionScaleRef.current = scale;
       } else {
-        appliedObstructionScaleRef.current = 1;
+        const obstructionLambda =
+          rawObstruction < obstructionScaleRef.current ? 16 : 5.5;
+        obstructionScaleRef.current = THREE.MathUtils.damp(
+          obstructionScaleRef.current,
+          rawObstruction,
+          obstructionLambda,
+          delta,
+        );
+        if (obstructionScaleRef.current < 0.999) {
+          _obstructionDir.copy(camera.position).sub(controls.target);
+          camera.position
+            .copy(controls.target)
+            .addScaledVector(_obstructionDir, obstructionScaleRef.current);
+          appliedObstructionScaleRef.current = obstructionScaleRef.current;
+        } else {
+          appliedObstructionScaleRef.current = 1;
+        }
       }
 
       if (

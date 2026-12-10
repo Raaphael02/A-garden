@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { useGameStore } from '../../state/useGameStore';
 import { getFirstMeadowHeight } from '../terrainMath';
 import { FIRST_MEADOW_PICNIC_SPOT } from './firstMeadowPropLayout';
+import { Cushion } from '../architectureDetail';
+import { PICNIC_CUSHIONS } from '../placementGeometry';
 
 function createPicnicBlanketTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -45,7 +47,7 @@ export function MeadowPicnicSpot() {
       getFirstMeadowHeight(
         FIRST_MEADOW_PICNIC_SPOT.x,
         FIRST_MEADOW_PICNIC_SPOT.z,
-      ) + 0.015,
+      ) + 0.008,
     [],
   );
 
@@ -81,15 +83,16 @@ export function MeadowPicnicSpot() {
         <meshStandardMaterial map={blanketTexture} roughness={0.94} />
       </mesh>
 
-      {/* Soft Cream & Blush Throw Cushions */}
-      <mesh position={[-0.48, 0.07, -0.34]} rotation={[0.1, 0.3, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.38, 0.08, 0.34]} />
-        <meshStandardMaterial color="#f5e6dc" roughness={0.92} />
-      </mesh>
-      <mesh position={[-0.36, 0.075, 0.32]} rotation={[-0.08, -0.25, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.36, 0.08, 0.34]} />
-        <meshStandardMaterial color="#dfebd9" roughness={0.92} />
-      </mesh>
+      {/* Soft Cream & Blush Throw Cushions: vollständig auf der Decke */}
+      {PICNIC_CUSHIONS.map((cushion, i) => (
+        <Cushion
+          key={`picnic-cushion-${i}`}
+          size={cushion.size}
+          color={cushion.color}
+          position={cushion.position}
+          rotation={cushion.rotation}
+        />
+      ))}
 
       {/* Wicker Picnic Basket */}
       <group position={[0.48, 0.03, -0.3]}>

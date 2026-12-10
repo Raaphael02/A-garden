@@ -239,6 +239,81 @@ export function buildInteriorDetailLayout(
     }
   }
 
+  // Wandbilder an Ostwand (zwischen den Fenstern, über der Halbwand),
+  // Westwand Süd und Südwand West — keine leeren Wandflächen.
+  for (const [fx, fy, fz, alongZ, tint] of [
+    [hw - 0.025, 1.58, 0.06, true, '#6a7c96'],
+    [-hw + 0.025, 1.5, 1.25, true, '#7d9a66'],
+    [-2.08, 1.52, hd - 0.025, false, '#b67878'],
+  ] as const) {
+    layout.timber.push({
+      position: [fx, fy, fz],
+      scale: alongZ ? [0.03, 0.52, 0.42] : [0.42, 0.52, 0.03],
+      color: '#533722',
+    });
+    layout.paper.push({
+      position: alongZ ? [fx - Math.sign(fx) * 0.012, fy, fz] : [fx, fy, fz - 0.012],
+      scale: alongZ ? [0.012, 0.44, 0.34] : [0.34, 0.44, 0.012],
+      color: '#e8dfc8',
+    });
+    layout.textile.push({
+      position: alongZ
+        ? [fx - Math.sign(fx) * 0.02, fy - 0.04, fz]
+        : [fx, fy - 0.04, fz - 0.02],
+      scale: alongZ ? [0.008, 0.3, 0.1] : [0.1, 0.3, 0.008],
+      color: tint,
+    });
+  }
+  // Töpfe mit Grünpflanzen auf der Halbwand (Oberkante y≈1,09).
+  for (const [px, tint] of [
+    [1.45, '#b36846'],
+    [2.05, '#87a9a5'],
+  ] as const) {
+    layout.ceramic.push({
+      position: [px, 1.16, 0.06],
+      scale: [0.13, 0.14, 0.13],
+      color: tint,
+    });
+    layout.textile.push({
+      position: [px, 1.31, 0.06],
+      scale: [0.17, 0.16, 0.17],
+      color: '#5d8a4f',
+    });
+  }
+  // Bodenkissen vor dem Kamin + Bücherstapel auf dem Teetisch.
+  layout.textile.push({
+    position: [-0.44, 0.07, -0.92],
+    scale: [0.52, 0.14, 0.44],
+    color: '#a87e6a',
+  });
+  layout.textile.push({
+    position: [-0.44, 0.155, -0.92],
+    scale: [0.44, 0.03, 0.36],
+    color: '#c9a189',
+  });
+  for (let i = 0; i < 3; i++) {
+    layout.paper.push({
+      position: [-1.3 + i * 0.012, 0.405 + i * 0.038, 0.24],
+      rotation: [0, i * 0.22, 0],
+      scale: [0.2, 0.034, 0.15],
+      color: BOOK_COLORS[(i + 1) % BOOK_COLORS.length],
+    });
+  }
+  // Garderoben-Hakenleiste an der Südwand westlich der Tür.
+  layout.timber.push({
+    position: [-2.08, 1.62, hd - 0.035],
+    scale: [0.56, 0.07, 0.035],
+    color: '#6e4f33',
+  });
+  for (const hx of [-2.28, -2.08, -1.88]) {
+    layout.metal.push({
+      position: [hx, 1.56, hd - 0.07],
+      rotation: [0.7, 0, 0],
+      scale: [0.025, 0.12, 0.025],
+      color: '#4a4238',
+    });
+  }
+
   // Kaminbesteck-Ständer neben dem Herd (innerhalb der Herd-OBB,
   // an der Nordwand verankert) + Messing-Kessel auf der Herdplatte.
   layout.metal.push({
@@ -494,6 +569,106 @@ export function buildAtticDetailLayout(
       color: fx < 0 ? '#6a7c96' : '#b67878',
     });
   }
+
+  // Nordgiebel-Regal Ost (Spiegel zum West-Regal, neben dem Kamin).
+  layout.timber.push({
+    position: [0.62, 0.95, -1.88],
+    scale: [0.85, 0.04, 0.2],
+    color: '#7a5638',
+  });
+  for (const bx2 of [0.3, 0.95]) {
+    layout.metal.push({
+      position: [bx2, 0.85, -1.9],
+      scale: [0.025, 0.16, 0.025],
+      color: '#4a4238',
+    });
+  }
+  let ex = 0.32;
+  for (let i = 0; i < (full ? 7 : 5); i++) {
+    const h = 0.18 + ((i * 41) % 5) * 0.02;
+    layout.paper.push({
+      position: [ex, 0.97 + h / 2, -1.88],
+      scale: [0.04, h, 0.14],
+      color: BOOK_COLORS[(i + 4) % BOOK_COLORS.length],
+    });
+    ex += 0.048;
+  }
+  layout.ceramic.push({
+    position: [0.88, 1.06, -1.88],
+    scale: [0.1, 0.18, 0.1],
+    color: '#b36846',
+  });
+
+  // Hängelaternen am Firstbalken (Kette + Gehäuse + warmes Glas).
+  for (const lz of [-0.95, 0.95]) {
+    layout.metal.push({
+      position: [0, 1.86, lz],
+      scale: [0.02, 0.22, 0.02],
+      color: '#3a3d40',
+    });
+    layout.metal.push({
+      position: [0, 1.72, lz],
+      scale: [0.16, 0.04, 0.16],
+      color: '#3a3d40',
+    });
+    layout.paper.push({
+      position: [0, 1.6, lz],
+      scale: [0.12, 0.2, 0.12],
+      color: '#f3dfae',
+    });
+    layout.metal.push({
+      position: [0, 1.48, lz],
+      scale: [0.14, 0.03, 0.14],
+      color: '#3a3d40',
+    });
+  }
+
+  // Lager-Lücken unter den Traufen schließen (Südwest/Nordost) +
+  // Körbe mit Wolle/Textilien darauf.
+  for (const [cx, cz, w, h, d] of [
+    [-1.84, 1.62, 0.52, 0.34, 0.5],
+    [1.84, -1.62, 0.52, 0.38, 0.5],
+  ] as const) {
+    layout.timber.push({
+      position: [cx, h / 2, cz],
+      scale: [w, h, d],
+      color: '#84684a',
+    });
+    layout.timber.push({
+      position: [cx, h + 0.018, cz],
+      scale: [w + 0.03, 0.035, d + 0.03],
+      color: '#6e4f33',
+    });
+    layout.textile.push({
+      position: [cx, h + 0.11, cz],
+      scale: [0.34, 0.15, 0.34],
+      color: cx < 0 ? '#b67878' : '#6a7c96',
+    });
+  }
+  // Kräuterbund-Schiene an der Ost-Traufe (Spiegel zur Westseite).
+  layout.timber.push({
+    position: [1.42, 1.0, -0.2],
+    scale: [0.055, 0.055, 1.2],
+    color: '#583c26',
+  });
+  for (const hz of [-0.62, -0.2, 0.22]) {
+    layout.textile.push({
+      position: [1.42, 0.8, hz],
+      scale: [0.11, 0.3, 0.11],
+      color: hz === -0.2 ? '#b894b9' : '#6c8759',
+    });
+  }
+  // Kleiner Läufer von der Luke Richtung Südgiebel.
+  layout.textile.push({
+    position: [0.36, 0.006, -0.35],
+    scale: [0.72, 0.012, 1.1],
+    color: '#8a6a72',
+  });
+  layout.textile.push({
+    position: [0.36, 0.01, -0.35],
+    scale: [0.58, 0.008, 0.96],
+    color: '#a87e88',
+  });
 
   // Läufer-Bordüre + Fransen am Dachboden-Teppich.
   const n = full ? 14 : 9;

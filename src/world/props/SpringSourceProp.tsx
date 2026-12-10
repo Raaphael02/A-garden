@@ -47,8 +47,11 @@ export function SpringSourceProp({
   );
   const flowRef = useRef(0.45);
   const jetMatRef = useRef<THREE.MeshPhysicalMaterial>(null);
+  const jetMeshRef = useRef<THREE.Mesh>(null);
+  const jetCoreMeshRef = useRef<THREE.Mesh>(null);
   const foamGroupRef = useRef<THREE.Group>(null);
   const dropsRef = useRef<THREE.Group>(null);
+  const lilyGroupRef = useRef<THREE.Group>(null);
 
   // Lokales +X zeigt vom Austritt zur Teichmitte.
   const dx = SECRET_GROVE_SPRING_CENTER.x - def.x;
@@ -99,6 +102,31 @@ export function SpringSourceProp({
     if (jetMatRef.current) {
       jetMatRef.current.opacity = 0.5 + flow * 0.38;
       jetMatRef.current.emissiveIntensity = 0.18 + flow * 0.35;
+    }
+    // Strahl wird sichtbar dicker, wenn die Quelle sprudelt
+    // (vorher änderte sich nur die Deckkraft). Z-Skala verdickt
+    // quer zur Fließebene, ohne den Bogen zu verformen.
+    const thickness = 0.68 + flow * 0.62;
+    if (jetMeshRef.current) jetMeshRef.current.scale.set(1, 1, thickness);
+    if (jetCoreMeshRef.current) {
+      jetCoreMeshRef.current.scale.set(1, 1, thickness * 0.9);
+    }
+    // Seerosen öffnen sich mit dem Flow (Feedback-Text der Quelle):
+    // Blüten skalieren und heben sich leicht, Blätter schaukeln.
+    const lilies = lilyGroupRef.current;
+    if (lilies) {
+      lilies.position.y =
+        waterLocalY +
+        getScaledWaterLevelOffset(WATER_LEVEL_BASIN_SCALE) +
+        0.012 +
+        Math.sin(t * 1.3) * 0.006;
+      for (let i = 0; i < lilies.children.length; i++) {
+        const flower = lilies.children[i].children[1];
+        if (flower) {
+          const open = 0.55 + flow * 0.65;
+          flower.scale.set(open, 0.7 + flow * 0.5, open);
+        }
+      }
     }
     const waterY =
       waterLocalY + getScaledWaterLevelOffset(WATER_LEVEL_BASIN_SCALE);
@@ -177,7 +205,7 @@ export function SpringSourceProp({
       </mesh>
 
       {/* Wasserstrahl: äußerer Strahl + heller Kern, immer fließend */}
-      <mesh geometry={jetGeo}>
+      <mesh ref={jetMeshRef} geometry={jetGeo}>
         <meshPhysicalMaterial
           ref={jetMatRef}
           color="#a8e2ea"
@@ -191,7 +219,7 @@ export function SpringSourceProp({
           depthWrite={false}
         />
       </mesh>
-      <mesh geometry={jetCoreGeo}>
+      <mesh ref={jetCoreMeshRef} geometry={jetCoreGeo}>
         <meshBasicMaterial color="#e8fbff" transparent opacity={0.55} depthWrite={false} />
       </mesh>
       {/* Tropfen entlang des Bogens */}
@@ -216,6 +244,48 @@ export function SpringSourceProp({
               depthWrite={false}
             />
           </mesh>
+        ))}
+      </group>
+
+      {/* Seerosen im Quellteich (lokal +X zur Teichmitte bei x≈1,68):
+          Blätter + Blüten, die sich nach dem Trinken öffnen.
+          Vorher versprach der Feedback-Text Seerosen, die es nicht gab. */}
+      <group ref={lilyGroupRef} position={[0, waterLocalY + 0.012, 0]}>
+        {(
+          [
+            [1.15, 0.55, 0.17],
+            [1.9, -0.7, 0.2],
+            [2.35, 0.35, 0.15],
+            [1.45, -1.05, 0.13],
+          ] as Array<[number, number, number]>
+        ).map(([lx, lz, lr], i) => (
+          <group key={`spring-lily-${i}`} position={[lx, 0, lz]}>
+            <mesh rotation={[-Math.PI / 2, 0, i * 1.4]} receiveShadow>
+              <circleGeometry args={[lr, 14, 0.35, Math.PI * 1.82]} />
+              <meshStandardMaterial color="#4d7d4a" roughness={0.75} side={THREE.DoubleSide} />
+            </mesh>
+            <group position={[0.04, 0.02, 0.03]}>
+              {[0, 1, 2, 3, 4].map((p) => (
+                <mesh
+                  key={p}
+                  position={[
+                    Math.cos((p / 5) * Math.PI * 2) * 0.035,
+                    0.015,
+                    Math.sin((p / 5) * Math.PI * 2) * 0.035,
+                  ]}
+                  rotation={[Math.sin((p / 5) * Math.PI * 2) * 0.55, 0, -Math.cos((p / 5) * Math.PI * 2) * 0.55]}
+                  scale={[0.7, 1, 0.45]}
+                >
+                  <sphereGeometry args={[0.032, 8, 6]} />
+                  <meshStandardMaterial color="#f2c4d8" roughness={0.6} />
+                </mesh>
+              ))}
+              <mesh position={[0, 0.025, 0]}>
+                <sphereGeometry args={[0.02, 8, 6]} />
+                <meshStandardMaterial color="#f7d774" roughness={0.55} />
+              </mesh>
+            </group>
+          </group>
         ))}
       </group>
 

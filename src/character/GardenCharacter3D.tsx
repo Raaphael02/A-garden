@@ -33,6 +33,12 @@ import { airborneContactShadow } from '../world/contactShadow';
 import { getProceduralTextureSet } from '../world/proceduralTextures';
 import { resolveCharacterWorldCollision } from '../world/worldCollision';
 import {
+  SIT_BODY_PIVOT_Y,
+  SKIRT_SIT_FLARE,
+  SKIRT_SIT_FORWARD_Z,
+  SKIRT_SIT_ROT_X,
+} from '../world/placementGeometry';
+import {
   createGaitWeightShift,
   sampleGaitWeightShift,
   sampleGazeOffset,
@@ -1106,7 +1112,7 @@ export function GardenCharacter3D() {
     if (bodyPivotRef.current) {
       const standY =
         strideBounce + idleBreath + squashOffset - interactPulse * 0.12 - stopImpulseRef.current * 0.025;
-      const sitY = -0.24 + Math.sin(t * 1.9) * 0.005;
+      const sitY = SIT_BODY_PIVOT_Y + Math.sin(t * 1.9) * 0.005;
 
       let posY = THREE.MathUtils.lerp(standY, sitY, sitBlend);
       posY = THREE.MathUtils.lerp(posY, 0.1 + sleepBreath, sleepBlend);
@@ -1346,15 +1352,32 @@ export function GardenCharacter3D() {
       const standSkirtX = -Math.min(0.14, moveFactor * 0.065) - stopForwardBob * 0.25;
       const skirtSwayZ =
         -strideSin * 0.045 * Math.min(1, moveFactor) * (1 - sitBlend) * (1 - sleepBlend);
+      // Sitzpose: Rock fällt vorn über die Oberschenkel (positive
+      // X-Rotation senkt den vorderen Saum) und ruht hinten auf der
+      // Sitzfläche. Die frühere negative Rotation hob den vorderen
+      // Saum an und drückte den hinteren durch die Sitzfläche.
+      // Zusätzlich rückt der Rock leicht vor und spreizt sich, wie
+      // Stoff auf gespreizten Oberschenkeln.
       const skirtRotX = THREE.MathUtils.lerp(
-        THREE.MathUtils.lerp(standSkirtX, -0.44, sitBlend),
+        THREE.MathUtils.lerp(standSkirtX, SKIRT_SIT_ROT_X, sitBlend),
         0.04,
         sleepBlend,
       );
+      const skirtForwardZ =
+        SKIRT_SIT_FORWARD_Z * sitBlend * (1 - sleepBlend);
+      const skirtFlare = THREE.MathUtils.lerp(
+        1,
+        SKIRT_SIT_FLARE,
+        sitBlend * (1 - sleepBlend),
+      );
       skirtMeshRef.current.rotation.x = skirtRotX;
       skirtMeshRef.current.rotation.z = skirtSwayZ;
+      skirtMeshRef.current.position.z = skirtForwardZ;
+      skirtMeshRef.current.scale.set(skirtFlare, 1, skirtFlare);
       underSkirtRef.current.rotation.x = skirtRotX * 0.94;
       underSkirtRef.current.rotation.z = skirtSwayZ * 1.15;
+      underSkirtRef.current.position.z = skirtForwardZ * 0.9;
+      underSkirtRef.current.scale.set(skirtFlare, 1, skirtFlare);
     }
 
     if (wateringCanRef.current) {
