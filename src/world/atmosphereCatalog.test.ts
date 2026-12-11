@@ -249,8 +249,8 @@ describe('ground fog (fogFactor)', () => {
     expect(getGroundFogOpacity(0)).toBe(0);
     expect(getGroundFogOpacity(0.2)).toBeLessThan(0.02);
     expect(getGroundFogOpacity(0.55)).toBeGreaterThan(getGroundFogOpacity(0.35));
-    expect(getGroundFogOpacity(1)).toBeCloseTo(0.42);
-    expect(getGroundFogOpacity(2)).toBeCloseTo(0.42);
+    expect(getGroundFogOpacity(1)).toBeCloseTo(0.28);
+    expect(getGroundFogOpacity(2)).toBeCloseTo(0.28);
     expect(getGroundFogOpacity(-1)).toBe(0);
     expect(getGroundFogOpacity(Number.NaN)).toBe(0);
   });
@@ -284,5 +284,82 @@ describe('getLanternGlowFactor', () => {
       out.lanternGlowFactor,
     );
     expect(getLanternGlowFactor('day', 0, 'star-garden')).toBeGreaterThanOrEqual(1.42);
+  });
+});
+
+describe('fog veil (Paket B)', () => {
+  const summer = getSeasonState(new Date(2026, 5, 15));
+  const luminance = (c: { r: number; g: number; b: number }) =>
+    0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  const frame = (
+    time: Parameters<typeof resolveAtmosphereFrame>[0],
+    weather: Parameters<typeof resolveAtmosphereFrame>[1],
+  ) => {
+    const out = createAtmosphereFrameState();
+    resolveAtmosphereFrame(time, weather, 0, out, undefined, summer);
+    return out;
+  };
+
+  it('keeps the playable area fog-free in clear and cloudy weather', () => {
+    // Kameraabstand max. 34 m, bespielbarer Radius 52 m: Der Fog
+    // darf dort bei gutem Wetter noch nicht einsetzen.
+    expect(getWeatherFogDistances('clear').near).toBeGreaterThanOrEqual(48);
+    expect(getWeatherFogDistances('clear').far).toBeGreaterThanOrEqual(110);
+    expect(getWeatherFogDistances('cloudy').near).toBeGreaterThanOrEqual(40);
+    expect(getWeatherFogDistances('light-rain').near).toBeGreaterThanOrEqual(36);
+  });
+
+  it('keeps real fog weather dense (intentional mood)', () => {
+    expect(getWeatherFogDistances('foggy').near).toBeLessThanOrEqual(10);
+    expect(getWeatherFogDistances('foggy').far).toBeLessThanOrEqual(48);
+    expect(getWeatherFogDistances('foggy').far).toBeLessThan(
+      getWeatherFogDistances('rain').far,
+    );
+  });
+
+  it('does not turn the night horizon (fog colour) light grey in weather', () => {
+    // Regression: Wetter-Lerps waren nachts unskaliert, Nebel/
+    // Bewölkung machten die Fog-Farbe fast weiß.
+    const nightClear = frame('night', 'clear');
+    for (const weather of [
+      'cloudy',
+      'foggy',
+      'rain',
+      'heavy-rain',
+      'thunderstorm',
+      'snow',
+    ] as const) {
+      const out = frame('night', weather);
+      expect(luminance(out.horizonColor)).toBeLessThan(0.06);
+      expect(luminance(out.horizonColor)).toBeLessThan(
+        luminance(nightClear.horizonColor) + 0.03,
+      );
+      expect(luminance(out.groundHazeColor)).toBeLessThan(0.06);
+      expect(luminance(out.hemiSkyColor)).toBeLessThan(0.22);
+    }
+  });
+
+  it('still greys the day horizon in fog weather', () => {
+    const dayClear = frame('day', 'clear');
+    const dayFoggy = frame('day', 'foggy');
+    const spread = (c: { r: number; g: number; b: number }) =>
+      Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b);
+    // Nebel entsättigt den Horizont Richtung Grau …
+    expect(spread(dayFoggy.horizonColor)).toBeLessThan(
+      spread(dayClear.horizonColor),
+    );
+    // … wird aber nicht mehr fast weiß.
+    expect(luminance(dayFoggy.horizonColor)).toBeLessThan(0.72);
+  });
+
+  it('models the night with directional moon/rim instead of flat fill', () => {
+    const night = frame('night', 'clear');
+    expect(night.sunIntensity).toBeGreaterThan(night.hemiIntensity);
+    expect(night.rimIntensity).toBeGreaterThanOrEqual(0.34);
+    expect(night.envIntensity).toBeLessThanOrEqual(0.22);
+    const day = frame('day', 'clear');
+    expect(day.hemiIntensity).toBeLessThanOrEqual(0.78);
+    expect(day.envIntensity).toBeLessThanOrEqual(0.42);
+    expect(day.sunIntensity).toBeGreaterThan(day.hemiIntensity * 1.8);
   });
 });

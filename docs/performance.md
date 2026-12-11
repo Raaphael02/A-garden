@@ -154,31 +154,45 @@ Interaktionen von außen — deshalb hier nicht angefasst.
 
 ## 4. Antialiasing vs. Bloom
 
-Ausgangslage: Canvas-`antialias` war immer an (außer Software-GL),
-während der Bloom-Composer die Szene in ein Render-Target rendert
-(Desktop `samples: 2`, Mobil `samples: 0`, Skalierung 0,72).
+Ausgangslage (vor Paket B): Canvas-`antialias` war immer an (außer
+Software-GL), während der Bloom-Composer die Szene in ein
+Render-Target rendert (Desktop später `samples: 4` über das
+Qualitätsprofil, Mobil `samples: 0`, nominelle Skalierung 0,72).
 
 Canvas-MSAA wirkt nur auf den Default-Framebuffer. Mit aktivem Bloom
 landet dort nur das finale Fullscreen-Quad des `OutputPass` — keine
 Geometriekanten, also kein sichtbarer Nutzen, aber ein multisampled
 Default-Buffer kostet Speicher/Bandbreite (auf Tile-GPUs im Handy
-besonders). Die eigentliche Kantenglättung kommt im Bloom-Pfad aus
-`samples: 2` des Render-Targets (Desktop); auf Mobilgeräten gab es mit
-`samples: 0` schon vorher kein MSAA auf der Szene — Canvas-AA hat dort
-nie geholfen.
+besonders). Ist Bloom beim Start aktiv (hohe Qualität an, kein
+Software-GL), wird Canvas-AA deshalb deaktiviert.
 
-Entscheidung: Ist Bloom beim Start aktiv (hohe Qualität an, kein
-Software-GL), wird Canvas-AA deaktiviert. Keine sichtbare
-Verschlechterung im Bloom-Modus zu erwarten, auf keiner Plattform.
-`gl.antialias` ist aber nur zur Erstellungszeit setzbar: Wer in
-derselben Sitzung auf „Sparsam“ schaltet (Bloom aus, direkt auf den
-Canvas gerendert), rendert bis zum Reload ohne Canvas-AA. Wer in
-„Sparsam“ startet, behält AA. Das ist der bewusste Kompromiss, um
-nicht bei jedem Qualitätswechsel den WebGL-Kontext neu zu erzeugen.
+Paket B (Treppchen an Hut/Rock/Haaren, hellgrauer Schleier):
 
-Nicht geändert: Mobile `samples: 0`. `samples: 2` auf dem Handy wäre
-der Weg zu echtem MSAA dort, kostet aber Bandbreite im
-HalfFloat-Target — erst nach Messung nach Abschnitt 2 entscheiden.
+- Auf Mobilgeräten gab es mit `samples: 0` und ohne SMAA/FXAA gar
+  keine Kantenglättung — Canvas-AA hat dort nie geholfen. Jetzt
+  gilt je Qualitätsstufe (`src/core/graphics.ts`): `high`
+  (Desktop) MSAA 4 + SMAA (SMAA fängt Alpha-/Shader-Kanten, die
+  MSAA nicht sieht), `medium` (Android) MSAA 2, `low` MSAA 2 im
+  AA-only-Composer (s. u.). Kann die GPU weniger Samples als das
+  Profil verlangt (`MAX_SAMPLES`), springt SMAA als Fallback ein
+  (`resolvePostAntialias`).
+- Die Composer-Auflösungsskalierung war wirkungslos: Sie stand nur
+  in der Startgröße des Render-Targets und wurde sofort von
+  `setPixelRatio`/`setSize` überschrieben. Sie geht jetzt in die
+  effektive PixelRatio ein (`resolveComposerPixelRatio`). Mobil:
+  DPR-Obergrenze 1,5 × Skalierung 0,85 ≈ 1,28 effektive
+  Auflösung — wie bisher (~1,25), jetzt aber mit MSAA 2 statt
+  ohne AA. Die adaptive DPR-Leiter senkt bei Bedarf weiter ab.
+- `gl.antialias` ist nur zur Erstellungszeit setzbar: Wer in
+  derselben Sitzung auf „Sparsam“ schaltet, rendert nicht mehr
+  ohne AA — `PostProcessingEffects` läuft dann als AA-only-
+  Composer (RenderPass + MSAA 2 + ggf. SMAA + OutputPass, kein
+  Bloom/Grading). Wer in „Sparsam“ startet, behält Canvas-AA und
+  braucht keinen Composer.
+
+Offen: Messung auf echten Android-Geräten (Abschnitt 2), ob
+MSAA 2 im HalfFloat-Target auf schwächeren Tile-GPUs die
+adaptive Leiter häufiger absenken lässt.
 
 Nebenfund, behoben: `PostProcessingEffects` registriert immer ein
 `useFrame` mit Priorität 1, was R3Fs Auto-Render deaktiviert. Bei

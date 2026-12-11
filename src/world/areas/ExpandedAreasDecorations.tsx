@@ -60,6 +60,11 @@ import {
   sharedPetalMaterial,
 } from '../vegetationMaterials';
 import { rockKindForArea } from '../rockGeometries';
+import {
+  groundHash2,
+  groundScatterDrawCount,
+  scatterGroundPoints,
+} from '../groundScatter';
 import { RockInstances } from '../props/RockInstances';
 import {
   SlattedBenchModel,
@@ -108,7 +113,7 @@ function getAreaSeedOffset(areaId: AreaId): number {
 export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
   const capabilities = useMemo(() => getGraphicsCapabilities(), []);
   const highQuality = useGameStore((state) => state.highQuality);
-  const grassRef = useRef<THREE.InstancedMesh>(null);
+  const grassRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const mushroomRef = useRef<THREE.InstancedMesh>(null);
   const flowerRef = useRef<THREE.InstancedMesh>(null);
   const mossRef = useRef<THREE.InstancedMesh>(null);
@@ -140,7 +145,15 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
   const outdoor = areaId !== 'greenhouse';
   const worldStyle = getWorldPropStyle(areaId);
 
-  const grassGeo = useMemo(() => createOrganicGrassClusterGeometry(), []);
+  // Paket D: zwei Formvarianten (vorher eine einzige Geometrie für
+  // alle 210 Büschel jeder Außenwelt), Seed je Welt verschieden.
+  const grassGeos = useMemo(
+    () => [
+      createOrganicGrassClusterGeometry(5, getAreaSeedOffset(areaId) / 97),
+      createOrganicGrassClusterGeometry(6, getAreaSeedOffset(areaId) / 61 + 4.7),
+    ],
+    [areaId],
+  );
   const mushroomGeo = useMemo(() => createOrganicMushroomGeometry(), []);
   const flowerGeo = useMemo(() => createWildflowerSprayGeometry(), []);
   const mossGeo = useMemo(() => createOrganicPebbleGeometry(9, 0.24), []);
@@ -260,70 +273,91 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     };
   }, [worldStyle]);
 
+  // Paket D: Dichtefeld-Scatter (groundScatter) statt gleichmäßiger
+  // Scheibenverteilung mit Farb-Zyklus. Das frühere
+  // `r = minR + rand() * span` überdichtete zudem die Mitte (~1/r),
+  // und alle Büschel teilten sich eine einzige Geometrie.
   const grassSpots = useMemo(() => {
     if (!outdoor) return [];
-    const rand = seededRand(getAreaSeedOffset(areaId) + 17);
-    const items: Array<{ x: number; y: number; z: number; scale: number; rotY: number; color: string }> = [];
     const palette =
       areaId === 'star-garden'
-        ? ['#4d6f67', '#5a8278', '#68938b']
+        ? ['#4d6f67', '#5a8278', '#68938b', '#42635c']
         : areaId === 'evening-field'
-          ? ['#67874b', '#799959', '#8aa564']
-          : ['#5f8d49', '#6e9c54', '#7ea95f'];
-
-    let attempts = 0;
+          ? ['#67874b', '#799959', '#8aa564', '#5d7a44']
+          : areaId === 'memory-forest'
+            ? ['#4f7a45', '#5d8a4e', '#6b9757', '#466e3e']
+            : areaId === 'secret-grove'
+              ? ['#4e8a5c', '#5c9a68', '#6cab74', '#457a50']
+              : areaId === 'whispering-brook'
+                ? ['#55854f', '#64955a', '#73a464', '#4b7847']
+                : ['#5f8d49', '#6e9c54', '#7ea95f', '#558242'];
     const targetCount = areaId === 'treehouse' ? 140 : 210;
-    while (items.length < targetCount && attempts < 1400) {
-      attempts++;
-      const angle = rand() * Math.PI * 2;
-      const minR = areaId === 'treehouse' ? 4.4 : 2.6;
-      const maxR = areaId === 'star-garden' ? 19.5 : 24.5;
-      const r = minR + rand() * (maxR - minR);
-      const x = Math.cos(angle) * r;
-      const z = Math.sin(angle) * r;
-
-      if (areaId === 'whispering-brook') {
-        if (
-          getWhisperingBrookChannelMetrics(x, z).distFromCenter < 1.85 ||
-          getWhisperingBrookSteppingStoneMetrics(x, z).distToPath < 0.72 ||
-          Math.hypot(
-            x - WHISPERING_BROOK_WATERFALL_POOL.x,
-            z - WHISPERING_BROOK_WATERFALL_POOL.z,
-          ) < 3.2
-        ) {
-          continue;
+    return scatterGroundPoints({
+      seed: getAreaSeedOffset(areaId) + 17,
+      count: targetCount,
+      minRadius: areaId === 'treehouse' ? 4.4 : 2.6,
+      maxRadius: areaId === 'star-garden' ? 21.7 : 26.3,
+      densityScaleMeters: 5.7,
+      densityFloor: 0.13,
+      densityPower: 1.7,
+      variantCount: 2,
+      paletteSize: palette.length,
+      scaleMin: 0.66,
+      scaleMax: 1.58,
+      accept: (x, z) => {
+        if (areaId === 'whispering-brook') {
+          if (
+            getWhisperingBrookChannelMetrics(x, z).distFromCenter < 1.85 ||
+            getWhisperingBrookSteppingStoneMetrics(x, z).distToPath < 0.72 ||
+            Math.hypot(
+              x - WHISPERING_BROOK_WATERFALL_POOL.x,
+              z - WHISPERING_BROOK_WATERFALL_POOL.z,
+            ) < 3.2
+          ) {
+            return false;
+          }
         }
-      }
-      if (areaId === 'secret-grove') {
-        if (
-          Math.hypot(
-            x - SECRET_GROVE_SPRING_CENTER.x,
-            z - SECRET_GROVE_SPRING_CENTER.z,
-          ) < 2.4
-        ) {
-          continue;
+        if (areaId === 'secret-grove') {
+          if (
+            Math.hypot(
+              x - SECRET_GROVE_SPRING_CENTER.x,
+              z - SECRET_GROVE_SPRING_CENTER.z,
+            ) < 2.4
+          ) {
+            return false;
+          }
         }
-      }
-      if (areaId === 'sunlit-glade') {
-        if (
-          Math.abs(x - SUNLIT_GLADE_OVERLOOK_CENTER.x) < 2.8 &&
-          Math.abs(z - SUNLIT_GLADE_OVERLOOK_CENTER.z) < 2.8
-        ) {
-          continue;
+        if (areaId === 'sunlit-glade') {
+          if (
+            Math.abs(x - SUNLIT_GLADE_OVERLOOK_CENTER.x) < 2.8 &&
+            Math.abs(z - SUNLIT_GLADE_OVERLOOK_CENTER.z) < 2.8
+          ) {
+            return false;
+          }
         }
-      }
-
-      items.push({
-        x,
-        y: getAreaHeight(areaId, x, z) - 0.02,
-        z,
-        scale: 0.72 + rand() * 0.78,
-        rotY: rand() * Math.PI * 2,
-        color: palette[items.length % palette.length],
-      });
-    }
-    return items;
+        return true;
+      },
+    }).map((pt) => ({
+      x: pt.x,
+      y: getAreaHeight(areaId, pt.x, pt.z) - 0.02,
+      z: pt.z,
+      scale: pt.scale,
+      squash: pt.squash,
+      tiltX: pt.tiltX,
+      tiltZ: pt.tiltZ,
+      rotY: pt.rotY,
+      variant: pt.variant,
+      color: palette[pt.colorIndex],
+    }));
   }, [areaId, outdoor]);
+
+  const grassBuckets = useMemo(
+    () => [
+      grassSpots.filter((g) => g.variant === 0),
+      grassSpots.filter((g) => g.variant === 1),
+    ],
+    [grassSpots],
+  );
 
   const mushroomSpots = useMemo(() => {
     if (!outdoor) return [];
@@ -369,69 +403,79 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     return items;
   }, [areaId, outdoor]);
 
+  // Paket D: kein Felsring mehr. Vorher standen die 16 Felsen als
+  // fast regelmäßiges 16-Eck (`ang = i/16 * 2π ± 0,15`) um die
+  // Lichtung; jetzt Dichtefeld-Scatter mit Mindestabstand.
   const rockSpots = useMemo(() => {
     if (!outdoor) return [];
-    const rand = seededRand(getAreaSeedOffset(areaId) + 173);
-    const items: Array<{ x: number; y: number; z: number; scale: number; rotY: number; color: string }> = [];
-    for (let i = 0; i < 16; i++) {
-      const ang = (i / 16) * Math.PI * 2 + (rand() - 0.5) * 0.3;
-      const r = 7.2 + rand() * 14.5;
-      const x = Math.cos(ang) * r;
-      const z = Math.sin(ang) * r;
-      if (
-        areaId === 'sunlit-glade' &&
-        Math.abs(x - SUNLIT_GLADE_OVERLOOK_CENTER.x) < 3.2 &&
-        Math.abs(z - SUNLIT_GLADE_OVERLOOK_CENTER.z) < 3.2
-      ) {
-        continue;
-      }
-      // Rocks previously had no brook exclusion (unlike grass/flowers):
-      // one boulder sat in the carved channel bank at (-9.4, -4.84).
-      if (
-        areaId === 'whispering-brook' &&
-        (getWhisperingBrookChannelMetrics(x, z).distFromCenter < 2.0 ||
-          getWhisperingBrookSteppingStoneMetrics(x, z).distToPath < 0.88 ||
-          Math.hypot(
-            x - WHISPERING_BROOK_WATERFALL_POOL.x,
-            z - WHISPERING_BROOK_WATERFALL_POOL.z,
-          ) < 3.4)
-      ) {
-        continue;
-      }
-      items.push({
-        x,
-        y: getAreaHeight(areaId, x, z) + 0.03,
-        z,
-        scale: 0.7 + rand() * 0.85,
-        rotY: rand() * Math.PI * 2,
-        color: ['#9aa294', '#8b968a', '#a8a294', '#7e8d7c', '#96908a'][i % 5],
-      });
-    }
-    return items;
+    const palette = ['#9aa294', '#8b968a', '#a8a294', '#7e8d7c', '#96908a'];
+    return scatterGroundPoints({
+      seed: getAreaSeedOffset(areaId) + 173,
+      count: 16,
+      minRadius: 6.4,
+      maxRadius: 22.3,
+      densityScaleMeters: 9.3,
+      densityFloor: 0.35,
+      densityPower: 1.1,
+      paletteSize: palette.length,
+      scaleMin: 0.68,
+      scaleMax: 1.62,
+      minDistance: 2.4,
+      accept: (x, z) => {
+        if (
+          areaId === 'sunlit-glade' &&
+          Math.abs(x - SUNLIT_GLADE_OVERLOOK_CENTER.x) < 3.2 &&
+          Math.abs(z - SUNLIT_GLADE_OVERLOOK_CENTER.z) < 3.2
+        ) {
+          return false;
+        }
+        // Rocks previously had no brook exclusion (unlike grass/flowers):
+        // one boulder sat in the carved channel bank at (-9.4, -4.84).
+        if (
+          areaId === 'whispering-brook' &&
+          (getWhisperingBrookChannelMetrics(x, z).distFromCenter < 2.0 ||
+            getWhisperingBrookSteppingStoneMetrics(x, z).distToPath < 0.88 ||
+            Math.hypot(
+              x - WHISPERING_BROOK_WATERFALL_POOL.x,
+              z - WHISPERING_BROOK_WATERFALL_POOL.z,
+            ) < 3.4)
+        ) {
+          return false;
+        }
+        return true;
+      },
+    }).map((pt) => ({
+      x: pt.x,
+      y: getAreaHeight(areaId, pt.x, pt.z) + 0.03,
+      z: pt.z,
+      scale: pt.scale,
+      rotY: pt.rotY,
+      color: palette[pt.colorIndex],
+    }));
   }, [areaId, outdoor]);
 
+  // Paket D: Blüten-Kolonien aus kleinskaligem Dichtefeld statt
+  // exakt 12 Cluster × 4 Pflanzen im 1,1-m-Quadrat; Farbe je
+  // Kolonie-Zelle per Hash statt Cluster-Nummer-Zyklus.
   const flowerSpots = useMemo(() => {
     if (!outdoor) return [];
-    const rand = seededRand(getAreaSeedOffset(areaId) + 211);
-    const items: Array<{ x: number; y: number; z: number; scale: number; rotY: number; color: string }> = [];
     const palette =
       areaId === 'star-garden'
         ? ['#a7d5f2', '#c8b8f5', '#f5e4b8']
         : areaId === 'evening-field'
           ? ['#bfa6e6', '#e6b2c6', '#f7d58b']
           : ['#f7df8d', '#f4c0d0', '#f2efe8', '#bfd8f8'];
-
-    // Natural clustered flower colonies
-    const clusterCount = 12;
-    for (let c = 0; c < clusterCount; c++) {
-      const ang = rand() * Math.PI * 2;
-      const r = (areaId === 'treehouse' ? 4.8 : 3.2) + rand() * 14.5;
-      const cx = Math.cos(ang) * r;
-      const cz = Math.sin(ang) * r;
-      const col = palette[c % palette.length];
-      for (let k = 0; k < 4; k++) {
-        const x = cx + (rand() - 0.5) * 1.1;
-        const z = cz + (rand() - 0.5) * 1.1;
+    return scatterGroundPoints({
+      seed: getAreaSeedOffset(areaId) + 211,
+      count: 48,
+      minRadius: areaId === 'treehouse' ? 4.8 : 3.2,
+      maxRadius: 20.3,
+      densityScaleMeters: 3.1,
+      densityFloor: 0.04,
+      densityPower: 2.3,
+      scaleMin: 0.74,
+      scaleMax: 1.46,
+      accept: (x, z) => {
         if (
           areaId === 'whispering-brook' &&
           (getWhisperingBrookChannelMetrics(x, z).distFromCenter < 1.9 ||
@@ -441,105 +485,120 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
               z - WHISPERING_BROOK_WATERFALL_POOL.z,
             ) < 3.2)
         ) {
-          continue;
+          return false;
         }
-        items.push({
-          x,
-          y: getAreaHeight(areaId, x, z) - 0.015,
-          z,
-          scale: 0.8 + rand() * 0.6,
-          rotY: rand() * Math.PI * 2,
-          color: col,
-        });
-      }
-    }
-    return items;
+        return true;
+      },
+    }).map((pt) => ({
+      x: pt.x,
+      y: getAreaHeight(areaId, pt.x, pt.z) - 0.015,
+      z: pt.z,
+      scale: pt.scale,
+      squash: pt.squash,
+      rotY: pt.rotY,
+      color:
+        palette[
+          Math.min(
+            palette.length - 1,
+            Math.floor(
+              groundHash2(Math.floor(pt.x / 2.4), Math.floor(pt.z / 2.4), 0x5d21) *
+                palette.length,
+            ),
+          )
+        ],
+    }));
   }, [areaId, outdoor]);
 
   const mossSpots = useMemo(() => {
     if (!outdoor) return [];
-    const rand = seededRand(getAreaSeedOffset(areaId) + 331);
-    const items: Array<{ x: number; y: number; z: number; scale: number; rotY: number; color: string }> = [];
-    for (let i = 0; i < 28; i++) {
-      const ang = rand() * Math.PI * 2;
-      const r = 4.5 + rand() * 16.5;
-      const x = Math.cos(ang) * r;
-      const z = Math.sin(ang) * r;
-      if (
-        areaId === 'sunlit-glade' &&
-        Math.abs(x - SUNLIT_GLADE_OVERLOOK_CENTER.x) < 3.0 &&
-        Math.abs(z - SUNLIT_GLADE_OVERLOOK_CENTER.z) < 3.0
-      ) {
-        continue;
-      }
-      // Moss cushions previously had no water exclusion either: several
-      // sat submerged in the brook channel / waterfall pool (terrain
-      // -0.46, below the -0.18 water surface).
-      if (
-        areaId === 'whispering-brook' &&
-        (getWhisperingBrookChannelMetrics(x, z).distFromCenter < 1.9 ||
-          getWhisperingBrookSteppingStoneMetrics(x, z).distToPath < 0.8 ||
+    const palette = ['#5c844a', '#6c9253', '#527a42', '#779c5a'];
+    return scatterGroundPoints({
+      seed: getAreaSeedOffset(areaId) + 331,
+      count: 28,
+      minRadius: 4.5,
+      maxRadius: 21.7,
+      densityScaleMeters: 6.9,
+      densityFloor: 0.16,
+      densityPower: 1.6,
+      paletteSize: palette.length,
+      scaleMin: 0.85,
+      scaleMax: 2.25,
+      minDistance: 0.9,
+      accept: (x, z) => {
+        if (
+          areaId === 'sunlit-glade' &&
+          Math.abs(x - SUNLIT_GLADE_OVERLOOK_CENTER.x) < 3.0 &&
+          Math.abs(z - SUNLIT_GLADE_OVERLOOK_CENTER.z) < 3.0
+        ) {
+          return false;
+        }
+        // Moss cushions previously had no water exclusion either: several
+        // sat submerged in the brook channel / waterfall pool (terrain
+        // -0.46, below the -0.18 water surface).
+        if (
+          areaId === 'whispering-brook' &&
+          (getWhisperingBrookChannelMetrics(x, z).distFromCenter < 1.9 ||
+            getWhisperingBrookSteppingStoneMetrics(x, z).distToPath < 0.8 ||
+            Math.hypot(
+              x - WHISPERING_BROOK_WATERFALL_POOL.x,
+              z - WHISPERING_BROOK_WATERFALL_POOL.z,
+            ) < 3.3)
+        ) {
+          return false;
+        }
+        if (
+          areaId === 'secret-grove' &&
           Math.hypot(
-            x - WHISPERING_BROOK_WATERFALL_POOL.x,
-            z - WHISPERING_BROOK_WATERFALL_POOL.z,
-          ) < 3.3)
-      ) {
-        continue;
-      }
-      if (
-        areaId === 'secret-grove' &&
-        Math.hypot(
-          x - SECRET_GROVE_SPRING_CENTER.x,
-          z - SECRET_GROVE_SPRING_CENTER.z,
-        ) < 2.4
-      ) {
-        continue;
-      }
-      if (areaId === 'star-garden' && Math.hypot(x, z) < 2.6) {
-        continue;
-      }
-      if (areaId === 'treehouse' && Math.hypot(x, z) < 4.4) {
-        continue;
-      }
-      items.push({
-        x,
-        y: getAreaHeight(areaId, x, z) - 0.04,
-        z,
-        scale: 0.9 + rand() * 1.3,
-        rotY: rand() * Math.PI * 2,
-        color: i % 2 === 0 ? '#5c844a' : '#6c9253',
-      });
-    }
-    return items;
+            x - SECRET_GROVE_SPRING_CENTER.x,
+            z - SECRET_GROVE_SPRING_CENTER.z,
+          ) < 2.4
+        ) {
+          return false;
+        }
+        if (areaId === 'star-garden' && Math.hypot(x, z) < 2.6) {
+          return false;
+        }
+        if (areaId === 'treehouse' && Math.hypot(x, z) < 4.4) {
+          return false;
+        }
+        return true;
+      },
+    }).map((pt) => ({
+      x: pt.x,
+      y: getAreaHeight(areaId, pt.x, pt.z) - 0.04,
+      z: pt.z,
+      scale: pt.scale,
+      squash: pt.squash,
+      rotY: pt.rotY,
+      color: palette[pt.colorIndex],
+    }));
   }, [areaId, outdoor]);
 
   useEffect(() => {
-    const mesh = grassRef.current;
-    if (!mesh || grassSpots.length === 0) return;
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
-    grassSpots.forEach((g, idx) => {
-      dummy.position.set(g.x, g.y, g.z);
-      dummy.rotation.set(0, g.rotY, 0);
-      dummy.scale.set(g.scale, g.scale * 1.08, g.scale);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(idx, dummy.matrix);
-      color.set(g.color);
-      mesh.setColorAt(idx, color);
+    grassBuckets.forEach((bucket, bucketIdx) => {
+      const mesh = grassRefs.current[bucketIdx];
+      if (!mesh) return;
+      bucket.forEach((g, idx) => {
+        dummy.position.set(g.x, g.y, g.z);
+        dummy.rotation.set(g.tiltX, g.rotY, g.tiltZ);
+        dummy.scale.set(g.scale, g.scale * 1.08, g.scale * g.squash);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(idx, dummy.matrix);
+        color.set(g.color);
+        mesh.setColorAt(idx, color);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      // Hash-Sortierung: Kürzung dünnt räumlich gleichmäßig aus.
+      mesh.count = groundScatterDrawCount(
+        bucket.length,
+        highQuality && !capabilities.isMobile ? 1 : 0.65,
+      );
     });
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-  }, [grassSpots]);
-
-  useEffect(() => {
-    const mesh = grassRef.current;
-    if (!mesh || grassSpots.length === 0) return;
-    mesh.count =
-      highQuality && !capabilities.isMobile
-        ? grassSpots.length
-        : Math.max(1, Math.floor(grassSpots.length * 0.65));
-  }, [capabilities.isMobile, grassSpots.length, highQuality]);
+  }, [grassBuckets, capabilities.isMobile, highQuality]);
 
   useEffect(() => {
     const mesh = mushroomRef.current;
@@ -548,7 +607,11 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     const color = new THREE.Color();
     mushroomSpots.forEach((m, idx) => {
       dummy.position.set(m.x, m.y, m.z);
-      dummy.rotation.set((idx % 3 - 1) * 0.04, idx * 1.1, 0);
+      dummy.rotation.set(
+        (groundHash2(m.x, m.z, 0x71f3) - 0.5) * 0.09,
+        groundHash2(m.x, m.z, 0x2c8d) * Math.PI * 2,
+        (groundHash2(m.x, m.z, 0x49a1) - 0.5) * 0.09,
+      );
       dummy.scale.setScalar(m.scale);
       dummy.updateMatrix();
       mesh.setMatrixAt(idx, dummy.matrix);
@@ -568,7 +631,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     flowerSpots.forEach((f, idx) => {
       dummy.position.set(f.x, f.y, f.z);
       dummy.rotation.set(0, f.rotY, 0);
-      dummy.scale.setScalar(f.scale);
+      dummy.scale.set(f.scale, f.scale, f.scale * f.squash);
       dummy.updateMatrix();
       mesh.setMatrixAt(idx, dummy.matrix);
       color.set(f.color);
@@ -587,7 +650,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     mossSpots.forEach((m, idx) => {
       dummy.position.set(m.x, m.y, m.z);
       dummy.rotation.set(0, m.rotY, 0);
-      dummy.scale.set(m.scale, m.scale * 0.28, m.scale * 0.9);
+      dummy.scale.set(m.scale, m.scale * 0.28, m.scale * 0.9 * m.squash);
       dummy.updateMatrix();
       mesh.setMatrixAt(idx, dummy.matrix);
       color.set(m.color);
@@ -600,7 +663,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
 
   useEffect(() => {
     return () => {
-      grassGeo.dispose();
+      grassGeos.forEach((geo) => geo.dispose());
       mushroomGeo.dispose();
       flowerGeo.dispose();
       mossGeo.dispose();
@@ -610,7 +673,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       Object.values(sharedPropResources).forEach((res) => res.dispose());
     };
   }, [
-    grassGeo,
+    grassGeos,
     mushroomGeo,
     flowerGeo,
     mossGeo,
@@ -638,13 +701,19 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
 
   return (
     <group>
-      {/* Instanced Natural Grass Clusters */}
-      {grassSpots.length > 0 && (
-        <instancedMesh
-          ref={grassRef}
-          args={[grassGeo, grassMat, grassSpots.length]}
-          receiveShadow
-        />
+      {/* Grasbüschel in zwei Formvarianten (Paket D) */}
+      {grassBuckets.map(
+        (bucket, bucketIdx) =>
+          bucket.length > 0 && (
+            <instancedMesh
+              key={`grass-variant-${bucketIdx}`}
+              ref={(el) => {
+                grassRefs.current[bucketIdx] = el;
+              }}
+              args={[grassGeos[bucketIdx], grassMat, bucket.length]}
+              receiveShadow
+            />
+          ),
       )}
 
       {/* Instanced Woodland Mushrooms */}
@@ -660,14 +729,14 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
           Modells für alle 16 Instanzen; ungleichmäßige Skalierung und
           leichte Neigung je Platzierung, Fuß eingebettet. */}
       <RockInstances
-        placements={rockSpots.map((r, idx) => ({
+        placements={rockSpots.map((r) => ({
           x: r.x, y: r.y, z: r.z,
-          rotX: ((idx % 5) - 2) * 0.035,
+          rotX: (groundHash2(r.x, r.z, 0x13d9) - 0.5) * 0.15,
           rotY: r.rotY,
-          rotZ: ((idx % 3) - 1) * 0.04,
-          scaleX: r.scale * (1.02 + (idx % 4) * 0.07),
-          scaleY: r.scale * (0.68 + (idx % 3) * 0.09),
-          scaleZ: r.scale * (0.94 + (idx % 5) * 0.04),
+          rotZ: (groundHash2(r.x, r.z, 0x6b47) - 0.5) * 0.17,
+          scaleX: r.scale * (0.98 + groundHash2(r.x, r.z, 0x31e5) * 0.3),
+          scaleY: r.scale * (0.64 + groundHash2(r.x, r.z, 0x57c1) * 0.26),
+          scaleZ: r.scale * (0.9 + groundHash2(r.x, r.z, 0x79a3) * 0.24),
           color: r.color,
         }))}
         kind={rockKindForArea(areaId)}

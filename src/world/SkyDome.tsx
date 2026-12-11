@@ -12,7 +12,8 @@ import {
 import { getCelestialSkySnapshot } from './celestialCatalog';
 import { weatherRuntimeState } from './WeatherAtmosphere';
 
-export const SKY_HORIZON_HEX = '#dcebe6';
+// Morgen-Horizont (atmosphereCatalog), Paket B vertieft.
+export const SKY_HORIZON_HEX = '#c9e2d8';
 
 export function SkyDome({ detail = 1 }: { detail?: number }) {
   const targetRef = useMemo(() => createAtmosphereFrameState(), []);
@@ -26,7 +27,7 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
         uZenithColor: { value: new THREE.Color('#8ec1e2') },
         uMidSkyColor: { value: new THREE.Color('#c2e0ec') },
         uHorizonColor: { value: new THREE.Color(SKY_HORIZON_HEX) },
-        uGroundHazeColor: { value: new THREE.Color('#cfe0d6') },
+        uGroundHazeColor: { value: new THREE.Color('#bdd6c6') },
         uSunDirection: { value: new THREE.Vector3(14, 20, 12).normalize() },
         uSunGlowColor: { value: new THREE.Color('#fff5dc') },
         uStarIntensity: { value: 0.0 },

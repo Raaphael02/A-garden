@@ -7,6 +7,7 @@ import {
 } from '../rockGeometries';
 import { getFirstMeadowHeight, getFirstMeadowNormal } from '../terrainMath';
 import { createPathRibbonGeometry } from './gardenPathGeometry';
+import { groundHash2 } from '../groundScatter';
 
 export function GardenPath() {
   const stonesRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
@@ -133,7 +134,12 @@ export function GardenPath() {
            varying vec3 vPathWorldPos;
            varying float vPathLateral;
            float pNoise(vec2 p) {
-             return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+             vec2 q = fract(p * vec2(123.34, 456.21));
+             q += dot(q, q + 45.32);
+             return fract(q.x * q.y);
+           }
+           vec2 pRot(vec2 p, float c, float s) {
+             return vec2(p.x * c - p.y * s, p.x * s + p.y * c);
            }
            float pSmooth(vec2 p) {
              vec2 i = floor(p);
@@ -149,15 +155,30 @@ export function GardenPath() {
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-           float grit = pSmooth(vPathWorldPos.xz * 4.5);
-           float edgeNoise = pSmooth(vPathWorldPos.xz * 2.2);
-           float wearMask = 1.0 - smoothstep(0.0, 0.62, abs(vPathLateral));
+           // Paket D: rotierte Noise-Domänen und zwei Kies-Skalen,
+           // damit Wegband und Terrain nicht auf demselben
+           // achsenparallelen Raster liegen.
+           vec2 pp = vPathWorldPos.xz;
+           float grit = pSmooth(pRot(pp, 0.7648, -0.6442) * 4.37)
+             * 0.65 + pSmooth(pRot(pp, 0.4384, 0.8988) * 9.13 + vec2(3.7, -1.9)) * 0.35;
+           float edgeNoise = pSmooth(pRot(pp, 0.9135, 0.4067) * 2.17);
+           // Ausgetretene Mitte wandert leicht und ist ungleichmäßig
+           // stark (kein gleichförmiger dunkler Streifen).
+           float wearCenter = (pSmooth(pRot(pp, 0.5736, -0.8192) * 0.83 + vec2(-6.2, 4.5)) - 0.5) * 0.34;
+           float wearStrength = 0.55 + 0.45 * pSmooth(pRot(pp, -0.2756, 0.9613) * 1.61 + vec2(8.8, 2.4));
+           float wearMask = (1.0 - smoothstep(0.0, 0.62, abs(vPathLateral - wearCenter))) * wearStrength;
            float mossEdge = smoothstep(0.55, 1.0, abs(vPathLateral))
-             * smoothstep(0.42, 0.78, pSmooth(vPathWorldPos.xz * 1.35 + vec2(7.1, -3.4)));
-           diffuseColor.rgb *= mix(0.88, 1.1, grit);
+             * smoothstep(0.42, 0.78, pSmooth(pRot(pp, 0.6691, -0.7431) * 1.31 + vec2(7.1, -3.4)));
+           diffuseColor.rgb *= mix(0.86, 1.12, grit);
            // Ausgetretene Mitte: dunkler/verdichtet, Ränder bemoost.
-           diffuseColor.rgb *= 1.0 - wearMask * 0.13;
+           diffuseColor.rgb *= 1.0 - wearMask * 0.12;
            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.52, 0.68, 0.44) * 1.32, mossEdge * 0.55);
+           // Heller Kies-Saum an den Rändern + Albedo-Lift: der Weg
+           // bleibt bei schwachem Licht als Linie lesbar.
+           float edgeSpill = smoothstep(0.62, 0.98, abs(vPathLateral)) * (0.4 + 0.6 * edgeNoise);
+           diffuseColor.rgb *= 1.0 + edgeSpill * 0.09;
+           diffuseColor.rgb = diffuseColor.rgb * 1.09
+             - diffuseColor.rgb * diffuseColor.rgb * 0.05;
            diffuseColor.a *= smoothstep(0.08, 0.65, diffuseColor.a + (edgeNoise - 0.5) * 0.42);`,
         )
         .replace(
@@ -167,7 +188,7 @@ export function GardenPath() {
            roughnessFactor = clamp(roughnessFactor - wearMask * 0.16 + mossEdge * 0.08, 0.1, 1.0);`,
         );
     };
-    mat.customProgramCacheKey = () => 'organic-path-ribbon-v2';
+    mat.customProgramCacheKey = () => 'organic-path-ribbon-v3';
     return mat;
   }, [earthTex, earthNormalScale]);
 
@@ -200,12 +221,19 @@ export function GardenPath() {
       const up = new THREE.Vector3(0, 1, 0);
 
       for (let i = 0; i < count; i++) {
-        const t = (i + 0.35) / count;
+        // Variable Abstände statt Metronom-Raster entlang des Wegs.
+        const t = Math.min(
+          0.995,
+          Math.max(0.005, (i + 0.35 + (rand() - 0.5) * 0.55) / count),
+        );
         const pt = curve.getPointAt(t);
         curve.getTangentAt(t, tangent);
         side.crossVectors(tangent, up).normalize();
 
-        const lateralOffset = (i % 2 === 0 ? 1 : -1) * (0.08 + rand() * jitter);
+        // Seite per Zufall (mit gelegentlichen Zweierschritten auf
+        // derselben Seite) statt strikter Links-Rechts-Alternierung.
+        const lateralOffset =
+          (rand() > 0.42 ? 1 : -1) * (0.04 + rand() * jitter);
         const sx = 0.88 + rand() * 0.28;
         const sz = 0.88 + rand() * 0.26;
         const rotY = Math.atan2(tangent.x, tangent.z) + (rand() - 0.5) * 0.45;
@@ -216,7 +244,10 @@ export function GardenPath() {
           rotY,
           sx,
           sz,
-          color: palette[items.length % palette.length],
+          color:
+            palette[
+              Math.floor(groundHash2(pt.x, pt.z, 0x4d2f) * palette.length)
+            ],
         });
       }
     };
@@ -265,7 +296,13 @@ export function GardenPath() {
           z: pt.z + side.z * sgn * dist,
           scale: 0.65 + rand() * 0.95,
           rotY: rand() * Math.PI * 2,
-          color: palette[items.length % palette.length],
+          color:
+            palette[
+              Math.floor(
+                groundHash2(pt.x + side.x, pt.z + side.z, 0x8a17) *
+                  palette.length,
+              )
+            ],
         });
       }
     };

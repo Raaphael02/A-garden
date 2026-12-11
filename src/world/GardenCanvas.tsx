@@ -254,15 +254,17 @@ export function GardenCanvas() {
   const shadowsEnabled = capabilities.shadowsEnabled && highQuality;
   const bloomEnabled = highQuality && !capabilities.isSoftwareGl;
   // Canvas antialiasing only affects the default framebuffer. While
-  // Bloom is active the scene renders into the composer's render target
-  // (samples=2 on desktop, samples=0 on mobile) and the canvas only
-  // receives the final fullscreen quad, so canvas MSAA buys nothing but
-  // still costs a multisampled default buffer. It is therefore disabled
-  // when Bloom is on at startup — no visible change in that mode on
-  // either platform. gl.antialias is creation-time only: if the user
-  // later switches to low quality (Bloom off, direct-to-canvas render)
-  // in the same session, that mode runs without canvas AA until reload;
-  // starting in low quality keeps AA. See docs/performance.md.
+  // Bloom is active the scene renders into the composer's render
+  // target (MSAA samples from the quality profile: 4 + SMAA on
+  // desktop/high, 2 on mobile/medium) and the canvas only receives
+  // the final fullscreen quad, so canvas MSAA buys nothing but still
+  // costs a multisampled default buffer. It is therefore disabled
+  // when Bloom is on at startup. gl.antialias is creation-time only:
+  // switching to low quality later in the same session used to run
+  // without any AA until reload — now PostProcessingEffects keeps an
+  // AA-only composer (MSAA 2, no Bloom/grading) for exactly that
+  // case. Starting in low quality keeps canvas AA and needs no
+  // composer. See docs/performance.md.
   const initialBloomEnabled = useMemo(
     () =>
       useGameStore.getState().highQuality && !capabilities.isSoftwareGl,
@@ -403,9 +405,13 @@ export function GardenCanvas() {
         <PlantingGhostRing hoverTargetRef={hoverTargetRef} />
         <WaterSplashEffects />
         <PostProcessingEffects
-          enabled={bloomEnabled}
+          enabled={
+            bloomEnabled || (initialBloomEnabled && !highQuality)
+          }
+          bloom={bloomEnabled}
           isMobile={capabilities.isMobile}
           samples={qualityProfile.postSamples}
+          smaa={qualityProfile.postSmaa}
           resolutionScale={qualityProfile.postResolutionScale}
         />
         {!capabilities.isSoftwareGl && (

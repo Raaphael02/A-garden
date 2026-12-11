@@ -139,19 +139,31 @@ export function getRainDropMultiplier(weather: WeatherMode): number {
   }
 }
 
+/**
+ * Fog-Distanzen je Wetter (Paket B). Vorher begann der Fog bei
+ * klarem Wetter schon bei 34 m – das ist exakt der maximale
+ * Kameraabstand (CAMERA_MAX_DISTANCE), die Spielfigur selbst
+ * nebelte also beim Herauszoomen ein, und alles jenseits von
+ * ~45 m lag unter einem hellgrauen Schleier Richtung
+ * Horizontfarbe. Jetzt bleibt der bespielbare Bereich
+ * (Radius 52 m) bei klarem/bewölktem Wetter praktisch fogfrei;
+ * der Fog blendet nur noch die ferne Kulisse/Terrainkante
+ * (105 m) in den Horizont. Nur echtes Nebelwetter bleibt dicht –
+ * das ist dort die bewusste Stimmung, nicht der Normalzustand.
+ */
 const WEATHER_FOG_DISTANCES: Record<
   WeatherMode,
   { near: number; far: number }
 > = {
-  foggy: { near: 6, far: 40 },
-  thunderstorm: { near: 14, far: 54 },
-  'heavy-rain': { near: 18, far: 60 },
-  rain: { near: 24, far: 72 },
-  'light-rain': { near: 28, far: 78 },
-  snow: { near: 16, far: 56 },
-  cloudy: { near: 30, far: 82 },
-  clear: { near: 34, far: 92 },
-  auto: { near: 34, far: 92 },
+  foggy: { near: 8, far: 44 },
+  thunderstorm: { near: 20, far: 66 },
+  'heavy-rain': { near: 24, far: 72 },
+  rain: { near: 32, far: 88 },
+  'light-rain': { near: 40, far: 98 },
+  snow: { near: 22, far: 70 },
+  cloudy: { near: 44, far: 104 },
+  clear: { near: 55, far: 115 },
+  auto: { near: 55, far: 115 },
 };
 
 /**
@@ -168,8 +180,10 @@ export function getWeatherFogDistances(weather: WeatherMode): {
 /**
  * Nebeldistanzen inkl. Welt-Identität (areaLightIdentity): Wald,
  * Bachtal und Gewächshaus sind geschlossener, Abendfeld und
- * Sonnenlichtung offener. Der Sternengarten behält seine harten
- * Kappen (11/50) aus der Nacht-Sonderbehandlung.
+ * Sonnenlichtung offener. Der Sternengarten behält seine Kappen
+ * (16/64, Paket B: vorher 11/50 – Objekte in mittlerer Distanz
+ * versanken dort zu fast 50 % im Dunst) aus der
+ * Nacht-Sonderbehandlung.
  */
 export function getAreaFogDistances(
   weather: WeatherMode,
@@ -177,7 +191,7 @@ export function getAreaFogDistances(
 ): { near: number; far: number } {
   const base = getWeatherFogDistances(weather);
   if (areaId === 'star-garden') {
-    return { near: Math.min(base.near, 11), far: Math.min(base.far, 50) };
+    return { near: Math.min(base.near, 16), far: Math.min(base.far, 64) };
   }
   const identity = getAreaLightIdentity(areaId);
   return {
@@ -218,7 +232,10 @@ const AREA_TINT_COLORS = Object.fromEntries(
 export function getGroundFogOpacity(fogFactor: number): number {
   if (!Number.isFinite(fogFactor)) return 0;
   const clamped = Math.min(1, Math.max(0, fogFactor));
-  return clamped * clamped * 0.42;
+  // 0,28 statt 0,42 (Paket B): Überlappende, unbeleuchtete
+  // Nebelkugeln mit 42 % Deckkraft ergaben eine fast solide
+  // hellgraue Schicht statt Bodennebel.
+  return clamped * clamped * 0.28;
 }
 
 /** Anzahl aktiver Nebelschwaden (von `maxPuffs`) für einen fogFactor. */
@@ -260,44 +277,53 @@ interface TimePresetPalette {
  * Bloom-Schwelle und außerhalb der ACES-Schulter bleiben. Rim ist
  * ein schattenloses Gegenlicht und deshalb bewusst schwach – als
  * zweite „Sonne" würde es weiße Flächen von hinten aufhellen.
- * Nachtwerte unverändert (Mondlicht-Lesbarkeit).
+ *
+ * Paket B (hellgrauer Schleier): Horizont-/Dunstfarben sind
+ * tiefer und gesättigter (sie sind zugleich die Fog-Farbe),
+ * Hemi-/Env-Fülllicht ist reduziert, damit die gerichtete Sonne
+ * modelliert statt alles flach aufzuhellen. Nachts ist das
+ * Verhältnis umgekehrt worden: weniger Hemi (0,68 → 0,50) und
+ * Env, dafür mehr Mond (0,56 → 0,62) und Rim (0,30 → 0,38) –
+ * Konturen und Materialdetails statt grauem Matsch. Alle Werte
+ * bleiben im Weißflächen-Budget (Tag wird eher dunkler im Füll-
+ * licht, Sonne unverändert).
  */
 const PRESETS: Record<Exclude<TimeOfDayMode, 'auto'>, TimePresetPalette> = {
   morning: {
     zenith: new THREE.Color('#8ec1e2'),
     midSky: new THREE.Color('#c2e0ec'),
-    horizon: new THREE.Color('#dcebe6'),
-    groundHaze: new THREE.Color('#cfe0d6'),
+    horizon: new THREE.Color('#c9e2d8'),
+    groundHaze: new THREE.Color('#bdd6c6'),
     sunDir: new THREE.Vector3(14, 17, 12).normalize(),
     sunColor: new THREE.Color('#fff1d6'),
     sunGlow: new THREE.Color('#fff5dc'),
     sunIntensity: 1.44,
     hemiSky: new THREE.Color('#dff0ff'),
     hemiGround: new THREE.Color('#7b8c6b'),
-    hemiIntensity: 0.78,
+    hemiIntensity: 0.7,
     rimColor: new THREE.Color('#cde7f5'),
     rimIntensity: 0.3,
-    envIntensity: 0.42,
+    envIntensity: 0.38,
     starIntensity: 0.0,
     fireflyFactor: 0.1,
     butterflyFactor: 0.9,
     lanternGlowFactor: 0.35,
   },
   day: {
-    zenith: new THREE.Color('#6ca8de'),
-    midSky: new THREE.Color('#aad6ed'),
-    horizon: new THREE.Color('#d7eae7'),
-    groundHaze: new THREE.Color('#cadcd0'),
+    zenith: new THREE.Color('#5f9fd8'),
+    midSky: new THREE.Color('#9ecfe9'),
+    horizon: new THREE.Color('#c2e0da'),
+    groundHaze: new THREE.Color('#b4cec0'),
     sunDir: new THREE.Vector3(8, 25, 11).normalize(),
     sunColor: new THREE.Color('#fff8eb'),
     sunGlow: new THREE.Color('#fffbe8'),
     sunIntensity: 1.62,
     hemiSky: new THREE.Color('#e6f4ff'),
     hemiGround: new THREE.Color('#7f946c'),
-    hemiIntensity: 0.84,
+    hemiIntensity: 0.74,
     rimColor: new THREE.Color('#d4ebfa'),
     rimIntensity: 0.3,
-    envIntensity: 0.46,
+    envIntensity: 0.4,
     starIntensity: 0.0,
     fireflyFactor: 0.0,
     butterflyFactor: 1.0,
@@ -306,38 +332,38 @@ const PRESETS: Record<Exclude<TimeOfDayMode, 'auto'>, TimePresetPalette> = {
   golden: {
     zenith: new THREE.Color('#6c7cb2'),
     midSky: new THREE.Color('#e6a87d'),
-    horizon: new THREE.Color('#f7d2ae'),
-    groundHaze: new THREE.Color('#d9bea6'),
+    horizon: new THREE.Color('#f2c69c'),
+    groundHaze: new THREE.Color('#cdb096'),
     sunDir: new THREE.Vector3(-18, 6.5, 12).normalize(),
     sunColor: new THREE.Color('#ffc17d'),
     sunGlow: new THREE.Color('#ffe0ab'),
     sunIntensity: 1.26,
     hemiSky: new THREE.Color('#f6cda8'),
     hemiGround: new THREE.Color('#676850'),
-    hemiIntensity: 0.72,
+    hemiIntensity: 0.64,
     rimColor: new THREE.Color('#b6bfe8'),
     rimIntensity: 0.28,
-    envIntensity: 0.38,
+    envIntensity: 0.34,
     starIntensity: 0.25,
     fireflyFactor: 0.82,
     butterflyFactor: 0.65,
     lanternGlowFactor: 0.92,
   },
   night: {
-    zenith: new THREE.Color('#142038'),
-    midSky: new THREE.Color('#223654'),
-    horizon: new THREE.Color('#2d435e'),
-    groundHaze: new THREE.Color('#1e2c38'),
+    zenith: new THREE.Color('#101c30'),
+    midSky: new THREE.Color('#1c2f4a'),
+    horizon: new THREE.Color('#22364e'),
+    groundHaze: new THREE.Color('#182634'),
     sunDir: new THREE.Vector3(-12, 18, -11).normalize(),
     sunColor: new THREE.Color('#a6c5f5'),
     sunGlow: new THREE.Color('#d9e8ff'),
-    sunIntensity: 0.56,
+    sunIntensity: 0.62,
     hemiSky: new THREE.Color('#53739e'),
     hemiGround: new THREE.Color('#25332b'),
-    hemiIntensity: 0.68,
+    hemiIntensity: 0.5,
     rimColor: new THREE.Color('#688dc4'),
-    rimIntensity: 0.3,
-    envIntensity: 0.26,
+    rimIntensity: 0.38,
+    envIntensity: 0.2,
     starIntensity: 1.0,
     fireflyFactor: 1.0,
     butterflyFactor: 0.0,
@@ -347,21 +373,21 @@ const PRESETS: Record<Exclude<TimeOfDayMode, 'auto'>, TimePresetPalette> = {
 
 const RAIN_ZENITH = new THREE.Color('#7c94a3');
 const RAIN_MID = new THREE.Color('#9db4bc');
-const RAIN_HORIZON = new THREE.Color('#b7cac8');
-const RAIN_HAZE = new THREE.Color('#a7bab6');
+const RAIN_HORIZON = new THREE.Color('#a9c2bf');
+const RAIN_HAZE = new THREE.Color('#99b0aa');
 const RAIN_HEMI_SKY = new THREE.Color('#bed0d8');
 const RAIN_NIGHT_HORIZON = new THREE.Color('#243445');
 
 const CLOUDY_ZENITH = new THREE.Color('#7894a8');
 const CLOUDY_MID = new THREE.Color('#a8bfcc');
-const CLOUDY_HORIZON = new THREE.Color('#c6d5db');
-const CLOUDY_HAZE = new THREE.Color('#b4c4cc');
+const CLOUDY_HORIZON = new THREE.Color('#b9ccd4');
+const CLOUDY_HAZE = new THREE.Color('#a4b8c2');
 const CLOUDY_HEMI_SKY = new THREE.Color('#b8cad6');
 
 const FOGGY_ZENITH = new THREE.Color('#8fa4ad');
 const FOGGY_MID = new THREE.Color('#b8cad1');
-const FOGGY_HORIZON = new THREE.Color('#dce6e8');
-const FOGGY_HAZE = new THREE.Color('#d2dedf');
+const FOGGY_HORIZON = new THREE.Color('#ccdadd');
+const FOGGY_HAZE = new THREE.Color('#c2d2d4');
 const FOGGY_HEMI_SKY = new THREE.Color('#cedde2');
 
 const THUNDER_ZENITH = new THREE.Color('#384152');
@@ -372,8 +398,8 @@ const THUNDER_HEMI_SKY = new THREE.Color('#5e6978');
 
 const SNOW_ZENITH = new THREE.Color('#8fa8bf');
 const SNOW_MID = new THREE.Color('#b9cbd8');
-const SNOW_HORIZON = new THREE.Color('#e3ebef');
-const SNOW_HAZE = new THREE.Color('#dbe6ea');
+const SNOW_HORIZON = new THREE.Color('#d7e4ea');
+const SNOW_HAZE = new THREE.Color('#ccdbe2');
 const SNOW_HEMI_SKY = new THREE.Color('#cfdde8');
 const SNOW_HEMI_GROUND = new THREE.Color('#e8eef0');
 
@@ -727,24 +753,38 @@ export function resolveAtmosphereFrame(
   out.snowCoverFactor = seasonState.snowCoverFactor;
 
   const nightWeight = THREE.MathUtils.clamp(out.starIntensity, 0, 1);
+  // Paket B: Wetterfarben sind Tages-Grautöne. Ihre Lerps waren
+  // teilweise gar nicht nacht-skaliert (Horizont bei bewölkt/
+  // neblig/Gewitter, Hemi fast überall) – nachts wurde die
+  // Horizont- und damit Fog-Farbe hellgrau (Nebel nachts fast
+  // weiß) und legte einen Schleier über die ganze Szene. Alle
+  // Wetter-Farb-Lerps laufen jetzt über dayWeight; nachts bleibt
+  // die dunkle Nachtpalette führen, das Wetter wirkt dann über
+  // Fog-Distanzen, Partikel und Intensitäten statt über helle
+  // Grautöne.
+  // Nichtlinear: Helle Wetterziele (Schnee-/Nebelhorizont) würden
+  // selbst mit 12 % Lerp-Gewicht die lineare Nacht-Luminanz
+  // verdoppeln; mit der Potenz sind sie bei voller Nacht aus und
+  // in der Dämmerung schon deutlich zurückgenommen.
+  const dayWeight = Math.pow(1 - nightWeight, 1.6);
 
   if (resolvedWeather === 'cloudy') {
-    out.zenithColor.lerp(CLOUDY_ZENITH, 0.62 * (1 - nightWeight * 0.5));
-    out.midSkyColor.lerp(CLOUDY_MID, 0.65 * (1 - nightWeight * 0.5));
-    out.horizonColor.lerp(CLOUDY_HORIZON, 0.65);
-    out.groundHazeColor.lerp(CLOUDY_HAZE, 0.55);
-    out.hemiSkyColor.lerp(CLOUDY_HEMI_SKY, 0.52);
+    out.zenithColor.lerp(CLOUDY_ZENITH, 0.62 * dayWeight);
+    out.midSkyColor.lerp(CLOUDY_MID, 0.65 * dayWeight);
+    out.horizonColor.lerp(CLOUDY_HORIZON, 0.65 * dayWeight);
+    out.groundHazeColor.lerp(CLOUDY_HAZE, 0.55 * dayWeight);
+    out.hemiSkyColor.lerp(CLOUDY_HEMI_SKY, 0.52 * dayWeight);
     out.sunIntensity *= 0.72;
     out.envIntensity *= 0.88;
     out.starIntensity *= 0.18;
     out.butterflyFactor *= 0.45;
     out.cloudFactor = 0.82;
   } else if (resolvedWeather === 'foggy') {
-    out.zenithColor.lerp(FOGGY_ZENITH, 0.78 * (1 - nightWeight * 0.5));
-    out.midSkyColor.lerp(FOGGY_MID, 0.82 * (1 - nightWeight * 0.5));
-    out.horizonColor.lerp(FOGGY_HORIZON, 0.88);
-    out.groundHazeColor.lerp(FOGGY_HAZE, 0.88);
-    out.hemiSkyColor.lerp(FOGGY_HEMI_SKY, 0.75);
+    out.zenithColor.lerp(FOGGY_ZENITH, 0.78 * dayWeight);
+    out.midSkyColor.lerp(FOGGY_MID, 0.82 * dayWeight);
+    out.horizonColor.lerp(FOGGY_HORIZON, 0.88 * dayWeight);
+    out.groundHazeColor.lerp(FOGGY_HAZE, 0.88 * dayWeight);
+    out.hemiSkyColor.lerp(FOGGY_HEMI_SKY, 0.75 * dayWeight);
     out.sunIntensity *= 0.52;
     out.envIntensity *= 0.78;
     out.starIntensity *= 0.05;
@@ -753,11 +793,14 @@ export function resolveAtmosphereFrame(
     out.cloudFactor = 0.42;
   } else if (resolvedWeather === 'light-rain') {
     // Gentle sun shower: radiant sunlight + fine raindrops => rainbow conditions!
-    out.zenithColor.lerp(RAIN_ZENITH, 0.38 * (1 - nightWeight * 0.6));
-    out.midSkyColor.lerp(RAIN_MID, 0.42 * (1 - nightWeight * 0.6));
-    out.horizonColor.lerp(RAIN_HORIZON, 0.48);
-    out.groundHazeColor.lerp(RAIN_HAZE, 0.4);
-    out.hemiSkyColor.lerp(RAIN_HEMI_SKY, 0.38);
+    out.zenithColor.lerp(RAIN_ZENITH, 0.38 * dayWeight);
+    out.midSkyColor.lerp(RAIN_MID, 0.42 * dayWeight);
+    out.horizonColor.lerp(
+      nightWeight > 0.5 ? RAIN_NIGHT_HORIZON : RAIN_HORIZON,
+      0.48 * (nightWeight > 0.5 ? 1 : dayWeight),
+    );
+    out.groundHazeColor.lerp(RAIN_HAZE, 0.4 * dayWeight);
+    out.hemiSkyColor.lerp(RAIN_HEMI_SKY, 0.38 * dayWeight);
     out.sunIntensity *= 0.86;
     out.envIntensity *= 0.9;
     out.butterflyFactor *= 0.25;
@@ -767,14 +810,14 @@ export function resolveAtmosphereFrame(
     // Rainbow is vibrant when daylight/sun is present
     out.rainbowFactor = out.sunIntensity > 0.4 && nightWeight < 0.65 ? 1.0 : 0.0;
   } else if (resolvedWeather === 'rain') {
-    out.zenithColor.lerp(RAIN_ZENITH, 0.58 * (1 - nightWeight * 0.6));
-    out.midSkyColor.lerp(RAIN_MID, 0.62 * (1 - nightWeight * 0.6));
+    out.zenithColor.lerp(RAIN_ZENITH, 0.58 * dayWeight);
+    out.midSkyColor.lerp(RAIN_MID, 0.62 * dayWeight);
     out.horizonColor.lerp(
       nightWeight > 0.5 ? RAIN_NIGHT_HORIZON : RAIN_HORIZON,
       0.65,
     );
-    out.groundHazeColor.lerp(RAIN_HAZE, 0.55 * (1 - nightWeight * 0.7));
-    out.hemiSkyColor.lerp(RAIN_HEMI_SKY, 0.48 * (1 - nightWeight * 0.6));
+    out.groundHazeColor.lerp(RAIN_HAZE, 0.55 * dayWeight);
+    out.hemiSkyColor.lerp(RAIN_HEMI_SKY, 0.48 * dayWeight);
     out.sunIntensity *= 0.6;
     out.envIntensity *= 0.82;
     out.starIntensity *= 0.12;
@@ -785,14 +828,14 @@ export function resolveAtmosphereFrame(
     out.fogFactor = 0.35;
     out.rainbowFactor = out.sunIntensity > 0.65 && nightWeight < 0.4 ? 0.65 : 0.0;
   } else if (resolvedWeather === 'heavy-rain') {
-    out.zenithColor.lerp(RAIN_ZENITH, 0.78 * (1 - nightWeight * 0.6));
-    out.midSkyColor.lerp(RAIN_MID, 0.8 * (1 - nightWeight * 0.6));
+    out.zenithColor.lerp(RAIN_ZENITH, 0.78 * dayWeight);
+    out.midSkyColor.lerp(RAIN_MID, 0.8 * dayWeight);
     out.horizonColor.lerp(
       nightWeight > 0.5 ? RAIN_NIGHT_HORIZON : RAIN_HORIZON,
       0.82,
     );
-    out.groundHazeColor.lerp(RAIN_HAZE, 0.72);
-    out.hemiSkyColor.lerp(RAIN_HEMI_SKY, 0.65);
+    out.groundHazeColor.lerp(RAIN_HAZE, 0.72 * dayWeight);
+    out.hemiSkyColor.lerp(RAIN_HEMI_SKY, 0.65 * dayWeight);
     out.sunIntensity *= 0.35;
     out.envIntensity *= 0.7;
     out.starIntensity *= 0.02;
@@ -804,12 +847,12 @@ export function resolveAtmosphereFrame(
     out.rainbowFactor = 0.0;
   } else if (resolvedWeather === 'snow') {
     // Kühles, helles Winterlicht mit Nebel – aber kein Regen.
-    out.zenithColor.lerp(SNOW_ZENITH, 0.66 * (1 - nightWeight * 0.5));
-    out.midSkyColor.lerp(SNOW_MID, 0.7 * (1 - nightWeight * 0.5));
-    out.horizonColor.lerp(SNOW_HORIZON, 0.72 * (1 - nightWeight * 0.55));
-    out.groundHazeColor.lerp(SNOW_HAZE, 0.68 * (1 - nightWeight * 0.55));
-    out.hemiSkyColor.lerp(SNOW_HEMI_SKY, 0.6);
-    out.hemiGroundColor.lerp(SNOW_HEMI_GROUND, 0.45 * (1 - nightWeight * 0.6));
+    out.zenithColor.lerp(SNOW_ZENITH, 0.66 * dayWeight);
+    out.midSkyColor.lerp(SNOW_MID, 0.7 * dayWeight);
+    out.horizonColor.lerp(SNOW_HORIZON, 0.72 * dayWeight);
+    out.groundHazeColor.lerp(SNOW_HAZE, 0.68 * dayWeight);
+    out.hemiSkyColor.lerp(SNOW_HEMI_SKY, 0.6 * dayWeight);
+    out.hemiGroundColor.lerp(SNOW_HEMI_GROUND, 0.45 * dayWeight);
     out.sunIntensity *= 0.55;
     out.envIntensity *= 0.85;
     out.starIntensity *= 0.08;
@@ -821,11 +864,11 @@ export function resolveAtmosphereFrame(
     out.fogFactor = 0.45;
     out.rainbowFactor = 0.0;
   } else if (resolvedWeather === 'thunderstorm') {
-    out.zenithColor.lerp(THUNDER_ZENITH, 0.88 * (1 - nightWeight * 0.5));
-    out.midSkyColor.lerp(THUNDER_MID, 0.9 * (1 - nightWeight * 0.5));
-    out.horizonColor.lerp(THUNDER_HORIZON, 0.92);
-    out.groundHazeColor.lerp(THUNDER_HAZE, 0.82);
-    out.hemiSkyColor.lerp(THUNDER_HEMI_SKY, 0.82);
+    out.zenithColor.lerp(THUNDER_ZENITH, 0.88 * dayWeight);
+    out.midSkyColor.lerp(THUNDER_MID, 0.9 * dayWeight);
+    out.horizonColor.lerp(THUNDER_HORIZON, 0.92 * dayWeight);
+    out.groundHazeColor.lerp(THUNDER_HAZE, 0.82 * dayWeight);
+    out.hemiSkyColor.lerp(THUNDER_HEMI_SKY, 0.82 * dayWeight);
     out.sunIntensity *= 0.22;
     out.envIntensity *= 0.62;
     out.starIntensity = 0;
@@ -840,7 +883,7 @@ export function resolveAtmosphereFrame(
   // Saisonale Farbverschiebung (siehe seasons.ts): Blüte im Frühling,
   // warmes Laub im Herbst, kühles Schneelicht im Winter. Bewusst
   // dezent und nachts abgeschwächt, damit Tageszeit/Wetter führen.
-  const seasonTintWeight = 1 - nightWeight * 0.65;
+  const seasonTintWeight = 1 - nightWeight * 0.85;
   if (seasonState.blossomFactor > 0.01) {
     out.horizonColor.lerp(
       SPRING_BLOSSOM_TINT,
@@ -890,7 +933,7 @@ export function resolveAtmosphereFrame(
   if (areaId && areaId !== 'star-garden') {
     const identity = getAreaLightIdentity(areaId);
     const tints = AREA_TINT_COLORS[areaId];
-    const tintWeight = 1 - nightWeight * 0.55;
+    const tintWeight = 1 - nightWeight * 0.8;
     if (tints) {
       out.horizonColor.lerp(tints.horizon, identity.horizonTintWeight * tintWeight);
       out.groundHazeColor.lerp(tints.horizon, identity.horizonTintWeight * 0.6 * tintWeight);
@@ -929,11 +972,11 @@ export function resolveAtmosphereFrame(
     out.sunGlowColor.lerp(STAR_GARDEN_SUN_GLOW, starMoodBlend * 0.9);
     out.rimColor.lerp(STAR_GARDEN_RIM, 0.72);
     out.sunIntensity = THREE.MathUtils.lerp(out.sunIntensity, 0.74, starMoodBlend * 0.7);
-    out.hemiIntensity = THREE.MathUtils.lerp(out.hemiIntensity, 0.68, starMoodBlend * 0.65);
+    out.hemiIntensity = THREE.MathUtils.lerp(out.hemiIntensity, 0.56, starMoodBlend * 0.65);
     // Mond-Rim bleibt sichtbar, aber unter dem Weißflächen-Budget
     // (lightingCalibration.ts); vorher 0,52.
     out.rimIntensity = Math.max(out.rimIntensity, 0.42);
-    out.envIntensity = THREE.MathUtils.lerp(out.envIntensity, 0.3, starMoodBlend * 0.65);
+    out.envIntensity = THREE.MathUtils.lerp(out.envIntensity, 0.24, starMoodBlend * 0.65);
     out.starIntensity = Math.max(
       out.starIntensity,
       resolvedWeather === 'thunderstorm' ? 0.2 : 0.94,

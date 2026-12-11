@@ -20,6 +20,7 @@ import {
   textureRepeatForSize,
   type PropSurfaceKind,
 } from './propMaterialSpecs';
+import { PROCEDURAL_SURFACE_CATALOG } from '../proceduralTextures';
 
 const SURFACES = Object.keys(PROP_SURFACES) as PropSurfaceKind[];
 
@@ -82,6 +83,16 @@ describe('PROP_SURFACES PBR-Parameter', () => {
       const density = propTexelDensity(surface);
       if (density === Infinity) continue; // Glas/Kristall ohne Textur
       expect(density, surface).toBeGreaterThanOrEqual(150);
+    }
+  });
+
+  it('textureSizePx ist die echte Katalog-Größe (Paket C)', () => {
+    for (const surface of SURFACES) {
+      const spec = PROP_SURFACES[surface];
+      if (!spec.procedural) continue;
+      expect(spec.textureSizePx, surface).toBe(
+        PROCEDURAL_SURFACE_CATALOG[spec.procedural].desktopSize,
+      );
     }
   });
 });

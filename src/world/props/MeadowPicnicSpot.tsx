@@ -8,34 +8,46 @@ import { Cushion } from '../architectureDetail';
 import { PICNIC_CUSHIONS } from '../placementGeometry';
 import { TeacupModel, TeapotModel, WickerBasketModel } from './ObjectAuditModels';
 import { getPropOwnTextureSet, PropMaterial } from './PropMaterials';
+import {
+  applyTextureSampling,
+  resolveProceduralTextureAnisotropy,
+} from '../proceduralTextures';
+import { getGraphicsCapabilities } from '../../core/graphics';
 
 function createPicnicBlanketTexture(): THREE.CanvasTexture {
+  // 512 px + Anisotropie (Paket C): Die Decke liegt flach auf dem
+  // Boden und wird im flachen Winkel gesehen; 256 px mit
+  // Default-Anisotropie 1 war dort sichtbar weichgezeichnet.
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.fillStyle = '#f6efe0';
-    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillRect(0, 0, 512, 512);
 
     // Gentle sage-green & warm rose gingham weave
-    const stripe = 32;
+    const stripe = 64;
     ctx.fillStyle = 'rgba(130, 166, 126, 0.28)';
-    for (let x = 0; x < 256; x += stripe * 2) {
-      ctx.fillRect(x, 0, stripe, 256);
+    for (let x = 0; x < 512; x += stripe * 2) {
+      ctx.fillRect(x, 0, stripe, 512);
     }
     ctx.fillStyle = 'rgba(205, 146, 134, 0.22)';
-    for (let y = 0; y < 256; y += stripe * 2) {
-      ctx.fillRect(0, y, 256, stripe);
+    for (let y = 0; y < 512; y += stripe * 2) {
+      ctx.fillRect(0, y, 512, stripe);
     }
 
     // Fine stitched border frame
     ctx.strokeStyle = 'rgba(116, 142, 108, 0.45)';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(10, 10, 236, 236);
+    ctx.lineWidth = 8;
+    ctx.strokeRect(20, 20, 472, 472);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  applyTextureSampling(
+    tex,
+    resolveProceduralTextureAnisotropy(getGraphicsCapabilities()),
+  );
   tex.needsUpdate = true;
   return tex;
 }

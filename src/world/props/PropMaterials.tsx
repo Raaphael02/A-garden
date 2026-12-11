@@ -1,9 +1,12 @@
 import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import {
+  applyTextureSampling,
   getProceduralTextureSet,
+  resolveProceduralTextureAnisotropy,
   type ProceduralTextureSet,
 } from '../proceduralTextures';
+import { getGraphicsCapabilities } from '../../core/graphics';
 import {
   PROP_SURFACES,
   applyWeathering,
@@ -32,7 +35,11 @@ import {
  *   256-px-Texturen (Webbindung, Glasur-Sprenkel, Fasern), weil
  *   Paket A dafür keine Oberflächen anbietet und „plaster als
  *   Stoff“ matschig wirkte. Sie werden einmalig erzeugt und wie
- *   die Paket-A-Sets gecacht (Repeat-Varianten teilen das Canvas).
+ *   die Paket-A-Sets gecacht (Repeat-Varianten teilen das Canvas
+ *   und in Three denselben GPU-Upload). Paket C: ORM-Packung
+ *   (R=AO, G=Roughness, B=Metalness 0) statt drei Graustufen-
+ *   Canvases, Anisotropie nach Qualitätsstufe statt fix 4 und
+ *   breiterer Albedo-/AO-Kontrast (vorher Albedo 0,82–1,0).
  * - Glas/Kristall/Laternenglas sind physikalische Materialien mit
  *   gedeckeltem Emissive (kein Überstrahlen, siehe Budgets).
  * - MeshPhysicalMaterial nur, wo Clearcoat/Sheen/Glas es brauchen;
@@ -98,9 +105,9 @@ function buildOwnTextureSet(kind: OwnTextureKind): ProceduralTextureSet {
   const normalStrength = kind === 'weave' ? 2.6 : 1.1;
 
   // Albedo bleibt nahe Weiß (Farbe kommt vom Material), trägt aber
-  // die Struktur als leichte Helligkeitsvariation.
+  // die Struktur als deutliche Helligkeitsvariation.
   const albedoCanvas = makeCanvas((i) => {
-    const v = 0.82 + height[i] * 0.18;
+    const v = 0.74 + height[i] * 0.3;
     return kind === 'parchment' ? [v, v * 0.97, v * 0.9] : [v, v, v];
   });
   const normalCanvas = makeCanvas((_i, x, y) => {
@@ -116,18 +123,15 @@ function buildOwnTextureSet(kind: OwnTextureKind): ProceduralTextureSet {
     nz /= len;
     return [nx * 0.5 + 0.5, ny * 0.5 + 0.5, nz * 0.5 + 0.5];
   });
-  const roughCanvas = makeCanvas((i) => {
-    const v = kind === 'ceramic' ? 0.75 - height[i] * 0.35 : 1 - height[i] * 0.3;
-    return [v, v, v];
+  // ORM-Packung wie Paket A: R = AO, G = Roughness, B = Metalness
+  // (Nichtmetalle -> 0). Ein Upload statt drei Graustufen-Maps;
+  // Three liest je Map genau den passenden Kanal.
+  const ormCanvas = makeCanvas((i) => {
+    const ao = 0.62 + height[i] * 0.38;
+    const rough =
+      kind === 'ceramic' ? 0.75 - height[i] * 0.35 : 1 - height[i] * 0.3;
+    return [ao, rough, 0];
   });
-  const aoCanvas = makeCanvas((i) => {
-    const v = 0.72 + height[i] * 0.28;
-    return [v, v, v];
-  });
-  // Integration (Paket A): ProceduralTextureSet verlangt jetzt auch
-  // metalnessMap + heightMap. Eigene Oberflächen sind Nichtmetalle
-  // (B-Kanal 0); Height kommt aus demselben Feld wie die Normal-Map.
-  const metalCanvas = makeCanvas(() => [0, 0, 0]);
   const heightCanvas = makeCanvas((i) => {
     const v = height[i];
     return [v, v, v];
@@ -137,17 +141,21 @@ function buildOwnTextureSet(kind: OwnTextureKind): ProceduralTextureSet {
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.anisotropy = 4;
+    applyTextureSampling(
+      tex,
+      resolveProceduralTextureAnisotropy(getGraphicsCapabilities()),
+    );
     if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
     tex.needsUpdate = true;
     return tex;
   };
+  const orm = toTexture(ormCanvas, false);
   return {
     map: toTexture(albedoCanvas, true),
     normalMap: toTexture(normalCanvas, false),
-    roughnessMap: toTexture(roughCanvas, false),
-    aoMap: toTexture(aoCanvas, false),
-    metalnessMap: toTexture(metalCanvas, false),
+    roughnessMap: orm,
+    aoMap: orm,
+    metalnessMap: orm,
     heightMap: toTexture(heightCanvas, false),
   };
 }
@@ -181,15 +189,17 @@ function getOwnTextureSet(
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeatX, repeatY);
+    applyTextureSampling(tex, src.anisotropy);
     tex.needsUpdate = true;
     return tex;
   };
+  const orm = cloneWithRepeat(baseSet.roughnessMap);
   const repeated: ProceduralTextureSet = {
     map: cloneWithRepeat(baseSet.map),
     normalMap: cloneWithRepeat(baseSet.normalMap),
-    roughnessMap: cloneWithRepeat(baseSet.roughnessMap),
-    aoMap: cloneWithRepeat(baseSet.aoMap),
-    metalnessMap: cloneWithRepeat(baseSet.metalnessMap),
+    roughnessMap: orm,
+    aoMap: orm,
+    metalnessMap: orm,
     heightMap: cloneWithRepeat(baseSet.heightMap),
   };
   OWN_TEXTURE_CACHE.set(key, repeated);

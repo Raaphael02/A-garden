@@ -6,6 +6,7 @@ import {
   creatureIndividualTint,
   creatureRepeatForSize,
   generateCreatureSurfaceBuffers,
+  resolveCreatureTextureSize,
   type CreatureSurfaceKind,
 } from './creatureTextures';
 import {
@@ -57,8 +58,8 @@ describe('creature surface buffers', () => {
       expect(rough.max, kind).toBeLessThanOrEqual(spec.roughnessRange[1] + 1e-6);
       // Roughness muss variieren (keine flache PBR-Attrappe).
       expect(rough.max - rough.min, kind).toBeGreaterThan(0.05);
-      // AO darf nie schwarz zulaufen.
-      expect(stats(buf.ao).min, kind).toBeGreaterThanOrEqual(0.45);
+      // AO darf nie schwarz zulaufen (Klemmung 0,42, Paket C).
+      expect(stats(buf.ao).min, kind).toBeGreaterThanOrEqual(0.419);
     }
   });
 
@@ -128,15 +129,44 @@ describe('creature surface buffers', () => {
     expect(a.max).toBeGreaterThan(0.95);
   });
 
-  it('Texturgrößen bleiben androidtauglich (≤256 px, 3 Texturen je Art)', () => {
+  it('Texturgrößen: Desktop 256, Mobil wie bisher ≤192 (Paket C)', () => {
     let totalMb = 0;
+    let mobileMb = 0;
     for (const kind of KINDS) {
-      const { size } = CREATURE_SURFACE_SPECS[kind];
+      const { size, mobileSize } = CREATURE_SURFACE_SPECS[kind];
       expect(size, kind).toBeLessThanOrEqual(256);
+      expect(mobileSize, kind).toBeLessThanOrEqual(192);
+      expect(mobileSize, kind).toBeLessThanOrEqual(size);
       totalMb += (3 * size * size * 4 * (4 / 3)) / (1024 * 1024);
+      mobileMb += (3 * mobileSize * mobileSize * 4 * (4 / 3)) / (1024 * 1024);
     }
     // Alle Arten zusammen (werden nie alle gleichzeitig geladen):
     expect(totalMb).toBeLessThan(24);
+    expect(mobileMb).toBeLessThan(totalMb);
+    expect(
+      resolveCreatureTextureSize('hair', { isMobile: false, isSoftwareGl: false }),
+    ).toBe(256);
+    expect(
+      resolveCreatureTextureSize('hair', { isMobile: true, isSoftwareGl: false }),
+    ).toBe(192);
+    expect(
+      resolveCreatureTextureSize('coat-flake', { isMobile: true, isSoftwareGl: false }),
+    ).toBe(128);
+  });
+
+  it('flache Arten (Haut/Ei/Keratin) haben messbaren Kontrast', () => {
+    const std = (f: Float32Array) => {
+      const { mean } = stats(f);
+      let sq = 0;
+      for (const v of f) sq += (v - mean) * (v - mean);
+      return Math.sqrt(sq / f.length);
+    };
+    // Vorher: Haut Std 0,013, Ei 0,012, Keratin 0,019.
+    expect(std(buffers('skin').r)).toBeGreaterThan(0.015);
+    expect(std(buffers('egg').r)).toBeGreaterThan(0.012);
+    expect(std(buffers('keratin').r)).toBeGreaterThan(0.022);
+    // AO dunkelt Vertiefungen sichtbar ab statt Mittel ~0,92.
+    expect(stats(buffers('knit').ao).mean).toBeLessThan(0.75);
   });
 });
 

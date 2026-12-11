@@ -32,17 +32,32 @@ describe('getColorGradeParams', () => {
         expect(params.warmth).toBeGreaterThanOrEqual(-1);
         expect(params.warmth).toBeLessThanOrEqual(1);
         expect(params.contrast).toBeGreaterThanOrEqual(0.95);
-        expect(params.contrast).toBeLessThanOrEqual(1.04);
+        expect(params.contrast).toBeLessThanOrEqual(1.05);
+        expect(params.contrastPivot).toBeGreaterThanOrEqual(0.3);
+        expect(params.contrastPivot).toBeLessThanOrEqual(0.55);
       }
     }
   });
 
   it('keeps a clear day close to neutral', () => {
     const params = getColorGradeParams('day', 'clear');
-    expect(params.saturation).toBeCloseTo(1, 1);
+    expect(params.saturation).toBeGreaterThan(1.02);
+    expect(params.saturation).toBeLessThan(1.08);
     expect(Math.abs(params.warmth)).toBeLessThan(0.15);
-    expect(params.contrast).toBeCloseTo(1, 2);
+    expect(params.contrast).toBeGreaterThan(1.0);
+    expect(params.contrast).toBeLessThan(1.04);
     expect(params.vignetteStrength).toBeLessThan(0.15);
+  });
+
+  it('keeps night saturated with a low contrast pivot (Paket B)', () => {
+    const night = getColorGradeParams('night', 'clear');
+    const day = getColorGradeParams('day', 'clear');
+    // Keine starke Entsättigung mehr (vorher 0,94 = grauer Matsch
+    // zusammen mit dem hellen Fog).
+    expect(night.saturation).toBeGreaterThanOrEqual(0.97);
+    expect(night.contrast).toBeGreaterThan(day.contrast);
+    expect(night.contrastPivot).toBeLessThan(day.contrastPivot);
+    expect(night.contrastPivot).toBeLessThanOrEqual(0.4);
   });
 
   it('makes golden hour the warmest and night the coolest phase', () => {

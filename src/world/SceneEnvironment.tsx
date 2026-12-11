@@ -240,7 +240,9 @@ export function SceneEnvironment({
   return (
     <>
       <color ref={bgColorRef} attach="background" args={[SKY_HORIZON_HEX]} />
-      <fog ref={fogRef} attach="fog" args={[SKY_HORIZON_HEX, 32, 86]} />
+      {/* Startwerte = klares Wetter (atmosphereCatalog), damit der
+          erste Frame nicht unter dem alten 32/86-Schleier startet. */}
+      <fog ref={fogRef} attach="fog" args={[SKY_HORIZON_HEX, 55, 115]} />
 
       {/* Sky / earth hemisphere fill */}
       <hemisphereLight ref={hemiRef} args={['#dff0ff', '#7b8c6b', 0.78]} />

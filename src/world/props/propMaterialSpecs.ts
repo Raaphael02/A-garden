@@ -88,7 +88,12 @@ export interface PropSurfaceSpec {
   sheen: number;
   /** Albedo-Map mitnutzen? Bei Metallen nein (Farbe trägt, Map würde fleckig abdunkeln). */
   useAlbedoMap: boolean;
-  /** Kantenlänge der Quelltextur (für Texeldichte-Prüfung). */
+  /**
+   * Kantenlänge der Quelltextur Desktop (für Texeldichte-Prüfung).
+   * Paket C: echte Katalog-Größen — vorher standen hier teils
+   * falsche Werte (Holz 256 statt 512, Terrakotta 192 statt 256),
+   * die Texeldichte-Prüfung maß also gegen Phantomgrößen.
+   */
   textureSizePx: number;
 }
 
@@ -102,47 +107,47 @@ const base = {
 } as const;
 
 export const PROP_SURFACES: Record<PropSurfaceKind, PropSurfaceSpec> = {
-  'wood-oak': { ...base, procedural: 'wood', defaultColor: '#9a744e', roughness: 0.78, normalScale: 0.42, aoMapIntensity: 0.5, envMapIntensity: 0.45, tileMeters: 1.1, textureSizePx: 256 },
-  'wood-dark': { ...base, procedural: 'wood', defaultColor: '#6b4c30', roughness: 0.82, normalScale: 0.42, aoMapIntensity: 0.5, envMapIntensity: 0.4, tileMeters: 1.1, textureSizePx: 256 },
+  'wood-oak': { ...base, procedural: 'wood', defaultColor: '#9a744e', roughness: 0.78, normalScale: 0.5, aoMapIntensity: 0.6, envMapIntensity: 0.45, tileMeters: 1.1, textureSizePx: 768 },
+  'wood-dark': { ...base, procedural: 'wood', defaultColor: '#6b4c30', roughness: 0.82, normalScale: 0.5, aoMapIntensity: 0.6, envMapIntensity: 0.4, tileMeters: 1.1, textureSizePx: 768 },
   // Verwittertes Holz: grauer, rauer, stärkere Maserung, etwas
   // größere Kachel (alte Planken sind breiter geschnitten).
-  'wood-weathered': { ...base, procedural: 'wood', defaultColor: '#8d7f6d', roughness: 0.94, normalScale: 0.58, aoMapIntensity: 0.6, envMapIntensity: 0.3, tileMeters: 1.3, textureSizePx: 256 },
+  'wood-weathered': { ...base, procedural: 'wood', defaultColor: '#8d7f6d', roughness: 0.94, normalScale: 0.65, aoMapIntensity: 0.65, envMapIntensity: 0.3, tileMeters: 1.3, textureSizePx: 768 },
   // Lackiertes/gestrichenes Holz: Maserung nur als feines Relief.
-  'wood-painted': { ...base, procedural: 'wood', defaultColor: '#7d9a8a', roughness: 0.58, normalScale: 0.18, aoMapIntensity: 0.35, envMapIntensity: 0.6, tileMeters: 1.1, clearcoat: 0.25, clearcoatRoughness: 0.5, textureSizePx: 256 },
-  bark: { ...base, procedural: 'bark', defaultColor: '#7a5c42', roughness: 0.94, normalScale: 0.8, aoMapIntensity: 0.55, envMapIntensity: 0.3, tileMeters: 0.9, textureSizePx: 384 },
-  'birch-bark': { ...base, procedural: 'birch-bark', defaultColor: '#ddd6c8', roughness: 0.85, normalScale: 0.4, aoMapIntensity: 0.4, envMapIntensity: 0.45, tileMeters: 0.9, textureSizePx: 256 },
-  stone: { ...base, procedural: 'stone', defaultColor: '#9a968c', roughness: 0.92, normalScale: 0.68, aoMapIntensity: 0.55, envMapIntensity: 0.35, tileMeters: 1.6, textureSizePx: 384 },
-  granite: { ...base, procedural: 'granite', defaultColor: '#8a9096', roughness: 0.88, normalScale: 0.55, aoMapIntensity: 0.5, envMapIntensity: 0.45, tileMeters: 1.4, textureSizePx: 384 },
-  sandstone: { ...base, procedural: 'sandstone', defaultColor: '#c2a878', roughness: 0.9, normalScale: 0.5, aoMapIntensity: 0.5, envMapIntensity: 0.4, tileMeters: 1.5, textureSizePx: 384 },
-  limestone: { ...base, procedural: 'limestone', defaultColor: '#cfc8b4', roughness: 0.86, normalScale: 0.45, aoMapIntensity: 0.5, envMapIntensity: 0.45, tileMeters: 1.5, textureSizePx: 384 },
-  slate: { ...base, procedural: 'slate', defaultColor: '#5c646c', roughness: 0.82, normalScale: 0.5, aoMapIntensity: 0.5, envMapIntensity: 0.55, tileMeters: 1.2, textureSizePx: 384 },
+  'wood-painted': { ...base, procedural: 'wood', defaultColor: '#7d9a8a', roughness: 0.58, normalScale: 0.22, aoMapIntensity: 0.42, envMapIntensity: 0.6, tileMeters: 1.1, clearcoat: 0.25, clearcoatRoughness: 0.5, textureSizePx: 768 },
+  bark: { ...base, procedural: 'bark', defaultColor: '#7a5c42', roughness: 0.94, normalScale: 0.8, aoMapIntensity: 0.65, envMapIntensity: 0.3, tileMeters: 0.9, textureSizePx: 768 },
+  'birch-bark': { ...base, procedural: 'birch-bark', defaultColor: '#ddd6c8', roughness: 0.85, normalScale: 0.45, aoMapIntensity: 0.5, envMapIntensity: 0.45, tileMeters: 0.9, textureSizePx: 512 },
+  stone: { ...base, procedural: 'stone', defaultColor: '#9a968c', roughness: 0.92, normalScale: 0.75, aoMapIntensity: 0.65, envMapIntensity: 0.35, tileMeters: 1.6, textureSizePx: 768 },
+  granite: { ...base, procedural: 'granite', defaultColor: '#8a9096', roughness: 0.88, normalScale: 0.62, aoMapIntensity: 0.6, envMapIntensity: 0.45, tileMeters: 1.4, textureSizePx: 768 },
+  sandstone: { ...base, procedural: 'sandstone', defaultColor: '#c2a878', roughness: 0.9, normalScale: 0.58, aoMapIntensity: 0.6, envMapIntensity: 0.4, tileMeters: 1.5, textureSizePx: 768 },
+  limestone: { ...base, procedural: 'limestone', defaultColor: '#cfc8b4', roughness: 0.86, normalScale: 0.52, aoMapIntensity: 0.6, envMapIntensity: 0.45, tileMeters: 1.5, textureSizePx: 768 },
+  slate: { ...base, procedural: 'slate', defaultColor: '#5c646c', roughness: 0.82, normalScale: 0.58, aoMapIntensity: 0.6, envMapIntensity: 0.55, tileMeters: 1.2, textureSizePx: 768 },
   // Marmor: Kalkstein-Textur, aber poliert (niedrige Roughness,
   // Clearcoat-Glanz, schwächeres Relief) — Brunnen/Monumente.
-  marble: { ...base, procedural: 'limestone', defaultColor: '#e3ded2', roughness: 0.42, normalScale: 0.22, aoMapIntensity: 0.35, envMapIntensity: 0.85, tileMeters: 1.6, clearcoat: 0.35, clearcoatRoughness: 0.35, textureSizePx: 384 },
-  terracotta: { ...base, procedural: 'plaster', defaultColor: '#b46b4b', roughness: 0.84, normalScale: 0.3, aoMapIntensity: 0.45, envMapIntensity: 0.4, tileMeters: 0.55, textureSizePx: 192 },
+  marble: { ...base, procedural: 'limestone', defaultColor: '#e3ded2', roughness: 0.42, normalScale: 0.26, aoMapIntensity: 0.42, envMapIntensity: 0.85, tileMeters: 1.6, clearcoat: 0.35, clearcoatRoughness: 0.35, textureSizePx: 768 },
+  terracotta: { ...base, procedural: 'plaster', defaultColor: '#b46b4b', roughness: 0.84, normalScale: 0.38, aoMapIntensity: 0.55, envMapIntensity: 0.4, tileMeters: 0.55, textureSizePx: 512 },
   // Glasierte Keramik: eigene feine Sprenkel-Textur + Clearcoat.
-  ceramic: { ...base, procedural: null, ownTexture: 'ceramic', defaultColor: '#e8e2d4', roughness: 0.32, normalScale: 0.16, aoMapIntensity: 0.3, envMapIntensity: 0.9, tileMeters: 0.4, clearcoat: 0.7, clearcoatRoughness: 0.22, textureSizePx: 256 },
+  ceramic: { ...base, procedural: null, ownTexture: 'ceramic', defaultColor: '#e8e2d4', roughness: 0.32, normalScale: 0.22, aoMapIntensity: 0.4, envMapIntensity: 0.9, tileMeters: 0.4, clearcoat: 0.7, clearcoatRoughness: 0.22, textureSizePx: 256 },
   // Stoff: Integration — Paket A liefert jetzt echtes 'fabric'
   // (Leinenbindung); die eigene Webtextur bleibt für Seil/Weide.
-  fabric: { ...base, procedural: 'fabric', defaultColor: '#b8a888', roughness: 0.92, normalScale: 0.5, aoMapIntensity: 0.4, envMapIntensity: 0.35, tileMeters: 0.45, sheen: 0.55, textureSizePx: 384 },
-  leather: { ...base, procedural: 'plaster', defaultColor: '#7a5238', roughness: 0.66, normalScale: 0.28, aoMapIntensity: 0.4, envMapIntensity: 0.55, tileMeters: 0.5, clearcoat: 0.18, clearcoatRoughness: 0.55, textureSizePx: 192 },
-  parchment: { ...base, procedural: null, ownTexture: 'parchment', defaultColor: '#e6d9b8', roughness: 0.88, normalScale: 0.22, aoMapIntensity: 0.35, envMapIntensity: 0.35, tileMeters: 0.6, textureSizePx: 256 },
+  fabric: { ...base, procedural: 'fabric', defaultColor: '#b8a888', roughness: 0.92, normalScale: 0.58, aoMapIntensity: 0.5, envMapIntensity: 0.35, tileMeters: 0.45, sheen: 0.55, textureSizePx: 512 },
+  leather: { ...base, procedural: 'plaster', defaultColor: '#7a5238', roughness: 0.66, normalScale: 0.36, aoMapIntensity: 0.5, envMapIntensity: 0.55, tileMeters: 0.5, clearcoat: 0.18, clearcoatRoughness: 0.55, textureSizePx: 512 },
+  parchment: { ...base, procedural: null, ownTexture: 'parchment', defaultColor: '#e6d9b8', roughness: 0.88, normalScale: 0.3, aoMapIntensity: 0.45, envMapIntensity: 0.35, tileMeters: 0.6, textureSizePx: 256 },
   // Seil/Weide: Webtextur gröber gekachelt (Flechtstruktur).
-  rope: { ...base, procedural: null, ownTexture: 'weave', defaultColor: '#a98f66', roughness: 0.95, normalScale: 0.7, aoMapIntensity: 0.5, envMapIntensity: 0.3, tileMeters: 0.22, textureSizePx: 256 },
-  wicker: { ...base, procedural: null, ownTexture: 'weave', defaultColor: '#b08d5a', roughness: 0.88, normalScale: 0.65, aoMapIntensity: 0.5, envMapIntensity: 0.35, tileMeters: 0.34, textureSizePx: 256 },
-  iron: { ...base, procedural: 'metal', defaultColor: '#3d4045', roughness: 0.52, metalness: 0.85, normalScale: 0.3, aoMapIntensity: 0.45, envMapIntensity: 0.85, tileMeters: 0.7, useAlbedoMap: false, textureSizePx: 256 },
-  steel: { ...base, procedural: 'metal', defaultColor: '#9aa2a8', roughness: 0.34, metalness: 0.92, normalScale: 0.16, aoMapIntensity: 0.35, envMapIntensity: 1.05, tileMeters: 0.7, useAlbedoMap: false, textureSizePx: 256 },
-  brass: { ...base, procedural: 'metal', defaultColor: '#c79a4b', roughness: 0.3, metalness: 0.94, normalScale: 0.18, aoMapIntensity: 0.35, envMapIntensity: 1.2, tileMeters: 0.6, useAlbedoMap: false, textureSizePx: 256 },
-  bronze: { ...base, procedural: 'metal', defaultColor: '#8a6a42', roughness: 0.46, metalness: 0.9, normalScale: 0.26, aoMapIntensity: 0.45, envMapIntensity: 0.95, tileMeters: 0.7, useAlbedoMap: false, textureSizePx: 256 },
-  copper: { ...base, procedural: 'metal', defaultColor: '#b0704a', roughness: 0.38, metalness: 0.92, normalScale: 0.2, aoMapIntensity: 0.4, envMapIntensity: 1.1, tileMeters: 0.6, useAlbedoMap: false, textureSizePx: 256 },
-  gold: { ...base, procedural: 'metal', defaultColor: '#d9a84e', roughness: 0.28, metalness: 0.95, normalScale: 0.14, aoMapIntensity: 0.3, envMapIntensity: 1.25, tileMeters: 0.5, useAlbedoMap: false, textureSizePx: 256 },
+  rope: { ...base, procedural: null, ownTexture: 'weave', defaultColor: '#a98f66', roughness: 0.95, normalScale: 0.7, aoMapIntensity: 0.6, envMapIntensity: 0.3, tileMeters: 0.22, textureSizePx: 256 },
+  wicker: { ...base, procedural: null, ownTexture: 'weave', defaultColor: '#b08d5a', roughness: 0.88, normalScale: 0.65, aoMapIntensity: 0.6, envMapIntensity: 0.35, tileMeters: 0.34, textureSizePx: 256 },
+  iron: { ...base, procedural: 'metal', defaultColor: '#3d4045', roughness: 0.52, metalness: 0.85, normalScale: 0.3, aoMapIntensity: 0.5, envMapIntensity: 0.85, tileMeters: 0.7, useAlbedoMap: false, textureSizePx: 512 },
+  steel: { ...base, procedural: 'metal', defaultColor: '#9aa2a8', roughness: 0.34, metalness: 0.92, normalScale: 0.16, aoMapIntensity: 0.42, envMapIntensity: 1.05, tileMeters: 0.7, useAlbedoMap: false, textureSizePx: 512 },
+  brass: { ...base, procedural: 'metal', defaultColor: '#c79a4b', roughness: 0.3, metalness: 0.94, normalScale: 0.18, aoMapIntensity: 0.42, envMapIntensity: 1.2, tileMeters: 0.6, useAlbedoMap: false, textureSizePx: 512 },
+  bronze: { ...base, procedural: 'metal', defaultColor: '#8a6a42', roughness: 0.46, metalness: 0.9, normalScale: 0.26, aoMapIntensity: 0.5, envMapIntensity: 0.95, tileMeters: 0.7, useAlbedoMap: false, textureSizePx: 512 },
+  copper: { ...base, procedural: 'metal', defaultColor: '#b0704a', roughness: 0.38, metalness: 0.92, normalScale: 0.2, aoMapIntensity: 0.48, envMapIntensity: 1.1, tileMeters: 0.6, useAlbedoMap: false, textureSizePx: 512 },
+  gold: { ...base, procedural: 'metal', defaultColor: '#d9a84e', roughness: 0.28, metalness: 0.95, normalScale: 0.14, aoMapIntensity: 0.38, envMapIntensity: 1.25, tileMeters: 0.5, useAlbedoMap: false, textureSizePx: 512 },
   glass: { ...base, procedural: null, defaultColor: '#cfe4ea', roughness: 0.06, normalScale: 0, aoMapIntensity: 0, envMapIntensity: 1.6, tileMeters: 1, clearcoat: 1, clearcoatRoughness: 0.08, useAlbedoMap: false, textureSizePx: 0 },
   'lantern-glass': { ...base, procedural: null, defaultColor: '#ffd9a0', roughness: 0.18, normalScale: 0, aoMapIntensity: 0, envMapIntensity: 0.9, tileMeters: 1, clearcoat: 0.6, clearcoatRoughness: 0.25, useAlbedoMap: false, textureSizePx: 0 },
   crystal: { ...base, procedural: null, defaultColor: '#a8d8e8', roughness: 0.12, normalScale: 0, aoMapIntensity: 0, envMapIntensity: 1.7, tileMeters: 1, clearcoat: 0.8, clearcoatRoughness: 0.15, useAlbedoMap: false, textureSizePx: 0 },
-  moss: { ...base, procedural: 'moss', defaultColor: '#5d7d45', roughness: 0.96, normalScale: 0.55, aoMapIntensity: 0.55, envMapIntensity: 0.28, tileMeters: 0.8, textureSizePx: 256 },
-  earth: { ...base, procedural: 'earth', defaultColor: '#6b5138', roughness: 0.97, normalScale: 0.6, aoMapIntensity: 0.55, envMapIntensity: 0.28, tileMeters: 1.0, textureSizePx: 384 },
-  shingle: { ...base, procedural: 'shingle', defaultColor: '#8a6a52', roughness: 0.88, normalScale: 0.55, aoMapIntensity: 0.5, envMapIntensity: 0.35, tileMeters: 1.2, textureSizePx: 256 },
-  foliage: { ...base, procedural: 'foliage', defaultColor: '#5d8a4e', roughness: 0.85, normalScale: 0.4, aoMapIntensity: 0.45, envMapIntensity: 0.4, tileMeters: 0.9, sheen: 0.25, textureSizePx: 256 },
+  moss: { ...base, procedural: 'moss', defaultColor: '#5d7d45', roughness: 0.96, normalScale: 0.65, aoMapIntensity: 0.65, envMapIntensity: 0.28, tileMeters: 0.8, textureSizePx: 1024 },
+  earth: { ...base, procedural: 'earth', defaultColor: '#6b5138', roughness: 0.97, normalScale: 0.68, aoMapIntensity: 0.65, envMapIntensity: 0.28, tileMeters: 1.0, textureSizePx: 1024 },
+  shingle: { ...base, procedural: 'shingle', defaultColor: '#8a6a52', roughness: 0.88, normalScale: 0.62, aoMapIntensity: 0.6, envMapIntensity: 0.35, tileMeters: 1.2, textureSizePx: 512 },
+  foliage: { ...base, procedural: 'foliage', defaultColor: '#5d8a4e', roughness: 0.85, normalScale: 0.48, aoMapIntensity: 0.55, envMapIntensity: 0.4, tileMeters: 0.9, sheen: 0.25, textureSizePx: 768 },
 };
 
 /* ------------------------------------------------------------------ */

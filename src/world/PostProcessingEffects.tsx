@@ -7,6 +7,11 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+import {
+  resolveComposerPixelRatio,
+  resolvePostAntialias,
+} from '../core/graphics';
 import { useGameStore } from '../state/useGameStore';
 import {
   getAtmosphereElapsedSec,
@@ -37,6 +42,7 @@ const COLOR_GRADE_SHADER = {
     uSaturation: { value: 1 },
     uWarmth: { value: 0 },
     uContrast: { value: 1 },
+    uContrastPivot: { value: 0.5 },
     uAspect: { value: 1 },
   },
   vertexShader: /* glsl */ `
@@ -52,6 +58,7 @@ const COLOR_GRADE_SHADER = {
     uniform float uSaturation;
     uniform float uWarmth;
     uniform float uContrast;
+    uniform float uContrastPivot;
     uniform float uAspect;
     varying vec2 vUv;
 
@@ -61,7 +68,10 @@ const COLOR_GRADE_SHADER = {
 
       float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
       color = mix(vec3(luma), color, uSaturation);
-      color = (color - 0.5) * uContrast + 0.5;
+      // Pivot unter 0,5 in der Nacht: Kontrast vertieft dann die
+      // Schatten weniger stark, Materialdetails im Dunkeln bleiben
+      // lesbar statt zu grauem Matsch zu zerfallen (colorGrading).
+      color = (color - uContrastPivot) * uContrast + uContrastPivot;
 
       // Wärme als kleine Kanalverstärkung (max. ca. +/-4 %); der
       // Rot-Kanal darf helle Flächen nicht ins Clipping drücken.
@@ -98,6 +108,7 @@ function applyColorGradeParams(
   gradePass.uniforms.uSaturation.value = params.saturation;
   gradePass.uniforms.uWarmth.value = params.warmth;
   gradePass.uniforms.uContrast.value = params.contrast;
+  gradePass.uniforms.uContrastPivot.value = params.contrastPivot;
 }
 
 function currentColorGradeTarget(): ColorGradeParams {
@@ -119,6 +130,7 @@ const gradeTargetScratch: ColorGradeParams = {
   saturation: 1,
   warmth: 0,
   contrast: 1,
+  contrastPivot: 0.5,
 };
 
 function writeCurrentColorGradeTarget(out: ColorGradeParams): void {
@@ -137,8 +149,17 @@ function writeCurrentColorGradeTarget(out: ColorGradeParams): void {
 interface PostProcessingEffectsProps {
   enabled: boolean;
   isMobile: boolean;
+  /**
+   * Bloom + Farbgrading aktiv. `false` = AA-only-Composer (nur
+   * RenderPass + ggf. SMAA + OutputPass): für den Fall, dass in
+   * derselben Sitzung auf „Sparsam" umgeschaltet wurde und der
+   * Canvas ohne MSAA erstellt wurde (GardenCanvas).
+   */
+  bloom?: boolean;
   /** MSAA-Samples des Render-Targets (Qualitätsprofil, core/graphics). */
   samples?: number;
+  /** SMAA zusätzlich zum MSAA (Qualitätsprofil, nur high). */
+  smaa?: boolean;
   /** Composer-Auflösungsskalierung (Qualitätsprofil). */
   resolutionScale?: number;
 }
@@ -147,18 +168,26 @@ interface PostProcessingEffectsProps {
  * Thresholded HDR Bloom pass for lanterns, fairy lights, stars, and crystal/diamond glow,
  * followed by OutputPass and a subtle color-grading ShaderPass (vignette,
  * saturation, warmth, contrast per time of day / weather, colorGrading.ts).
- * Skipped automatically on software GL or low-quality setting to keep mobile framerates smooth.
+ * Skipped on software GL; in low quality it only runs as AA-only
+ * composer when the canvas was created without MSAA (GardenCanvas).
  *
  * Antialiasing: the scene is rendered into this composer's render
- * target, so MSAA must come from the target's `samples` (2 on desktop,
- * 0 on mobile), not from the canvas — canvas AA would only affect the
- * final fullscreen quad. GardenCanvas therefore disables canvas AA
- * when Bloom is active at startup. See docs/performance.md.
+ * target, so MSAA must come from the target's `samples`, not from
+ * the canvas — canvas AA would only affect the final fullscreen
+ * quad. GardenCanvas therefore disables canvas AA when Bloom is
+ * active at startup. Sample counts come from the quality profile
+ * (high: MSAA 4 + SMAA, medium/Android: MSAA 2, low AA-only:
+ * MSAA 2); if the GPU supports fewer samples than the profile
+ * asks for, SMAA takes over as fallback (resolvePostAntialias).
+ * SMAA runs in linear space before the OutputPass, after Bloom so
+ * glow edges are smoothed too. See docs/performance.md.
  */
 export function PostProcessingEffects({
   enabled,
   isMobile,
+  bloom = true,
   samples,
+  smaa,
   resolutionScale,
 }: PostProcessingEffectsProps) {
   const { gl, scene, camera, size } = useThree();
@@ -171,16 +200,45 @@ export function PostProcessingEffects({
     const rendererSize = gl.getSize(new THREE.Vector2());
     const w = Math.max(2, rendererSize.x || 800);
     const h = Math.max(2, rendererSize.y || 600);
-    const scale = resolutionScale ?? (isMobile ? 0.72 : 1);
-    const width = Math.max(2, Math.floor(w * scale));
-    const height = Math.max(2, Math.floor(h * scale));
+    const scale = resolutionScale ?? 1;
+    // Die Auflösungsskalierung muss in die PixelRatio des Composers
+    // eingehen: Früher stand sie nur in der Startgröße des Render-
+    // Targets und wurde sofort von setPixelRatio/setSize
+    // überschrieben – wirkungslos (Mobil renderte faktisch mit
+    // Skalierung 1, dafür aber ohne jedes AA).
+    const pixelRatio = resolveComposerPixelRatio(
+      gl.getPixelRatio(),
+      isMobile,
+      scale,
+    );
+    const width = Math.max(2, Math.floor(w * pixelRatio));
+    const height = Math.max(2, Math.floor(h * pixelRatio));
+
+    // GPU-Sample-Maximum für den AA-Plan (MSAA-Klemmung/SMAA-
+    // Fallback). Schlägt die Abfrage fehl, gilt 0 → SMAA.
+    let maxSamples: number;
+    try {
+      const context = gl.getContext();
+      // three.js rendert nur noch WebGL2; MAX_SAMPLES existiert
+      // nur dort, der Guard hält den Fallback (SMAA) offen.
+      maxSamples =
+        'MAX_SAMPLES' in context
+          ? Number(context.getParameter(context.MAX_SAMPLES)) || 0
+          : 0;
+    } catch {
+      maxSamples = 0;
+    }
+    const antialias = resolvePostAntialias(
+      { postSamples: samples ?? 2, postSmaa: smaa ?? false },
+      maxSamples,
+    );
 
     const renderTarget = new THREE.WebGLRenderTarget(width, height, {
       type: THREE.HalfFloatType,
-      samples: samples ?? (isMobile ? 0 : 2),
+      samples: antialias.msaaSamples,
     });
     const composer = new EffectComposer(gl, renderTarget);
-    composer.setPixelRatio(Math.min(gl.getPixelRatio(), isMobile ? 1.25 : 1.75));
+    composer.setPixelRatio(pixelRatio);
     composer.setSize(w, h);
 
     const renderPass = new RenderPass(scene, camera);
@@ -197,25 +255,40 @@ export function PostProcessingEffects({
       BLOOM_DEFAULT.threshold,
     );
     const outputPass = new OutputPass();
-    const gradePass = new ShaderPass(COLOR_GRADE_SHADER);
+    const smaaPass = antialias.smaa ? new SMAAPass() : null;
+    // Im AA-only-Modus (bloom=false) kein Grading: „Sparsam" soll
+    // günstig bleiben, der Composer liefert dort nur das AA, das
+    // der ohne MSAA erstellte Canvas nicht mehr liefern kann.
+    const gradePass = bloom ? new ShaderPass(COLOR_GRADE_SHADER) : null;
     // Start direkt auf dem aktuellen Zielwert, damit das Grading beim
     // Mounten nicht sichtbar einfadet; Wechsel danach dämpft useFrame.
     const gradeParams = currentColorGradeTarget();
-    applyColorGradeParams(gradePass, gradeParams);
-    gradePass.uniforms.uAspect.value =
-      size.height > 0 ? size.width / size.height : 1;
+    if (gradePass) {
+      applyColorGradeParams(gradePass, gradeParams);
+      gradePass.uniforms.uAspect.value =
+        size.height > 0 ? size.width / size.height : 1;
+    }
 
     composer.addPass(renderPass);
-    composer.addPass(bloomPass);
+    if (bloom) composer.addPass(bloomPass);
+    if (smaaPass) composer.addPass(smaaPass);
     composer.addPass(outputPass);
-    composer.addPass(gradePass);
+    if (gradePass) composer.addPass(gradePass);
 
-    return { composer, bloomPass, outputPass, gradePass, gradeParams, renderTarget };
+    return {
+      composer,
+      bloomPass,
+      smaaPass,
+      outputPass,
+      gradePass,
+      gradeParams,
+      renderTarget,
+    };
     // `size` only seeds the initial bloom resolution; the resize effect
     // below keeps it in sync, so recreating the composer on resize (by
     // depending on `size`) would be wasteful.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, gl, scene, camera, isMobile, samples, resolutionScale]);
+  }, [enabled, gl, scene, camera, isMobile, bloom, samples, smaa, resolutionScale]);
 
   useEffect(() => {
     if (!composerBundle) return;
@@ -224,24 +297,37 @@ export function PostProcessingEffects({
     // Composer-Render-Target auf der Start-PixelRatio und die
     // Absenkung würde im Bloom-Pfad die Szene gar nicht entlasten.
     composerBundle.composer.setPixelRatio(
-      Math.min(viewportDpr, isMobile ? 1.25 : 1.75),
+      resolveComposerPixelRatio(
+        viewportDpr,
+        isMobile,
+        resolutionScale ?? 1,
+      ),
     );
     composerBundle.composer.setSize(size.width, size.height);
     composerBundle.bloomPass.resolution.set(
       Math.max(2, Math.floor(size.width * 0.5)),
       Math.max(2, Math.floor(size.height * 0.5)),
     );
-    composerBundle.gradePass.uniforms.uAspect.value =
-      size.height > 0 ? size.width / size.height : 1;
-  }, [composerBundle, size.width, size.height, viewportDpr, isMobile]);
+    if (composerBundle.gradePass) {
+      composerBundle.gradePass.uniforms.uAspect.value =
+        size.height > 0 ? size.width / size.height : 1;
+    }
+  }, [
+    composerBundle,
+    size.width,
+    size.height,
+    viewportDpr,
+    isMobile,
+    resolutionScale,
+  ]);
 
   useEffect(() => {
     if (!composerBundle) return;
-    const bloom =
+    const calibration =
       currentArea === 'star-garden' ? BLOOM_STAR_GARDEN : BLOOM_DEFAULT;
-    composerBundle.bloomPass.strength = bloom.strength;
-    composerBundle.bloomPass.radius = bloom.radius;
-    composerBundle.bloomPass.threshold = bloom.threshold;
+    composerBundle.bloomPass.strength = calibration.strength;
+    composerBundle.bloomPass.radius = calibration.radius;
+    composerBundle.bloomPass.threshold = calibration.threshold;
   }, [composerBundle, currentArea]);
 
   useEffect(() => {
@@ -253,8 +339,9 @@ export function PostProcessingEffects({
       // be disposed separately. RenderPass owns no GPU resources.
       composerBundle.composer.dispose();
       composerBundle.bloomPass.dispose();
+      composerBundle.smaaPass?.dispose();
       composerBundle.outputPass.dispose();
-      composerBundle.gradePass.dispose();
+      composerBundle.gradePass?.dispose();
     };
   }, [composerBundle]);
 
@@ -263,16 +350,21 @@ export function PostProcessingEffects({
       // Grading-Ziel aus effektiver Tageszeit/Wetter (inkl. Foto-
       // Overrides) exponentiell annähern, damit Auto-Zyklus-Wechsel
       // weich überblenden statt zu springen.
-      const delta = Math.min(rawDelta, 0.1);
-      const blend = 1 - Math.exp(-delta * 1.8);
-      writeCurrentColorGradeTarget(gradeTargetScratch);
-      lerpColorGradeParamsInto(
-        composerBundle.gradeParams,
-        gradeTargetScratch,
-        blend,
-        composerBundle.gradeParams,
-      );
-      applyColorGradeParams(composerBundle.gradePass, composerBundle.gradeParams);
+      if (composerBundle.gradePass) {
+        const delta = Math.min(rawDelta, 0.1);
+        const blend = 1 - Math.exp(-delta * 1.8);
+        writeCurrentColorGradeTarget(gradeTargetScratch);
+        lerpColorGradeParamsInto(
+          composerBundle.gradeParams,
+          gradeTargetScratch,
+          blend,
+          composerBundle.gradeParams,
+        );
+        applyColorGradeParams(
+          composerBundle.gradePass,
+          composerBundle.gradeParams,
+        );
+      }
       composerBundle.composer.render();
     } else {
       // A useFrame subscriber with priority > 0 disables R3F's

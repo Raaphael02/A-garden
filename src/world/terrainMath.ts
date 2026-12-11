@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { AreaId } from '../storage/saveSchema';
+import { groundFbm } from './groundScatter';
 import {
   WATER_LEVEL_SPRING_SCALE,
   getCurrentWaterLevelOffset,
@@ -788,8 +789,56 @@ const _colorLush = new THREE.Color('#7fa95e');
 const _colorSunlit = new THREE.Color('#9bc071');
 const _colorCoolSage = new THREE.Color('#6b935b');
 const _colorShoreEarth = new THREE.Color('#7a7d58');
-const _colorPondBed = new THREE.Color('#5a5b47');
+const _colorPondBed = new THREE.Color('#64654f');
 const _colorDistantHill = new THREE.Color('#7e9f76');
+
+/**
+ * Aperiodisches Flecken-Feld für die Boden-Vertexfarben (Paket D).
+ *
+ * Vorher: `sin(x*0,31+0,4) * cos(z*0,27-0,3)` – exakt dieselbe
+ * Formel in allen 9 Welten, ein perfektes Schachbrett mit
+ * 20,3 m × 23,3 m Periode. Zusammen mit der Texturkachelung war das
+ * die stärkste sichtbare Wiederholung des Bodens. Jetzt: rotiertes,
+ * domänen-verzerrtes FBM mit eigenem Seed/Maßstab je Welt; die
+ * Fleckengröße ist inkommensurabel zu Kachel- und Makro-Maß.
+ */
+const GROUND_PATCH_PARAMS: Record<
+  AreaId,
+  { seed: number; scaleMeters: number; rotation: number }
+> = {
+  'first-meadow': { seed: 0x1a2b, scaleMeters: 11.7, rotation: 0.41 },
+  'memory-forest': { seed: 0x2c3d, scaleMeters: 9.1, rotation: -0.73 },
+  'evening-field': { seed: 0x3e4f, scaleMeters: 13.9, rotation: 1.02 },
+  treehouse: { seed: 0x4f50, scaleMeters: 8.3, rotation: -0.28 },
+  'star-garden': { seed: 0x5061, scaleMeters: 15.1, rotation: 0.87 },
+  greenhouse: { seed: 0x6172, scaleMeters: 7.7, rotation: -1.14 },
+  'secret-grove': { seed: 0x7283, scaleMeters: 10.3, rotation: 0.19 },
+  'sunlit-glade': { seed: 0x8394, scaleMeters: 12.3, rotation: -0.59 },
+  'whispering-brook': { seed: 0x94a5, scaleMeters: 9.7, rotation: 1.27 },
+};
+
+/** Fleckenwert 0..1 (Mittel ~0,5) für die Boden-Grundfarbe einer Welt. */
+export function groundPatchNoise(areaId: AreaId, x: number, z: number): number {
+  const params = GROUND_PATCH_PARAMS[areaId] ?? GROUND_PATCH_PARAMS['first-meadow'];
+  const cos = Math.cos(params.rotation);
+  const sin = Math.sin(params.rotation);
+  const rx = x * cos - z * sin;
+  const rz = x * sin + z * cos;
+  const inv = 1 / params.scaleMeters;
+  const warpX =
+    (groundFbm(rx * inv * 0.47 + 23.1, rz * inv * 0.47 - 9.4, params.seed ^ 0x77aa, 2) - 0.5) *
+    params.scaleMeters *
+    0.34;
+  const warpZ =
+    (groundFbm(rx * inv * 0.47 - 14.6, rz * inv * 0.47 + 18.2, params.seed ^ 0x33cc, 2) - 0.5) *
+    params.scaleMeters *
+    0.34;
+  const n =
+    groundFbm((rx + warpX) * inv, (rz + warpZ) * inv, params.seed, 3) * 0.72 +
+    groundFbm((rx - warpZ) * inv * 0.41, (rz + warpX) * inv * 0.41, params.seed ^ 0x55e1, 2) *
+      0.28;
+  return Math.min(1, Math.max(0, (n - 0.5) * 1.55 + 0.5));
+}
 
 /**
  * Computes natural vertex tinting for the First Meadow based on elevation,
@@ -804,10 +853,10 @@ function getFirstMeadowVertexColor(
   const distFromOrigin = Math.hypot(x, z);
   const pondNormDist = getNormalizedPondDistance(x, z);
 
-  // Organic sun/shade variation across the grass
-  const patchWave =
-    Math.sin(x * 0.31 + 0.4) * Math.cos(z * 0.27 - 0.3) * 0.5 + 0.5;
-  target.copy(_colorLush).lerp(_colorSunlit, patchWave * 0.65);
+  // Aperiodische Sonnen-/Schattenflecken (groundPatchNoise statt
+  // Sinus-Schachbrett); etwas stärkerer Kontrast für schwaches Licht.
+  const patchWave = groundPatchNoise('first-meadow', x, z);
+  target.copy(_colorLush).lerp(_colorSunlit, patchWave * 0.72);
 
   // Subtle cooler sage in lower folds
   const coolMix = smoothstep(0.15, -0.18, height) * 0.45;
@@ -832,13 +881,13 @@ function getFirstMeadowVertexColor(
   return target;
 }
 
-const _forestMoss = new THREE.Color('#5a864e');
-const _forestShade = new THREE.Color('#476b43');
+const _forestMoss = new THREE.Color('#608e54');
+const _forestShade = new THREE.Color('#4e7449');
 const _eveningMeadow = new THREE.Color('#8daa5e');
 const _eveningGold = new THREE.Color('#b6b267');
 const _eveningHeather = new THREE.Color('#8e8496');
-const _starSage = new THREE.Color('#5b7a6b');
-const _starSlate = new THREE.Color('#4c6066');
+const _starSage = new THREE.Color('#628473');
+const _starSlate = new THREE.Color('#546a70');
 const _greenhouseGrass = new THREE.Color('#7ca362');
 const _greenhouseLoam = new THREE.Color('#6f5e4b');
 const _treehouseGold = new THREE.Color('#95ae5d');
@@ -851,7 +900,7 @@ const _gladeSunGold = new THREE.Color('#9ec16a');
 const _gladeBirchMeadow = new THREE.Color('#78a65a');
 const _brookMossBank = new THREE.Color('#5d8e5b');
 const _brookPebbleBed = new THREE.Color('#686d60');
-const _brookValleyGreen = new THREE.Color('#4e774a');
+const _brookValleyGreen = new THREE.Color('#558052');
 
 export function getAreaHeight(areaId: AreaId, x: number, z: number): number {
   if (areaId === 'first-meadow') {
@@ -1361,7 +1410,7 @@ export function getAreaVertexColor(
   }
 
   const dist = Math.hypot(x, z);
-  const patch = Math.sin(x * 0.31 + 0.4) * Math.cos(z * 0.27 - 0.3) * 0.5 + 0.5;
+  const patch = groundPatchNoise(areaId, x, z);
 
   if (areaId === 'memory-forest') {
     target.copy(_forestMoss).lerp(_forestShade, patch * 0.55);

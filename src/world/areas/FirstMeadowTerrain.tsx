@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { useThree, type ThreeEvent } from '@react-three/fiber';
+import { type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getDecorationInventoryKey } from '../../editor/decorationCatalog';
 import { getSeedInventoryKey } from '../../growth/starterGarden';
@@ -35,7 +35,6 @@ export function FirstMeadowTerrain({
 }: {
   hoverTargetRef: React.MutableRefObject<PlantingHoverTarget>;
 }) {
-  const { gl } = useThree();
   const currentArea = useGameStore((state) => state.currentArea);
   const lastMoveTsRef = useRef(0);
 
@@ -78,18 +77,14 @@ export function FirstMeadowTerrain({
   const groundProfile = getAreaGroundProfile(currentArea);
   const groundTex = useMemo(() => {
     const repeat = groundTextureRepeat(groundProfile, FIRST_MEADOW_SIZE);
-    const set = getProceduralTextureSet(
-      groundProfile.textureKind,
-      repeat,
-      repeat,
-    );
-    const maxAniso = Math.min(8, gl.capabilities.getMaxAnisotropy());
-    set.map.anisotropy = maxAniso;
-    set.normalMap.anisotropy = maxAniso;
-    set.roughnessMap.anisotropy = maxAniso;
-    set.aoMap.anisotropy = maxAniso;
-    return set;
-  }, [gl, groundProfile]);
+    // Anisotropie/Filter kommen aus dem Textur-System (Paket C:
+    // 16/8/4 je Stufe, Three klemmt auf die Geräte-Capability).
+    // Kein lokaler Override mehr: Der alte Cap auf 8 hat die
+    // Boden-Schärfe im flachen Winkel begrenzt und durch abweichende
+    // Sampling-Parameter einen zweiten GPU-Upload derselben Textur
+    // erzeugt.
+    return getProceduralTextureSet(groundProfile.textureKind, repeat, repeat);
+  }, [groundProfile]);
 
   const normalScale = useMemo(
     () =>
@@ -126,7 +121,7 @@ export function FirstMeadowTerrain({
           chunks.fragmentRoughness,
         );
     };
-    mat.customProgramCacheKey = () => `garden-terrain-micro-v3-${currentArea}`;
+    mat.customProgramCacheKey = () => `garden-terrain-micro-v4-${currentArea}`;
     return mat;
   }, [groundTex, normalScale, groundProfile, currentArea]);
 
