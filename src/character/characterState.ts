@@ -75,6 +75,10 @@ function getAreaSpawnPoint(
 
   let x = 0.25;
   let z = 3.4;
+  if (areaId === 'first-meadow') {
+    // (0,25|3,4) lag im Collider der Vogelbad-Laterne (0,45|3,15).
+    z = 4.15;
+  }
   if (areaId === 'star-garden') {
     x = 0.0;
     z = 3.6;

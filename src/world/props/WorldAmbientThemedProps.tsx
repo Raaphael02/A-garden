@@ -173,16 +173,25 @@ function InstancedAreaTufts({ areaId }: { areaId: AreaId }) {
 
 export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
   const detailTier = useMemo(() => currentArchitectureDetailTier(), []);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  const rockGeo = useMemo(() => createOrganicBoulderGeometry(513), []);
+  const stoneTex = useMemo(() => getProceduralTextureSet('slate', 1, 1), []);
+  const rockGeos = useMemo(
+    () =>
+      [513, 521.4, 529.8, 538.2].map((seed, idx) =>
+        createOrganicBoulderGeometry(seed, 0.44, 3, {
+          kind: 'slate',
+          archetype: (['shard', 'blocky', 'tooth', 'slab'] as const)[idx],
+        }),
+      ),
+    [],
+  );
   const crystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.11, 0.36), []);
 
   useEffect(() => {
     return () => {
-      rockGeo.dispose();
+      rockGeos.forEach((geo) => geo.dispose());
       crystalGeo.dispose();
     };
-  }, [rockGeo, crystalGeo]);
+  }, [rockGeos, crystalGeo]);
 
   return (
     <group>
@@ -344,8 +353,8 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
             [2.2, 7.6],
           ].map(([cx, cz], idx) => (
             <group key={idx} position={[cx, getAreaHeight('star-garden', cx, cz), cz]}>
-              <mesh geometry={rockGeo} scale={[0.7, 0.45, 0.7]} position={[0, 0.12, 0]} castShadow>
-                <meshStandardMaterial color="#566575" map={stoneTex.map} roughness={0.88} />
+              <mesh geometry={rockGeos[idx]} scale={[0.7, 0.45, 0.7]} position={[0, 0.12, 0]} castShadow>
+                <meshStandardMaterial vertexColors color="#7d8b9a" map={stoneTex.map} roughness={0.88} />
               </mesh>
               <mesh position={[0.06, 0.36, 0]} geometry={crystalGeo}>
                 <meshPhysicalMaterial

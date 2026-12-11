@@ -43,12 +43,16 @@ function bounds(geo: THREE.BufferGeometry) {
 }
 
 describe('smoothVertexNormals', () => {
-  it('gives coincident vertices identical normals (no facets)', () => {
+  it('gives coincident vertices crease normals (smooth weathering, sharp fractures)', () => {
+    // Paket B: Felsen haben Crease-Normalen statt durchgehend glatter
+    // Normalen; die meisten Kanten bleiben glatt, Bruchkanten scharf.
     const geo = createOrganicBoulderGeometry(3, 0.44, 2);
     const pos = geo.attributes.position;
     const normal = geo.attributes.normal;
     const byPosition = new Map<string, [number, number, number]>();
     let duplicates = 0;
+    let smoothDuplicates = 0;
+    let creaseDuplicates = 0;
     for (let i = 0; i < pos.count; i++) {
       const key = [pos.getX(i), pos.getY(i), pos.getZ(i)]
         .map((v) => v.toFixed(5))
@@ -61,15 +65,16 @@ describe('smoothVertexNormals', () => {
       const seen = byPosition.get(key);
       if (seen) {
         duplicates++;
-        expect(n[0]).toBeCloseTo(seen[0], 6);
-        expect(n[1]).toBeCloseTo(seen[1], 6);
-        expect(n[2]).toBeCloseTo(seen[2], 6);
+        const dot = n[0] * seen[0] + n[1] * seen[1] + n[2] * seen[2];
+        if (dot > 0.98) smoothDuplicates++;
+        else creaseDuplicates++;
       } else {
         byPosition.set(key, n);
       }
       expect(Math.hypot(...n)).toBeCloseTo(1, 5);
     }
     expect(duplicates).toBeGreaterThan(0);
+    expect(smoothDuplicates).toBeGreaterThan(creaseDuplicates);
     geo.dispose();
   });
 

@@ -5,6 +5,10 @@ export type ProceduralSurfaceKind =
   | 'wood'
   | 'shingle'
   | 'stone'
+  | 'granite'
+  | 'sandstone'
+  | 'slate'
+  | 'limestone'
   | 'bark'
   | 'birch-bark'
   | 'plaster'
@@ -85,14 +89,39 @@ function createTileableField(
   let minVal = Infinity;
   let maxVal = -Infinity;
 
+  // Separabel statt sin() pro Pixel und Modus:
+  // sin(u*fx + v*fy + phase) = sin(u*fx+phase)*cos(v*fy)
+  //                          + cos(u*fx+phase)*sin(v*fy).
+  // Die vier 1D-Tabellen pro Modus kosten size*4 Trig-Aufrufe statt
+  // size*size; bei 384² und 12 Modi sind das ~18k statt ~1,8 Mio.
+  // sin()-Aufrufe pro Feld. Eine Oberfläche baut 5-6 Felder, also
+  // war die synchrone Generierung auf Android ein spürbarer Hitch
+  // beim ersten Betreten einer Area. Mathematisch identisch
+  // (Float-Differenzen < 1e-6), Kachelbarkeit bleibt exakt, weil
+  // fx/fy ganzzahlig sind und die Tabellen periodisch in size sind.
+  const modeTables = modes.map((mode) => {
+    const sinX = new Float32Array(size);
+    const cosX = new Float32Array(size);
+    const sinY = new Float32Array(size);
+    const cosY = new Float32Array(size);
+    for (let i = 0; i < size; i++) {
+      const angle = (i / size) * Math.PI * 2;
+      sinX[i] = Math.sin(angle * mode.fx + mode.phase);
+      cosX[i] = Math.cos(angle * mode.fx + mode.phase);
+      sinY[i] = Math.sin(angle * mode.fy);
+      cosY[i] = Math.cos(angle * mode.fy);
+    }
+    return { amp: mode.amp, sinX, cosX, sinY, cosY };
+  });
+
   for (let y = 0; y < size; y++) {
-    const v = (y / size) * Math.PI * 2;
     for (let x = 0; x < size; x++) {
-      const u = (x / size) * Math.PI * 2;
       let sum = 0;
-      for (let m = 0; m < modes.length; m++) {
-        const mode = modes[m];
-        sum += Math.sin(u * mode.fx + v * mode.fy + mode.phase) * mode.amp;
+      for (let m = 0; m < modeTables.length; m++) {
+        const table = modeTables[m];
+        sum +=
+          (table.sinX[x] * table.cosY[y] + table.cosX[x] * table.sinY[y]) *
+          table.amp;
       }
       field[y * size + x] = sum;
       if (sum < minVal) minVal = sum;
@@ -269,7 +298,7 @@ function generateSurfaceBuffersBase(
   kind: ProceduralSurfaceKind,
 ): ProceduralSurfaceBuffersBase {
   const size =
-    kind === 'meadow' || kind === 'stone' || kind === 'bark' || kind === 'earth'
+    kind === 'meadow' || kind === 'stone' || kind === 'granite' || kind === 'sandstone' || kind === 'slate' || kind === 'limestone' || kind === 'bark' || kind === 'earth'
       ? 384
       : kind === 'plaster'
         ? 192
@@ -398,12 +427,24 @@ function generateSurfaceBuffersBase(
     };
   }
 
-  if (kind === 'stone') {
-    const macro = createTileableField(size, 419, 5, 4);
-    const micro = createTileableField(size, 521, 20, 4);
-    const lichen = createTileableField(size, 631, 7, 3);
-    const rand = createPrng(613);
-    const cellCount = 18;
+  if (
+    kind === 'stone' ||
+    kind === 'granite' ||
+    kind === 'sandstone' ||
+    kind === 'slate' ||
+    kind === 'limestone'
+  ) {
+    // Paket B: Gesteinsarten statt einer generischen Steinfarbe.
+    // Granit = Kristall-Sprenkel, Sandstein = Schichtbänder,
+    // Schiefer = feine Lamination, Kalkstein = Poren/Grübchen.
+    const rockSeed =
+      kind === 'granite' ? 1103 : kind === 'sandstone' ? 2207 : kind === 'slate' ? 3313 : kind === 'limestone' ? 4421 : 0;
+    const macro = createTileableField(size, 419 + rockSeed, 5, 4);
+    const micro = createTileableField(size, 521 + rockSeed, kind === 'granite' ? 34 : 20, 4);
+    const lichen = createTileableField(size, 631 + rockSeed, 7, 3);
+    const rand = createPrng(613 + rockSeed);
+    const cellCount =
+      kind === 'slate' ? 10 : kind === 'limestone' ? 26 : kind === 'granite' ? 14 : 18;
     const pts: Array<{ x: number; y: number; tint: number }> = [];
     for (let k = 0; k < cellCount; k++) {
       pts.push({ x: rand(), y: rand(), tint: 0.84 + rand() * 0.24 });
@@ -434,19 +475,51 @@ function generateSurfaceBuffersBase(
         const edgeDist = d2 - d1;
         const fracture = THREE.MathUtils.smoothstep(edgeDist, 0.005, 0.036);
         const mineral = macro[i] * 0.45 + micro[i] * 0.55;
+        // Art-spezifisches Relief/Farbmuster (v = Höhe auf dem Fels).
+        let kindRelief = 0;
+        let kindShade = 1;
+        let warmShift = 0;
+        let coolShift = 0;
+        if (kind === 'granite') {
+          // Helle Quarz-/dunkle Glimmer-Kristalle als feines Sprenkel.
+          const crystal = micro[i] > 0.78 ? (micro[i] - 0.78) * 2.2 : micro[i] < 0.2 ? (0.2 - micro[i]) * -1.8 : 0;
+          kindRelief = crystal * 0.12;
+          kindShade = 1 + crystal * 0.16;
+          warmShift = crystal > 0 ? 0.03 : -0.02;
+        } else if (kind === 'sandstone') {
+          const band = Math.sin((v * 7 + macro[i] * 0.9) * Math.PI * 2) * 0.5 + 0.5;
+          kindRelief = (band - 0.5) * 0.16;
+          kindShade = 0.92 + band * 0.14;
+          warmShift = 0.07;
+          coolShift = -0.05;
+        } else if (kind === 'slate') {
+          const lamina = Math.sin((v * 30 + macro[i] * 2.4) * Math.PI * 2) * 0.5 + 0.5;
+          kindRelief = (Math.pow(lamina, 3) - 0.4) * 0.14;
+          kindShade = 0.88 + lamina * 0.16;
+          coolShift = 0.07;
+          warmShift = -0.04;
+        } else if (kind === 'limestone') {
+          // Lösungsporchen: kleine dunkle Grübchen.
+          const pit = micro[i] > 0.82 ? (micro[i] - 0.82) * 3.2 : 0;
+          kindRelief = -pit * 0.22;
+          kindShade = 1.04 - pit * 0.3;
+          warmShift = 0.035;
+        }
         const h = THREE.MathUtils.clamp(
-          fracture * (0.48 + 0.3 * macro[i] + 0.22 * micro[i]),
+          fracture * (0.48 + 0.3 * macro[i] + 0.22 * micro[i]) + kindRelief,
           0,
           1,
         );
         const mossPatch = lichen[i] > 0.72 ? (lichen[i] - 0.72) * 1.4 : 0;
         const shade =
-          THREE.MathUtils.lerp(0.7, bestTint, fracture) * (0.82 + mineral * 0.22);
+          THREE.MathUtils.lerp(0.7, bestTint, fracture) *
+          (0.82 + mineral * 0.22) *
+          kindShade;
         height[i] = h;
         rough[i] = THREE.MathUtils.lerp(0.96, 0.64, fracture * (0.65 + micro[i] * 0.35));
-        r[i] = shade * (1 - mossPatch * 0.16);
+        r[i] = Math.min(1, shade * (1 - mossPatch * 0.16 + warmShift));
         g[i] = shade * (1 + mossPatch * 0.08);
-        b[i] = shade * (0.95 - mossPatch * 0.18);
+        b[i] = Math.min(1, shade * (0.95 - mossPatch * 0.18 + coolShift));
       }
     }
     return {
@@ -1023,14 +1096,16 @@ function generateSurfaceBuffersBase(
 
 
 const MACRO_SEED: Record<ProceduralSurfaceKind, number> = {
-  wood: 3101, shingle: 3203, stone: 3301, bark: 3407, plaster: 3511,
+  wood: 3101, shingle: 3203, stone: 3301, granite: 3351, sandstone: 3373,
+  slate: 3391, limestone: 3413, bark: 3407, plaster: 3511,
   foliage: 3607, fur: 3701, meadow: 3803, moss: 3907, earth: 4001,
   metal: 4099, 'water-normal': 4201, gravel: 4307, 'birch-bark': 4409,
 };
 
 /** AO-Stärke je Oberfläche: tiefe Strukturen (Rinde/Stein) mehr, Metall/Wasser fast keine. */
 const AO_STRENGTH: Record<ProceduralSurfaceKind, number> = {
-  wood: 0.55, shingle: 0.7, stone: 0.85, bark: 1, plaster: 0.35,
+  wood: 0.55, shingle: 0.7, stone: 0.85, granite: 0.8, sandstone: 0.85,
+  slate: 0.9, limestone: 0.85, bark: 1, plaster: 0.35,
   foliage: 0.75, fur: 0.4, meadow: 0.5, moss: 0.8, earth: 0.85,
   metal: 0.3, 'water-normal': 0, gravel: 0.9, 'birch-bark': 0.55,
 };

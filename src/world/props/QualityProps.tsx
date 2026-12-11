@@ -280,7 +280,7 @@ function composeMatrix(
 
 export function WheelbarrowProp() {
   const slats = useMemo(() => buildWheelbarrowSlats(), []);
-  const soilGeo = useGeo(() => createOrganicPebbleGeometry(59, 0.34));
+  const soilGeo = useGeo(() => createOrganicPebbleGeometry(59, 0.34, 2, { mossAmount: 0 }));
   const fernGeo = useGeo(() => createOrganicFernGeometry(6, 21));
   const shrubGeo = useGeo(() => createOrganicShrubGeometry(23));
   const earthTex = useMemo(() => getProceduralTextureSet('earth', 1, 1), []);

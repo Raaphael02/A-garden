@@ -16,6 +16,10 @@ import {
   getSoftGlowHaloTexture,
 } from '../organicGeometries';
 import {
+  createFlatSlabGeometry,
+  rockKindForArea,
+} from '../rockGeometries';
+import {
   getCrystalTogglePresentation,
   INTERACTIVE_GATHER_SPOTS,
   INTERACTIVE_INSPECTABLES,
@@ -35,6 +39,15 @@ import {
   type InteractiveSeatDef,
 } from './worldInteractionCatalog';
 import { getCurrentWaterLevelOffset } from '../waterLevel';
+import {
+  BrassLanternModel,
+  GatherSpotModel,
+  ShoreBasinModel,
+  StarScrollModel,
+  TeacupModel,
+  WateringCanModel,
+  WickerBasketModel,
+} from './ObjectAuditModels';
 import { getAreaHeight } from '../terrainMath';
 import {
   EASEL_CANVAS,
@@ -86,7 +99,6 @@ import {
 
 const STONE_N = new THREE.Vector2(0.7, 0.7);
 const WOOD_N = new THREE.Vector2(0.5, 0.5);
-const FOLIAGE_N = new THREE.Vector2(0.45, 0.45);
 const BARK_N = new THREE.Vector2(0.75, 0.75);
 const _ventArmUp = new THREE.Vector3(0, 1, 0);
 const _ventArmDir = new THREE.Vector3();
@@ -899,6 +911,14 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
     [],
   );
   const crystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.16, 0.56), []);
+  // Paket B: Runenstein-Platten-Varianten statt Zylinderscheiben
+  const runeSlabGeos = useMemo(
+    () =>
+      [3.7, 8.2, 12.9, 17.4, 22.1].map((seed) =>
+        createFlatSlabGeometry(seed, 0.27, 0.24, 0.1, { kind: 'slate' }),
+      ),
+    [],
+  );
   const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
   const animGroupRef = useRef<THREE.Group>(null);
   const wheelRef = useRef<THREE.Group>(null);
@@ -938,7 +958,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
   );
 
   // Parabolic falling water jet curve feeding upper-forward buckets (+X descending quadrant)
-  const { spoutGeo, spillArcGeo, springJetGeo, springRockGeo } = useMemo(() => {
+  const { spoutGeo, spillArcGeo, springJetGeo, springRockGeos } = useMemo(() => {
     const axleLocalY = 0.62 - y;
     const flumeLipLocalY = 1.64 - y;
     const waterLocalY = -0.18 - y;
@@ -967,7 +987,14 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
       new THREE.Vector3(0.3, headPoolLocalY + 0.02, 1.18),
     ]);
     const springGeo = new THREE.TubeGeometry(springCurve, 16, 0.055, 8, false);
-    const rockGeo = createOrganicBoulderGeometry(41, 0.85);
+    // Paket B: vier unterschiedliche Schieferfelsen statt eines Modells ×4
+    const rockGeos = [41, 47.6, 54.2, 60.9].map((seed, idx) =>
+      createOrganicBoulderGeometry(seed, 0.85, 3, {
+        kind: 'slate',
+        archetype: (['blocky', 'tooth', 'shard', 'slab'] as const)[idx],
+        wetBase: true,
+      }),
+    );
     sGeo.computeBoundingSphere();
     spGeo.computeBoundingSphere();
     springGeo.computeBoundingSphere();
@@ -975,7 +1002,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
       spoutGeo: sGeo,
       spillArcGeo: spGeo,
       springJetGeo: springGeo,
-      springRockGeo: rockGeo,
+      springRockGeos: rockGeos,
     };
   }, [y]);
 
@@ -985,10 +1012,11 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
       spoutGeo.dispose();
       spillArcGeo.dispose();
       springJetGeo.dispose();
-      springRockGeo.dispose();
+      springRockGeos.forEach((geo) => geo.dispose());
+      runeSlabGeos.forEach((geo) => geo.dispose());
       disposeProceduralTextureSet(waterTex);
     };
-  }, [crystalGeo, spoutGeo, spillArcGeo, springJetGeo, springRockGeo, waterTex]);
+  }, [crystalGeo, spoutGeo, spillArcGeo, springJetGeo, springRockGeos, runeSlabGeos, waterTex]);
 
   useFrame(({ clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.08);
@@ -1570,7 +1598,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
           {[-0.36, 0.36].map((wx, idx) => (
             <mesh key={`weir-wing-${idx}`} position={[wx, flumeStartY * 0.46, -0.2]} castShadow receiveShadow>
               <boxGeometry args={[0.24, flumeStartY + 0.45, 0.42]} />
-              <meshStandardMaterial color="#676d68" map={stoneTex.map} roughness={0.92} />
+              <meshStandardMaterial vertexColors color="#868e86" map={stoneTex.map} roughness={0.85} />
             </mesh>
           ))}
           {/* Steinlagen-Fugen und Moos an der Stirnmauer */}
@@ -1603,26 +1631,26 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
             much of it the flume takes. */}
         <mesh
           position={[0.3, 0.35, 2.1]}
-          geometry={springRockGeo}
+          geometry={springRockGeos[0]}
           scale={[1.45, 0.8, 1.1]}
           castShadow
           receiveShadow
         >
-          <meshStandardMaterial color="#6b7268" map={stoneTex.map} roughness={0.92} />
+          <meshStandardMaterial vertexColors color="#8b948a" map={stoneTex.map} roughness={0.8} />
         </mesh>
         <mesh
           position={[0.3, 1.15, 2.02]}
-          geometry={springRockGeo}
+          geometry={springRockGeos[1]}
           rotation={[0, 0.7, 0]}
           scale={[1.3, 1.6, 1.05]}
           castShadow
           receiveShadow
         >
-          <meshStandardMaterial color="#717772" map={stoneTex.map} roughness={0.9} />
+          <meshStandardMaterial vertexColors color="#929a90" map={stoneTex.map} roughness={0.82} />
         </mesh>
         <mesh
           position={[-0.42, 0.55, 1.92]}
-          geometry={springRockGeo}
+          geometry={springRockGeos[2]}
           rotation={[0, 1.9, 0]}
           scale={[0.85, 0.95, 0.8]}
           castShadow
@@ -1630,8 +1658,8 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         >
           <meshStandardMaterial color="#676d68" map={stoneTex.map} roughness={0.92} />
         </mesh>
-        <mesh position={[0.3, 2.08, 2.08]} geometry={springRockGeo} scale={[1.05, 0.3, 0.85]} receiveShadow>
-          <meshStandardMaterial color="#5f8a4f" map={stoneTex.map} roughness={0.94} />
+        <mesh position={[0.3, 2.08, 2.08]} geometry={springRockGeos[3]} scale={[1.05, 0.3, 0.85]} receiveShadow>
+          <meshStandardMaterial vertexColors color="#7d9a6a" map={stoneTex.map} roughness={0.94} />
         </mesh>
         {/* Dark spring mouth + lintel the jet emerges from */}
         <mesh position={[0.3, flumeStartY + 0.34, 1.68]} rotation={[0, Math.PI, 0]} scale={[1, 1.3, 1]}>
@@ -1766,7 +1794,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
               emissiveIntensity={isActive ? 0.42 : 0.26}
               normalMap={waterTex.normalMap}
               roughness={0.07}
-              metalness={0.22}
+              metalness={0}
               clearcoat={1.0}
               transparent
               opacity={0.88}
@@ -2189,9 +2217,13 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         {/* Runensteine (flach, immer sichtbar) mit Kristallsplittern */}
         {runeStones.map(([rx, rz], i) => (
           <group key={`rune-stone-${i}`} position={[rx, 0, rz]} rotation={[0, i * 1.3, 0]}>
-            <mesh position={[0, 0.05, 0]} castShadow receiveShadow>
-              <cylinderGeometry args={[0.24, 0.3, 0.1, 9]} />
-              <meshStandardMaterial color="#6d7a72" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.93} />
+            <mesh
+              geometry={runeSlabGeos[i]}
+              position={[0, 0.05, 0]}
+              castShadow
+              receiveShadow
+            >
+              <meshStandardMaterial vertexColors color="#8d9a90" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.9} />
             </mesh>
             <mesh position={[0.05, 0.14, 0.03]} rotation={[0.2, i, -0.15]} geometry={crystalGeo} scale={0.42}>
               <meshStandardMaterial
@@ -2256,44 +2288,18 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
     );
   }
 
-  // Moon-well, moon-fountain, water-touch shoreline marker
+  // Mondspiegel-Becken / Bachufer-Marker: steinernes Becken mit
+  // Wasserfläche und Wellenringen statt Zylinder mit Leuchtkugel.
   return (
     <group
       position={[def.x, y, def.z]}
       onClick={makeClickHandler(() => triggerWorldMechanism(def.id))}
       {...POINTER_HANDLERS}
     >
-      <mesh position={[0, 0.08, 0]} receiveShadow>
-        <cylinderGeometry args={[0.28, 0.34, 0.16, 12]} />
-        <meshStandardMaterial
-          color="#86959c"
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          normalScale={STONE_N}
-          roughness={0.85}
-        />
-      </mesh>
-      {/* Randsteine und Moos am Brunnenrand */}
-      {[0, 1.05, 2.1, 3.14, 4.19, 5.24].map((a, i) => (
-        <mesh key={`well-rim-${i}`} position={[Math.cos(a) * 0.3, 0.17, Math.sin(a) * 0.3]} rotation={[0, -a, 0]} castShadow>
-          <boxGeometry args={[0.16, 0.07, 0.11]} />
-          <meshStandardMaterial color="#7d8a90" map={stoneTex.map} roughness={0.9} />
-        </mesh>
-      ))}
-      <mesh position={[0.26, 0.04, 0.14]} scale={[1.3, 0.4, 1]}>
-        <sphereGeometry args={[0.09, 10, 7]} />
-        <meshStandardMaterial color="#5d7d4a" roughness={0.96} />
-      </mesh>
-      <mesh position={[0, 0.18, 0]}>
-        <sphereGeometry args={[0.09, 12, 8]} />
-        <meshPhysicalMaterial
-          color="#bdeeff"
-          emissive="#8bdcff"
-          emissiveIntensity={isActive ? 1.35 : 0.45}
-          roughness={0.12}
-          clearcoat={1}
-        />
-      </mesh>
+      <ShoreBasinModel
+        kind={def.kind === 'moon-fountain' ? 'moon-fountain' : 'water-touch'}
+        active={isActive}
+      />
     </group>
   );
 }
@@ -2539,22 +2545,8 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
 function InteractiveGatherProp({ def }: { def: InteractiveGatherSpotDef }) {
   const lastAt = useGameStore((s) => s.gatherSpotTimestamps[def.id] ?? 0);
   const gatherWorldSpot = useGameStore((s) => s.gatherWorldSpot);
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const ready = Date.now() >= lastAt + def.cooldownSec * 1000;
   const y = useMemo(() => resolvePropWorldY(def.areaId, def.x, def.z), [def]);
-
-  const blossomColor =
-    def.kind === 'lavender'
-      ? '#b38be0'
-      : def.kind === 'chamomile'
-        ? '#ffd95e'
-        : def.kind === 'glow-berries'
-          ? '#7ce8ff'
-          : def.kind === 'orchid-bowl'
-            ? '#f0b8de'
-            : def.kind === 'brook-mint'
-              ? '#7fd4b0'
-              : '#fff3d6';
 
   return (
     <group
@@ -2562,34 +2554,9 @@ function InteractiveGatherProp({ def }: { def: InteractiveGatherSpotDef }) {
       onClick={makeClickHandler(() => gatherWorldSpot(def.id))}
       {...POINTER_HANDLERS}
     >
-      <mesh position={[0, 0.08, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[0.38, 0.3, 0.16, 12]} />
-        <meshStandardMaterial color="#8d6b47" roughness={0.88} />
-      </mesh>
-      {[-0.14, 0, 0.14].map((ox, idx) => (
-        <group key={idx} position={[ox, 0.18, (idx - 1) * 0.08]}>
-          <mesh position={[0, 0.08, 0]} castShadow>
-            <sphereGeometry args={[0.14, 10, 8]} />
-            <meshStandardMaterial
-              color="#4f7e49"
-              map={foliageTex.map}
-              normalMap={foliageTex.normalMap}
-              normalScale={FOLIAGE_N}
-              roughness={0.86}
-            />
-          </mesh>
-          {ready && (
-            <mesh position={[0, 0.22, 0]}>
-              <sphereGeometry args={[0.055, 8, 8]} />
-              <meshStandardMaterial
-                color={blossomColor}
-                emissive={blossomColor}
-                emissiveIntensity={def.kind === 'glow-berries' ? 1.15 : 0.28}
-              />
-            </mesh>
-          )}
-        </group>
-      ))}
+      {/* Art-eigenes Beet statt Einheits-Topf mit drei Kugeln für
+          alle sieben Arten (Paket D, Objekt-Audit). */}
+      <GatherSpotModel kind={def.kind} ready={ready} />
     </group>
   );
 }
@@ -2598,7 +2565,6 @@ function InteractivePickupProp({ def }: { def: InteractivePickupItemDef }) {
   const heldWorldItemId = useGameStore((s) => s.heldWorldItemId);
   const placed = useGameStore((s) => s.placedWorldItems[def.id]);
   const pickUpWorldItem = useGameStore((s) => s.pickUpWorldItem);
-  const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
 
   if (heldWorldItemId === def.id) {
     return null;
@@ -2623,97 +2589,24 @@ function InteractivePickupProp({ def }: { def: InteractivePickupItemDef }) {
       })}
       {...POINTER_HANDLERS}
     >
+      {/* Ersatzmodelle (Paket D): Lathe-Tasse, Rahmen-Laterne statt
+          Leuchtzylinder, Schriftrolle mit Endstäben/Siegel,
+          geflochtener Korb statt Box, Gießkanne mit Brausekopf. */}
       {def.kind === 'porcelain-cup' ? (
-        <group>
-          <mesh position={[0, 0.008, 0]} castShadow receiveShadow>
-            <cylinderGeometry args={[0.068, 0.052, 0.014, 14]} />
-            <meshStandardMaterial color="#f2ece0" roughness={0.28} />
-          </mesh>
-          <mesh position={[0, 0.046, 0]} castShadow>
-            <cylinderGeometry args={[0.042, 0.032, 0.065, 14]} />
-            <meshStandardMaterial color="#e8efe8" roughness={0.26} />
-          </mesh>
-          <mesh position={[0, 0.072, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <circleGeometry args={[0.036, 12]} />
-            <meshStandardMaterial color="#b47b47" roughness={0.18} />
-          </mesh>
-          <mesh position={[0.044, 0.046, 0]}>
-            <torusGeometry args={[0.018, 0.005, 6, 10]} />
-            <meshStandardMaterial color="#e8efe8" roughness={0.26} />
-          </mesh>
-        </group>
+        <TeacupModel color="#e8efe8" />
       ) : def.kind === 'brass-lantern' ? (
-        <>
-          <mesh position={[0, 0.13, 0]} castShadow>
-            <cylinderGeometry args={[0.075, 0.09, 0.24, 10]} />
-            <meshStandardMaterial
-              color="#fff1cc"
-              emissive="#ffd688"
-              emissiveIntensity={1.25}
-              roughness={0.22}
-            />
-          </mesh>
-          <mesh position={[0, 0.26, 0]}>
-            <coneGeometry args={[0.09, 0.08, 8]} />
-            <meshStandardMaterial color="#b38945" roughness={0.35} metalness={0.78} />
-          </mesh>
-          <sprite position={[0, 0.14, 0]} scale={[0.55, 0.55, 1]}>
-            <spriteMaterial
-              map={haloTex}
-              color="#ffd991"
-              transparent
-              opacity={0.35}
-              blending={THREE.AdditiveBlending}
-              depthWrite={false}
-            />
-          </sprite>
-        </>
+        <BrassLanternModel />
       ) : def.kind === 'star-scroll' ? (
-        <group rotation={[0.1, 0.55, Math.PI / 2]}>
-          <mesh castShadow>
-            <cylinderGeometry args={[0.042, 0.042, 0.36, 12]} />
-            <meshStandardMaterial color="#e8d8b5" roughness={0.82} />
-          </mesh>
-          <mesh>
-            <cylinderGeometry args={[0.046, 0.046, 0.05, 12]} />
-            <meshStandardMaterial color="#3c5a8a" roughness={0.6} />
-          </mesh>
+        <group position={[0, 0.045, 0]}>
+          <StarScrollModel />
         </group>
       ) : def.kind === 'picnic-basket' ? (
-        <group>
-          <mesh position={[0, 0.12, 0]} castShadow>
-            <boxGeometry args={[0.36, 0.22, 0.26]} />
-            <meshStandardMaterial color="#b58954" roughness={0.86} />
-          </mesh>
-          <mesh position={[0, 0.23, 0]}>
-            <torusGeometry args={[0.14, 0.018, 6, 14, Math.PI]} />
-            <meshStandardMaterial color="#8f683a" roughness={0.84} />
-          </mesh>
-        </group>
+        <WickerBasketModel width={0.36} depth={0.26} height={0.22} />
       ) : (
-        /* Brass watering-can / copper mister */
-        <group>
-          <mesh position={[0, 0.13, 0]} castShadow>
-            <cylinderGeometry args={[0.095, 0.125, 0.24, 14]} />
-            <meshStandardMaterial
-              color={def.kind === 'copper-mister' ? '#c27954' : '#c99f50'}
-              roughness={0.3}
-              metalness={0.78}
-            />
-          </mesh>
-          <mesh position={[0.13, 0.17, 0]} rotation={[0, 0, -0.65]} castShadow>
-            <cylinderGeometry args={[0.014, 0.024, 0.22, 8]} />
-            <meshStandardMaterial
-              color={def.kind === 'copper-mister' ? '#c27954' : '#c99f50'}
-              roughness={0.3}
-              metalness={0.78}
-            />
-          </mesh>
-          <mesh position={[-0.1, 0.15, 0]}>
-            <torusGeometry args={[0.075, 0.014, 6, 14]} />
-            <meshStandardMaterial color="#b38945" roughness={0.32} metalness={0.78} />
-          </mesh>
-        </group>
+        <WateringCanModel
+          color={def.kind === 'copper-mister' ? '#c27954' : '#c99f50'}
+          mister={def.kind === 'copper-mister'}
+        />
       )}
     </group>
   );
@@ -2724,16 +2617,33 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
   const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 1), []);
-  const rockGeo = useMemo(() => createOrganicBoulderGeometry(def.id.length * 13 + 7), [def.id]);
+  const rockGeo = useMemo(
+    () =>
+      createOrganicBoulderGeometry(def.id.length * 13 + 7, 0.44, 3, {
+        kind: rockKindForArea(def.areaId),
+        archetype: 'dome',
+      }),
+    [def.id, def.areaId],
+  );
+  const thresholdGeos = useMemo(
+    () =>
+      [5.3, 10.8, 16.2].map((seed) =>
+        createFlatSlabGeometry(seed, 0.19, 0.17, 0.07, {
+          kind: rockKindForArea(def.areaId),
+        }),
+      ),
+    [def.areaId],
+  );
   const detailTier = useMemo(() => currentArchitectureDetailTier(), []);
   const crystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.11, 0.34), []);
 
   useEffect(() => {
     return () => {
       rockGeo.dispose();
+      thresholdGeos.forEach((geo) => geo.dispose());
       crystalGeo.dispose();
     };
-  }, [rockGeo, crystalGeo]);
+  }, [rockGeo, thresholdGeos, crystalGeo]);
 
   const y = useMemo(
     () =>
@@ -3120,7 +3030,8 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
       <group position={[def.x, y, def.z]} onClick={onInspect} {...POINTER_HANDLERS}>
         <mesh geometry={rockGeo} scale={[1.35, 0.95, 1.15]} position={[0, 0.36, 0]} castShadow receiveShadow>
           <meshStandardMaterial
-            color={isWood ? '#5c4432' : '#6b7678'}
+            vertexColors={!isWood}
+            color={isWood ? '#5c4432' : '#8b969a'}
             map={isWood ? barkTex.map : stoneTex.map}
             normalMap={isWood ? barkTex.normalMap : stoneTex.normalMap}
             normalScale={isWood ? BARK_N : STONE_N}
@@ -3129,9 +3040,15 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
         </mesh>
         {/* Schwellensteine, Moos und Bogensteine am Eingang */}
         {[-0.3, 0, 0.3].map((px, i) => (
-          <mesh key={`threshold-${i}`} position={[px, 0.03, 0.52]} receiveShadow castShadow>
-            <cylinderGeometry args={[0.17, 0.2, 0.07, 9]} />
-            <meshStandardMaterial color={isWood ? '#7a6a58' : '#7d847e'} map={stoneTex.map} roughness={0.92} />
+          <mesh
+            key={`threshold-${i}`}
+            geometry={thresholdGeos[i]}
+            position={[px, 0.03, 0.52]}
+            rotation={[0, i * 1.1, 0]}
+            receiveShadow
+            castShadow
+          >
+            <meshStandardMaterial vertexColors color={isWood ? '#9a8a74' : '#9aa29a'} map={stoneTex.map} roughness={0.9} />
           </mesh>
         ))}
         <mesh position={[-0.42, 0.62, 0.3]} scale={[1.2, 0.5, 0.8]}>

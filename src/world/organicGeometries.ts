@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  createPebbleGeometry,
+  createRiverSteppingStoneRockGeometry,
+  createRockGeometry,
+  type RockGeometryOptions,
+} from './rockGeometries';
 
 function ensureNonIndexedUniform(geo: THREE.BufferGeometry): THREE.BufferGeometry {
   const nonIndexed = geo.index ? geo.toNonIndexed() : geo;
@@ -644,171 +650,38 @@ export function createShrubAccentClusterGeometry(
 }
 
 /**
- * Natural weathered organic boulder (high subdivision + multi-octave strata displacement).
- * Zero low-poly faceted look.
+ * Natürlicher Fels (Paket B: Archetypen/Bruchflächen/Risse/Gesteins-
+ * arten in rockGeometries.ts statt einheitlichem Ellipsoid).
+ * Signatur + Maßvertrag bleiben kompatibel.
  */
 export function createOrganicBoulderGeometry(
   seed = 1,
   radius = 0.44,
   detail = 3,
+  options: RockGeometryOptions = {},
 ): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(radius, clampDetail(detail));
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  const s = seed * 1.73;
-
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const len = Math.hypot(x, y, z) || 1;
-    const nx = x / len;
-    const ny = y / len;
-    const nz = z / len;
-
-    // Multi-frequency organic strata and soft erosion
-    const macro =
-      0.16 * Math.sin(nx * 2.7 + s) * Math.cos(nz * 2.4 - s * 0.7) +
-      0.1 * Math.cos(ny * 3.5 + nx * 2.1 + s * 1.3);
-    const strata = 0.055 * Math.sin(ny * 8.5 + nx * 3.0 + s * 0.5);
-    const micro = 0.025 * Math.sin(nx * 14.0 + nz * 12.0 - ny * 9.0);
-    // Plateau-Facetten: tanh sättigt die Wölbung zu flachen
-    // Bruchflächen, die glatten Normalen runden die Kanten ab.
-    const facet =
-      0.05 * Math.tanh(2.4 * Math.sin(nx * 2.9 + s) * Math.cos(nz * 2.6 - s * 0.8));
-    const disp = 1 + macro + strata + micro + facet;
-
-    // Slightly flatter underside for natural ground seating
-    const yScale = ny < 0 ? 0.56 : 0.76;
-    pos.setXYZ(i, x * disp * 1.08, y * disp * yScale, z * disp * 0.94);
-  }
-
-  // Vertexfarben: Schichtbänder, dunkle Unterseite und Moos auf
-  // Oberseite/Nordseite (Multiplikatoren; ohne vertexColors im
-  // Material wirkungslos, Form und Maße bleiben gleich).
-  const colors = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const len = Math.hypot(x, y, z) || 1;
-    const ny = y / len;
-    const nz = z / len;
-    const strataShade = 0.9 + 0.1 * Math.sin(ny * 8.5 + (x / len) * 3.0 + s * 0.5);
-    const baseShade =
-      strataShade * THREE.MathUtils.lerp(0.72, 1.05, (ny + 1) / 2);
-    const moss =
-      smoothstep01((ny - 0.05) / 0.9) *
-      smoothstep01((-nz + 0.3) / 1.3) *
-      (0.55 + 0.45 * Math.sin(x * 9 + z * 7 + s));
-    const m = THREE.MathUtils.clamp(moss, 0, 1) * 0.85;
-    colors[i * 3] = baseShade * (1 - m * 0.4);
-    colors[i * 3 + 1] = baseShade * (1 - m * 0.04);
-    colors[i * 3 + 2] = baseShade * (1 - m * 0.36);
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  smoothVertexNormals(geo);
-  geo.computeBoundingSphere();
-  return geo;
+  return createRockGeometry(seed, radius, detail, options);
 }
 
-/**
- * River-smoothed organic pebble stone.
- */
+/** Flussgeröll/Kiesel (Paket B, siehe rockGeometries.ts). */
 export function createOrganicPebbleGeometry(
   seed = 1,
   radius = 0.16,
   detail = 2,
+  options: RockGeometryOptions = {},
 ): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(radius, clampDetail(detail));
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  const s = seed * 2.1;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const n =
-      1 +
-      0.11 * Math.sin(x * 16 + s) * Math.cos(z * 14 - s) +
-      0.04 * Math.tanh(2.2 * Math.sin(x * 9 + s) * Math.cos(z * 8 - s));
-    pos.setXYZ(i, x * n * 1.15, y * n * 0.62, z * n * 0.95);
-  }
-  const colors = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const top = THREE.MathUtils.clamp(y / (radius * 0.62) * 0.5 + 0.5, 0, 1);
-    const moss =
-      smoothstep01((top - 0.45) / 0.55) *
-      smoothstep01((-z / (radius || 1) + 0.4) / 1.4) *
-      0.7;
-    const shade = THREE.MathUtils.lerp(0.78, 1.04, top);
-    colors[i * 3] = shade * (1 - moss * 0.38);
-    colors[i * 3 + 1] = shade * (1 - moss * 0.05);
-    colors[i * 3 + 2] = shade * (1 - moss * 0.34);
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  smoothVertexNormals(geo);
-  geo.computeBoundingSphere();
-  return geo;
+  return createPebbleGeometry(seed, radius, detail, options);
 }
 
 /**
- * Flat-topped, weathered river stepping stone whose local y=0 sits at the
- * walkable crown and tapers down to y=-1.0 so submerged pedestals anchor cleanly
- * into the riverbed without floating.
+ * Fluss-Trittstein: Krone bei y≈0, Fuß bei y=-1 (Paket B).
  */
 export function createRiverSteppingStoneGeometry(
   seed = 1,
   detail = 3,
+  options: RockGeometryOptions = {},
 ): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(1.0, clampDetail(detail));
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  const s = seed * 1.91;
-
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const horizLen = Math.hypot(x, z);
-    const ang = Math.atan2(z, x);
-
-    const contour =
-      1 +
-      0.08 * Math.sin(ang * 3 + s) +
-      0.045 * Math.cos(ang * 5 - s * 0.7) +
-      0.028 * Math.sin(ang * 2 + 0.8);
-
-    // Taper smoothly inward below the shoulder so underwater bases look like natural river boulders
-    const radialScale =
-      y >= 0.28
-        ? 1.0 - Math.max(0, (y - 0.55) * 0.08)
-        : THREE.MathUtils.lerp(0.64, 1.0, THREE.MathUtils.clamp((y + 1.0) / 1.28, 0, 1));
-
-    const strataRipple =
-      y < 0.28 ? 1 + 0.04 * Math.sin(y * 9.5 + ang * 2.0 + s) : 1.0;
-
-    let outY: number;
-    if (y >= 0.34) {
-      // Gentle weathered walkable river-slab crown around y = 0
-      const edgeDrop = (1 - THREE.MathUtils.clamp((y - 0.34) / 0.66, 0, 1)) * 0.022;
-      const microRelief = 0.004 * Math.sin(x * 6.5 + z * 5.8 + s);
-      outY = -edgeDrop + microRelief * (1 - horizLen * 0.3);
-    } else {
-      const lowerT = THREE.MathUtils.clamp((0.34 - y) / 1.34, 0, 1);
-      outY = -0.022 - Math.pow(lowerT, 0.92) * 0.978;
-    }
-
-    pos.setXYZ(
-      i,
-      x * contour * radialScale * strataRipple * 1.05,
-      outY,
-      z * contour * radialScale * strataRipple * 0.94,
-    );
-  }
-
-  smoothVertexNormals(geo);
-  geo.computeBoundingSphere();
-  return geo;
+  return createRiverSteppingStoneRockGeometry(seed, detail, options);
 }
 
 export interface SculptedTreeTrunkOptions {

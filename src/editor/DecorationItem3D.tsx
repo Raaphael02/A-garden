@@ -17,9 +17,15 @@ import {
 import {
   createBrilliantCrystalGeometry,
   createOrganicFoliageLobeGeometry,
-  createOrganicPebbleGeometry,
+  createTaperedBranchGeometry,
   getSoftGlowHaloTexture,
 } from '../world/organicGeometries';
+import {
+  createFlatSlabGeometry,
+  createPebbleGeometry,
+  createRockClusterGeometry,
+  createRockGeometry,
+} from '../world/rockGeometries';
 import {
   LANTERN_POINT_LIGHT_DECAY,
   LANTERN_POINT_LIGHT_DISTANCE,
@@ -67,23 +73,6 @@ function createSignPlaqueGeometry(): THREE.BufferGeometry {
   return geom;
 }
 
-function createMossyBoulderGeometry(seedOffset: number): THREE.BufferGeometry {
-  const geom = new THREE.IcosahedronGeometry(1, 3);
-  const pos = geom.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const n =
-      1 +
-      0.14 * Math.sin(x * 3.1 + seedOffset) * Math.cos(z * 2.8 - seedOffset) +
-      0.06 * Math.sin((x + y) * 6.5 - seedOffset);
-    pos.setXYZ(i, x * n, (y < 0 ? y * 0.55 : y * 0.72) * n, z * 0.9 * n);
-  }
-  geom.computeVertexNormals();
-  return geom;
-}
-
 function createMiniBirdWingGeometry(): THREE.BufferGeometry {
   const shape = new THREE.Shape();
   shape.moveTo(0, 0.006);
@@ -104,6 +93,9 @@ interface DecorationBank {
   signPlaque: THREE.BufferGeometry;
   rockA: THREE.BufferGeometry;
   rockB: THREE.BufferGeometry;
+  rockC: THREE.BufferGeometry;
+  mossPebble: THREE.BufferGeometry;
+  steppingStoneB: THREE.BufferGeometry;
   foliageLobe: THREE.BufferGeometry;
   blossomLobe: THREE.BufferGeometry;
   chimeCrystal: THREE.BufferGeometry;
@@ -118,18 +110,30 @@ function getDecorationBank(): DecorationBank {
   cachedDecoBank = {
     hook: createShepherdHookGeometry(),
     signPlaque: createSignPlaqueGeometry(),
-    rockA: createMossyBoulderGeometry(1.1),
-    rockB: createMossyBoulderGeometry(3.4),
+    // Paket B: Cluster + unterschiedliche Archetypen statt lokaler
+    // Sinus-Ellipsoide; Radius 1 wie bisher (Skalierung unverändert).
+    rockA: createRockClusterGeometry(1.1, 1, 3, { kind: 'granite' }),
+    rockB: createRockGeometry(3.4, 1, 3, { kind: 'granite', archetype: 'dome' }),
+    rockC: createRockGeometry(7.9, 1, 3, { kind: 'granite', archetype: 'shard' }),
+    mossPebble: createPebbleGeometry(4.6, 1, 2, {
+      kind: 'granite',
+      mossAmount: 1,
+    }),
     foliageLobe: createOrganicFoliageLobeGeometry(2.3, 1, 2),
     blossomLobe: createOrganicFoliageLobeGeometry(4.1, 1, 2),
     chimeCrystal: createBrilliantCrystalGeometry(0.024, 0.056),
-    steppingStone: createOrganicPebbleGeometry(2.5, 0.24),
+    steppingStone: createFlatSlabGeometry(2.5, 0.24, 0.2, 0.09, {
+      kind: 'sandstone',
+    }),
+    steppingStoneB: createFlatSlabGeometry(8.1, 0.24, 0.2, 0.09, {
+      kind: 'sandstone',
+    }),
     miniBirdWing: createMiniBirdWingGeometry(),
   };
   return cachedDecoBank;
 }
 
-function LanternModel() {
+function LanternModel({ realLight = true }: { realLight?: boolean }) {
   const bank = useMemo(() => getDecorationBank(), []);
   const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
@@ -147,7 +151,11 @@ function LanternModel() {
 
     // Nur der Glow-Faktor wird gebraucht; die volle Frame-Interpolation
     // pro platzierter Laterne und Frame wäre verschwendete Arbeit.
-    const glow = getLanternGlowFactor(rawTimeOfDay, elapsed);
+    const glow = getLanternGlowFactor(
+      rawTimeOfDay,
+      elapsed,
+      useGameStore.getState().currentArea,
+    );
     const flicker = 1 + Math.sin(clock.getElapsedTime() * 4.2) * 0.04;
     if (lightRef.current) {
       // Gedeckeltes Budget (lightingCalibration): kein ausgebrannter
@@ -225,14 +233,18 @@ function LanternModel() {
           <cylinderGeometry args={[0.062, 0.045, 0.024, 8]} />
           <meshStandardMaterial color="#38403a" roughness={0.4} metalness={0.74} />
         </mesh>
-        <pointLight
-          ref={lightRef}
-          position={[0, 0.02, 0]}
-          color="#ffd58c"
-          intensity={0.6}
-          distance={LANTERN_POINT_LIGHT_DISTANCE}
-          decay={LANTERN_POINT_LIGHT_DECAY}
-        />
+        {/* Echtes PointLight nur im Lichtbudget (decorationLightBudget);
+            sonst tragen Emissive + Halo den Leuchteindruck allein. */}
+        {realLight && (
+          <pointLight
+            ref={lightRef}
+            position={[0, 0.02, 0]}
+            color="#ffd58c"
+            intensity={0.6}
+            distance={LANTERN_POINT_LIGHT_DISTANCE}
+            decay={LANTERN_POINT_LIGHT_DECAY}
+          />
+        )}
       </group>
     </group>
   );
@@ -253,6 +265,7 @@ function MossyStoneGroupModel() {
         receiveShadow
       >
         <meshStandardMaterial
+          vertexColors
           color="#969a8f"
           map={stoneTex.map}
           normalMap={stoneTex.normalMap}
@@ -271,6 +284,7 @@ function MossyStoneGroupModel() {
         receiveShadow
       >
         <meshStandardMaterial
+          vertexColors
           color="#868d7f"
           map={stoneTex.map}
           normalMap={stoneTex.normalMap}
@@ -281,7 +295,7 @@ function MossyStoneGroupModel() {
         />
       </mesh>
       <mesh
-        geometry={bank.rockA}
+        geometry={bank.rockC}
         position={[-0.02, 0.19, 0.01]}
         scale={[0.14, 0.12, 0.13]}
         rotation={[0.1, 1.3, 0]}
@@ -289,6 +303,7 @@ function MossyStoneGroupModel() {
         receiveShadow
       >
         <meshStandardMaterial
+          vertexColors
           color="#a4a89b"
           map={stoneTex.map}
           normalMap={stoneTex.normalMap}
@@ -298,10 +313,15 @@ function MossyStoneGroupModel() {
           roughness={0.86}
         />
       </mesh>
-      {/* Soft moss cushion */}
-      <mesh position={[-0.09, 0.21, 0.02]} scale={[0.12, 0.045, 0.11]} receiveShadow>
-        <sphereGeometry args={[1, 12, 10]} />
+      {/* Moosiges Geröll statt Mooskugel */}
+      <mesh
+        geometry={bank.mossPebble}
+        position={[-0.09, 0.21, 0.02]}
+        scale={[0.12, 0.075, 0.11]}
+        receiveShadow
+      >
         <meshStandardMaterial
+          vertexColors
           color="#688d4f"
           map={mossTex.map}
           normalMap={mossTex.normalMap}
@@ -328,11 +348,12 @@ function WoodenSignpostModel() {
       <mesh
         geometry={bank.steppingStone}
         position={[0, 0.015, 0]}
-        scale={[0.62, 0.32, 0.62]}
+        scale={[0.62, 1.05, 0.62]}
         castShadow
         receiveShadow
       >
         <meshStandardMaterial
+          vertexColors
           color="#9a958a"
           map={stoneTex.map}
           normalMap={stoneTex.normalMap}
@@ -856,9 +877,9 @@ function HydrangeaBushModel() {
       ))}
       {flowers.map(([x, y, z, col], idx) => (
         <group key={`hb-${idx}`} position={[x, y, z]}>
-          <mesh castShadow>
-            <sphereGeometry args={[0.115, 12, 10]} />
-            <meshPhysicalMaterial color={col} roughness={0.54} sheen={0.35} />
+          {/* Blütenkopf als organische Lobe statt glatter Kugel */}
+          <mesh geometry={bank.foliageLobe} scale={[0.125, 0.105, 0.125]} castShadow>
+            <meshPhysicalMaterial color={col} vertexColors roughness={0.54} sheen={0.35} />
           </mesh>
           {[0, 1, 2, 3].map((fIdx) => {
             const ang = (fIdx / 4) * Math.PI * 2 + idx;
@@ -884,6 +905,63 @@ function BlossomSaplingTreeModel() {
   const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 1), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const swayRef = useRef<THREE.Group>(null);
+  const saplingTrunkGeo = useMemo(
+    () =>
+      createTaperedBranchGeometry(
+        [
+          [0, 0, 0],
+          [0.015, 0.45, 0.01],
+          [-0.02, 0.9, -0.015],
+          [0.01, 1.32, 0],
+        ],
+        0.105,
+        0.038,
+        { rootFlare: 0.55, seed: 23, mossAmount: 0.25 },
+      ),
+    [],
+  );
+  const saplingBranchGeos = useMemo(
+    () => [
+      createTaperedBranchGeometry(
+        [
+          [-0.01, 0.92, 0],
+          [-0.2, 1.12, 0.08],
+          [-0.36, 1.34, 0.16],
+        ],
+        0.042,
+        0.014,
+        { seed: 29 },
+      ),
+      createTaperedBranchGeometry(
+        [
+          [0, 1.02, -0.01],
+          [0.19, 1.2, -0.07],
+          [0.34, 1.38, -0.14],
+        ],
+        0.04,
+        0.013,
+        { seed: 31 },
+      ),
+      createTaperedBranchGeometry(
+        [
+          [0.01, 1.18, 0.01],
+          [0.05, 1.42, 0.06],
+          [0.04, 1.62, 0.07],
+        ],
+        0.03,
+        0.011,
+        { seed: 37 },
+      ),
+    ],
+    [],
+  );
+  useEffect(
+    () => () => {
+      saplingTrunkGeo.dispose();
+      saplingBranchGeos.forEach((g) => g.dispose());
+    },
+    [saplingTrunkGeo, saplingBranchGeos],
+  );
   useFrame(({ clock }) => {
     if (!swayRef.current) return;
     const t = clock.getElapsedTime();
@@ -897,9 +975,9 @@ function BlossomSaplingTreeModel() {
         <cylinderGeometry args={[0.38, 0.44, 0.06, 16]} />
         <meshStandardMaterial color="#624d3b" roughness={0.94} />
       </mesh>
-      {/* Young curved trunk */}
-      <mesh position={[0, 0.62, 0]} rotation={[0.04, 0, -0.05]} castShadow receiveShadow>
-        <cylinderGeometry args={[0.062, 0.11, 1.24, 12]} />
+      {/* Junger, leicht gebogener Stamm mit Wurzelanlauf und
+          verjüngten Ästen (statt gerader Zylinder, Paket D) */}
+      <mesh geometry={saplingTrunkGeo} castShadow receiveShadow>
         <meshStandardMaterial
           color="#785842"
           map={barkTex.map}
@@ -908,26 +986,20 @@ function BlossomSaplingTreeModel() {
           aoMap={barkTex.aoMap}
           aoMapIntensity={0.45}
           roughness={0.88}
+          vertexColors
         />
       </mesh>
-      <mesh position={[-0.14, 1.05, 0.06]} rotation={[0.2, 0, 0.55]} castShadow>
-        <cylinderGeometry args={[0.028, 0.048, 0.46, 10]} />
-        <meshStandardMaterial
-          color="#785842"
-          map={barkTex.map}
-          normalMap={barkTex.normalMap}
-          roughness={0.88}
-        />
-      </mesh>
-      <mesh position={[0.15, 1.1, -0.05]} rotation={[-0.18, 0, -0.52]} castShadow>
-        <cylinderGeometry args={[0.028, 0.046, 0.44, 10]} />
-        <meshStandardMaterial
-          color="#785842"
-          map={barkTex.map}
-          normalMap={barkTex.normalMap}
-          roughness={0.88}
-        />
-      </mesh>
+      {saplingBranchGeos.map((geo, i) => (
+        <mesh key={`sapling-branch-${i}`} geometry={geo} castShadow>
+          <meshStandardMaterial
+            color="#785842"
+            map={barkTex.map}
+            normalMap={barkTex.normalMap}
+            roughness={0.88}
+            vertexColors
+          />
+        </mesh>
+      ))}
       {/* Swaying pink blossom canopy */}
       <group ref={swayRef} position={[0, 1.48, 0]}>
         {[
@@ -1239,11 +1311,12 @@ function SteppingStoneTileModel() {
         geometry={bank.steppingStone}
         position={[-0.08, 0.02, 0.04]}
         rotation={[0, 0.3, 0]}
-        scale={[1.12, 0.3, 0.92]}
+        scale={[1.12, 1, 0.92]}
         receiveShadow
         castShadow
       >
         <meshStandardMaterial
+          vertexColors
           color="#cfc5b0"
           map={stoneTex.map}
           normalMap={stoneTex.normalMap}
@@ -1254,14 +1327,15 @@ function SteppingStoneTileModel() {
         />
       </mesh>
       <mesh
-        geometry={bank.steppingStone}
+        geometry={bank.steppingStoneB}
         position={[0.16, 0.018, -0.1]}
         rotation={[0, -0.5, 0]}
-        scale={[0.88, 0.28, 0.78]}
+        scale={[0.88, 0.9, 0.78]}
         receiveShadow
         castShadow
       >
         <meshStandardMaterial
+          vertexColors
           color="#c2b7a1"
           map={stoneTex.map}
           normalMap={stoneTex.normalMap}
@@ -1271,9 +1345,14 @@ function SteppingStoneTileModel() {
           roughness={0.9}
         />
       </mesh>
-      <mesh position={[-0.22, 0.016, -0.14]} scale={[0.9, 0.45, 0.85]} receiveShadow>
-        <sphereGeometry args={[0.08, 10, 8]} />
+      <mesh
+        geometry={bank.mossPebble}
+        position={[-0.22, 0.016, -0.14]}
+        scale={[0.072, 0.036, 0.068]}
+        receiveShadow
+      >
         <meshStandardMaterial
+          vertexColors
           color="#6c9152"
           map={mossTex.map}
           normalMap={mossTex.normalMap}
@@ -1284,12 +1363,77 @@ function SteppingStoneTileModel() {
   );
 }
 
-function FairyArchTrellisModel() {
+function FairyArchTrellisModel({
+  realLight = true,
+}: {
+  realLight?: boolean;
+}) {
   const bank = useMemo(() => getDecorationBank(), []);
   const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 2), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const bulbLights = [-0.65, -0.35, 0, 0.35, 0.65];
+  const lightRef = useRef<THREE.PointLight>(null);
+  // Geteilte Materialien für alle Bulbs/Halos: ein Update pro Frame
+  // statt fünf, und der Glow folgt Tageszeit/Welt wie bei Laternen.
+  // Vorher brannte der Bogen konstant mit Emissive 1,65 + PointLight
+  // 0,95 – auch mittags im Sonnenschein.
+  const bulbMaterial = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#fff1bf',
+        emissive: '#ffcf70',
+        emissiveIntensity: 0.6,
+        roughness: 0.22,
+      }),
+    [],
+  );
+  const haloMaterial = useMemo(
+    () =>
+      new THREE.SpriteMaterial({
+        map: haloTex,
+        color: '#ffd27d',
+        transparent: true,
+        opacity: 0.15,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    [haloTex],
+  );
+  useEffect(
+    () => () => {
+      bulbMaterial.dispose();
+      haloMaterial.dispose();
+    },
+    [bulbMaterial, haloMaterial],
+  );
+  const bulbMaterialRef = useRef(bulbMaterial);
+  const haloMaterialRef = useRef(haloMaterial);
+  useFrame((_, rawDelta) => {
+    const delta = Math.min(rawDelta, 0.1);
+    const elapsed = getAtmosphereElapsedSec();
+    const storeState = useGameStore.getState();
+    const { rawTimeOfDay } = getEffectiveAtmosphereModes(storeState, elapsed);
+    const glow = getLanternGlowFactor(
+      rawTimeOfDay,
+      elapsed,
+      storeState.currentArea,
+    );
+    const blend = Math.min(1, delta * 3);
+    bulbMaterialRef.current.emissiveIntensity = THREE.MathUtils.lerp(
+      bulbMaterialRef.current.emissiveIntensity,
+      lanternEmissiveIntensity(glow),
+      blend,
+    );
+    haloMaterialRef.current.opacity = lanternHaloOpacity(glow);
+    if (lightRef.current) {
+      lightRef.current.intensity = THREE.MathUtils.lerp(
+        lightRef.current.intensity,
+        lanternPointLightIntensity(glow),
+        blend,
+      );
+    }
+  });
   return (
     <group>
       {/* Left and right timber posts */}
@@ -1375,37 +1519,34 @@ function FairyArchTrellisModel() {
         const y = 1.92 + Math.sqrt(Math.max(0, 0.82 * 0.82 - x * x));
         return (
           <group key={idx} position={[x, y, 0.06]}>
-            <mesh>
+            <mesh material={bulbMaterial}>
               <sphereGeometry args={[0.028, 10, 8]} />
-              <meshStandardMaterial
-                color="#fff1bf"
-                emissive="#ffcf70"
-                emissiveIntensity={1.65}
-                roughness={0.22}
-              />
             </mesh>
-            <sprite scale={[0.24, 0.24, 1]}>
-              <spriteMaterial
-                map={haloTex}
-                color="#ffd27d"
-                transparent
-                opacity={0.4}
-                blending={THREE.AdditiveBlending}
-                depthWrite={false}
-              />
-            </sprite>
+            <sprite scale={[0.24, 0.24, 1]} material={haloMaterial} />
           </group>
         );
       })}
-      <pointLight position={[0, 2.35, 0]} color="#ffd588" intensity={0.95} distance={4.8} decay={2} />
+      {realLight && (
+        <pointLight
+          ref={lightRef}
+          position={[0, 2.35, 0]}
+          color="#ffd588"
+          intensity={0.4}
+          distance={LANTERN_POINT_LIGHT_DISTANCE}
+          decay={LANTERN_POINT_LIGHT_DECAY}
+        />
+      )}
     </group>
   );
 }
 
 export function DecorationItem3D({
   decoration,
+  realLight = true,
 }: {
   decoration: DecorationRecord;
+  /** Echtes PointLight nur im Budget (decorationLightBudget). */
+  realLight?: boolean;
 }) {
   const activeTool = useGameStore((state) => state.activeTool);
   const selectedDecorationId = useGameStore(
@@ -1479,7 +1620,9 @@ export function DecorationItem3D({
         </mesh>
       )}
 
-      {decoration.itemId === 'garden-lantern' && <LanternModel />}
+      {decoration.itemId === 'garden-lantern' && (
+        <LanternModel realLight={realLight} />
+      )}
       {decoration.itemId === 'mossy-stone-group' && <MossyStoneGroupModel />}
       {decoration.itemId === 'wooden-signpost' && <WoodenSignpostModel />}
       {decoration.itemId === 'raised-flower-bed' && <RaisedFlowerBedModel />}
@@ -1489,7 +1632,9 @@ export function DecorationItem3D({
       {decoration.itemId === 'painted-birdhouse-post' && <PaintedBirdhousePostModel />}
       {decoration.itemId === 'copper-wind-chime' && <CopperWindChimeModel />}
       {decoration.itemId === 'stepping-stone-path-tile' && <SteppingStoneTileModel />}
-      {decoration.itemId === 'fairy-arch-trellis' && <FairyArchTrellisModel />}
+      {decoration.itemId === 'fairy-arch-trellis' && (
+        <FairyArchTrellisModel realLight={realLight} />
+      )}
       {decoration.itemId === 'ceramic-meadow-vase' && (
         <FlowerVaseArrangementModel
           vesselColor="#dde5df"

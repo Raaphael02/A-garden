@@ -6,6 +6,7 @@ import { getFirstMeadowHeight } from '../terrainMath';
 import { FIRST_MEADOW_PICNIC_SPOT } from './firstMeadowPropLayout';
 import { Cushion } from '../architectureDetail';
 import { PICNIC_CUSHIONS } from '../placementGeometry';
+import { TeacupModel, TeapotModel, WickerBasketModel } from './ObjectAuditModels';
 
 function createPicnicBlanketTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -94,21 +95,9 @@ export function MeadowPicnicSpot() {
         />
       ))}
 
-      {/* Wicker Picnic Basket */}
-      <group position={[0.48, 0.03, -0.3]}>
-        <mesh position={[0, 0.12, 0]} castShadow receiveShadow>
-          <boxGeometry args={[0.44, 0.22, 0.3]} />
-          <meshStandardMaterial color="#b4834e" roughness={0.86} />
-        </mesh>
-        <mesh position={[0, 0.24, 0]} castShadow>
-          <boxGeometry args={[0.46, 0.04, 0.32]} />
-          <meshStandardMaterial color="#9c6c3b" roughness={0.82} />
-        </mesh>
-        {/* Curved wicker handle */}
-        <mesh position={[0, 0.26, 0]} rotation={[0, Math.PI / 2, 0]} castShadow>
-          <torusGeometry args={[0.14, 0.014, 6, 14, Math.PI]} />
-          <meshStandardMaterial color="#8a5d32" roughness={0.85} />
-        </mesh>
+      {/* Geflochtener Picknickkorb (statt Box+Torus-Griff) */}
+      <group position={[0.48, 0.03, -0.3]} rotation={[0, 0.18, 0]}>
+        <WickerBasketModel width={0.44} depth={0.3} height={0.24} />
       </group>
 
       {/* Wooden Tray with Teapot, Cups & Tartlet Plate */}
@@ -117,24 +106,16 @@ export function MeadowPicnicSpot() {
           <cylinderGeometry args={[0.25, 0.24, 0.024, 18]} />
           <meshStandardMaterial color="#a4754d" roughness={0.78} />
         </mesh>
-        {/* Ceramic Teapot */}
-        <mesh position={[-0.07, 0.095, -0.04]} castShadow>
-          <sphereGeometry args={[0.078, 12, 10]} />
-          <meshStandardMaterial color="#f4eee4" roughness={0.34} />
-        </mesh>
-        <mesh position={[-0.07, 0.165, -0.04]} castShadow>
-          <sphereGeometry args={[0.022, 8, 8]} />
-          <meshStandardMaterial color="#d4a459" roughness={0.35} metalness={0.6} />
-        </mesh>
-        {/* Two Porcelain Teacups */}
-        <mesh position={[0.08, 0.058, -0.07]}>
-          <cylinderGeometry args={[0.034, 0.025, 0.055, 10]} />
-          <meshStandardMaterial color="#f8f4ec" roughness={0.32} />
-        </mesh>
-        <mesh position={[0.11, 0.058, 0.05]}>
-          <cylinderGeometry args={[0.034, 0.025, 0.055, 10]} />
-          <meshStandardMaterial color="#f8f4ec" roughness={0.32} />
-        </mesh>
+        {/* Teekanne mit Tülle/Henkel statt Kugel */}
+        <group position={[-0.07, 0.027, -0.04]} rotation={[0, 0.9, 0]}>
+          <TeapotModel color="#f4eee4" scale={0.95} />
+        </group>
+        <group position={[0.1, 0.027, -0.08]}>
+          <TeacupModel />
+        </group>
+        <group position={[0.13, 0.027, 0.06]} rotation={[0, 2.2, 0]}>
+          <TeacupModel />
+        </group>
         {/* Berry Pastry Plate */}
         <mesh position={[-0.02, 0.036, 0.1]} castShadow>
           <cylinderGeometry args={[0.075, 0.065, 0.014, 12]} />

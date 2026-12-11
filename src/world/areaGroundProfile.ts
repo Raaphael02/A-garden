@@ -74,8 +74,8 @@ export const AREA_GROUND_PROFILES: Record<AreaId, AreaGroundProfile> = {
     earthAccent: 0.9,
   },
   'star-garden': {
-    identity: 'Kühle Steinterrasse statt Wiese, kein Klee/Moos-Akzent',
-    textureKind: 'stone',
+    identity: 'Kühle Schieferterrasse statt Wiese, kein Klee/Moos-Akzent',
+    textureKind: 'slate',
     tileMeters: 7.0,
     normalScale: 0.5,
     roughness: 0.82,

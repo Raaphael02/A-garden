@@ -608,13 +608,13 @@ export const FIRST_MEADOW_MUSHROOMS: MeadowMushroomCluster[] = [
 ];
 
 export const FIRST_MEADOW_ROCK_CLUSTERS: MeadowRockCluster[] = [
-  { id: 'rock-north-grove', x: -4.4, z: -12.9, scale: 1.05, rotY: 0.6, colliderRadius: 0.62, blockRadius: 1.05 },
-  { id: 'rock-glade-hollow-w', x: 12.1, z: -11.9, scale: 1.12, rotY: 1.8, colliderRadius: 0.66, blockRadius: 1.1 },
-  { id: 'rock-glade-hollow-e', x: 15.9, z: -12.1, scale: 1.0, rotY: 3.1, colliderRadius: 0.6, blockRadius: 1.0 },
-  { id: 'rock-east-meadow', x: 13.8, z: 5.4, scale: 1.15, rotY: 2.4, colliderRadius: 0.68, blockRadius: 1.15 },
-  { id: 'rock-south-meadow', x: -8.6, z: 13.4, scale: 1.08, rotY: 4.3, colliderRadius: 0.64, blockRadius: 1.08 },
-  { id: 'rock-west-cottage', x: -14.2, z: -6.9, scale: 1.02, rotY: 0.9, colliderRadius: 0.58, blockRadius: 1.0 },
-  { id: 'rock-sw-birch', x: -11.4, z: 6.1, scale: 0.96, rotY: 2.1, colliderRadius: 0.56, blockRadius: 0.95 },
+  { id: 'rock-north-grove', x: -4.4, z: -12.9, scale: 1.05, rotY: 0.6, colliderRadius: 0.78, blockRadius: 1.05 },
+  { id: 'rock-glade-hollow-w', x: 12.1, z: -11.9, scale: 1.12, rotY: 1.8, colliderRadius: 0.82, blockRadius: 1.1 },
+  { id: 'rock-glade-hollow-e', x: 15.9, z: -12.1, scale: 1.0, rotY: 3.1, colliderRadius: 0.76, blockRadius: 1.0 },
+  { id: 'rock-east-meadow', x: 13.8, z: 5.4, scale: 1.15, rotY: 2.4, colliderRadius: 0.84, blockRadius: 1.15 },
+  { id: 'rock-south-meadow', x: -8.6, z: 13.4, scale: 1.08, rotY: 4.3, colliderRadius: 0.8, blockRadius: 1.08 },
+  { id: 'rock-west-cottage', x: -14.2, z: -6.9, scale: 1.02, rotY: 0.9, colliderRadius: 0.74, blockRadius: 1.0 },
+  { id: 'rock-sw-birch', x: -11.4, z: 6.1, scale: 0.96, rotY: 2.1, colliderRadius: 0.72, blockRadius: 0.95 },
 ];
 
 // Logical cottage yard fence accents framing only the garden cottage plot
@@ -633,8 +633,9 @@ function teaNookLocalToWorld(localX: number, localZ: number) {
 }
 
 export const FIRST_MEADOW_STATIC_COLLIDERS: CircleCollider[] = [
-  // Include all walkable-zone trees plus inner grove ring (r < 23m)
-  ...FIRST_MEADOW_TREES.filter((t) => Math.hypot(t.x, t.z) < 23).map((t) => ({
+  // Alle Bäume inkl. Außenring (r≈28 m): Der begehbare Radius ist
+  // 48 m, die Außenbäume waren erreichbar, aber durchlaufbar.
+  ...FIRST_MEADOW_TREES.map((t) => ({
     x: t.x,
     z: t.z,
     radius: t.trunkRadius,

@@ -29,6 +29,12 @@ import {
 } from '../terrainMath';
 import { ZoneStreamingSection } from '../areas/ZoneStreamingSection';
 import { FairyLightString } from './FairyLightString';
+import {
+  SlattedBenchModel,
+  TeacupModel,
+  TeapotModel,
+  TurnedTeaTableModel,
+} from './ObjectAuditModels';
 import { scaledLanternEmissive } from '../lightingCalibration';
 import {
   createFirewoodStackGeometry,
@@ -246,11 +252,15 @@ export function MeadowPerimeterScenery() {
       })),
     [],
   );
-  // Drei Felsvarianten mit Moos-Vertexfarben statt einer Form
+  // Paket B: fünf Granit-Findling-Varianten (Archetypen, Bruchflächen,
+  // Moos/Flechten) statt drei ähnlicher Ellipsoide.
   const rockGeos = useMemo(
     () =>
-      [5.2, 11.6, 17.9].map((seed) =>
-        createOrganicBoulderGeometry(seed, 0.46, tier === 'low' ? 2 : 3),
+      [5.2, 11.6, 17.9, 24.3, 31.7].map((seed, idx) =>
+        createOrganicBoulderGeometry(seed, 0.46, tier === 'low' ? 2 : 3, {
+          kind: 'granite',
+          archetype: (['blocky', 'dome', 'shard', 'slab', 'tooth'] as const)[idx],
+        }),
       ),
     [tier],
   );
@@ -286,6 +296,7 @@ export function MeadowPerimeterScenery() {
   );
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
+  const graniteTex = useMemo(() => getProceduralTextureSet('granite', 1, 1), []);
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
   const metalTex = useMemo(() => getProceduralTextureSet('metal', 1, 1), []);
   const barkNormalScale = useMemo(() => new THREE.Vector2(0.9, 0.9), []);
@@ -963,7 +974,7 @@ export function MeadowPerimeterScenery() {
         );
       })}
 
-      {/* Felsen in drei Formvarianten, facettiert-geglättet mit
+      {/* Felsen in fünf Formvarianten, facettiert-geglättet mit
           Moos-Vertexfarben auf Ober-/Nordseite */}
       {rockGeos.map((geo, variant) => (
         <instancedMesh
@@ -977,11 +988,11 @@ export function MeadowPerimeterScenery() {
         >
           <meshStandardMaterial
             vertexColors
-            map={stoneTex.map}
-            normalMap={stoneTex.normalMap}
+            map={graniteTex.map}
+            normalMap={graniteTex.normalMap}
             normalScale={stoneNormalScale}
-            roughnessMap={stoneTex.roughnessMap}
-            aoMap={stoneTex.aoMap}
+            roughnessMap={graniteTex.roughnessMap}
+            aoMap={graniteTex.aoMap}
             aoMapIntensity={0.55}
             roughness={0.9}
             metalness={0.02}
@@ -1034,28 +1045,18 @@ export function MeadowPerimeterScenery() {
           position={[FIRST_MEADOW_TEA_NOOK.x, teaNookY, FIRST_MEADOW_TEA_NOOK.z]}
           rotation={[0, FIRST_MEADOW_TEA_NOOK.rotY, 0]}
         >
-        {/* Round wooden garden table */}
-        <mesh position={[0, 0.34, 0]} castShadow receiveShadow>
-          <cylinderGeometry args={[0.11, 0.16, 0.68, 10]} />
-          <meshStandardMaterial color="#6e4d34" roughness={0.88} />
-        </mesh>
-        <mesh position={[0, 0.69, 0]} castShadow receiveShadow>
-          <cylinderGeometry args={[0.56, 0.54, 0.065, 18]} />
-          <meshStandardMaterial color="#9e744e" roughness={0.82} />
-        </mesh>
-        {/* Teapot & two ceramic cups */}
-        <mesh position={[-0.06, 0.79, 0.04]} castShadow>
-          <sphereGeometry args={[0.095, 10, 8]} />
-          <meshStandardMaterial color="#f0eadc" roughness={0.35} />
-        </mesh>
-        <mesh position={[0.16, 0.75, -0.1]}>
-          <cylinderGeometry args={[0.04, 0.032, 0.06, 8]} />
-          <meshStandardMaterial color="#d9c6b0" roughness={0.42} />
-        </mesh>
-        <mesh position={[-0.22, 0.75, -0.12]}>
-          <cylinderGeometry args={[0.04, 0.032, 0.06, 8]} />
-          <meshStandardMaterial color="#d9c6b0" roughness={0.42} />
-        </mesh>
+        {/* Runder Tee-Tisch mit gedrechseltem Fuß (statt
+            Zylinderständer), Teekanne mit Tülle/Henkel statt Kugel */}
+        <TurnedTeaTableModel topRadius={0.56} topY={0.69} />
+        <group position={[-0.06, 0.718, 0.04]} rotation={[0, 0.7, 0]}>
+          <TeapotModel color="#f0eadc" />
+        </group>
+        <group position={[0.2, 0.718, -0.12]}>
+          <TeacupModel color="#e8dcc8" />
+        </group>
+        <group position={[-0.26, 0.718, -0.14]} rotation={[0, 2.4, 0]}>
+          <TeacupModel color="#e8dcc8" />
+        </group>
         {/* Two curved timber garden benches */}
         {[
           { px: -0.98, pz: 0.12, ry: Math.PI / 2 - 0.1, seatYaw: Math.PI / 2 - 0.1 },
@@ -1090,18 +1091,16 @@ export function MeadowPerimeterScenery() {
               document.body.style.cursor = 'auto';
             }}
           >
-            <mesh position={[-0.38, 0.18, 0]} castShadow receiveShadow>
-              <boxGeometry args={[0.09, 0.36, 0.34]} />
-              <meshStandardMaterial color="#674830" roughness={0.88} />
-            </mesh>
-            <mesh position={[0.38, 0.18, 0]} castShadow receiveShadow>
-              <boxGeometry args={[0.09, 0.36, 0.34]} />
-              <meshStandardMaterial color="#674830" roughness={0.88} />
-            </mesh>
-            <mesh position={[0, 0.38, 0]} castShadow receiveShadow>
-              <boxGeometry args={[1.05, 0.065, 0.38]} />
-              <meshStandardMaterial color="#9d734d" roughness={0.84} />
-            </mesh>
+            {/* Lattenbank statt Sitzplatte auf zwei Wangen;
+                Sitzhöhe unverändert (SEAT_SURFACE_Y.teaBench) */}
+            <SlattedBenchModel
+              length={1.05}
+              depth={0.38}
+              seatTopY={SEAT_SURFACE_Y.teaBench}
+              withBackrest={false}
+              woodColor="#9d734d"
+              frameColor="#674830"
+            />
           </group>
         ))}
         </group>

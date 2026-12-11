@@ -10,6 +10,7 @@ import {
 } from '../petCatalog';
 import { getProceduralTextureSet } from '../proceduralTextures';
 import { getAreaHeight } from '../terrainMath';
+import { createPebbleVariantGeometries } from '../rockGeometries';
 
 const WOOD_N = new THREE.Vector2(0.55, 0.55);
 const STONE_N = new THREE.Vector2(0.6, 0.6);
@@ -24,7 +25,11 @@ function HabitatShelterMesh({
 }) {
   const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
+  const stoneTex = useMemo(() => getProceduralTextureSet('granite', 1, 1), []);
+  const archStoneGeos = useMemo(
+    () => createPebbleVariantGeometries(3, 6.2, 0.095, 2, { kind: 'granite' }),
+    [],
+  );
 
   const y = useMemo(
     () => getAreaHeight(areaId, habitat.x, habitat.z),
@@ -55,11 +60,13 @@ function HabitatShelterMesh({
             key={idx}
             position={[sx, idx === 1 ? 0.31 : 0.16, 0.34]}
             rotation={[0.2, idx * 0.4, sx * 0.6]}
+            geometry={archStoneGeos[idx]}
+            scale={[1.15, 1.25, 1]}
             castShadow
           >
-            <dodecahedronGeometry args={[0.095, 1]} />
             <meshStandardMaterial
-              color="#7a7e78"
+              vertexColors
+              color="#9a9e94"
               map={stoneTex.map}
               normalMap={stoneTex.normalMap}
               normalScale={STONE_N}

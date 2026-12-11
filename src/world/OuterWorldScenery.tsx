@@ -11,9 +11,7 @@ import { ZoneStreamingSection } from './areas/ZoneStreamingSection';
 import { getProceduralTextureSet } from './proceduralTextures';
 import {
   createBrilliantCrystalGeometry,
-  createOrganicBoulderGeometry,
   createOrganicFernGeometry,
-  createOrganicPebbleGeometry,
   createOrganicShrubGeometry,
   createSculptedTreeCrownGeometry,
   createSculptedTreeTrunkGeometry,
@@ -29,6 +27,8 @@ import {
   detailHash01,
 } from './architectureDetail';
 import { FallenLogsLayer, PavilionProp } from './props/QualityProps';
+import { rockKindForArea } from './rockGeometries';
+import { RockInstances } from './props/RockInstances';
 import {
   getMonumentColliders,
   getMonumentScale,
@@ -510,7 +510,7 @@ export function getOuterWorldColliders(areaId: AreaId): OuterColliderCircle[] {
   }
   for (const r of data.rocks) {
     if (Math.hypot(r.x, r.z) <= 55.0) {
-      colliders.push({ x: r.x, z: r.z, radius: 0.56 * r.scale, height: 0.78 * r.scale });
+      colliders.push({ x: r.x, z: r.z, radius: 0.74 * r.scale, height: 0.85 * r.scale });
     }
   }
   for (const l of data.fallenLogs) {
@@ -1001,9 +1001,7 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
   const crownRef = useRef<THREE.InstancedMesh>(null);
   const shrubRef = useRef<THREE.InstancedMesh>(null);
   const flowerRef = useRef<THREE.InstancedMesh>(null);
-  const rockRef = useRef<THREE.InstancedMesh>(null);
   const fernRef = useRef<THREE.InstancedMesh>(null);
-  const pathStoneRef = useRef<THREE.InstancedMesh>(null);
 
   const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
@@ -1014,9 +1012,7 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
   const crownGeo = useMemo(() => createSculptedTreeCrownGeometry(43, 1.05), []);
   const shrubGeo = useMemo(() => createOrganicShrubGeometry(47), []);
   const flowerGeo = useMemo(() => createWildflowerSprayGeometry(), []);
-  const rockGeo = useMemo(() => createOrganicBoulderGeometry(53, 0.62), []);
   const fernGeo = useMemo(() => createOrganicFernGeometry(), []);
-  const stepGeo = useMemo(() => createOrganicPebbleGeometry(59, 0.34), []);
 
   useEffect(() => {
     return () => {
@@ -1024,11 +1020,9 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
       crownGeo.dispose();
       shrubGeo.dispose();
       flowerGeo.dispose();
-      rockGeo.dispose();
       fernGeo.dispose();
-      stepGeo.dispose();
     };
-  }, [trunkGeo, crownGeo, shrubGeo, flowerGeo, rockGeo, fernGeo, stepGeo]);
+  }, [trunkGeo, crownGeo, shrubGeo, flowerGeo, fernGeo]);
 
   const outerData = useMemo(() => getOuterWorldPlacements(areaId), [areaId]);
   const landmarkSetup = useMemo(() => getOuterLandmarkSetup(areaId), [areaId]);
@@ -1089,20 +1083,6 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
       flowerRef.current.computeBoundingSphere();
     }
 
-    if (rockRef.current) {
-      outerData.rocks.forEach((r, i) => {
-        dummy.position.set(r.x, r.y, r.z);
-        dummy.rotation.set(0.06, r.rotY, -0.05);
-        dummy.scale.set(r.scale * 1.12, r.scale * 0.78, r.scale);
-        dummy.updateMatrix();
-        rockRef.current!.setMatrixAt(i, dummy.matrix);
-        color.set(r.color);
-        rockRef.current!.setColorAt(i, color);
-      });
-      rockRef.current.instanceMatrix.needsUpdate = true;
-      if (rockRef.current.instanceColor) rockRef.current.instanceColor.needsUpdate = true;
-      rockRef.current.computeBoundingSphere();
-    }
 
     if (fernRef.current) {
       outerData.ferns.forEach((f, i) => {
@@ -1119,22 +1099,6 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
       fernRef.current.computeBoundingSphere();
     }
 
-    if (pathStoneRef.current && outerData.trailStones.length > 0) {
-      outerData.trailStones.forEach((p, i) => {
-        dummy.position.set(p.x, p.y, p.z);
-        dummy.rotation.set(0, p.rotY, 0);
-        dummy.scale.set(p.scale * 1.15, 0.24, p.scale * 0.92);
-        dummy.updateMatrix();
-        pathStoneRef.current!.setMatrixAt(i, dummy.matrix);
-        color.set(p.color);
-        pathStoneRef.current!.setColorAt(i, color);
-      });
-      pathStoneRef.current.instanceMatrix.needsUpdate = true;
-      if (pathStoneRef.current.instanceColor) {
-        pathStoneRef.current.instanceColor.needsUpdate = true;
-      }
-      pathStoneRef.current.computeBoundingSphere();
-    }
   }, [outerData, palette.trunkA]);
 
   return (
@@ -1202,22 +1166,26 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         </instancedMesh>
       )}
 
-      <instancedMesh
-        ref={rockRef}
-        args={[rockGeo, undefined, outerData.rocks.length]}
-        castShadow
-        receiveShadow
-      >
-        <meshStandardMaterial
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          normalScale={N_STONE}
-          roughnessMap={stoneTex.roughnessMap}
-          aoMap={stoneTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.9}
-        />
-      </instancedMesh>
+      {/* Paket B: 6 Fels-Varianten (Cluster mit Satelliten/Kies) je
+          Gesteinsart statt eines Modells für die ganze Außenwelt. */}
+      <RockInstances
+        placements={outerData.rocks.map((r, idx) => ({
+          x: r.x, y: r.y, z: r.z,
+          rotX: ((idx % 5) - 2) * 0.03,
+          rotY: r.rotY,
+          rotZ: ((idx % 3) - 1) * 0.035,
+          scaleX: r.scale * (1.04 + (idx % 4) * 0.06),
+          scaleY: r.scale * (0.74 + (idx % 3) * 0.08),
+          scaleZ: r.scale * (0.96 + (idx % 5) * 0.04),
+          color: r.color,
+        }))}
+        kind={rockKindForArea(areaId)}
+        radius={0.62}
+        seedBase={53 + palette.seed / 100}
+        variantCount={6}
+        detail={2}
+        form="cluster"
+      />
 
       <instancedMesh
         ref={fernRef}
@@ -1233,20 +1201,23 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         />
       </instancedMesh>
 
-      {outerData.trailStones.length > 0 && (
-        <instancedMesh
-          ref={pathStoneRef}
-          args={[stepGeo, undefined, outerData.trailStones.length]}
-          receiveShadow
-        >
-          <meshStandardMaterial
-            map={stoneTex.map}
-            normalMap={stoneTex.normalMap}
-            normalScale={N_STONE}
-            roughness={0.88}
-          />
-        </instancedMesh>
-      )}
+      <RockInstances
+        placements={outerData.trailStones.map((stone, idx) => ({
+          x: stone.x, y: stone.y, z: stone.z,
+          rotY: stone.rotY,
+          scaleX: stone.scale * (1.08 + (idx % 3) * 0.08),
+          scaleY: 0.24,
+          scaleZ: stone.scale * (0.88 + (idx % 4) * 0.05),
+          color: stone.color,
+        }))}
+        kind={rockKindForArea(areaId)}
+        radius={0.34}
+        seedBase={59}
+        variantCount={4}
+        detail={2}
+        form="pebble"
+        castShadow={false}
+      />
 
       {/* Mossy Fallen Logs (Paket D: verjüngte, gerippte Stämme mit
           Schnittflächen, Wachstumsringen, Moos und Aststümpfen,

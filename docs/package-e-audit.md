@@ -100,3 +100,59 @@ Geräten weiterhin offen (`docs/performance.md`, `?perf=1`).
   Stein-Terrasse Sternengarten, Erde Abendfeld/Gewächshaus),
   Birkenrinde/-form, Wegweiser/Hochbeet, Laternen tagsüber,
   Kollision an den neuen Baum-Collidern im Spielgefühl.
+
+## 8. Audit-Runde 2026-12-11 (main PR #10, Kopie ohne Gewächshaus-Fix)
+
+Methode wie oben: Code-Lektüre + Tests, **kein visueller/akustischer
+Check, keine Geräte-/FPS-Messung**. Basis dieser Kopie: 645 Tests
+(2 Timeout-Fehler in `proceduralTextures.test.ts` unter paralleler
+CPU-Last), nicht 652.
+
+### Fehlerliste und Fixes
+
+| Schwere | Fund | Fix |
+| --- | --- | --- |
+| Hoch (Identität) | 8 von 9 Welten teilten identischen Himmel, Lichtintensitäten und Nebeldistanzen; nur Sternengarten abweichend. Farbgrading nur nach Tageszeit/Wetter | `areaLightIdentity.ts`: Tint/Skalen/Nebeldichte/Laternen-Glow-Boden/Glühwürmchen-Boden je Welt, verdrahtet in `resolveAtmosphereFrame`, `getAreaFogDistances` (SceneEnvironment) und Farbgrading-Delta je Area (PostProcessing). Erste Wiese + Sternengarten neutral; Skalen bleiben im Weißflächen-Budget (Hemi max. 0,89, Env max. 0,483) |
+| Hoch (Performance) | Jede platzierte Gartenlaterne/jeder Fairy-Bogen = eigenes PointLight, unbegrenzt; Forward-Rendering verteuert damit alle Fragmente, Anzahlwechsel kompiliert Shader neu | `decorationLightBudget.ts`: max. 4 echte PointLights (nächste Stücke bei Area-Eintritt/Deko-Änderung, stabil), Rest Emissive+Halo |
+| Mittel (Licht) | Fairy-Bogen brannte konstant (Emissive 1,65, PointLight 0,95, Halo 0,4) auch mittags; Laternen-/Fairy-Glow ignorierte die Area (kein Sternengarten-/Schattenwelten-Boden) | Glow-gesteuert über `lanternEmissiveIntensity`/`lanternPointLightIntensity`/`lanternHaloOpacity` + `getLanternGlowFactor(..., currentArea)` in Deko und FairyLightString; geteilte Bulb/Halo-Materialien |
+| Mittel (Performance/Android) | Prozedurale Texturgenerierung synchron mit `sin()` pro Pixel×Modus (~1,8 Mio. pro 384²-Feld, 5–6 Felder je Oberfläche, 0,35–0,57 s je Oberfläche auf dieser CPU) – Hitch beim ersten Area-Betreten, Test-Timeouts | Separables Trig (1D-Tabellen, mathematisch identisch, exakt kachelbar): `proceduralTextures.test.ts` ~5,0 s → 2,25 s |
+| Niedrig (Material) | Dielektrika mit Metalness: Gewächshaus-Glas 0,05 (ohne Clearcoat/Env, inkonsistent zu GlassPane), Wasser 0,22 (2×), Holz-Lampenschirm 0,25, Glasflasche 0,05 | Metalness 0; Glas mit Clearcoat/Env-Intensität an GlassPane-Familie angeglichen |
+
+### Geprüft, ohne Änderung
+
+- Materialien: 1078 Standard + 220 Physical, 485+31 mit Map; Roughness
+  0,05–0,98 plausibel verteilt, keine reinen Weiß-Albedos (#fff fehlt),
+  hellste Farbe #f2ffff (1×), Emissive > 1,5 nur 4× (Laternen/Kristalle,
+  gedeckelt), 14 prozedurale Kinds mit Normal/Roughness/AO, AO-Intensität
+  0,35–0,6, Normal-Scales über geteilte Konstanten je Materialfamilie.
+- Licht/Schatten: ACES 0,95, Bloom-Schwelle 1,15/1,05, Schattenkamera
+  folgt Figur mit Texel-Snap, Kontaktschatten für Figur/Pets/Pflanzen/
+  Deko instanziert. **Offen:** statische Szenerie hat bei Schatten-aus
+  (Low/Software-GL) keine Kontakt-Blobs – Bodenkontakt dort schwächer.
+- Weltidentität Bestand: Bodenprofil, Soundscape (Tempo/Timbre/Wind/
+  Regen/Tiere), Biome-Paletten, Landmarken, Ambient-Props je Area
+  vorhanden und verdrahtet; Modelle werden mit Farb-/Skalen-Varianten
+  wiederverwendet (Pavillon/Monument), aber nicht identisch.
+- Performance Bestand: 58 InstancedMesh, Zone-Streaming mit Hysterese
+  (Außen-Radien 58/62 m bewusst groß gegen Fog-Pop-in), Area-Layer
+  unmounten bei Wechsel, adaptive DPR, Composer-Skalierung, Dispose
+  in PostProcessing/Textur-Klonen. **Offen:** 1660 Mesh-JSX/1058
+  castShadow statisch gezählt (Draw Calls nicht gemessen); Textur-Cache
+  worst-case ~45,5 MB GPU (25 Sets inkl. Mipmaps, session-akkumuliert,
+  Repeat-Klone laden dasselbe Bild mehrfach hoch); 138 transparent-
+  Stellen (Overdraw/Sortierung visuell zu prüfen); Haus-Innenraum-
+  PointLights (9) immer aktiv, auch von außen.
+
+### Verifikation
+
+- Neu: `areaLightIdentity.test.ts` (13), `decorationLightBudget.test.ts`
+  (4). Gesamt **662/662 Tests**, `npm run lint` (ESLint + tsc) grün,
+  `npm run build` grün.
+- Bundle: `dist` 2,7 MB; Haupt-Chunk 2.417,23 kB (gzip 648,97 kB),
+  ExpandedAreasScenery 111,21 kB (gzip 26,43 kB), CSS 54,94 kB
+  (gzip 11,04 kB). Vite-Warnung > 500 kB besteht fort.
+- **Nicht visuell/akustisch geprüft:** Lichtsignaturen je Welt (v. a.
+  Wald-Dunkelheit, Gewächshaus-Nebel/Fülllicht, Abendfeld-Wärme),
+  Laternen tagsüber in Schattenwelten, Deko ohne echtes Licht ab dem
+  5. Stück, Glas-Clearcoat, Farbgrading-Deltas. Keine FPS-/Android-
+  Messung; Performance-Aussagen nur aus Code + Testlaufzeiten.

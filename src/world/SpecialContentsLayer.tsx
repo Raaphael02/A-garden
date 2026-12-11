@@ -30,6 +30,10 @@ import {
   type NatureSpiritSpecies,
 } from './specialContents';
 import {
+  getAreaStaticCircleColliders,
+  getAreaStaticObbColliders,
+} from './worldCollision';
+import {
   POND_CENTER,
   POND_RADIUS_X,
   POND_RADIUS_Z,
@@ -709,6 +713,34 @@ function TimeDistortion() {
 
 const ROLLING_BALL_RADIUS = 0.32;
 
+/**
+ * Ball-Collider aus derselben Registry wie die Figur (vorher nur ein
+ * hartkodierter Kreis bei (9|8) – die Kugel rollte durch Bäume,
+ * Bänke, Staffelei und Ruinenwände). OBBs werden als Kreis-Kette
+ * entlang ihrer Längsachse angenähert; niedrige Kreise (< Ballhöhe)
+ * darf die Kugel überrollen.
+ */
+const ROLLING_BALL_COLLIDERS = (() => {
+  const colliders: Array<{ x: number; z: number; radius: number }> = [];
+  for (const c of getAreaStaticCircleColliders('sunlit-glade')) {
+    if ((c.height ?? 1) >= 0.4) {
+      colliders.push({ x: c.x, z: c.z, radius: c.radius });
+    }
+  }
+  for (const obb of getAreaStaticObbColliders('sunlit-glade')) {
+    const steps = Math.max(1, Math.round(obb.halfWidth / Math.max(obb.halfDepth, 0.1)));
+    for (let i = 0; i <= steps; i++) {
+      const localX = -obb.halfWidth + (2 * obb.halfWidth * i) / steps;
+      colliders.push({
+        x: obb.x + localX * Math.cos(obb.rotY),
+        z: obb.z - localX * Math.sin(obb.rotY),
+        radius: obb.halfDepth,
+      });
+    }
+  }
+  return colliders;
+})();
+
 function RollingMossBall() {
   const meshRef = useRef<THREE.Group>(null);
   const bodyRef = useRef(
@@ -732,7 +764,7 @@ function RollingMossBall() {
       groundY: getAreaHeight('sunlit-glade', body.x, body.z),
       slopeAccelX: THREE.MathUtils.clamp(-gradX * 5.2, -2.4, 2.4),
       slopeAccelZ: THREE.MathUtils.clamp(-gradZ * 5.2, -2.4, 2.4),
-      colliders: [{ x: 9, z: 8, radius: 0.55 }],
+      colliders: ROLLING_BALL_COLLIDERS,
       bounds: { x: 1.5, z: 2.5, radius: 11.5 },
     });
     const mesh = meshRef.current;

@@ -66,7 +66,15 @@ import {
   FIRST_MEADOW_STATIC_COLLIDERS,
   MEADOW_HERO_TREE_POS,
 } from './props/firstMeadowPropLayout';
-import { getExpandedAreaDynamicColliders } from './areas/expandedAreaPropLayout';
+import {
+  EXPANDED_AREA_BENCHES,
+  getExpandedAreaDynamicColliders,
+} from './areas/expandedAreaPropLayout';
+import {
+  GREENHOUSE_ENTRANCE_HALF_ANGLE,
+  GREENHOUSE_ENTRANCE_PHI,
+  GREENHOUSE_GLASS_RADIUS,
+} from './placementGeometry';
 import { getHiddenSidePathColliders } from './hiddenSidePaths';
 import {
   MEMORY_FOREST_TREES,
@@ -112,7 +120,7 @@ export interface CircleCollider {
   waterExclusion?: boolean;
 }
 
-interface OrientedBoxCollider {
+export interface OrientedBoxCollider {
   x: number;
   z: number;
   halfWidth: number;
@@ -166,12 +174,14 @@ const FIRST_MEADOW_FENCE_OBBS: OrientedBoxCollider[] = FIRST_MEADOW_FENCES.map(
   }),
 );
 
+// Paket B: Radius an sichtbare Geometrie angepasst (0.56·1.14≈0.64
+// × Skala); vorher 0.58×Skala, man konnte in die Felsflanke laufen.
 const MEMORY_FOREST_BOULDERS: CircleCollider[] = [
-  { x: -6.5, z: -5.2, radius: 0.58 * 0.85, height: 0.8 },
-  { x: 6.8, z: -4.6, radius: 0.58 * 0.92, height: 0.85 },
-  { x: -7.4, z: 3.8, radius: 0.58 * 0.78, height: 0.75 },
-  { x: 5.9, z: 6.2, radius: 0.58 * 0.72, height: 0.7 },
-  { x: 0.4, z: -7.8, radius: 0.58 * 0.95, height: 0.9 },
+  { x: -6.5, z: -5.2, radius: 0.64 * 0.85, height: 0.8 },
+  { x: 6.8, z: -4.6, radius: 0.64 * 0.92, height: 0.85 },
+  { x: -7.4, z: 3.8, radius: 0.64 * 0.78, height: 0.75 },
+  { x: 5.9, z: 6.2, radius: 0.64 * 0.72, height: 0.7 },
+  { x: 0.4, z: -7.8, radius: 0.64 * 0.95, height: 0.9 },
 ];
 
 const EVENING_FIELD_PERGOLA_POSTS: CircleCollider[] = [
@@ -217,8 +227,72 @@ const GREENHOUSE_PLANTERS: CircleCollider[] = [
   { x: 5.9, z: -4.1, radius: 0.42, height: 0.9 },
   { x: -5.8, z: 4.2, radius: 0.42, height: 0.9 },
   { x: 5.8, z: 4.2, radius: 0.42, height: 0.9 },
-  { x: 0, z: -5.8, radius: 0.72, height: 0.95 },
   ...GREENHOUSE_PILLARS,
+];
+
+/** Kräutertisch (1,6 × 0,64 m) als OBB statt fettem Kreis r=0,72. */
+const GREENHOUSE_HERB_TABLE_OBB: OrientedBoxCollider = {
+  x: 0,
+  z: -5.8,
+  halfWidth: 0.8,
+  halfDepth: 0.32,
+  rotY: 0,
+};
+
+/**
+ * Glaswand des Gewächshauses als 45 Segment-OBBs entlang des
+ * Glasradius (placementGeometry ist die Quelle für Radius und
+ * Eingangslücke; Rendering und Kollision teilen sie). Vorher hatte
+ * die Wand gar keinen Collider – man lief überall durchs Glas,
+ * nur Pfosten/Pflanzer und der Kamera-Clamp existierten.
+ * Segmente enden exakt an der Eingangslücke (halbe Türbreite);
+ * die Lüftungsklappe bekommt bewusst KEINEN Zusatz-Collider
+ * (keine Beule ins Innere) – die Wandsegmente laufen dort durch,
+ * weil der geschlossene Flügel die Glas-Aussparung füllt.
+ * Chord-Mitte statt Bogen: Sagitta bei 45 Segmenten ≈ 0,018 m,
+ * halfDepth 0,10 deckt Glas (8,21) + Sockel (bis ~8,45 außen an
+ * den Steinen) ohne sichtbare Lücke und ohne Innen-Beule ab.
+ */
+export const GREENHOUSE_WALL_SEGMENT_COUNT = 45;
+export const GREENHOUSE_WALL_OBBS: OrientedBoxCollider[] = (() => {
+  const span = Math.PI * 2 - GREENHOUSE_ENTRANCE_HALF_ANGLE * 2;
+  const seg = span / GREENHOUSE_WALL_SEGMENT_COUNT;
+  const chordRadius = GREENHOUSE_GLASS_RADIUS * Math.cos(seg / 2);
+  const halfWidth = GREENHOUSE_GLASS_RADIUS * Math.sin(seg / 2) + 0.02;
+  return Array.from({ length: GREENHOUSE_WALL_SEGMENT_COUNT }, (_, i) => {
+    const phi =
+      GREENHOUSE_ENTRANCE_PHI + GREENHOUSE_ENTRANCE_HALF_ANGLE + seg * (i + 0.5);
+    return {
+      x: Math.cos(phi) * chordRadius,
+      z: Math.sin(phi) * chordRadius,
+      halfWidth,
+      halfDepth: 0.1,
+      // Lokale Z-Achse radial nach außen (s. pushOutFromObb-Konvention).
+      rotY: Math.PI / 2 - phi,
+    };
+  });
+})();
+
+/**
+ * Eingangspfosten (±1,38 m) und die beiden offen stehenden
+ * Französischen Türflügel (Scharniere ±1,35 m, rotY ±1,25,
+ * Flügel 1,2 × ~0,06 m, GreenhouseScenery). Ohne diese OBBs liefe
+ * man durch Pfosten und Flügel, obwohl die Wand daneben steht.
+ */
+export const GREENHOUSE_ENTRANCE_OBBS: OrientedBoxCollider[] = [
+  { x: -1.38, z: 8.25, halfWidth: 0.06, halfDepth: 0.07, rotY: 0 },
+  { x: 1.38, z: 8.25, halfWidth: 0.06, halfDepth: 0.07, rotY: 0 },
+  ...([-1, 1] as const).map((side) => {
+    const rotY = side === -1 ? 1.25 : -1.25;
+    // Flügelmitte: Scharnier + 0,6 m entlang der Flügelachse.
+    return {
+      x: side * 1.35 - side * 0.6 * Math.cos(1.25),
+      z: 8.25 - 0.6 * Math.sin(1.25),
+      halfWidth: 0.6,
+      halfDepth: 0.045,
+      rotY,
+    };
+  }),
 ];
 
 const TREEHOUSE_PILINGS: CircleCollider[] = [-2.8, -1.9, -0.9, 0.9, 1.9, 2.8].map((ang) => ({
@@ -415,25 +489,60 @@ const GARDEN_HOUSE_APOTHECARY_OBB: OrientedBoxCollider = {
   rotY: 0,
 };
 
-const CLOSED_GATE_COLLIDERS = INTERACTIVE_OPENABLES.filter(
+/**
+ * Tore sind dynamisch: Pfosten (±0,78 m, Plinthe r≈0,15) blockieren
+ * immer, der Flügel (1,38 m, Scharnier bei -0,70 m) je nach Zustand
+ * geschlossen in der Öffnung oder offen geschwenkt (rotY + 0,48π,
+ * wie das Rendering). Vorher verschwand mit dem Öffnen jeder
+ * Collider – man lief durch Pfosten und offenen Flügel.
+ */
+const GATE_COLLIDERS = INTERACTIVE_OPENABLES.filter(
   (gate) => gate.closedCollider,
-).map((gate) => ({
-  id: gate.id,
-  areaId: gate.areaId,
-  obb: {
-    x: gate.x,
-    z: gate.z,
-    halfWidth: gate.closedCollider!.halfWidth,
-    halfDepth: gate.closedCollider!.halfDepth,
-    rotY: gate.closedCollider!.rotY,
-  } satisfies OrientedBoxCollider,
-}));
+).map((gate) => {
+  const cos = Math.cos(gate.rotY);
+  const sin = Math.sin(gate.rotY);
+  const post = (localX: number): CircleCollider => ({
+    x: gate.x + localX * cos,
+    z: gate.z - localX * sin,
+    radius: 0.14,
+    height: 1.25,
+  });
+  const openRotY = gate.rotY + Math.PI * 0.48;
+  const hingeX = gate.x - 0.7 * cos;
+  const hingeZ = gate.z + 0.7 * sin;
+  return {
+    id: gate.id,
+    areaId: gate.areaId,
+    posts: [post(-0.78), post(0.78)],
+    closedObb: {
+      x: gate.x,
+      z: gate.z,
+      halfWidth: gate.closedCollider!.halfWidth,
+      halfDepth: gate.closedCollider!.halfDepth,
+      rotY: gate.closedCollider!.rotY,
+    } satisfies OrientedBoxCollider,
+    openObb: {
+      x: hingeX + 0.69 * Math.cos(openRotY),
+      z: hingeZ - 0.69 * Math.sin(openRotY),
+      halfWidth: 0.69,
+      halfDepth: 0.05,
+      rotY: openRotY,
+    } satisfies OrientedBoxCollider,
+  };
+});
 
 function getInteractiveAreaCircles(areaId: AreaId): CircleCollider[] {
   const circles: CircleCollider[] = [];
   for (const l of INTERACTIVE_LIGHTS) {
     if (l.areaId === areaId && !l.insideHouse) {
-      circles.push({ x: l.x, z: l.z, radius: 0.22, height: 1.45 });
+      circles.push({
+        x: l.x,
+        z: l.z,
+        radius: 0.22,
+        height: 1.45,
+        // Deck-Lichter (Baumhaus) blockieren nicht den Boden darunter.
+        minActorY: l.absoluteY !== undefined ? l.absoluteY - 0.85 : undefined,
+      });
     }
   }
   for (const m of INTERACTIVE_MECHANISMS) {
@@ -459,7 +568,14 @@ function getInteractiveAreaCircles(areaId: AreaId): CircleCollider[] {
     }
   }
   for (const o of INTERACTIVE_OPENABLES) {
-    if (o.areaId === areaId && !o.insideHouse && !o.closedCollider) {
+    // colliderRadius 0 = bewusst kein Collider (Wandklappe,
+    // Bodenbrett): kein unsichtbarer Kreis in der Wand / im Boden.
+    if (
+      o.areaId === areaId &&
+      !o.insideHouse &&
+      !o.closedCollider &&
+      o.colliderRadius !== 0
+    ) {
       circles.push({
         x: o.x,
         z: o.z,
@@ -550,6 +666,63 @@ const SUNLIT_GLADE_WALL_OBBS: OrientedBoxCollider[] = SUNLIT_GLADE_WALLS.map(
 );
 
 /**
+ * Erweiterte Bänke (1,4 × 0,44 m + Armlehnen) als OBBs aus derselben
+ * Spec wie das Rendering. Vorher: Kreis r=0,68 – vorne/hinten eine
+ * ~0,46 m unsichtbare Luftwand, und die Aufsteh-Position (0,9 m vor
+ * der Bank) lag im eigenen Collider (0,68 + Akteur 0,28 = 0,96).
+ */
+const EXPANDED_BENCH_OBBS: Partial<Record<AreaId, OrientedBoxCollider[]>> =
+  (() => {
+    const byArea: Partial<Record<AreaId, OrientedBoxCollider[]>> = {};
+    for (const bench of EXPANDED_AREA_BENCHES) {
+      (byArea[bench.areaId] ??= []).push({
+        x: bench.x,
+        z: bench.z,
+        halfWidth: 0.72,
+        halfDepth: 0.26,
+        rotY: bench.rotY,
+      });
+    }
+    return byArea;
+  })();
+
+/**
+ * Statische OBB-Collider je Area – die eine Registry für feste
+ * Hindernisse mit Ausdehnung (Wände, Bänke, Geländer, Zäune).
+ * Dynamisch (nicht hier): Gartenhaus-Tür, Tore (offen/geschlossen),
+ * Dekorationen, Wasserflächen, Deck-/Rampen-Containment.
+ */
+export function getAreaStaticObbColliders(
+  areaId: AreaId,
+): readonly OrientedBoxCollider[] {
+  switch (areaId) {
+    case 'first-meadow':
+      return [
+        FIRST_MEADOW_BENCH_OBB,
+        ...FIRST_MEADOW_GLADE_BRIDGE_RAIL_OBBS,
+        ...FIRST_MEADOW_FENCE_OBBS,
+        ...GARDEN_HOUSE_WALL_OBBS,
+        ...GARDEN_HOUSE_FURNITURE_OBBS,
+        GARDEN_HOUSE_APOTHECARY_OBB,
+      ];
+    case 'star-garden':
+      return [STAR_GARDEN_BENCH_OBB];
+    case 'greenhouse':
+      return [
+        ...GREENHOUSE_WALL_OBBS,
+        ...GREENHOUSE_ENTRANCE_OBBS,
+        GREENHOUSE_HERB_TABLE_OBB,
+      ];
+    case 'sunlit-glade':
+      return [...SUNLIT_GLADE_WALL_OBBS, ...(EXPANDED_BENCH_OBBS[areaId] ?? [])];
+    case 'whispering-brook':
+      return [...WHISPERING_BROOK_RAIL_OBBS, ...(EXPANDED_BENCH_OBBS[areaId] ?? [])];
+    default:
+      return EXPANDED_BENCH_OBBS[areaId] ?? [];
+  }
+}
+
+/**
  * Statische Collider je Area werden einmal gebaut und gecacht.
  * Vorher allokierte jeder Aufruf (Figur + jedes Pet + Kamera, pro
  * Frame) neue Arrays und scannte alle Interaktions-Kataloge neu.
@@ -597,7 +770,7 @@ function buildStaticAreaCircles(areaId: AreaId): CircleCollider[] {
   }
 }
 
-function resolveActorWorldCollision(
+function resolveActorStep(
   areaId: AreaId,
   rawX: number,
   rawZ: number,
@@ -652,41 +825,13 @@ function resolveActorWorldCollision(
         }
       }
 
-      // Bench & Glade Bridge curb oriented box colliders
-      [x, z] = pushOutFromObb(x, z, FIRST_MEADOW_BENCH_OBB, actorRadius);
-      for (let r = 0; r < FIRST_MEADOW_GLADE_BRIDGE_RAIL_OBBS.length; r++) {
-        [x, z] = pushOutFromObb(
-          x,
-          z,
-          FIRST_MEADOW_GLADE_BRIDGE_RAIL_OBBS[r],
-          actorRadius,
-        );
-      }
-      for (let f = 0; f < FIRST_MEADOW_FENCE_OBBS.length; f++) {
-        [x, z] = pushOutFromObb(x, z, FIRST_MEADOW_FENCE_OBBS[f], actorRadius);
-      }
-
-      // Garden house perimeter walls, closed door, and interior furniture colliders
-      for (let w = 0; w < GARDEN_HOUSE_WALL_OBBS.length; w++) {
-        [x, z] = pushOutFromObb(x, z, GARDEN_HOUSE_WALL_OBBS[w], actorRadius);
+      // Statische OBBs (Bank, Brückengeländer, Zäune, Hauswände,
+      // Möbel) aus der Registry; Haustür ist dynamisch.
+      for (const obb of getAreaStaticObbColliders(areaId)) {
+        [x, z] = pushOutFromObb(x, z, obb, actorRadius);
       }
       if (!gardenHouseDoorOpen) {
         [x, z] = pushOutFromObb(x, z, GARDEN_HOUSE_DOOR_OBB, actorRadius);
-      }
-      for (let f = 0; f < GARDEN_HOUSE_FURNITURE_OBBS.length; f++) {
-        [x, z] = pushOutFromObb(
-          x,
-          z,
-          GARDEN_HOUSE_FURNITURE_OBBS[f],
-          actorRadius,
-        );
-      }
-      [x, z] = pushOutFromObb(x, z, GARDEN_HOUSE_APOTHECARY_OBB, actorRadius);
-    } else if (areaId === 'star-garden') {
-      [x, z] = pushOutFromObb(x, z, STAR_GARDEN_BENCH_OBB, actorRadius);
-    } else if (areaId === 'sunlit-glade') {
-      for (let w = 0; w < SUNLIT_GLADE_WALL_OBBS.length; w++) {
-        [x, z] = pushOutFromObb(x, z, SUNLIT_GLADE_WALL_OBBS[w], actorRadius);
       }
     } else if (areaId === 'whispering-brook' && !allowWater) {
       const bridgeLocal = getWhisperingBrookBridgeLocal(x, z);
@@ -697,9 +842,8 @@ function resolveActorWorldCollision(
           WHISPERING_BROOK_BRIDGE_HALF_W + 0.25;
 
       if (onBridgeSpan) {
-        for (let r = 0; r < WHISPERING_BROOK_RAIL_OBBS.length; r++) {
-          [x, z] = pushOutFromObb(x, z, WHISPERING_BROOK_RAIL_OBBS[r], actorRadius);
-        }
+        // Geländer-OBBs kommen aus der Registry (unten); hier nur
+        // die Kanal-Logik überspringen, solange man auf der Brücke ist.
       } else {
         const metrics = getWhisperingBrookChannelMetrics(x, z);
         const minBankDist = 1.25 + actorRadius;
@@ -753,14 +897,28 @@ function resolveActorWorldCollision(
       }
     }
 
-    // Closed gates block passage until opened (OBBs vorgecacht,
-    // kein Objekt pro Tor und Frame)
+    if (areaId !== 'first-meadow') {
+      for (const obb of getAreaStaticObbColliders(areaId)) {
+        [x, z] = pushOutFromObb(x, z, obb, actorRadius);
+      }
+    }
+
+    // Tore: Pfosten immer, Flügel zustandsabhängig (vorgecacht,
+    // kein Objekt pro Tor und Frame). Der Collider springt mit dem
+    // Zustandswechsel; die Schwenk-Animation ist rein visuell.
     const openedWorldObjects = useGameStore.getState().openedWorldObjects;
-    for (let g = 0; g < CLOSED_GATE_COLLIDERS.length; g++) {
-      const gate = CLOSED_GATE_COLLIDERS[g];
+    for (let g = 0; g < GATE_COLLIDERS.length; g++) {
+      const gate = GATE_COLLIDERS[g];
       if (gate.areaId !== areaId) continue;
-      if (openedWorldObjects[gate.id]) continue;
-      [x, z] = pushOutFromObb(x, z, gate.obb, actorRadius);
+      for (const post of gate.posts) {
+        [x, z] = pushOutFromCircle(x, z, post.x, post.z, post.radius + actorRadius);
+      }
+      [x, z] = pushOutFromObb(
+        x,
+        z,
+        openedWorldObjects[gate.id] ? gate.openObb : gate.closedObb,
+        actorRadius,
+      );
     }
 
     for (let i = 0; i < staticCircles.length; i++) {
@@ -775,7 +933,19 @@ function resolveActorWorldCollision(
       if (deco.areaId !== areaId) continue;
       const def = getDecorationDefinition(deco.itemId);
       if (def?.walkable) continue;
-      const propRadius = (def?.footprintRadius ?? 0.45) * 0.72;
+      // Wand-/Decken-/Ast-/Geländer-Deko steht nicht auf dem Boden
+      // und darf keinen unsichtbaren Bodenkreis erzeugen.
+      if (
+        deco.mountType !== undefined &&
+        deco.mountType !== 'ground' &&
+        deco.mountType !== 'surface'
+      ) {
+        continue;
+      }
+      const scale = Number.isFinite(deco.scale)
+        ? THREE.MathUtils.clamp(deco.scale, 0.25, 3)
+        : 1;
+      const propRadius = (def?.footprintRadius ?? 0.45) * 0.72 * scale;
       [x, z] = pushOutFromCircle(
         x,
         z,
@@ -824,6 +994,73 @@ function resolveActorWorldCollision(
   outPos.z = z;
 }
 
+/**
+ * Bewegungs-Auflösung mit Substeps gegen Tunneln: Das Push-out ist
+ * rein positionell; ein einzelner großer Frame-Schritt (Delta-Clamp
+ * 0,08 s × Sprint 5,4 m/s = 0,43 m) landete hinter der Mitte dünner
+ * OBBs (Zaun/Wand halfDepth ~0,09) und wurde auf die falsche Seite
+ * geschoben. Mit bekannter Vorposition wird der Schritt in
+ * ≤0,12-m-Teile zerlegt, sodass jede Teilposition noch auf der
+ * Anlaufseite auflöst. Ohne Vorposition (Spawn/Teleport) bleibt es
+ * ein einzelner Schritt.
+ */
+const MAX_COLLISION_SUBSTEP = 0.12;
+function resolveActorWorldCollision(
+  areaId: AreaId,
+  rawX: number,
+  rawZ: number,
+  actorRadius: number,
+  maxRadius: number,
+  minPondNorm: number,
+  decorations: DecorationRecord[],
+  outPos: { x: number; z: number },
+  gardenHouseDoorOpen = false,
+  gardenHouseFloor: 'ground' | 'attic' = 'ground',
+  actorY?: number,
+  allowWater = false,
+  prevPos?: { x: number; z: number },
+): void {
+  const step = (tx: number, tz: number) =>
+    resolveActorStep(
+      areaId, tx, tz, actorRadius, maxRadius, minPondNorm, decorations,
+      outPos, gardenHouseDoorOpen, gardenHouseFloor, actorY, allowWater,
+    );
+  if (!prevPos) {
+    step(rawX, rawZ);
+    return;
+  }
+  let curX = prevPos.x;
+  let curZ = prevPos.z;
+  // Maximal 16 Teilschritte (1,92 m) – mehr ist kein Frame-Schritt,
+  // sondern ein Teleport, der ohne prevPos aufgerufen wird.
+  for (let i = 0; i < 16; i++) {
+    const dx = rawX - curX;
+    const dz = rawZ - curZ;
+    const dist = Math.hypot(dx, dz);
+    if (dist <= MAX_COLLISION_SUBSTEP) {
+      step(rawX, rawZ);
+      return;
+    }
+    step(
+      curX + (dx / dist) * MAX_COLLISION_SUBSTEP,
+      curZ + (dz / dist) * MAX_COLLISION_SUBSTEP,
+    );
+    // Aufgelöste Position ist Start des nächsten Teilschritts
+    // (Gleiten an Wänden); bei frontaler Blockade bleibt sie stehen
+    // und das ferne Ziel wird nie direkt aufgelöst (kein Tunneln).
+    if (Math.hypot(outPos.x - curX, outPos.z - curZ) < 1e-6) return;
+    curX = outPos.x;
+    curZ = outPos.z;
+  }
+}
+
+/** Statische Kreis-Collider einer Area (Audit/Ball-Physik/Doku). */
+export function getAreaStaticCircleColliders(
+  areaId: AreaId,
+): readonly CircleCollider[] {
+  return getStaticAreaCircles(areaId);
+}
+
 export function resolveCharacterWorldCollision(
   areaId: AreaId,
   rawX: number,
@@ -833,6 +1070,7 @@ export function resolveCharacterWorldCollision(
   gardenHouseDoorOpen = false,
   gardenHouseFloor: 'ground' | 'attic' = 'ground',
   actorY?: number,
+  prevPos?: { x: number; z: number },
 ): void {
   resolveActorWorldCollision(
     areaId,
@@ -846,6 +1084,8 @@ export function resolveCharacterWorldCollision(
     gardenHouseDoorOpen,
     gardenHouseFloor,
     actorY,
+    false,
+    prevPos,
   );
 }
 
@@ -859,6 +1099,7 @@ export function resolvePetWorldCollision(
   outPos: { x: number; z: number },
   gardenHouseDoorOpen = false,
   allowWater = false,
+  prevPos?: { x: number; z: number },
 ): void {
   const maxRadius = Math.max(7.2, getCharacterMaxRadius(areaId) - 0.35);
   // Swimming pets (ducks) may enter the pond, brook channel and pool;
@@ -877,6 +1118,7 @@ export function resolvePetWorldCollision(
     'ground',
     undefined,
     allowWater,
+    prevPos,
   );
 }
 

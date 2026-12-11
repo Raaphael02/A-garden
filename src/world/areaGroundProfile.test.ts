@@ -20,7 +20,7 @@ describe('areaGroundProfile (Paket E)', () => {
     );
     expect(kinds.size).toBeGreaterThanOrEqual(4);
     // Sternengarten/Gewächshaus waren texturseitig Wiese.
-    expect(AREA_GROUND_PROFILES['star-garden'].textureKind).toBe('stone');
+    expect(AREA_GROUND_PROFILES['star-garden'].textureKind).toBe('slate');
     expect(AREA_GROUND_PROFILES.greenhouse.textureKind).toBe('earth');
     expect(AREA_GROUND_PROFILES['memory-forest'].textureKind).toBe('moss');
   });

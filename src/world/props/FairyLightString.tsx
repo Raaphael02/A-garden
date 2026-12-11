@@ -229,7 +229,11 @@ export function FairyLightString({
 
     const glow = Math.max(
       0.25,
-      getLanternGlowFactor(rawTimeOfDay, atmosphereElapsed),
+      getLanternGlowFactor(
+        rawTimeOfDay,
+        atmosphereElapsed,
+        storeState.currentArea,
+      ),
     );
     const twinkle = 0.92 + Math.sin(elapsed * 2.1 + start[0] * 1.3) * 0.08;
 

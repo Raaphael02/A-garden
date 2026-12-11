@@ -794,6 +794,7 @@ export function GardenPet3D({
         PET_COLLISION_OUT,
         store.gardenHouseDoorOpen,
         isDuck,
+        pet,
       );
 
       const movedDist = Math.hypot(

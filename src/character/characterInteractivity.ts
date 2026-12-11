@@ -36,7 +36,10 @@ import {
   requestPetInteraction,
 } from '../world/petCatalog';
 import { FIRST_MEADOW_PICNIC_SPOT, FIRST_MEADOW_TEA_NOOK } from '../world/props/firstMeadowPropLayout';
-import { EXPANDED_AREA_BENCHES } from '../world/areas/expandedAreaPropLayout';
+import {
+  EXPANDED_AREA_BENCHES,
+  getExpandedBenchReturnPosition,
+} from '../world/areas/expandedAreaPropLayout';
 import {
   discoverEasterEgg,
   getEasterEggPosition,
@@ -1406,8 +1409,8 @@ export function triggerNearestCharacterInteraction(): boolean {
         seatY: y + getSitRootYForSurface(SEAT_SURFACE_Y.expandedBench),
         seatZ: expandedBench.z,
         seatYaw: expandedBench.rotY,
-        returnX: expandedBench.x + Math.sin(expandedBench.rotY) * 0.9,
-        returnZ: expandedBench.z + Math.cos(expandedBench.rotY) * 0.9,
+        returnX: getExpandedBenchReturnPosition(expandedBench).x,
+        returnZ: getExpandedBenchReturnPosition(expandedBench).z,
       });
       return true;
     }

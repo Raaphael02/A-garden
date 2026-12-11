@@ -10,6 +10,13 @@ export interface ExpandedBenchSpec {
   rotY: number;
   hasTeaTable?: boolean;
   woodColor: string;
+  /**
+   * Aufsteh-Position lokal zur Bank (x = seitlich, z = vor der Bank).
+   * Standard (0 | 0,9); Abweichungen, wo vorne ein fremder Collider
+   * liegt (Sammelspot, Harmoniekristall, Bachufer) – sonst stünde
+   * man nach dem Aufstehen in einem Hindernis.
+   */
+  returnLocal?: { x: number; z: number };
 }
 
 export interface ExpandedBirdhouseSpec {
@@ -47,6 +54,7 @@ export const EXPANDED_AREA_BENCHES: ExpandedBenchSpec[] = [
     z: 5.2,
     rotY: 0.68,
     hasTeaTable: true,
+    returnLocal: { x: 0.55, z: 0.85 },
     woodColor: '#7d5a3f',
   },
   {
@@ -67,6 +75,7 @@ export const EXPANDED_AREA_BENCHES: ExpandedBenchSpec[] = [
     z: 4.1,
     rotY: -2.2,
     hasTeaTable: false,
+    returnLocal: { x: 0.55, z: 0.85 },
     woodColor: '#7b6352',
   },
   {
@@ -77,6 +86,8 @@ export const EXPANDED_AREA_BENCHES: ExpandedBenchSpec[] = [
     z: -4.6,
     rotY: 0.32,
     hasTeaTable: true,
+    // Vorne ist das Bachufer (Kanal-Collider), aufstehen hinter der Bank.
+    returnLocal: { x: 0, z: -0.85 },
     woodColor: '#886142',
   },
   {
@@ -104,17 +115,22 @@ export const EXPANDED_AREA_BIRDHOUSES: ExpandedBirdhouseSpec[] = [
   { id: 'bh-brook-2', areaId: 'whispering-brook', x: -7.8, z: 4.4, rotY: 1.0, tint: '#e4cfb4' },
 ];
 
+// Paket D (Objekt-Audit): lan-evening-2, lan-star-1 und lan-grove-1/2
+// standen 0,28–0,45 m neben bzw. in Mechanismus-Modellen
+// (Lavendelbeet, Runensäulen-Sockel r=0,5, Harmoniekristalle) und
+// wurden um 0,8–0,9 m auf freie, flache Positionen versetzt
+// (Abstand zu allen Katalog-/Deko-Objekten jetzt ≥ 1,15 m).
 export const EXPANDED_AREA_LANTERNS: ExpandedLanternSpec[] = [
   { id: 'lan-forest-1', areaId: 'memory-forest', x: -3.2, z: 4.5 },
   { id: 'lan-forest-2', areaId: 'memory-forest', x: 4.1, z: 3.4 },
   { id: 'lan-forest-3', areaId: 'memory-forest', x: 0.8, z: -9.6 },
   { id: 'lan-evening-1', areaId: 'evening-field', x: -4.2, z: 4.8 },
-  { id: 'lan-evening-2', areaId: 'evening-field', x: 6.8, z: -2.6 },
+  { id: 'lan-evening-2', areaId: 'evening-field', x: 7.6, z: -2.6 },
   { id: 'lan-evening-3', areaId: 'evening-field', x: -9.8, z: -10.2 },
-  { id: 'lan-star-1', areaId: 'star-garden', x: 5.2, z: 5.2 },
+  { id: 'lan-star-1', areaId: 'star-garden', x: 4.4, z: 4.8 },
   { id: 'lan-star-2', areaId: 'star-garden', x: -5.2, z: 5.2 },
-  { id: 'lan-grove-1', areaId: 'secret-grove', x: 4.6, z: 3.2 },
-  { id: 'lan-grove-2', areaId: 'secret-grove', x: -5.4, z: -1.8 },
+  { id: 'lan-grove-1', areaId: 'secret-grove', x: 3.8, z: 2.8 },
+  { id: 'lan-grove-2', areaId: 'secret-grove', x: -5.4, z: -1.0 },
   { id: 'lan-glade-1', areaId: 'sunlit-glade', x: 8.4, z: -5.8 },
   { id: 'lan-glade-2', areaId: 'sunlit-glade', x: -5.2, z: 5.4 },
   { id: 'lan-glade-3', areaId: 'sunlit-glade', x: 11.4, z: -8.2 },
@@ -151,16 +167,31 @@ export const EXPANDED_AREA_FENCES: Array<{
   rotY: number;
 }> = [];
 
+/** Welt-Aufsteh-Position einer erweiterten Bank (eine Quelle). */
+export function getExpandedBenchReturnPosition(bench: ExpandedBenchSpec): {
+  x: number;
+  z: number;
+} {
+  const local = bench.returnLocal ?? { x: 0, z: 0.9 };
+  const cos = Math.cos(bench.rotY);
+  const sin = Math.sin(bench.rotY);
+  return {
+    x: bench.x + local.x * cos + local.z * sin,
+    z: bench.z - local.x * sin + local.z * cos,
+  };
+}
+
 export function getExpandedAreaDynamicColliders(areaId: AreaId): CircleCollider[] {
   const list: CircleCollider[] = [];
 
   for (const bench of EXPANDED_AREA_BENCHES) {
     if (bench.areaId !== areaId) continue;
-    list.push({ x: bench.x, z: bench.z, radius: 0.68, height: 0.7 });
+    // Bank selbst: OBB in worldCollision (EXPANDED_BENCH_OBBS),
+    // hier nur der runde Teetisch (Platte r=0,38).
     if (bench.hasTeaTable) {
       const sideX = bench.x + Math.cos(bench.rotY) * 1.12;
       const sideZ = bench.z - Math.sin(bench.rotY) * 1.12;
-      list.push({ x: sideX, z: sideZ, radius: 0.45, height: 0.65 });
+      list.push({ x: sideX, z: sideZ, radius: 0.4, height: 0.65 });
     }
   }
   for (const bh of EXPANDED_AREA_BIRDHOUSES) {

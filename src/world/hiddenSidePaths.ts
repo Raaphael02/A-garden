@@ -1,4 +1,5 @@
 import type { AreaId } from '../storage/saveSchema';
+import { AREA_PORTALS, getArrivalPoseFromPortal } from './areaConnections';
 
 /**
  * Versteckte Nebenwege: gemeinsame Spec als einzige Quelle für
@@ -183,6 +184,19 @@ export function getHiddenSidePathProps(
   const props: HiddenSidePathProp[] = [];
   const pts = spec.waypoints;
   let seq = 0;
+  // Solide Props dürfen weder Portal noch Ankunfts-Spawn blockieren
+  // (Felsnischen-Ring lag auf der Geheimlichtung-Ankunft im
+  // Erinnerungswald: Spawn 0,55 m im Fels-Collider).
+  const keepClear: Array<{ x: number; z: number }> = [];
+  for (const portal of AREA_PORTALS) {
+    if (portal.fromArea === spec.areaId) {
+      keepClear.push({ x: portal.position[0], z: portal.position[1] });
+    }
+    if (portal.toArea === spec.areaId) {
+      const arrival = getArrivalPoseFromPortal(spec.areaId, portal.fromArea);
+      if (arrival) keepClear.push({ x: arrival.x, z: arrival.z });
+    }
+  }
   const push = (
     kind: HiddenSidePathPropKind,
     x: number,
@@ -191,6 +205,14 @@ export function getHiddenSidePathProps(
     colliderRadius: number,
     colliderHeight: number,
   ) => {
+    if (
+      colliderRadius > 0 &&
+      keepClear.some(
+        (c) => Math.hypot(c.x - x, c.z - z) < colliderRadius + 0.85,
+      )
+    ) {
+      return;
+    }
     seq += 1;
     props.push({
       id: `${spec.id}-prop-${seq}`,

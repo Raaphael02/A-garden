@@ -13,6 +13,11 @@ import {
   WATER_LEVEL_BASIN_SCALE,
 } from '../waterLevel';
 import type { InteractiveMechanismDef } from './worldInteractionCatalog';
+import {
+  createFlatSlabGeometry,
+  createPebbleGeometry,
+  createRockGeometry,
+} from '../rockGeometries';
 
 const STONE_N = new THREE.Vector2(0.7, 0.7);
 
@@ -40,7 +45,33 @@ export function SpringSourceProp({
     onPointerOut: () => void;
   };
 }) {
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
+  const stoneTex = useMemo(() => getProceduralTextureSet('limestone', 1, 1), []);
+  // Paket B: Kalkstein-Felsvarianten statt Kugeln am Quellaustritt.
+  const springRockGeos = useMemo(
+    () => [
+      createRockGeometry(12.4, 0.46, 3, {
+        kind: 'limestone',
+        archetype: 'dome',
+        wetBase: true,
+      }),
+      createRockGeometry(18.9, 0.3, 3, {
+        kind: 'limestone',
+        archetype: 'blocky',
+        wetBase: true,
+      }),
+      createRockGeometry(25.6, 0.3, 3, {
+        kind: 'limestone',
+        archetype: 'slab',
+        wetBase: true,
+      }),
+      createPebbleGeometry(31.2, 0.3, 2, {
+        kind: 'limestone',
+        mossAmount: 1,
+      }),
+      createFlatSlabGeometry(37.8, 0.24, 0.14, 0.09, { kind: 'limestone' }),
+    ],
+    [],
+  );
   const waterTex = useMemo(
     () => cloneProceduralTextureSet(getProceduralTextureSet('water-normal', 2, 2)),
     [],
@@ -87,9 +118,10 @@ export function SpringSourceProp({
     () => () => {
       jetGeo.dispose();
       jetCoreGeo.dispose();
+      springRockGeos.forEach((geo) => geo.dispose());
       disposeProceduralTextureSet(waterTex);
     },
-    [jetGeo, jetCoreGeo, waterTex],
+    [jetGeo, jetCoreGeo, springRockGeos, waterTex],
   );
 
   useFrame(({ clock }, rawDelta) => {
@@ -164,34 +196,59 @@ export function SpringSourceProp({
       {...pointerHandlers}
     >
       {/* Felsaustritt: moosige Felsen hinter der Öffnung */}
-      <mesh position={[-0.52, 0.34, 0]} scale={[1.15, 0.95, 1.25]} castShadow receiveShadow>
-        <sphereGeometry args={[0.46, 12, 9]} />
+      <mesh
+        geometry={springRockGeos[0]}
+        position={[-0.52, 0.34, 0]}
+        scale={[1.15, 1.2, 1.25]}
+        castShadow
+        receiveShadow
+      >
         <meshStandardMaterial
-          color="#7e8b82"
+          vertexColors
+          color="#9aa79c"
           map={stoneTex.map}
           normalMap={stoneTex.normalMap}
           normalScale={STONE_N}
           roughness={0.92}
         />
       </mesh>
-      <mesh position={[-0.38, 0.72, -0.3]} scale={[0.9, 0.7, 0.9]} castShadow>
-        <sphereGeometry args={[0.3, 10, 8]} />
-        <meshStandardMaterial color="#87948a" map={stoneTex.map} roughness={0.9} />
+      <mesh
+        geometry={springRockGeos[1]}
+        position={[-0.38, 0.72, -0.3]}
+        rotation={[0, 1.2, 0]}
+        scale={[0.9, 0.95, 0.9]}
+        castShadow
+      >
+        <meshStandardMaterial vertexColors color="#a3b0a2" map={stoneTex.map} roughness={0.78} />
       </mesh>
-      <mesh position={[-0.42, 0.1, 0.42]} scale={[1.1, 0.55, 0.9]} castShadow receiveShadow>
-        <sphereGeometry args={[0.3, 10, 8]} />
-        <meshStandardMaterial color="#74827a" map={stoneTex.map} roughness={0.94} />
+      <mesh
+        geometry={springRockGeos[2]}
+        position={[-0.42, 0.1, 0.42]}
+        rotation={[0, 2.4, 0]}
+        scale={[1.1, 0.8, 0.9]}
+        castShadow
+        receiveShadow
+      >
+        <meshStandardMaterial vertexColors color="#93a294" map={stoneTex.map} roughness={0.82} />
       </mesh>
       {/* Moos auf dem Felsen */}
-      <mesh position={[-0.5, 0.74, 0.12]} scale={[1.25, 0.32, 1.05]}>
-        <sphereGeometry args={[0.3, 10, 7]} />
-        <meshStandardMaterial color="#5d7d4a" roughness={0.97} />
+      <mesh
+        geometry={springRockGeos[3]}
+        position={[-0.5, 0.74, 0.12]}
+        scale={[1.25, 0.55, 1.05]}
+      >
+        <meshStandardMaterial vertexColors color="#7d9a68" roughness={0.97} />
       </mesh>
       {/* Steinlippe / Ausguss, aus dem das Wasser austritt */}
-      <mesh position={[-0.22, 0.58, 0]} rotation={[0, 0, -0.32]} castShadow>
-        <boxGeometry args={[0.42, 0.09, 0.24]} />
+      <mesh
+        geometry={springRockGeos[4]}
+        position={[-0.22, 0.58, 0]}
+        rotation={[0, 0, -0.32]}
+        castShadow
+      >
         <meshStandardMaterial
-          color="#8b978e"
+          vertexColors
+          color="#aab5a6"
           map={stoneTex.map}
           normalMap={stoneTex.normalMap}
           normalScale={STONE_N}
