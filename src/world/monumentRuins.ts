@@ -1,4 +1,5 @@
 import type { AreaId } from '../storage/saveSchema';
+import type { PropSurfaceKind } from './props/propMaterialSpecs';
 
 /**
  * monumentRuins.ts — reine, deterministische Logik für Paket B
@@ -126,6 +127,17 @@ export interface MonumentStyle {
   accentTint: string;
   /** Oberflächenrauheit des Steins. */
   roughness: number;
+  /**
+   * Echte Steinart der Bauform (Textur-/PBR-Profil aus
+   * propMaterialSpecs). Vorher nutzten alle Formen dieselbe
+   * generische Stein-Textur und unterschieden sich nur in der
+   * Tönung — Sandstein/Granit/Marmor waren nur Kommentare.
+   */
+  surface: PropSurfaceKind;
+  /** Akzentmaterial (Bronze-Bänder, Gold-Pyramidion, Marmor-Kapitelle). */
+  accentSurface: PropSurfaceKind;
+  /** 0..1 Verwitterung der Form (Relief/Roughness/AO). */
+  weathering: number;
 }
 
 export const MONUMENT_STYLES: Record<MonumentVariant, MonumentStyle> = {
@@ -134,30 +146,35 @@ export const MONUMENT_STYLES: Record<MonumentVariant, MonumentStyle> = {
     mossTint: '#7d9a55',
     accentTint: '#8a6f3f',
     roughness: 0.86,
+    surface: 'sandstone', accentSurface: 'bronze', weathering: 0.45,
   },
   'stone-circle': {
     stoneTint: '#7e8a94', // blaugrauer Granit
     mossTint: '#5d8a5f',
     accentTint: '#a8b8c4',
     roughness: 0.95,
+    surface: 'granite', accentSurface: 'stone', weathering: 0.85,
   },
   'guardian-statue': {
     stoneTint: '#8a9484', // moosgrüner Kalkstein
     mossTint: '#4d7a4a',
     accentTint: '#6e7d68',
     roughness: 0.92,
+    surface: 'limestone', accentSurface: 'bronze', weathering: 0.75,
   },
   'fountain-columns': {
     stoneTint: '#d8d2c4', // heller Marmor
     mossTint: '#6d9a7d',
     accentTint: '#b8a888',
     roughness: 0.68,
+    surface: 'marble', accentSurface: 'brass', weathering: 0.25,
   },
   'ruin-arch': {
     stoneTint: '#a88a72', // verwitterter rötlicher Stein
     mossTint: '#7d8a4f',
     accentTint: '#8a6a52',
     roughness: 0.97,
+    surface: 'stone', accentSurface: 'sandstone', weathering: 0.95,
   },
 };
 
@@ -301,6 +318,10 @@ export interface RuinWeathering {
   baseKind: RuinBaseKind;
   /** Trümmermenge (0..8) — stark verwitterte Entwürfe streuen mehr. */
   rubbleCount: number;
+  /** Echte Materialart des Entwurfs (Textur/PBR, propMaterialSpecs). */
+  surface: PropSurfaceKind;
+  /** Akzentmaterial (Mosaik, Holzpodest, Birkenstämme …). */
+  accentSurface: PropSurfaceKind;
 }
 
 const RUIN_PROFILES: Record<
@@ -311,16 +332,18 @@ const RUIN_PROFILES: Record<
     scale: number;
     baseKind: RuinBaseKind;
     rubbleCount: number;
+    surface: PropSurfaceKind;
+    accentSurface: PropSurfaceKind;
   }
 > = {
-  'rose-column': { tint: '#b3a58c', moss: 0.45, scale: 1.08, baseKind: 'slabs', rubbleCount: 5 },
-  'sunken-gateway': { tint: '#6d7d6a', moss: 0.85, scale: 1.22, baseKind: 'earth-mound', rubbleCount: 8 },
-  'slate-calendar': { tint: '#4c545e', moss: 0.25, scale: 0.94, baseKind: 'gravel-bed', rubbleCount: 3 },
-  'star-mosaic': { tint: '#8d99a8', moss: 0.3, scale: 1.14, baseKind: 'stone-ring', rubbleCount: 2 },
-  'clay-lectern': { tint: '#b07a56', moss: 0.12, scale: 0.86, baseKind: 'wood-deck', rubbleCount: 2 },
-  'stele-figure': { tint: '#7d8f7a', moss: 0.65, scale: 1.12, baseKind: 'stone-ring', rubbleCount: 4 },
-  'birch-arch': { tint: '#c2b8a2', moss: 0.35, scale: 1.28, baseKind: 'gravel-bed', rubbleCount: 4 },
-  'spiral-mosaic': { tint: '#6d7f78', moss: 0.55, scale: 1.06, baseKind: 'none', rubbleCount: 6 },
+  'rose-column': { tint: '#b3a58c', moss: 0.45, scale: 1.08, baseKind: 'slabs', rubbleCount: 5, surface: 'sandstone', accentSurface: 'terracotta' },
+  'sunken-gateway': { tint: '#6d7d6a', moss: 0.85, scale: 1.22, baseKind: 'earth-mound', rubbleCount: 8, surface: 'stone', accentSurface: 'moss' },
+  'slate-calendar': { tint: '#4c545e', moss: 0.25, scale: 0.94, baseKind: 'gravel-bed', rubbleCount: 3, surface: 'slate', accentSurface: 'bronze' },
+  'star-mosaic': { tint: '#8d99a8', moss: 0.3, scale: 1.14, baseKind: 'stone-ring', rubbleCount: 2, surface: 'granite', accentSurface: 'ceramic' },
+  'clay-lectern': { tint: '#b07a56', moss: 0.12, scale: 0.86, baseKind: 'wood-deck', rubbleCount: 2, surface: 'terracotta', accentSurface: 'wood-dark' },
+  'stele-figure': { tint: '#7d8f7a', moss: 0.65, scale: 1.12, baseKind: 'stone-ring', rubbleCount: 4, surface: 'limestone', accentSurface: 'stone' },
+  'birch-arch': { tint: '#c2b8a2', moss: 0.35, scale: 1.28, baseKind: 'gravel-bed', rubbleCount: 4, surface: 'birch-bark', accentSurface: 'wood-weathered' },
+  'spiral-mosaic': { tint: '#6d7f78', moss: 0.55, scale: 1.06, baseKind: 'none', rubbleCount: 6, surface: 'slate', accentSurface: 'ceramic' },
 };
 
 /** Standortfestes Verwitterungsprofil (deterministisch aus der ID). */
@@ -340,6 +363,8 @@ export function getRuinWeathering(
     seed,
     baseKind: profile.baseKind,
     rubbleCount: profile.rubbleCount,
+    surface: profile.surface,
+    accentSurface: profile.accentSurface,
   };
 }
 
@@ -379,9 +404,9 @@ export const SUNLIT_GLADE_WALLS = [
  * (Sunlit Glade) — Umgebungseinpassung statt Einheitsgrau.
  */
 export const AMBIENT_RUIN_MATERIALS = {
-  memoryForestGate: { stone: '#5d685f', stoneAlt: '#68736a', cap: '#778275', moss: '#52703f' },
-  secretGroveColumn: { stone: '#c9c2ae', stoneAlt: '#b8b09a', cap: '#d8d0ba', moss: '#6d8a56' },
-  secretGroveNichePier: { stone: '#4c565e', stoneAlt: '#5d686e', cap: '#6d7a82', moss: '#4d7a52' },
+  memoryForestGate: { stone: '#5d685f', stoneAlt: '#68736a', cap: '#778275', moss: '#52703f', surface: 'granite' as PropSurfaceKind, weathering: 0.85 },
+  secretGroveColumn: { stone: '#c9c2ae', stoneAlt: '#b8b09a', cap: '#d8d0ba', moss: '#6d8a56', surface: 'limestone' as PropSurfaceKind, weathering: 0.7 },
+  secretGroveNichePier: { stone: '#4c565e', stoneAlt: '#5d686e', cap: '#6d7a82', moss: '#4d7a52', surface: 'slate' as PropSurfaceKind, weathering: 0.8 },
   sunlitCopedWall: ['#c9c2b2', '#b8b09e', '#d4ccba', '#a89f8c'],
   sunlitCollapsedWall: ['#b08a68', '#9a7558', '#c09a76', '#8a6a4e'],
 } as const;

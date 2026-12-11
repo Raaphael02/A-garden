@@ -7,6 +7,7 @@ import { FIRST_MEADOW_PICNIC_SPOT } from './firstMeadowPropLayout';
 import { Cushion } from '../architectureDetail';
 import { PICNIC_CUSHIONS } from '../placementGeometry';
 import { TeacupModel, TeapotModel, WickerBasketModel } from './ObjectAuditModels';
+import { getPropOwnTextureSet, PropMaterial } from './PropMaterials';
 
 function createPicnicBlanketTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -42,6 +43,9 @@ function createPicnicBlanketTexture(): THREE.CanvasTexture {
 export function MeadowPicnicSpot() {
   const startGardenActivity = useGameStore((s) => s.startGardenActivity);
   const blanketTexture = useMemo(() => createPicnicBlanketTexture(), []);
+  // Webstruktur (Normal/Roughness/AO) unter der Gingham-Albedo —
+  // vorher war die Decke eine glatte Farbfläche ohne Stoffrelief.
+  const weaveTex = useMemo(() => getPropOwnTextureSet('weave', 4, 3), []);
 
   const spotY = useMemo(
     () =>
@@ -81,7 +85,18 @@ export function MeadowPicnicSpot() {
       {/* Woven Picnic Blanket */}
       <mesh position={[0, 0.015, 0]} receiveShadow castShadow>
         <boxGeometry args={[1.68, 0.025, 1.36]} />
-        <meshStandardMaterial map={blanketTexture} roughness={0.94} />
+        <meshPhysicalMaterial
+          map={blanketTexture}
+          normalMap={weaveTex.normalMap}
+          normalScale={new THREE.Vector2(0.5, 0.5)}
+          roughnessMap={weaveTex.roughnessMap}
+          aoMap={weaveTex.aoMap}
+          aoMapIntensity={0.4}
+          roughness={1.11}
+          sheen={0.55}
+          sheenRoughness={0.6}
+          sheenColor="#f6efe0"
+        />
       </mesh>
 
       {/* Soft Cream & Blush Throw Cushions: vollständig auf der Decke */}
@@ -104,7 +119,7 @@ export function MeadowPicnicSpot() {
       <group position={[0.04, 0.032, 0.06]}>
         <mesh position={[0, 0.015, 0]} castShadow receiveShadow>
           <cylinderGeometry args={[0.25, 0.24, 0.024, 18]} />
-          <meshStandardMaterial color="#a4754d" roughness={0.78} />
+          <PropMaterial surface="wood-oak" color="#a4754d" roughness={0.74} cylinderM={{ radius: 0.25, height: 0.05 }} />
         </mesh>
         {/* Teekanne mit Tülle/Henkel statt Kugel */}
         <group position={[-0.07, 0.027, -0.04]} rotation={[0, 0.9, 0]}>
@@ -119,15 +134,15 @@ export function MeadowPicnicSpot() {
         {/* Berry Pastry Plate */}
         <mesh position={[-0.02, 0.036, 0.1]} castShadow>
           <cylinderGeometry args={[0.075, 0.065, 0.014, 12]} />
-          <meshStandardMaterial color="#f8f4ec" roughness={0.35} />
+          <PropMaterial surface="ceramic" color="#f8f4ec" roughness={0.32} cylinderM={{ radius: 0.075, height: 0.03 }} />
         </mesh>
         <mesh position={[-0.02, 0.056, 0.1]}>
           <cylinderGeometry args={[0.045, 0.048, 0.026, 10]} />
-          <meshStandardMaterial color="#e5b887" roughness={0.7} />
+          <PropMaterial surface="parchment" color="#e5b887" roughness={0.7} cylinderM={{ radius: 0.048, height: 0.03 }} />
         </mesh>
         <mesh position={[-0.02, 0.072, 0.1]}>
           <sphereGeometry args={[0.018, 8, 6]} />
-          <meshStandardMaterial color="#cf5a67" roughness={0.45} />
+          <PropMaterial surface="ceramic" color="#cf5a67" roughness={0.35} sizeM={[0.08, 0.08]} />
         </mesh>
       </group>
     </group>

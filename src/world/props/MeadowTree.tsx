@@ -6,7 +6,6 @@ import {
   getGraphicsCapabilities,
   resolveGraphicsQualityProfile,
 } from '../../core/graphics';
-import { getProceduralTextureSet } from '../proceduralTextures';
 import {
   createLeafShellGeometry,
   createMossCushionGeometry,
@@ -15,10 +14,13 @@ import {
   smoothVertexNormals,
   type CrownLobeSpec,
 } from '../organicGeometries';
+import { refreshSharedFoliageUniforms } from '../foliageMaterial';
 import {
-  applyFoliageShader,
-  refreshSharedFoliageUniforms,
-} from '../foliageMaterial';
+  createBarkMaterial,
+  createCanopyMaterial,
+  createLeafBladeMaterial,
+  createMossMaterial,
+} from '../vegetationMaterials';
 import { getFirstMeadowHeight } from '../terrainMath';
 import { useGameStore } from '../../state/useGameStore';
 import { getAtmosphereElapsedSec } from '../atmosphereCatalog';
@@ -210,13 +212,16 @@ export function MeadowTree() {
   );
   const tier = qualityProfile.tier;
 
-  const barkTex = useMemo(() => getProceduralTextureSet('bark', 2, 4), []);
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 2, 2), []);
-  const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
-  const barkNormalScale = useMemo(() => new THREE.Vector2(1.15, 1.15), []);
-  const foliageNormalScale = useMemo(() => new THREE.Vector2(0.6, 0.6), []);
-  const mossNormalScale = useMemo(() => new THREE.Vector2(0.7, 0.7), []);
-  const foliageSheenColor = useMemo(() => new THREE.Color('#b4dc8e'), []);
+  // Weltmaß-UVs der Geometrien + repeat 1×1 (vegetationMaterials):
+  // vorher repeat 2×4/2×2 auf achsenverkehrten Tube-UVs.
+  const barkMaterial = useMemo(
+    () => createBarkMaterial({ species: 'oak', areaId: 'first-meadow' }),
+    [],
+  );
+  const mossMaterial = useMemo(
+    () => createMossMaterial({ areaId: 'first-meadow' }),
+    [],
+  );
 
   const trunkGeo = useMemo(() => createHeroTrunkGeometry(), []);
   const mossGeo = useMemo(() => createHeroMossGeometry(), []);
@@ -239,53 +244,38 @@ export function MeadowTree() {
     [tier],
   );
 
-  const lobeMaterial = useMemo(() => {
-    const mat = new THREE.MeshPhysicalMaterial({
-      vertexColors: true,
-      map: foliageTex.map,
-      normalMap: foliageTex.normalMap,
-      normalScale: foliageNormalScale,
-      roughnessMap: foliageTex.roughnessMap,
-      aoMap: foliageTex.aoMap,
-      aoMapIntensity: 0.45,
-      roughness: 0.8,
-      sheen: 0.32,
-      sheenRoughness: 0.72,
-      sheenColor: foliageSheenColor,
-      metalness: 0.0,
-    });
-    applyFoliageShader(mat, {
-      windAmplitude: 0.035,
-      windHeightMin: 3.1,
-      windHeightMax: 5.2,
-      flutterAmplitude: 0.008,
-      translucency: 0.32,
-    });
-    return mat;
-  }, [foliageTex, foliageNormalScale, foliageSheenColor]);
+  const lobeMaterial = useMemo(
+    () =>
+      createCanopyMaterial({
+        // Instanzfarben tragen die Art-/Clusterfarbe, Material bleibt weiß
+        color: '#ffffff',
+        areaId: 'first-meadow',
+        shader: {
+          windAmplitude: 0.035,
+          windHeightMin: 3.1,
+          windHeightMax: 5.2,
+          flutterAmplitude: 0.008,
+          translucency: 0.34,
+        },
+      }),
+    [],
+  );
 
-  const leafMaterial = useMemo(() => {
-    const mat = new THREE.MeshPhysicalMaterial({
-      vertexColors: true,
-      color: '#6da352',
-      normalMap: foliageTex.normalMap,
-      normalScale: foliageNormalScale,
-      roughness: 0.74,
-      sheen: 0.4,
-      sheenRoughness: 0.65,
-      sheenColor: foliageSheenColor,
-      metalness: 0.0,
-      side: THREE.DoubleSide,
-    });
-    applyFoliageShader(mat, {
-      windAmplitude: 0.05,
-      windHeightMin: 3.0,
-      windHeightMax: 5.2,
-      flutterAmplitude: 0.014,
-      translucency: 0.5,
-    });
-    return mat;
-  }, [foliageTex, foliageNormalScale, foliageSheenColor]);
+  const leafMaterial = useMemo(
+    () =>
+      createLeafBladeMaterial({
+        areaId: 'first-meadow',
+        color: '#6da352',
+        shader: {
+          windAmplitude: 0.05,
+          windHeightMin: 3.0,
+          windHeightMax: 5.2,
+          flutterAmplitude: 0.014,
+          translucency: 0.52,
+        },
+      }),
+    [],
+  );
 
   // Cluster-Instanzen setzen (Position, ungleichmäßige Skalierung,
   // Rotation und Farbe je Cluster – keine identischen Wiederholungen)
@@ -333,8 +323,10 @@ export function MeadowTree() {
     return () => {
       lobeMaterial.dispose();
       leafMaterial.dispose();
+      barkMaterial.dispose();
+      mossMaterial.dispose();
     };
-  }, [lobeMaterial, leafMaterial]);
+  }, [lobeMaterial, leafMaterial, barkMaterial, mossMaterial]);
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
@@ -380,36 +372,10 @@ export function MeadowTree() {
     >
       {/* Stamm, Äste, Zweige, Wurzeln – eine Geometrie, Rinden-PBR,
           Vertexfarben für Fuß-AO und Nordseiten-Moos */}
-      <mesh geometry={trunkGeo} castShadow receiveShadow>
-        <meshStandardMaterial
-          vertexColors
-          color="#7d6249"
-          map={barkTex.map}
-          normalMap={barkTex.normalMap}
-          normalScale={barkNormalScale}
-          roughnessMap={barkTex.roughnessMap}
-          aoMap={barkTex.aoMap}
-          aoMapIntensity={0.6}
-          roughness={0.94}
-          metalness={0.0}
-        />
-      </mesh>
+      <mesh geometry={trunkGeo} material={barkMaterial} castShadow receiveShadow />
 
       {/* Moos-Kissen am Nordfuß */}
-      <mesh geometry={mossGeo} receiveShadow>
-        <meshStandardMaterial
-          vertexColors
-          color="#5d8a49"
-          map={mossTex.map}
-          normalMap={mossTex.normalMap}
-          normalScale={mossNormalScale}
-          roughnessMap={mossTex.roughnessMap}
-          aoMap={mossTex.aoMap}
-          aoMapIntensity={0.6}
-          roughness={0.95}
-          metalness={0.0}
-        />
-      </mesh>
+      <mesh geometry={mossGeo} material={mossMaterial} receiveShadow />
 
       {/* Krone: instanzierte Cluster mit Tiefenstaffelung plus
           Einzelblatt-Hülle, Wind/Gegenlicht im Shader */}

@@ -18,6 +18,14 @@ import {
   getSpiderwebPlacementsForArea,
   resolveSpiderwebPlacement,
 } from './spiderwebPlacements';
+import {
+  createMeadowMushroomCapGeometry,
+  createMeadowMushroomStemGeometry,
+} from './organicGeometries';
+import {
+  createMushroomCapMaterial,
+  createMushroomStemMaterial,
+} from './vegetationMaterials';
 
 /**
  * Dezente Magie- und Naturdetails:
@@ -180,21 +188,29 @@ function Spiderwebs({ areaId }: { areaId: AreaId }) {
 }
 
 function GlowMushrooms({ areaId }: { areaId: AreaId }) {
-  const capMaterial = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#7fb8a4',
-        emissive: '#3fd9b0',
-        emissiveIntensity: 0,
-        roughness: 0.55,
-      }),
-    [],
-  );
+  // Echtes Pilzmodell (Stiel mit Ring/Lamellen, gewellter Hut mit
+  // Flocken) + PBR statt Zylinder+Kugel mit flacher Farbe. Das
+  // Leuchten bleibt atmosphären-gesteuert und dezent gedeckelt.
+  const capMaterial = useMemo(() => {
+    const mat = createMushroomCapMaterial({
+      color: '#7fb8a4',
+      areaId,
+      glow: 0,
+    });
+    mat.emissive.set('#3fd9b0');
+    return mat;
+  }, [areaId]);
+  const stemMaterial = useMemo(() => createMushroomStemMaterial(), []);
+  const stemGeo = useMemo(() => createMeadowMushroomStemGeometry(4.2), []);
+  const capGeo = useMemo(() => createMeadowMushroomCapGeometry(4.2), []);
   useEffect(() => {
     return () => {
       capMaterial.dispose();
+      stemMaterial.dispose();
+      stemGeo.dispose();
+      capGeo.dispose();
     };
-  }, [capMaterial]);
+  }, [capMaterial, stemMaterial, stemGeo, capGeo]);
   const frame = useMemo(() => createAtmosphereFrameState(), []);
   const clusters = useMemo(() => {
     const spots = scatterSpots(areaId, 7, 97);
@@ -231,26 +247,20 @@ function GlowMushrooms({ areaId }: { areaId: AreaId }) {
     );
     // Sanftes Pulsieren, nur wenn es dunkel genug ist.
     const pulse = 0.85 + Math.sin(clock.elapsedTime * 0.7) * 0.15;
-    capMaterial.emissiveIntensity = frame.fireflyFactor * 0.85 * pulse;
+    capMaterial.emissiveIntensity = Math.min(0.55, frame.fireflyFactor * 0.55 * pulse);
   });
 
   return (
     <group>
       {clusters.flat().map((m, i) => (
-        <group key={i} position={[m.x, m.y, m.z]} rotation={[m.tilt, 0, m.tilt]}>
-          <mesh position={[0, 0.05 * m.scale, 0]}>
-            <cylinderGeometry
-              args={[0.016 * m.scale, 0.024 * m.scale, 0.1 * m.scale, 7]}
-            />
-            <meshStandardMaterial color="#d8cfc0" roughness={0.9} />
-          </mesh>
-          <mesh
-            position={[0, 0.105 * m.scale, 0]}
-            scale={[1, 0.55, 1]}
-            material={capMaterial}
-          >
-            <sphereGeometry args={[0.055 * m.scale, 12, 8]} />
-          </mesh>
+        <group
+          key={i}
+          position={[m.x, m.y, m.z]}
+          rotation={[m.tilt, 0, m.tilt]}
+          scale={m.scale * 0.9}
+        >
+          <mesh geometry={stemGeo} material={stemMaterial} />
+          <mesh geometry={capGeo} material={capMaterial} />
         </group>
       ))}
     </group>

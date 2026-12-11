@@ -71,6 +71,12 @@ import {
   getProceduralTextureSet,
 } from '../proceduralTextures';
 import {
+  createPetalMaterial,
+  sharedBarkMaterial,
+  sharedCanopyMaterial,
+  sharedLeafBladeMaterial,
+} from '../vegetationMaterials';
+import {
   createBrilliantCrystalGeometry,
   createLavenderClusterGeometry,
   createOrganicBoulderGeometry,
@@ -103,12 +109,12 @@ import {
   currentArchitectureDetailTier,
   type BoxTransform,
 } from '../architectureDetail';
+import { BuildingMaterial, GlassMaterial } from '../buildingMaterials.tsx';
 
 const SHARED_BARK_N = new THREE.Vector2(0.88, 0.88);
 const SHARED_STONE_N = new THREE.Vector2(0.75, 0.75);
 const SHARED_WOOD_N = new THREE.Vector2(0.45, 0.45);
 const SHARED_FOLIAGE_N = new THREE.Vector2(0.48, 0.48);
-const SHARED_TEXTILE_N = new THREE.Vector2(0.35, 0.35);
 const SHARED_MOSS_N = new THREE.Vector2(0.65, 0.65);
 const SHARED_WATER_N = new THREE.Vector2(0.42, 0.42);
 
@@ -166,8 +172,6 @@ function MemoryForestScenery() {
     }));
   }, []);
 
-  const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
 
   const fernGeo = useMemo(() => createOrganicFernGeometry(), []);
@@ -207,23 +211,7 @@ function MemoryForestScenery() {
     [],
   );
 
-  const fernMat = useMemo(
-    () =>
-      new THREE.MeshPhysicalMaterial({
-        color: '#f2efe8',
-        vertexColors: true,
-        normalMap: foliageTex.normalMap,
-        normalScale: SHARED_FOLIAGE_N,
-        roughnessMap: foliageTex.roughnessMap,
-        aoMap: foliageTex.aoMap,
-        aoMapIntensity: 0.45,
-        roughness: 0.78,
-        metalness: 0.0,
-        sheen: 0.2,
-        side: THREE.DoubleSide,
-      }),
-    [foliageTex],
-  );
+  const fernMat = sharedLeafBladeMaterial('memory-forest', '#f2efe8');
 
   useEffect(() => {
     const mesh = fernMeshRef.current;
@@ -255,8 +243,7 @@ function MemoryForestScenery() {
 
     return () => {
       fernGeo.dispose();
-      fernMat.dispose();
-      treeTrunkGeo.dispose();
+        treeTrunkGeo.dispose();
       treeCrownGeoA.dispose();
       treeCrownGeoB.dispose();
       boulderGeos.forEach((geo) => geo.dispose());
@@ -285,37 +272,8 @@ function MemoryForestScenery() {
             rotation={[0, tree.rotY, 0]}
             scale={tree.scale}
           >
-            <mesh geometry={treeTrunkGeo} castShadow receiveShadow>
-              <meshStandardMaterial
-                color="#7c6652"
-                map={barkTex.map}
-                normalMap={barkTex.normalMap}
-                normalScale={SHARED_BARK_N}
-                roughnessMap={barkTex.roughnessMap}
-                aoMap={barkTex.aoMap}
-                aoMapIntensity={0.45}
-                roughness={0.92}
-              />
-            </mesh>
-            <mesh
-              geometry={idx % 2 === 0 ? treeCrownGeoA : treeCrownGeoB}
-              castShadow
-              receiveShadow
-            >
-              <meshPhysicalMaterial
-                color={tree.canopyColor}
-                vertexColors
-                map={foliageTex.map}
-                normalMap={foliageTex.normalMap}
-                normalScale={SHARED_FOLIAGE_N}
-                roughnessMap={foliageTex.roughnessMap}
-                aoMap={foliageTex.aoMap}
-                aoMapIntensity={0.45}
-                roughness={0.82}
-                sheen={0.3}
-                sheenColor="#b4dc94"
-              />
-            </mesh>
+            <mesh geometry={treeTrunkGeo} material={sharedBarkMaterial('memory-forest', 'generic', '#7c6652')} castShadow receiveShadow />
+            <mesh geometry={idx % 2 === 0 ? treeCrownGeoA : treeCrownGeoB} material={sharedCanopyMaterial('memory-forest', tree.canopyColor)} castShadow receiveShadow />
           </group>
         );
         if (Math.hypot(tree.x, tree.z) > 22) {
@@ -351,7 +309,7 @@ function MemoryForestScenery() {
               roughnessMap={sandstoneTex.roughnessMap}
               aoMap={sandstoneTex.aoMap}
               aoMapIntensity={0.45}
-              roughness={0.92}
+              roughness={1.11}
             />
           </mesh>
           <mesh
@@ -368,7 +326,7 @@ function MemoryForestScenery() {
               roughnessMap={mossTex.roughnessMap}
               aoMap={mossTex.aoMap}
               aoMapIntensity={0.45}
-              roughness={0.93}
+              roughness={1.15}
             />
           </mesh>
         </group>
@@ -393,7 +351,7 @@ function MemoryForestScenery() {
             roughnessMap={sandstoneTex.roughnessMap}
             aoMap={sandstoneTex.aoMap}
             aoMapIntensity={0.45}
-            roughness={0.92}
+            roughness={1.11}
           />
         </mesh>
       ))}
@@ -466,18 +424,14 @@ function EveningFieldScenery() {
 
   const lavenderMat = useMemo(
     () =>
-      new THREE.MeshPhysicalMaterial({
+      createPetalMaterial({
         color: '#a38ed1',
-        normalMap: foliageTex.normalMap,
-        normalScale: SHARED_FOLIAGE_N,
-        roughnessMap: foliageTex.roughnessMap,
-        aoMap: foliageTex.aoMap,
-        aoMapIntensity: 0.45,
-        roughness: 0.72,
-        sheen: 0.35,
-        sheenColor: '#e4d8ff',
+        areaId: 'evening-field',
+        vertexColors: true,
+        roughness: 0.66,
+        glow: 0.02,
       }),
-    [foliageTex],
+    [],
   );
 
   useEffect(() => {
@@ -849,8 +803,6 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
   const pillarCount = 8;
   const radius = GREENHOUSE_RADIUS;
   const warmLightRef = useRef<THREE.PointLight>(null);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 4, 1), []);
-  const plasterTex = useMemo(() => getProceduralTextureSet('plaster', 1, 1), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
 
   const pillars = useMemo(() => {
@@ -976,35 +928,19 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
             GREENHOUSE_WALL_THETA_LENGTH,
           ]}
         />
-        <meshStandardMaterial
-          color="#b5aa98"
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          normalScale={SHARED_STONE_N}
-          roughnessMap={stoneTex.roughnessMap}
-          aoMap={stoneTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.9}
-          side={THREE.DoubleSide}
-        />
+        <BuildingMaterial surface="sandstone" color="#b5aa98" size={[40, 0.42]} roughness={0.9} side={THREE.DoubleSide} />
       </mesh>
 
       {/* South Entrance Doorway Threshold Flagstone Ramp */}
       <group position={[0, 0.08, radius]}>
         <mesh receiveShadow castShadow>
           <boxGeometry args={[3.2, 0.14, 1.85]} />
-          <meshStandardMaterial
-            color="#a89d8c"
-            map={stoneTex.map}
-            normalMap={stoneTex.normalMap}
-            normalScale={SHARED_STONE_N}
-            roughness={0.88}
-          />
+          <BuildingMaterial surface="stone-flags" color="#a89d8c" size={[3.2, 1.85]} roughness={0.88} />
         </mesh>
         {/* Entrance Portal Arched Lintel Frame over the path */}
         <mesh position={[0, 2.85, 0]}>
           <boxGeometry args={[3.15, 0.12, 0.14]} />
-          <meshStandardMaterial color="#2c3e37" roughness={0.4} metalness={0.65} />
+          <BuildingMaterial surface="metal" color="#2c3e37" size={[3.15, 0.12]} roughness={0.4} metalness={0.65} />
         </mesh>
         {/* Offene Französische Türen: Rahmenflügel mit Sprossen+Glas,
             an den Türpfosten angeschlagen (statt massiver Box) */}
@@ -1018,6 +954,7 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
               <CasementSash
                 width={1.2}
                 height={2.5}
+                frameSurface="metal"
                 frameColor="#2d3d36"
                 glassEmissive="#ffe9c4"
                 handleSide={dIdx === 0 ? 1 : -1}
@@ -1029,19 +966,19 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
         {[-1.38, 1.38].map((dx, jIdx) => (
           <mesh key={`door-jamb-${jIdx}`} position={[dx, 1.45, 0]} castShadow>
             <boxGeometry args={[0.1, 2.9, 0.12]} />
-            <meshStandardMaterial color="#2c3e37" roughness={0.42} metalness={0.62} />
+            <BuildingMaterial surface="metal" color="#2c3e37" size={[0.1, 2.9]} roughness={0.42} metalness={0.62} />
           </mesh>
         ))}
         <group position={[0, 2.72, 0]}>
           <GlassPane width={2.62} height={0.24} emissive="#ffe9c4" opacity={0.3} />
           <mesh position={[0, -0.14, 0]} castShadow>
             <boxGeometry args={[2.72, 0.06, 0.1]} />
-            <meshStandardMaterial color="#2c3e37" roughness={0.42} metalness={0.62} />
+            <BuildingMaterial surface="metal" color="#2c3e37" size={[2.72, 0.06]} roughness={0.42} metalness={0.62} />
           </mesh>
           {[-0.87, 0, 0.87].map((mx, mIdx) => (
             <mesh key={`transom-mullion-${mIdx}`} position={[mx, 0, 0.01]}>
               <boxGeometry args={[0.04, 0.26, 0.06]} />
-              <meshStandardMaterial color="#2c3e37" roughness={0.42} metalness={0.62} />
+              <BuildingMaterial surface="metal" color="#2c3e37" size={[0.04, 0.26]} roughness={0.42} metalness={0.62} />
             </mesh>
           ))}
         </group>
@@ -1055,24 +992,20 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
           castShadow
         >
           <cylinderGeometry args={[0.075, 0.095, 3.6, 10]} />
-          <meshStandardMaterial
-            color="#364a42"
-            roughness={0.42}
-            metalness={0.62}
-          />
+          <BuildingMaterial surface="metal" color="#364a42" size={[0.471, 3.6]} roughness={0.42} metalness={0.62} />
         </mesh>
       ))}
 
       {/* Oberer Kranzring + horizontale Sprossenringe (Eingang ausgespart) */}
       <mesh position={[0, 3.65, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
         <torusGeometry args={[radius, 0.085, 10, 48]} />
-        <meshStandardMaterial color="#364a42" roughness={0.42} metalness={0.62} />
+        <BuildingMaterial surface="metal" color="#364a42" size={[40, 0.17]} roughness={0.44} metalness={0.62} />
       </mesh>
       {[1.15, 1.98, 2.78].map((ringY, rIdx) => (
         <group key={`gh-glazing-ring-${rIdx}`} rotation={[0, GREENHOUSE_GLAZING_RING_ROT_Y, 0]}>
           <mesh position={[0, ringY, 0]} rotation={[Math.PI / 2, 0, 0]}>
             <torusGeometry args={[radius - 0.02, 0.032, 8, 64, GREENHOUSE_GLAZING_RING_ARC]} />
-            <meshStandardMaterial color="#364a42" roughness={0.42} metalness={0.62} />
+            <BuildingMaterial surface="metal" color="#364a42" size={[40, 0.17]} roughness={0.44} metalness={0.62} />
           </mesh>
         </group>
       ))}
@@ -1087,14 +1020,14 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
           rotation={[Math.PI / 2, 0, 0]}
         >
           <torusGeometry args={[ringR, 0.035, 8, 48]} />
-          <meshStandardMaterial color="#364a42" roughness={0.42} metalness={0.62} />
+          <BuildingMaterial surface="metal" color="#364a42" size={[40, 0.17]} roughness={0.44} metalness={0.62} />
         </mesh>
       ))}
       {/* Instanzierte Sprossenpfosten, Kuppelrippen, Sockelsteine, Säulenbasen */}
-      <InstancedBoxes items={glazingMullions} surface="metal" tint="#364a42" roughness={0.45} metalness={0.6} />
-      <InstancedBoxes items={domeRibs} surface="metal" tint="#364a42" roughness={0.45} metalness={0.6} />
-      <InstancedBoxes items={plinthStones} surface="stone" tint="#a89d8c" roughness={0.92} />
-      <InstancedBoxes items={pillarBases} surface="stone" tint="#9a917e" roughness={0.9} />
+      <InstancedBoxes items={glazingMullions} surface="metal" repeat={[0.25, 2]} tint="#364a42" roughness={0.45} metalness={0.6} />
+      <InstancedBoxes items={domeRibs} surface="metal" repeat={[0.25, 2]} tint="#364a42" roughness={0.45} metalness={0.6} />
+      <InstancedBoxes items={plinthStones} surface="sandstone" repeat={[0.5, 0.25]} tint="#a89d8c" roughness={0.92} />
+      <InstancedBoxes items={pillarBases} surface="limestone" repeat={[0.5, 0.5]} tint="#9a917e" roughness={0.9} />
 
       {/* Glaswand aus der gemeinsamen Segmentliste
           (placementGeometry): 360° geschlossen außer Türöffnung
@@ -1117,17 +1050,9 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
               band.thetaLength,
             ]}
           />
-          <meshPhysicalMaterial
-            color="#dff2ea"
-            transparent
-            opacity={isSoftwareGl ? 0.22 : 0.16}
-            roughness={0.08}
-            metalness={0}
-            clearcoat={0.6}
-            clearcoatRoughness={0.12}
-            envMapIntensity={1.2}
-            depthWrite={false}
-            side={THREE.DoubleSide}
+          <GlassMaterial
+            variant={isSoftwareGl ? 'greenhouseSoftware' : 'greenhouse'}
+            size={[GREENHOUSE_GLASS_RADIUS * band.thetaLength, band.height]}
           />
         </mesh>
       ))}
@@ -1152,40 +1077,33 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
                 0.06,
               ]}
             />
-            <meshStandardMaterial color="#364a42" roughness={0.42} metalness={0.62} />
+            <BuildingMaterial surface="metal" color="#364a42" size={[40, 0.17]} roughness={0.44} metalness={0.62} />
           </mesh>
         );
       })}
 
       <mesh position={[0, 3.65, 0]} scale={[1, 0.29, 1]} renderOrder={5}>
         <sphereGeometry args={[radius - 0.02, 40, 14, 0, Math.PI * 2, 0, Math.PI * 0.5]} />
-        <meshPhysicalMaterial
-          color="#e5f6ef"
-          transparent
-          opacity={isSoftwareGl ? 0.26 : 0.2}
-          roughness={0.08}
-          metalness={0}
-          clearcoat={0.6}
-          clearcoatRoughness={0.12}
-          envMapIntensity={1.2}
-          depthWrite={false}
-          side={THREE.DoubleSide}
+        <GlassMaterial
+          variant={isSoftwareGl ? 'greenhouseSoftware' : 'greenhouse'}
+          opacity={isSoftwareGl ? 0.25 : 0.19}
+          repeat={[36, 9]}
         />
       </mesh>
 
       {/* Cupola Crown Finial & Warm Hanging Conservatory Lamp */}
       <mesh position={[0, 6.02, 0]} castShadow>
         <cylinderGeometry args={[0.18, 0.55, 0.36, 12]} />
-        <meshStandardMaterial color="#364a42" roughness={0.4} metalness={0.65} />
+        <BuildingMaterial surface="metal" color="#364a42" size={[1.13, 0.36]} roughness={0.4} metalness={0.65} />
       </mesh>
       <mesh position={[0, 6.32, 0]}>
         <sphereGeometry args={[0.12, 14, 10]} />
-        <meshStandardMaterial color="#d2ab67" roughness={0.28} metalness={0.78} />
+        <BuildingMaterial surface="metal" color="#d2ab67" size={[0.24, 0.24]} roughness={0.28} metalness={0.78} />
       </mesh>
 
       <mesh position={[0, 4.95, 0]}>
         <cylinderGeometry args={[0.015, 0.015, 1.8, 6]} />
-        <meshStandardMaterial color="#364a42" roughness={0.45} metalness={0.6} />
+        <BuildingMaterial surface="metal" color="#364a42" size={[0.0942, 1.8]} roughness={0.45} metalness={0.6} />
       </mesh>
       <mesh position={[0, 3.98, 0]}>
         <sphereGeometry args={[0.2, 16, 12]} />
@@ -1215,17 +1133,11 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
             <group key={`gh-basket-${idx}`} position={[bx, 0, bz]}>
               <mesh position={[0, 3.28, 0]}>
                 <cylinderGeometry args={[0.012, 0.012, 0.74, 6]} />
-                <meshStandardMaterial color="#2c3e37" roughness={0.45} metalness={0.65} />
+                <BuildingMaterial surface="metal" color="#2c3e37" size={[0.0754, 0.74]} roughness={0.45} metalness={0.65} />
               </mesh>
               <mesh position={[0, 2.82, 0]} castShadow>
                 <cylinderGeometry args={[0.3, 0.19, 0.26, 14]} />
-                <meshStandardMaterial
-                  color="#a96a4c"
-                  map={plasterTex.map}
-                  normalMap={plasterTex.normalMap}
-                  normalScale={SHARED_TEXTILE_N}
-                  roughness={0.86}
-                />
+                <BuildingMaterial surface="terracotta" color="#a96a4c" size={[1.88, 0.26]} roughness={0.86} />
               </mesh>
               <mesh position={[0, 2.98, 0]} geometry={potShrubGeo} scale={0.42} castShadow>
                 <meshPhysicalMaterial
@@ -1255,13 +1167,7 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
         >
           <mesh position={[0, 0.24, 0]} castShadow receiveShadow>
             <cylinderGeometry args={[0.34, 0.24, 0.48, 16]} />
-            <meshStandardMaterial
-              color="#c27c5b"
-              map={plasterTex.map}
-              normalMap={plasterTex.normalMap}
-              normalScale={SHARED_TEXTILE_N}
-              roughness={0.84}
-            />
+            <BuildingMaterial surface="terracotta" color="#c27c5b" size={[2.14, 0.48]} roughness={0.84} />
           </mesh>
           <mesh position={[0, 0.42, 0]} geometry={potShrubGeo} scale={0.58} castShadow>
             <meshPhysicalMaterial
@@ -1357,11 +1263,9 @@ function TreehouseScenery() {
     return geo;
   }, []);
   const atmosphereState = useMemo(() => createAtmosphereFrameState(), []);
-  const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
+  const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 1), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 2, 2), []);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  const textileTex = useMemo(() => getProceduralTextureSet('plaster', 2, 2), []);
+
 
   const oakGroundY = getAreaHeight(
     'treehouse',
@@ -1690,7 +1594,7 @@ function TreehouseScenery() {
             roughnessMap={barkTex.roughnessMap}
             aoMap={barkTex.aoMap}
             aoMapIntensity={0.45}
-            roughness={0.91}
+            roughness={1.03}
             vertexColors
           />
         </mesh>
@@ -1732,7 +1636,7 @@ function TreehouseScenery() {
               roughnessMap={foliageTex.roughnessMap}
               aoMap={foliageTex.aoMap}
               aoMapIntensity={0.45}
-              roughness={0.82}
+              roughness={1.15}
               sheen={0.3}
               sheenColor="#cbe89b"
             />
@@ -1751,27 +1655,15 @@ function TreehouseScenery() {
             <group key={`th-piling-${pIdx}`} position={[px, pGroundY, pz]}>
               <mesh position={[0, 0.16, 0]} castShadow receiveShadow>
                 <cylinderGeometry args={[0.22, 0.28, 0.34, 10]} />
-                <meshStandardMaterial
-                  color="#6b6f75"
-                  map={stoneTex.map}
-                  normalMap={stoneTex.normalMap}
-                  normalScale={SHARED_STONE_N}
-                  roughness={0.9}
-                />
+                <BuildingMaterial surface="granite" color="#6b6f75" size={[1.38, 0.34]} roughness={0.9} />
               </mesh>
               <mesh position={[0, pilingH / 2, 0]} castShadow receiveShadow>
                 <cylinderGeometry args={[0.13, 0.15, pilingH, 10]} />
-                <meshStandardMaterial
-                  color="#523824"
-                  map={woodTex.map}
-                  normalMap={woodTex.normalMap}
-                  normalScale={SHARED_WOOD_N}
-                  roughness={0.88}
-                />
+                <BuildingMaterial surface="timber-vertical" color="#523824" size={[0.82, pilingH]} roughness={0.88} />
               </mesh>
               <mesh position={[0, pilingH - 0.05, 0]}>
                 <cylinderGeometry args={[0.16, 0.16, 0.08, 10]} />
-                <meshStandardMaterial color="#2d3034" roughness={0.4} metalness={0.8} />
+                <BuildingMaterial surface="metal" color="#2d3034" size={[1.01, 0.08]} roughness={0.4} metalness={0.8} />
               </mesh>
             </group>
           );
@@ -1785,13 +1677,7 @@ function TreehouseScenery() {
             castShadow
           >
             <boxGeometry args={[0.12, b.length, 0.12]} />
-            <meshStandardMaterial
-              color="#5d402b"
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              normalScale={SHARED_WOOD_N}
-              roughness={0.88}
-            />
+            <BuildingMaterial surface="timber-vertical" color="#5d402b" size={[0.12, b.length]} roughness={0.88} />
           </mesh>
         ))}
 
@@ -1803,13 +1689,7 @@ function TreehouseScenery() {
             castShadow
           >
             <boxGeometry args={[0.16, b.length, 0.16]} />
-            <meshStandardMaterial
-              color="#563b27"
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              normalScale={SHARED_WOOD_N}
-              roughness={0.88}
-            />
+            <BuildingMaterial surface="timber-vertical" color="#563b27" size={[0.16, b.length]} roughness={0.88} />
           </mesh>
         ))}
 
@@ -1822,12 +1702,12 @@ function TreehouseScenery() {
             castShadow
           >
             <boxGeometry args={[7.5, 0.12, 0.14]} />
-            <meshStandardMaterial color="#553a25" map={woodTex.map} roughness={0.88} />
+            <BuildingMaterial surface="timber" color="#553a25" size={[7.5, 0.12]} roughness={0.88} />
           </mesh>
         ))}
         <mesh position={[0, deckY - 0.12, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
           <torusGeometry args={[3.85, 0.095, 8, 24]} />
-          <meshStandardMaterial color="#553a25" map={woodTex.map} roughness={0.88} />
+          <BuildingMaterial surface="timber" color="#553a25" size={[24.2, 0.19]} roughness={0.88} />
         </mesh>
       </group>
 
@@ -1841,26 +1721,20 @@ function TreehouseScenery() {
             <group key={`stair-step-${sIdx}`} position={[0, sy, sz]}>
               <mesh position={[0, -0.055, 0]} receiveShadow castShadow>
                 <boxGeometry args={[1.72, 0.11, 0.48]} />
-                <meshStandardMaterial
-                  color={sIdx % 2 === 0 ? '#9b7049' : '#8d643e'}
-                  map={woodTex.map}
-                  normalMap={woodTex.normalMap}
-                  normalScale={SHARED_WOOD_N}
-                  roughness={0.86}
-                />
+                <BuildingMaterial surface="timber" color={sIdx % 2 === 0 ? '#9b7049' : '#8d643e'} size={[1.72, 0.11]} roughness={0.86} />
               </mesh>
               {(sIdx === 0 || sIdx === 3 || sIdx === 6 || sIdx === 9) &&
                 [-0.88, 0.88].map((bx, bIdx) => (
                   <mesh key={`baluster-${bIdx}`} position={[bx, 0.42, 0]} castShadow>
                     <boxGeometry args={[0.075, 0.9, 0.075]} />
-                    <meshStandardMaterial color="#68472f" map={woodTex.map} roughness={0.86} />
+                    <BuildingMaterial surface="timber-vertical" color="#68472f" size={[0.075, 0.9]} roughness={0.86} />
                   </mesh>
                 ))}
             </group>
           );
         })}
 
-        <InstancedBoxes items={stairBalusters} surface="wood" tint="#68472f" roughness={0.86} />
+        <InstancedBoxes items={stairBalusters} surface="timber-vertical" repeat={[0.125, 0.75]} tint="#68472f" roughness={0.86} />
         {stairStringers.map((st, sIdx) => (
           <mesh
             key={`stair-stringer-${sIdx}`}
@@ -1869,7 +1743,7 @@ function TreehouseScenery() {
             castShadow
           >
             <boxGeometry args={[0.11, st.length + 0.18, 0.18]} />
-            <meshStandardMaterial color="#553a25" map={woodTex.map} roughness={0.88} />
+            <BuildingMaterial surface="timber-vertical" color="#553a25" size={[0.18, st.length]} roughness={0.88} />
           </mesh>
         ))}
 
@@ -1881,20 +1755,14 @@ function TreehouseScenery() {
             castShadow
           >
             <boxGeometry args={[0.085, hr.length + 0.14, 0.08]} />
-            <meshStandardMaterial color="#7a5437" map={woodTex.map} roughness={0.82} />
+            <BuildingMaterial surface="timber-vertical" color="#7a5437" size={[0.08, hr.length]} roughness={0.78} />
           </mesh>
         ))}
 
         {/* Stone Footing Sleeper Sunk Cleanly into Forest Floor at Foot of Stairs */}
         <mesh position={[0, stairFootTerrainY + 0.02, TREEHOUSE_STAIR_Z_BOTTOM + 0.12]} castShadow receiveShadow>
           <boxGeometry args={[2.08, 0.28, 0.56]} />
-          <meshStandardMaterial
-            color="#7a7872"
-            map={stoneTex.map}
-            normalMap={stoneTex.normalMap}
-            normalScale={SHARED_STONE_N}
-            roughness={0.9}
-          />
+          <BuildingMaterial surface="stone-flags" color="#7a7872" size={[2.08, 0.56]} roughness={0.9} />
         </mesh>
       </group>
 
@@ -1902,24 +1770,12 @@ function TreehouseScenery() {
       <group position={[0, deckY, 0]}>
         <mesh position={[0, -0.08, 0]} receiveShadow castShadow>
           <cylinderGeometry args={[3.95, 4.1, 0.18, 24]} />
-          <meshStandardMaterial
-            color="#946c48"
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            normalScale={SHARED_WOOD_N}
-            roughness={0.88}
-          />
+          <BuildingMaterial surface="floorboards" color="#946c48" size={[7.9, 7.9]} roughness={0.86} />
         </mesh>
         {plankAngles.map((pz, idx) => (
           <mesh key={`deck-plank-${idx}`} position={[0, 0.015, pz]} receiveShadow>
             <boxGeometry args={[6.3 - Math.abs(pz) * 0.48, 0.03, 0.46]} />
-            <meshStandardMaterial
-              color={idx % 2 === 0 ? '#b6895d' : '#a97d52'}
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              normalScale={SHARED_WOOD_N}
-              roughness={0.86}
-            />
+            <BuildingMaterial surface="timber" color={idx % 2 === 0 ? '#b6895d' : '#a97d52'} size={[6.3 - Math.abs(pz) * 0.48, 0.46]} roughness={0.84} />
           </mesh>
         ))}
 
@@ -1927,46 +1783,32 @@ function TreehouseScenery() {
         {balustradePosts.map((p, idx) => (
           <mesh key={`balustrade-post-${idx}`} position={[p.x, 0.44, p.z]} castShadow>
             <boxGeometry args={[0.09, 0.88, 0.09]} />
-            <meshStandardMaterial color="#6a492f" map={woodTex.map} roughness={0.86} />
+            <BuildingMaterial surface="timber-vertical" color="#6a492f" size={[0.09, 0.88]} roughness={0.86} />
           </mesh>
         ))}
         {balustradeSpans.map((span, idx) => (
           <group key={`balustrade-span-${idx}`}>
             <mesh position={span.top.position} quaternion={span.top.quaternion} castShadow>
               <boxGeometry args={[0.075, span.top.length, 0.07]} />
-              <meshStandardMaterial color="#7f5838" map={woodTex.map} roughness={0.84} />
+              <BuildingMaterial surface="timber-vertical" color="#7f5838" size={[0.07, span.top.length]} roughness={0.8} />
             </mesh>
             <mesh position={span.mid.position} quaternion={span.mid.quaternion}>
               <boxGeometry args={[0.05, span.mid.length, 0.05]} />
-              <meshStandardMaterial color="#6a482e" map={woodTex.map} roughness={0.88} />
+              <BuildingMaterial surface="timber-vertical" color="#6a482e" size={[0.05, span.mid.length]} roughness={0.86} />
             </mesh>
           </group>
         ))}
 
-        <InstancedBoxes items={deckBalusters} surface="wood" tint="#6a482e" roughness={0.86} />
+        <InstancedBoxes items={deckBalusters} surface="timber-vertical" repeat={[0.125, 0.75]} tint="#6a482e" roughness={0.86} />
 
         {/* Warm Woven Circular Rug in center */}
         <mesh position={[-0.25, 0.035, 0.25]} receiveShadow>
           <cylinderGeometry args={[1.65, 1.65, 0.02, 24]} />
-          <meshPhysicalMaterial
-            color="#ebd5b8"
-            map={textileTex.map}
-            normalMap={textileTex.normalMap}
-            normalScale={SHARED_TEXTILE_N}
-            roughness={0.94}
-            sheen={0.32}
-          />
+          <BuildingMaterial surface="rug-pattern" color="#ebd5b8" repeat={[1, 1]} roughness={0.94} />
         </mesh>
         <mesh position={[-0.25, 0.04, 0.25]} receiveShadow>
           <cylinderGeometry args={[1.18, 1.18, 0.02, 24]} />
-          <meshPhysicalMaterial
-            color="#d09572"
-            map={textileTex.map}
-            normalMap={textileTex.normalMap}
-            normalScale={SHARED_TEXTILE_N}
-            roughness={0.94}
-            sheen={0.32}
-          />
+          <BuildingMaterial surface="carpet" color="#d09572" size={[2.36, 2.36]} roughness={0.94} />
         </mesh>
 
         {/* Four Corner Timber Posts Seated Inside Deck Bounds (±2.68) + Overhead Tie-Beams */}
@@ -1979,23 +1821,11 @@ function TreehouseScenery() {
           <group key={`deck-post-${idx}`} position={[px, 0, pz]}>
             <mesh position={[0, 1.15, 0]} castShadow receiveShadow>
               <boxGeometry args={[0.2, 2.3, 0.2]} />
-              <meshStandardMaterial
-                color="#825e40"
-                map={woodTex.map}
-                normalMap={woodTex.normalMap}
-                normalScale={SHARED_WOOD_N}
-                roughness={0.88}
-              />
+              <BuildingMaterial surface="timber-vertical" color="#825e40" size={[0.2, 2.3]} roughness={0.88} />
             </mesh>
             <mesh position={[0, 2.32, 0]} castShadow>
               <boxGeometry args={[0.3, 0.1, 0.3]} />
-              <meshStandardMaterial
-                color="#6d4c33"
-                map={woodTex.map}
-                normalMap={woodTex.normalMap}
-                normalScale={SHARED_WOOD_N}
-                roughness={0.88}
-              />
+              <BuildingMaterial surface="timber" color="#6d4c33" size={[0.3, 0.1]} roughness={0.88} />
             </mesh>
             {(idx === 0 || idx === 3) && (
               <mesh position={[idx === 0 ? 0.24 : -0.24, 1.92, 0]}>
@@ -2015,15 +1845,15 @@ function TreehouseScenery() {
         {/* Overhead Pergola Tie-Beams Connecting Deck Posts & Supporting Fairy Lights/Planters */}
         <mesh position={[0, 2.22, TREEHOUSE_CORNER_POST_OFFSET]} castShadow>
           <boxGeometry args={[TREEHOUSE_CORNER_POST_OFFSET * 2 + 0.18, 0.11, 0.12]} />
-          <meshStandardMaterial color="#735035" map={woodTex.map} roughness={0.86} />
+          <BuildingMaterial surface="timber" color="#735035" size={[5.54, 0.11]} roughness={0.86} />
         </mesh>
         <mesh position={[TREEHOUSE_CORNER_POST_OFFSET, 2.22, 0]} castShadow>
           <boxGeometry args={[0.12, 0.11, TREEHOUSE_CORNER_POST_OFFSET * 2 + 0.18]} />
-          <meshStandardMaterial color="#735035" map={woodTex.map} roughness={0.86} />
+          <BuildingMaterial surface="timber" color="#735035" size={[5.54, 0.11]} roughness={0.86} />
         </mesh>
         <mesh position={[-TREEHOUSE_CORNER_POST_OFFSET, 2.22, 1.06]} castShadow>
           <boxGeometry args={[0.12, 0.11, 3.25]} />
-          <meshStandardMaterial color="#735035" map={woodTex.map} roughness={0.86} />
+          <BuildingMaterial surface="timber" color="#735035" size={[3.25, 0.11]} roughness={0.86} />
         </mesh>
         {/* Kniebänder Pfosten→Riegel (Süd- und Ostseite) mit Holznägeln */}
         <KneeBrace position={[-TREEHOUSE_CORNER_POST_OFFSET + 0.3, 1.94, TREEHOUSE_CORNER_POST_OFFSET]} rotationZ={Math.PI / 4} length={0.82} color="#6d4c33" />
@@ -2040,11 +1870,11 @@ function TreehouseScenery() {
         <group position={[-TREEHOUSE_CORNER_POST_OFFSET, 0, -0.55]}>
           <mesh position={[0, 1.15, 0]} castShadow receiveShadow>
             <boxGeometry args={[0.18, 2.3, 0.18]} />
-            <meshStandardMaterial color="#7c573a" map={woodTex.map} roughness={0.88} />
+            <BuildingMaterial surface="timber-vertical" color="#7c573a" size={[0.18, 2.3]} roughness={0.88} />
           </mesh>
           <mesh position={[0, 2.32, 0]} castShadow>
             <boxGeometry args={[0.26, 0.09, 0.26]} />
-            <meshStandardMaterial color="#67462d" map={woodTex.map} roughness={0.88} />
+            <BuildingMaterial surface="timber" color="#67462d" size={[0.26, 0.09]} roughness={0.88} />
           </mesh>
         </group>
 
@@ -2059,46 +1889,46 @@ function TreehouseScenery() {
           ].map(([cx, cz, ch], idx) => (
             <mesh key={`cabin-post-${idx}`} position={[cx, ch * 0.5, cz]} castShadow>
               <boxGeometry args={[0.14, ch, 0.14]} />
-              <meshStandardMaterial color="#6a482f" map={woodTex.map} roughness={0.86} />
+              <BuildingMaterial surface="timber-vertical" color="#6a482f" size={[0.14, ch]} roughness={0.86} />
             </mesh>
           ))}
           {/* Slanted Cedar Shake Roof Canopy Resting Directly on Cabin Posts */}
           <mesh position={[0, 2.35, 0]} rotation={[0.22, 0, 0]} castShadow>
             <boxGeometry args={[2.52, 0.09, 2.28]} />
-            <meshStandardMaterial color="#5c3f2b" map={woodTex.map} roughness={0.86} />
+            <BuildingMaterial surface="shingle-wood" color="#7a5a40" size={[2.52, 2.28]} roughness={0.88} />
           </mesh>
           <group position={[0, 2.35, 0]} rotation={[0.22, 0, 0]}>
-            <InstancedBoxes items={cabinShingles} surface="shingle" tint="#7a5a40" roughness={0.88} />
+            <InstancedBoxes items={cabinShingles} surface="shingle-wood" repeat={[0.5, 0.5]} tint="#a8845f" roughness={0.9} useMap={false} />
           </group>
           {/* Back North Timber Wall */}
           <mesh position={[0, 1.18, -0.92]} castShadow>
             <boxGeometry args={[2.16, 2.32, 0.08]} />
-            <meshStandardMaterial color="#7b563b" map={woodTex.map} roughness={0.85} />
+            <BuildingMaterial surface="board-batten" color="#7b563b" size={[2.16, 2.32]} roughness={0.86} />
           </mesh>
           {/* Framed West Window Wall with Real Open Cutout & Hinged Double Shutters */}
           <group position={[-1.08, 0, 0]}>
             {/* Lower Sill Wall & Upper Header Lintel */}
             <mesh position={[0, 0.44, 0]} castShadow>
               <boxGeometry args={[0.09, 0.88, 1.84]} />
-              <meshStandardMaterial color="#78543a" map={woodTex.map} roughness={0.86} />
+              <BuildingMaterial surface="board-batten" color="#78543a" size={[1.84, 0.88]} roughness={0.86} />
             </mesh>
             <mesh position={[0, 1.94, 0]} castShadow>
               <boxGeometry args={[0.09, 0.56, 1.84]} />
-              <meshStandardMaterial color="#78543a" map={woodTex.map} roughness={0.86} />
+              <BuildingMaterial surface="board-batten" color="#78543a" size={[1.84, 0.56]} roughness={0.86} />
             </mesh>
             {/* Left & Right Window Jamb Walls leaving clear center 0.78m window cutout */}
             <mesh position={[0, 1.27, -0.66]} castShadow>
               <boxGeometry args={[0.09, 0.78, 0.52]} />
-              <meshStandardMaterial color="#78543a" map={woodTex.map} roughness={0.86} />
+              <BuildingMaterial surface="timber-vertical" color="#78543a" size={[0.52, 0.78]} roughness={0.86} />
             </mesh>
             <mesh position={[0, 1.27, 0.66]} castShadow>
               <boxGeometry args={[0.09, 0.78, 0.52]} />
-              <meshStandardMaterial color="#78543a" map={woodTex.map} roughness={0.86} />
+              <BuildingMaterial surface="timber-vertical" color="#78543a" size={[0.52, 0.78]} roughness={0.86} />
             </mesh>
             {/* Window Trim Frame & Sill */}
             <mesh position={[-0.03, 0.89, 0]} castShadow>
               <boxGeometry args={[0.16, 0.05, 0.88]} />
-              <meshStandardMaterial color="#5e3e28" map={woodTex.map} roughness={0.84} />
+              <BuildingMaterial surface="timber" color="#5e3e28" size={[0.88, 0.05]} roughness={0.84} />
             </mesh>
             {/* Sprossenfenster in der Öffnung + Einfassung außen (-x) */}
             <group position={[-0.05, 1.27, 0]} rotation={[0, Math.PI, 0]}>
@@ -2136,13 +1966,13 @@ function TreehouseScenery() {
               <group ref={leftShutterRef} position={[0, 0, -0.39]}>
                 <mesh position={[0, 0, 0.19]} castShadow>
                   <boxGeometry args={[0.045, 0.74, 0.37]} />
-                  <meshStandardMaterial color="#62422a" map={woodTex.map} roughness={0.84} />
+                  <BuildingMaterial surface="timber-vertical" color="#62422a" size={[0.045, 0.74]} roughness={0.84} />
                 </mesh>
               </group>
               <group ref={rightShutterRef} position={[0, 0, 0.39]}>
                 <mesh position={[0, 0, -0.19]} castShadow>
                   <boxGeometry args={[0.045, 0.74, 0.37]} />
-                  <meshStandardMaterial color="#62422a" map={woodTex.map} roughness={0.84} />
+                  <BuildingMaterial surface="timber-vertical" color="#62422a" size={[0.045, 0.74]} roughness={0.84} />
                 </mesh>
               </group>
             </group>
@@ -2152,7 +1982,7 @@ function TreehouseScenery() {
           <group position={[0.15, 1.38, -0.8]}>
             <mesh castShadow>
               <boxGeometry args={[0.98, 0.05, 0.24]} />
-              <meshStandardMaterial color="#6a482f" map={woodTex.map} roughness={0.82} />
+              <BuildingMaterial surface="timber" color="#6a482f" size={[0.98, 0.05]} roughness={0.8} />
             </mesh>
             <BookRow width={0.86} seed={23} tier={detailTier} position={[0, 0.03, 0]} />
           </group>
@@ -2195,18 +2025,18 @@ function TreehouseScenery() {
             <group key={`hammock-post-${idx}`} position={[0, 0, hz]}>
               <mesh position={[0, 0.04, 0]} castShadow>
                 <boxGeometry args={[0.22, 0.08, 0.22]} />
-                <meshStandardMaterial color="#35383c" roughness={0.5} metalness={0.7} />
+                <BuildingMaterial surface="metal" color="#35383c" size={[0.22, 0.08]} roughness={0.5} metalness={0.7} />
               </mesh>
               <mesh position={[0, 0.58, 0]} castShadow receiveShadow>
                 <cylinderGeometry args={[0.065, 0.08, 1.16, 10]} />
-                <meshStandardMaterial color="#67462e" map={woodTex.map} roughness={0.86} />
+                <BuildingMaterial surface="timber-vertical" color="#67462e" size={[0.408, 1.16]} roughness={0.86} />
               </mesh>
               <mesh
                 position={[0, HAMMOCK_ANCHOR_LOCAL_Y, hz < 0 ? 0.07 : -0.07]}
                 rotation={[Math.PI / 2, 0, 0]}
               >
                 <torusGeometry args={[0.04, 0.011, 6, 12]} />
-                <meshStandardMaterial color="#2f3236" roughness={0.4} metalness={0.82} />
+                <BuildingMaterial surface="metal" color="#2f3236" size={[0.251, 0.022]} roughness={0.4} metalness={0.82} />
               </mesh>
             </group>
           ))}
@@ -2231,7 +2061,7 @@ function TreehouseScenery() {
                       quaternion={rope.quaternion}
                     >
                       <cylinderGeometry args={[0.011, 0.011, rope.length, 6]} />
-                      <meshStandardMaterial color="#b39a74" roughness={0.92} />
+                      <BuildingMaterial surface="rope" color="#b39a74" size={[0.05, 0.8]} roughness={0.92} />
                     </mesh>
                   );
                 }),
@@ -2245,19 +2075,12 @@ function TreehouseScenery() {
                   castShadow
                 >
                   <cylinderGeometry args={[0.025, 0.025, 0.68, 8]} />
-                  <meshStandardMaterial color="#7b5538" map={woodTex.map} roughness={0.84} />
+                  <BuildingMaterial surface="timber" color="#7b5538" size={[0.157, 0.68]} roughness={0.84} />
                 </mesh>
               ))}
               {/* Durchhaengende Stoffflaeche zwischen den Spreizstaeben */}
               <mesh geometry={hammockFabricGeo} castShadow receiveShadow>
-                <meshPhysicalMaterial
-                  color="#d8c5aa"
-                  map={textileTex.map}
-                  normalScale={SHARED_TEXTILE_N}
-                  roughness={0.92}
-                  sheen={0.35}
-                  side={THREE.DoubleSide}
-                />
+                <BuildingMaterial surface="linen" color="#d8c5aa" size={[1.1, 2.2]} roughness={0.92} side={THREE.DoubleSide} />
               </mesh>
               {/* Kissen am Kopfende, tangential auf der ansteigenden
                   Stoffflaeche (placementGeometry); sinkt besetzt mit. */}
@@ -2300,12 +2123,12 @@ function TreehouseScenery() {
           <group ref={floorLidRef} position={[0, 0.01, -0.21]}>
             <mesh position={[0, 0, 0.21]} castShadow receiveShadow>
               <boxGeometry args={[0.62, 0.035, 0.44]} />
-              <meshStandardMaterial color="#88603e" map={woodTex.map} roughness={0.82} />
+              <BuildingMaterial surface="floorboards" color="#88603e" size={[0.62, 0.035]} roughness={0.82} />
             </mesh>
           </group>
           <mesh position={[0, -0.05, 0]} castShadow>
             <boxGeometry args={[0.38, 0.11, 0.26]} />
-            <meshStandardMaterial color="#cda85c" roughness={0.3} metalness={0.82} />
+            <BuildingMaterial surface="metal" color="#cda85c" size={[0.38, 0.11]} roughness={0.3} metalness={0.82} />
           </mesh>
         </group>
 
@@ -2376,23 +2199,11 @@ function TreehouseScenery() {
         >
           <mesh position={[0, 0.28, 0]} castShadow receiveShadow>
             <cylinderGeometry args={[0.48, 0.44, 0.08, 16]} />
-            <meshStandardMaterial
-              color="#876143"
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              normalScale={SHARED_WOOD_N}
-              roughness={0.82}
-            />
+            <BuildingMaterial surface="timber" color="#876143" size={[0.96, 0.96]} roughness={0.74} />
           </mesh>
           <mesh position={[0, 0.14, 0]} castShadow>
             <cylinderGeometry args={[0.14, 0.22, 0.26, 10]} />
-            <meshStandardMaterial
-              color="#755237"
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              normalScale={SHARED_WOOD_N}
-              roughness={0.86}
-            />
+            <BuildingMaterial surface="timber" color="#755237" size={[0.88, 0.26]} roughness={0.86} />
           </mesh>
           {/* Teekanne mit Tülle/Henkel statt Kugel (Paket D) */}
           <group position={[0.06, 0.32, 0.04]} rotation={[0, -0.8, 0]}>
@@ -2431,8 +2242,6 @@ function SecretGroveScenery() {
   const fireflyMeshRef = useRef<THREE.InstancedMesh>(null);
   const shrineLightRef = useRef<THREE.PointLight>(null);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   // Own clone: offset is animated below and must not scroll other waters sharing the cache.
   const waterTex = useMemo(
     () => cloneProceduralTextureSet(getProceduralTextureSet('water-normal', 2, 2)),
@@ -2656,7 +2465,7 @@ function SecretGroveScenery() {
             roughnessMap={limestoneTex.roughnessMap}
             aoMap={limestoneTex.aoMap}
             aoMapIntensity={0.45}
-            roughness={0.72}
+            roughness={0.87}
           />
         </mesh>
       ))}
@@ -2747,30 +2556,8 @@ function SecretGroveScenery() {
           rotation={[0, tree.rotY, 0]}
           scale={tree.scale}
         >
-          <mesh geometry={groveTrunkGeo} castShadow receiveShadow>
-            <meshStandardMaterial
-              color="#7a5e4e"
-              map={barkTex.map}
-              normalMap={barkTex.normalMap}
-              normalScale={SHARED_BARK_N}
-              roughnessMap={barkTex.roughnessMap}
-              aoMap={barkTex.aoMap}
-              aoMapIntensity={0.45}
-              roughness={0.9}
-            />
-          </mesh>
-          <mesh geometry={groveCrownGeo} castShadow receiveShadow>
-            <meshPhysicalMaterial
-              color={tree.canopyColor}
-              vertexColors
-              map={foliageTex.map}
-              normalMap={foliageTex.normalMap}
-              normalScale={SHARED_FOLIAGE_N}
-              roughness={0.78}
-              sheen={0.34}
-              sheenColor="#ffe4ee"
-            />
-          </mesh>
+          <mesh geometry={groveTrunkGeo} material={sharedBarkMaterial('secret-grove', 'generic', '#7a5e4e')} castShadow receiveShadow />
+          <mesh geometry={groveCrownGeo} material={sharedCanopyMaterial('secret-grove', tree.canopyColor)} castShadow receiveShadow />
         </group>
       ))}
 

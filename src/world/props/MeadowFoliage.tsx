@@ -16,11 +16,12 @@ import {
   createOrganicGrassClusterGeometry,
   createTaperedBranchGeometry,
 } from '../organicGeometries';
+import { refreshSharedFoliageUniforms } from '../foliageMaterial';
 import {
-  applyFoliageShader,
-  refreshSharedFoliageUniforms,
-} from '../foliageMaterial';
-import { getProceduralTextureSet } from '../proceduralTextures';
+  createLeafBladeMaterial,
+  createMossMaterial,
+  createPetalMaterial,
+} from '../vegetationMaterials';
 import { getFirstMeadowHeight, getNormalizedPondDistance } from '../terrainMath';
 import {
   FIRST_MEADOW_FENCES,
@@ -314,141 +315,100 @@ export function MeadowFoliage() {
     [qualityProfile.tier],
   );
 
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
-  const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
-  const foliageNormalScale = useMemo(() => new THREE.Vector2(0.45, 0.45), []);
-  const mossNormalScale = useMemo(() => new THREE.Vector2(0.7, 0.7), []);
-
-  const grassMaterial = useMemo(() => {
-    const mat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      normalMap: foliageTex.normalMap,
-      normalScale: foliageNormalScale,
-      roughnessMap: foliageTex.roughnessMap,
-      aoMap: foliageTex.aoMap,
-      aoMapIntensity: 0.45,
-      roughness: 0.84,
-      metalness: 0.0,
-      side: THREE.DoubleSide,
-    });
-    applyFoliageShader(mat, {
-      windAmplitude: 0.055,
-      windHeightMin: 0.04,
-      windHeightMax: 0.36,
-      flutterAmplitude: 0.01,
-      translucency: 0.45,
-    });
-    return mat;
-  }, [foliageTex, foliageNormalScale]);
-
-  const stemMaterial = useMemo(() => {
-    const mat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      normalMap: foliageTex.normalMap,
-      normalScale: foliageNormalScale,
-      roughnessMap: foliageTex.roughnessMap,
-      aoMap: foliageTex.aoMap,
-      aoMapIntensity: 0.45,
-      roughness: 0.8,
-      metalness: 0.0,
-      side: THREE.DoubleSide,
-    });
-    applyFoliageShader(mat, {
-      windAmplitude: 0.03,
-      windHeightMin: 0.03,
-      windHeightMax: 0.3,
-      flutterAmplitude: 0.004,
-      translucency: 0.3,
-    });
-    return mat;
-  }, [foliageTex, foliageNormalScale]);
-
-  const blossomMaterial = useMemo(() => {
-    const mat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      normalMap: foliageTex.normalMap,
-      normalScale: foliageNormalScale,
-      roughness: 0.54,
-      metalness: 0.0,
-      side: THREE.DoubleSide,
-    });
-    applyFoliageShader(mat, {
-      windAmplitude: 0.03,
-      windHeightMin: 0.18,
-      windHeightMax: 0.32,
-      flutterAmplitude: 0.006,
-      translucency: 0.55,
-    });
-    return mat;
-  }, [foliageTex, foliageNormalScale]);
-
-  const reedMaterial = useMemo(() => {
-    const mat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      normalMap: foliageTex.normalMap,
-      normalScale: foliageNormalScale,
-      roughnessMap: foliageTex.roughnessMap,
-      aoMap: foliageTex.aoMap,
-      aoMapIntensity: 0.45,
-      roughness: 0.84,
-      metalness: 0.0,
-      side: THREE.DoubleSide,
-    });
-    applyFoliageShader(mat, {
-      windAmplitude: 0.045,
-      windHeightMin: 0.08,
-      windHeightMax: 0.85,
-      flutterAmplitude: 0.008,
-      translucency: 0.35,
-    });
-    return mat;
-  }, [foliageTex, foliageNormalScale]);
-
-  const fernMaterial = useMemo(() => {
-    const mat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      normalMap: foliageTex.normalMap,
-      normalScale: foliageNormalScale,
-      roughnessMap: foliageTex.roughnessMap,
-      aoMap: foliageTex.aoMap,
-      aoMapIntensity: 0.45,
-      roughness: 0.82,
-      metalness: 0.0,
-      side: THREE.DoubleSide,
-    });
-    applyFoliageShader(mat, {
-      windAmplitude: 0.032,
-      windHeightMin: 0.05,
-      windHeightMax: 0.35,
-      flutterAmplitude: 0.008,
-      translucency: 0.42,
-    });
-    return mat;
-  }, [foliageTex, foliageNormalScale]);
-
-  const mossMaterial = useMemo(
+  const grassMaterial = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        map: mossTex.map,
-        normalMap: mossTex.normalMap,
-        normalScale: mossNormalScale,
-        roughnessMap: mossTex.roughnessMap,
-        aoMap: mossTex.aoMap,
-        aoMapIntensity: 0.65,
-        roughness: 0.94,
-        metalness: 0.0,
+      createLeafBladeMaterial({
+        areaId: 'first-meadow',
+        roughness: 0.84,
+        shader: {
+          windAmplitude: 0.055,
+          windHeightMin: 0.04,
+          windHeightMax: 0.36,
+          flutterAmplitude: 0.01,
+          translucency: 0.48,
+        },
       }),
-    [mossTex, mossNormalScale],
+    [],
   );
 
+  const stemMaterial = useMemo(
+    () =>
+      createLeafBladeMaterial({
+        areaId: 'first-meadow',
+        roughness: 0.8,
+        shader: {
+          windAmplitude: 0.03,
+          windHeightMin: 0.03,
+          windHeightMax: 0.3,
+          flutterAmplitude: 0.004,
+          translucency: 0.32,
+        },
+      }),
+    [],
+  );
+
+  const blossomMaterial = useMemo(
+    () =>
+      createPetalMaterial({
+        color: '#ffffff',
+        areaId: 'first-meadow',
+        vertexColors: true,
+        roughness: 0.54,
+        glow: 0.02,
+      }),
+    [],
+  );
+
+  const reedMaterial = useMemo(
+    () =>
+      createLeafBladeMaterial({
+        areaId: 'first-meadow',
+        roughness: 0.84,
+        shader: {
+          windAmplitude: 0.045,
+          windHeightMin: 0.08,
+          windHeightMax: 0.85,
+          flutterAmplitude: 0.008,
+          translucency: 0.38,
+        },
+      }),
+    [],
+  );
+
+  const fernMaterial = useMemo(
+    () =>
+      createLeafBladeMaterial({
+        areaId: 'first-meadow',
+        roughness: 0.82,
+        shader: {
+          windAmplitude: 0.032,
+          windHeightMin: 0.05,
+          windHeightMax: 0.35,
+          flutterAmplitude: 0.008,
+          translucency: 0.45,
+        },
+      }),
+    [],
+  );
+
+  const mossMaterial = useMemo(
+    () => createMossMaterial({ areaId: 'first-meadow', color: '#ffffff' }),
+    [],
+  );
+
+  // Falllaub war flache Farbe; jetzt Blattader-Normal/Roughness/AO,
+  // aber ohne Wind (liegt am Boden) und matter als frisches Blatt.
   const leafMaterial = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.78,
-        metalness: 0.0,
-        side: THREE.DoubleSide,
+      createLeafBladeMaterial({
+        areaId: 'first-meadow',
+        roughness: 0.86,
+        shader: {
+          windAmplitude: 0,
+          flutterAmplitude: 0,
+          translucency: 0.12,
+          hueVariation: 0.6,
+        },
       }),
     [],
   );

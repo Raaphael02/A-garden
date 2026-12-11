@@ -33,6 +33,12 @@ import {
   getWhisperingBrookWaterSurfaceY,
 } from './terrainMath';
 import { getProceduralTextureSet } from './proceduralTextures';
+import { creatureSurfaceProps } from './creatureTextures';
+import {
+  applyArcLengthLatheUvs,
+  normalizeShapeUvs,
+  normalizeShapeUvsToUnit,
+} from './creatureUvs';
 import { AnimalCoatFlakes, AnimalEyes, tintCoatColor } from './animalDetail';
 import { getIndividualVariation, hashStringSeed } from './microMotion';
 import {
@@ -40,7 +46,6 @@ import {
   getSongbirdActivity,
 } from './wildlifeActivity';
 
-const BIRD_FEATHER_N = new THREE.Vector2(0.32, 0.32);
 // Individuelle Größe je Vogel, einmalig aus der Seed-ID (keine Frame-Allokation).
 const BIRD_INDIVIDUAL_SCALE = MEADOW_BIRD_SEEDS.map(
   (seed) => getIndividualVariation(hashStringSeed(seed.id)).scale,
@@ -55,6 +60,8 @@ function createButterflyWingGeometry(): THREE.BufferGeometry {
   shape.bezierCurveTo(0.006, -0.06, 0.002, -0.028, 0, 0);
 
   const geom = new THREE.ShapeGeometry(shape, 10);
+  // Einzelmuster über die ganze Flügelfläche (0…1 statt Meter-UVs).
+  normalizeShapeUvsToUnit(geom);
   geom.rotateX(-Math.PI / 2);
   geom.computeVertexNormals();
   return geom;
@@ -72,6 +79,8 @@ function createBirdWingGeometry(side: 'left' | 'right'): THREE.BufferGeometry {
     depth: 0.006,
     bevelEnabled: false,
   });
+  // Meter-UVs in Federkacheln (0,10 m), Material-Repeat 1.
+  normalizeShapeUvs(geom, 0.1);
   geom.rotateX(-Math.PI / 2);
   // Ensure positive triangle winding after flip on left wing
   if (side === 'left') {
@@ -111,6 +120,7 @@ function createBirdTorsoGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.0, 0.054),
   ];
   const geom = new THREE.LatheGeometry(pts, 14);
+  applyArcLengthLatheUvs(geom, pts);
   geom.scale(0.92, 1.0, 0.96);
   geom.rotateX(Math.PI * 0.42);
   geom.computeVertexNormals();
@@ -131,6 +141,7 @@ function createBirdTailFanGeometry(): THREE.BufferGeometry {
     bevelSize: 0.0015,
     bevelSegments: 1,
   });
+  normalizeShapeUvs(geom, 0.1);
   geom.rotateX(-Math.PI / 2);
   geom.translate(0, 0.002, 0);
   geom.computeVertexNormals();
@@ -148,6 +159,7 @@ function createSwallowForkGeometry(): THREE.BufferGeometry {
     depth: 0.003,
     bevelEnabled: false,
   });
+  normalizeShapeUvs(geom, 0.1);
   geom.rotateX(-Math.PI / 2);
   geom.computeVertexNormals();
   return geom;
@@ -166,6 +178,7 @@ function createDragonflyBodyGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.0, 0.072),
   ];
   const geom = new THREE.LatheGeometry(pts, 12);
+  applyArcLengthLatheUvs(geom, pts);
   geom.rotateX(Math.PI / 2);
   geom.computeVertexNormals();
   return geom;
@@ -179,6 +192,7 @@ function createDragonflyWingGeometry(): THREE.BufferGeometry {
   shape.lineTo(0, -0.003);
   shape.closePath();
   const geom = new THREE.ShapeGeometry(shape, 10);
+  normalizeShapeUvs(geom, 0.09);
   geom.rotateX(-Math.PI / 2);
   geom.computeVertexNormals();
   return geom;
@@ -1195,7 +1209,18 @@ export function MeadowWildlife() {
     }
   });
 
-  const furTex = useMemo(() => getProceduralTextureSet('fur', 2, 2), []);
+  // Paket E: Deckfedern im Körpermaßstab (Umfang ~0,19 m -> 2×1),
+  // Flügel/Schwanz mit normierten UVs und Repeat 1, Schnabel/Beine
+  // Keratin, Insekten Chitin/Membran statt glatter Flächen.
+  const featherTex = creatureSurfaceProps('feather', 2, 1);
+  const featherTexFlat = creatureSurfaceProps('feather', 1, 1);
+  const keratinTex = creatureSurfaceProps('keratin', 2, 1);
+  const chitinTex = creatureSurfaceProps('chitin', 2, 2);
+  const dragonflyTex = creatureSurfaceProps('chitin', 1, 2);
+  const membraneTex = creatureSurfaceProps('membrane', 1, 1);
+  const butterflyWingTex = creatureSurfaceProps('butterfly-wing', 1, 1);
+  const barkTex = getProceduralTextureSet('bark', 2, 1);
+  const eggTex = creatureSurfaceProps('egg', 2, 2);
 
   return (
     <group>
@@ -1209,23 +1234,23 @@ export function MeadowWildlife() {
         >
           <mesh rotation={[Math.PI / 2, 0, 0]}>
             <capsuleGeometry args={[0.006, 0.04, 6, 10]} />
-            <meshStandardMaterial color="#3c332c" roughness={0.62} />
+            <meshPhysicalMaterial {...chitinTex} color="#3c332c" sheen={0.35} />
           </mesh>
           {[-0.012, 0, 0.012].map((z) => (
             <mesh key={z} position={[0, 0, z]} rotation={[0, 0, 0]}>
               <torusGeometry args={[0.0058, 0.0012, 5, 12]} />
-              <meshStandardMaterial color="#574a3e" roughness={0.7} />
+              <meshPhysicalMaterial {...chitinTex} color="#574a3e" />
             </mesh>
           ))}
           {[-1, 1].map((side) => (
             <group key={side} position={[side * 0.003, 0.004, 0.026]} rotation={[0.7, side * 0.5, side * -0.4]}>
               <mesh position={[0, 0.014, 0]}>
                 <capsuleGeometry args={[0.0009, 0.026, 3, 6]} />
-                <meshStandardMaterial color="#3c332c" roughness={0.6} />
+                <meshPhysicalMaterial {...chitinTex} color="#3c332c" />
               </mesh>
               <mesh position={[0, 0.03, 0]}>
                 <sphereGeometry args={[0.0028, 8, 6]} />
-                <meshStandardMaterial color={cfg.accent} roughness={0.55} />
+                <meshPhysicalMaterial {...chitinTex} color={cfg.accent} />
               </mesh>
             </group>
           ))}
@@ -1237,10 +1262,10 @@ export function MeadowWildlife() {
             position={[0.004, 0, 0]}
           >
             <meshPhysicalMaterial
+              {...butterflyWingTex}
               color={cfg.color}
               emissive={cfg.accent}
-              emissiveIntensity={0.14}
-              roughness={0.38}
+              emissiveIntensity={0.05}
               iridescence={0.38}
               sheen={0.35}
               side={THREE.DoubleSide}
@@ -1255,10 +1280,10 @@ export function MeadowWildlife() {
             scale={[-1, 1, 1]}
           >
             <meshPhysicalMaterial
+              {...butterflyWingTex}
               color={cfg.color}
               emissive={cfg.accent}
-              emissiveIntensity={0.14}
-              roughness={0.38}
+              emissiveIntensity={0.05}
               iridescence={0.38}
               sheen={0.35}
               side={THREE.DoubleSide}
@@ -1277,9 +1302,10 @@ export function MeadowWildlife() {
         >
           <mesh geometry={dragonflyBodyGeo}>
             <meshPhysicalMaterial
+              {...dragonflyTex}
               color={cfg.color}
-              roughness={0.22}
-              metalness={0.48}
+              roughness={0.75}
+              metalness={0.25}
               iridescence={0.65}
               clearcoat={0.5}
             />
@@ -1287,17 +1313,17 @@ export function MeadowWildlife() {
           {[-0.055, -0.04, -0.025, -0.01].map((z) => (
             <mesh key={z} position={[0, 0, z]}>
               <torusGeometry args={[0.0034, 0.0008, 5, 12]} />
-              <meshStandardMaterial color="#2e3d42" roughness={0.4} />
+              <meshPhysicalMaterial {...chitinTex} color="#2e3d42" />
             </mesh>
           ))}
           {/* Compound eyes */}
           <mesh position={[-0.0045, 0.002, 0.064]}>
             <sphereGeometry args={[0.0038, 8, 6]} />
-            <meshPhysicalMaterial color="#1f2c36" roughness={0.14} clearcoat={0.9} />
+            <meshPhysicalMaterial {...chitinTex} color="#1f2c36" roughness={0.4} clearcoat={0.9} iridescence={0.3} />
           </mesh>
           <mesh position={[0.0045, 0.002, 0.064]}>
             <sphereGeometry args={[0.0038, 8, 6]} />
-            <meshPhysicalMaterial color="#1f2c36" roughness={0.14} clearcoat={0.9} />
+            <meshPhysicalMaterial {...chitinTex} color="#1f2c36" roughness={0.4} clearcoat={0.9} iridescence={0.3} />
           </mesh>
           <group
             ref={(el) => {
@@ -1308,10 +1334,10 @@ export function MeadowWildlife() {
             {/* Forewings */}
             <mesh geometry={dragonflyWingGeometry} rotation={[0, 0.16, 0]}>
               <meshPhysicalMaterial
+                {...membraneTex}
                 color="#e3f7fc"
                 transparent
                 opacity={0.64}
-                roughness={0.12}
                 iridescence={0.42}
                 side={THREE.DoubleSide}
               />
@@ -1322,10 +1348,10 @@ export function MeadowWildlife() {
               rotation={[0, -0.16, 0]}
             >
               <meshPhysicalMaterial
+                {...membraneTex}
                 color="#e3f7fc"
                 transparent
                 opacity={0.64}
-                roughness={0.12}
                 iridescence={0.42}
                 side={THREE.DoubleSide}
               />
@@ -1338,10 +1364,10 @@ export function MeadowWildlife() {
               scale={[0.88, 1, 0.92]}
             >
               <meshPhysicalMaterial
+                {...membraneTex}
                 color="#ddf4fa"
                 transparent
                 opacity={0.58}
-                roughness={0.14}
                 iridescence={0.4}
                 side={THREE.DoubleSide}
               />
@@ -1353,10 +1379,10 @@ export function MeadowWildlife() {
               rotation={[0, 0.1, 0]}
             >
               <meshPhysicalMaterial
+                {...membraneTex}
                 color="#ddf4fa"
                 transparent
                 opacity={0.58}
-                roughness={0.14}
                 iridescence={0.4}
                 side={THREE.DoubleSide}
               />
@@ -1382,11 +1408,11 @@ export function MeadowWildlife() {
           <group position={[nestPerch.x + 0.16, nestPerch.y - 0.04, nestPerch.z + 0.1]}>
             <mesh rotation={[Math.PI / 2, 0, 0]} scale={[1, 1, 0.55]} castShadow>
               <torusGeometry args={[0.085, 0.032, 8, 18]} />
-              <meshStandardMaterial color="#7a5c3e" roughness={0.95} />
+              <meshStandardMaterial color="#7a5c3e" map={barkTex.map} normalMap={barkTex.normalMap} normalScale={new THREE.Vector2(0.6, 0.6)} roughnessMap={barkTex.roughnessMap} aoMap={barkTex.aoMap} roughness={1} />
             </mesh>
             <mesh position={[0, -0.018, 0]} scale={[1, 0.45, 1]}>
               <sphereGeometry args={[0.082, 12, 10]} />
-              <meshStandardMaterial color="#8a6b48" roughness={0.95} />
+              <meshStandardMaterial color="#8a6b48" map={barkTex.map} normalMap={barkTex.normalMap} normalScale={new THREE.Vector2(0.6, 0.6)} roughnessMap={barkTex.roughnessMap} aoMap={barkTex.aoMap} roughness={1} />
             </mesh>
             {[
               [-0.032, 0.012, 0.01],
@@ -1396,8 +1422,9 @@ export function MeadowWildlife() {
               <mesh key={i} position={[x, y, z]} scale={[0.82, 1.05, 0.82]} castShadow>
                 <sphereGeometry args={[0.026, 12, 10]} />
                 <meshPhysicalMaterial
+                  {...eggTex}
                   color={i === 1 ? '#cfe3dd' : '#e8f0e4'}
-                  roughness={0.5}
+                  roughness={0.9}
                   clearcoat={0.3}
                 />
               </mesh>
@@ -1423,16 +1450,16 @@ export function MeadowWildlife() {
               <group key={lIdx} position={[lx, 0, 0]}>
                 <mesh position={[0, 0.013, 0]} rotation={[0.1, 0, 0]}>
                   <cylinderGeometry args={[0.0026, 0.003, 0.026, 6]} />
-                  <meshStandardMaterial color="#5c493b" roughness={0.75} />
+                  <meshPhysicalMaterial {...keratinTex} color="#5c493b" />
                 </mesh>
                 <mesh position={[0, 0.002, 0.005]} scale={[0.9, 0.35, 1.4]}>
                   <sphereGeometry args={[0.0045, 8, 6]} />
-                  <meshStandardMaterial color="#5c493b" roughness={0.78} />
+                  <meshPhysicalMaterial {...keratinTex} color="#5c493b" />
                 </mesh>
                 {[-0.5, 0, 0.5].map((toeYaw) => (
                   <mesh key={toeYaw} position={[Math.sin(toeYaw) * 0.006, 0.0015, 0.009]} rotation={[Math.PI / 2, toeYaw, 0]}>
                     <capsuleGeometry args={[0.0013, 0.007, 3, 6]} />
-                    <meshStandardMaterial color="#5c493b" roughness={0.78} />
+                    <meshPhysicalMaterial {...keratinTex} color="#5c493b" />
                   </mesh>
                 ))}
               </group>
@@ -1441,13 +1468,8 @@ export function MeadowWildlife() {
             {/* Sculpted anatomical feathered torso */}
             <mesh geometry={birdTorsoGeo} position={[0, 0.044, 0]} castShadow>
               <meshPhysicalMaterial
+                {...featherTex}
                 color={bodyTint}
-                normalMap={furTex.normalMap}
-                normalScale={BIRD_FEATHER_N}
-                roughnessMap={furTex.roughnessMap}
-                aoMap={furTex.aoMap}
-                aoMapIntensity={0.45}
-                roughness={0.74}
                 sheen={0.34}
                 sheenRoughness={0.75}
               />
@@ -1458,10 +1480,8 @@ export function MeadowWildlife() {
             <mesh position={[0, 0.037, 0.022]} scale={[0.92, 1.0, 0.86]}>
               <sphereGeometry args={[0.027, 12, 10]} />
               <meshPhysicalMaterial
+                {...featherTex}
                 color={sp.breastColor}
-                normalMap={furTex.normalMap}
-                normalScale={BIRD_FEATHER_N}
-                roughness={0.72}
                 sheen={0.36}
               />
             </mesh>
@@ -1476,20 +1496,16 @@ export function MeadowWildlife() {
               <mesh>
                 <sphereGeometry args={[0.024, 12, 10]} />
                 <meshPhysicalMaterial
+                  {...featherTex}
                   color={bodyTint}
-                  normalMap={furTex.normalMap}
-                  normalScale={BIRD_FEATHER_N}
-                  roughness={0.7}
                   sheen={0.34}
                 />
               </mesh>
               <mesh position={[0, 0.008, -0.002]} scale={[0.95, 0.82, 0.95]}>
                 <sphereGeometry args={[0.022, 10, 10]} />
                 <meshPhysicalMaterial
+                  {...featherTex}
                   color={sp.capColor}
-                  normalMap={furTex.normalMap}
-                  normalScale={BIRD_FEATHER_N}
-                  roughness={0.68}
                   sheen={0.3}
                 />
               </mesh>
@@ -1497,11 +1513,11 @@ export function MeadowWildlife() {
               {/* Tapered smooth conical beak */}
               <mesh position={[0, -0.001, 0.028]} rotation={[Math.PI / 2 + 0.06, 0, 0]} scale={[0.85, 1, 0.72]}>
                 <coneGeometry args={[0.0068, 0.024, 12]} />
-                <meshStandardMaterial color="#d99a42" roughness={0.42} />
+                <meshPhysicalMaterial {...keratinTex} color="#d99a42" roughness={0.85} clearcoat={0.25} />
               </mesh>
               <mesh position={[0, -0.0055, 0.025]} rotation={[Math.PI / 2 - 0.1, 0, 0]} scale={[0.7, 0.82, 0.5]}>
                 <coneGeometry args={[0.0058, 0.02, 12]} />
-                <meshStandardMaterial color="#e8b96a" roughness={0.48} />
+                <meshPhysicalMaterial {...keratinTex} color="#e8b96a" roughness={0.9} clearcoat={0.2} />
               </mesh>
             </group>
 
@@ -1514,16 +1530,14 @@ export function MeadowWildlife() {
             >
               <mesh geometry={birdTailFanGeo} rotation={[-0.12, 0, 0]}>
                 <meshPhysicalMaterial
+                  {...featherTexFlat}
                   color={sp.wingColor}
-                  normalMap={furTex.normalMap}
-                  normalScale={BIRD_FEATHER_N}
-                  roughness={0.76}
                   sheen={0.28}
                 />
               </mesh>
               {[-0.16, 0.16].map((fanYaw) => (
                 <mesh key={fanYaw} geometry={birdTailFanGeo} rotation={[-0.1, fanYaw, 0]} position={[0, -0.0015, 0.002]}>
-                  <meshPhysicalMaterial color={sp.wingColor} roughness={0.8} sheen={0.24} />
+                  <meshPhysicalMaterial {...featherTexFlat} color={sp.wingColor} sheen={0.24} />
                 </mesh>
               ))}
               {seed.species === 'swallow' && (
@@ -1534,10 +1548,8 @@ export function MeadowWildlife() {
                     rotation={[0, 0.28, 0]}
                   >
                     <meshPhysicalMaterial
+                      {...featherTexFlat}
                       color={sp.wingColor}
-                      normalMap={furTex.normalMap}
-                      normalScale={BIRD_FEATHER_N}
-                      roughness={0.74}
                     />
                   </mesh>
                   <mesh
@@ -1546,10 +1558,8 @@ export function MeadowWildlife() {
                     rotation={[0, -0.28, 0]}
                   >
                     <meshPhysicalMaterial
+                      {...featherTexFlat}
                       color={sp.wingColor}
-                      normalMap={furTex.normalMap}
-                      normalScale={BIRD_FEATHER_N}
-                      roughness={0.74}
                     />
                   </mesh>
                 </>
@@ -1564,14 +1574,12 @@ export function MeadowWildlife() {
               position={[-0.024, 0.052, 0.005]}
             >
               <mesh geometry={birdWingLeftGeo} position={[0.004, 0.004, 0.006]} scale={[0.72, 1, 0.78]}>
-                <meshPhysicalMaterial color={bodyTint} roughness={0.78} sheen={0.3} />
+                <meshPhysicalMaterial {...featherTexFlat} color={bodyTint} sheen={0.3} />
               </mesh>
               <mesh geometry={birdWingLeftGeo}>
                 <meshPhysicalMaterial
+                  {...featherTexFlat}
                   color={sp.wingColor}
-                  normalMap={furTex.normalMap}
-                  normalScale={BIRD_FEATHER_N}
-                  roughness={0.74}
                   sheen={0.3}
                 />
               </mesh>
@@ -1583,14 +1591,12 @@ export function MeadowWildlife() {
               position={[0.024, 0.052, 0.005]}
             >
               <mesh geometry={birdWingRightGeo} position={[-0.004, 0.004, 0.006]} scale={[0.72, 1, 0.78]}>
-                <meshPhysicalMaterial color={bodyTint} roughness={0.78} sheen={0.3} />
+                <meshPhysicalMaterial {...featherTexFlat} color={bodyTint} sheen={0.3} />
               </mesh>
               <mesh geometry={birdWingRightGeo}>
                 <meshPhysicalMaterial
+                  {...featherTexFlat}
                   color={sp.wingColor}
-                  normalMap={furTex.normalMap}
-                  normalScale={BIRD_FEATHER_N}
-                  roughness={0.74}
                   sheen={0.3}
                 />
               </mesh>

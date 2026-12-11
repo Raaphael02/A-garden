@@ -11,6 +11,7 @@ import {
 } from '../atmosphereCatalog';
 import { fairyBulbEmissiveIntensity } from '../lightingCalibration';
 import { resolveWindForStoreState } from '../windSystem';
+import { createPropMaterial } from './PropMaterials';
 
 export interface FairyLightStringProps {
   start: [number, number, number];
@@ -125,22 +126,12 @@ export function FairyLightString({
   }, [spanInfo, bulbCount, start]);
 
   const cordMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#2b2824',
-        roughness: 0.85,
-        metalness: 0.25,
-      }),
+    () => createPropMaterial('rope', { color: '#2b2824', roughness: 0.9, sizeM: [2, 0.1] }),
     [],
   );
 
   const ironMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#34383b',
-        roughness: 0.42,
-        metalness: 0.82,
-      }),
+    () => createPropMaterial('iron', { color: '#34383b', roughness: 0.42, sizeM: [0.15, 0.15] }),
     [],
   );
 
@@ -156,12 +147,14 @@ export function FairyLightString({
 
   const bulbMat = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
+      // Warmes Glas; Startwert im Fairy-Budget (≤0,8), danach
+      // kalibriert fairyBulbEmissiveIntensity pro Frame.
+      createPropMaterial('lantern-glass', {
         color: '#fff6da',
         emissive: '#ffce6e',
-        emissiveIntensity: 1.35,
+        emissiveIntensity: 0.8,
+        glowKind: 'fairy-bulb',
         roughness: 0.16,
-        metalness: 0.04,
       }),
     [],
   );

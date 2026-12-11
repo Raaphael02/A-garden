@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
-import { getProceduralTextureSet } from '../proceduralTextures';
+import { LanternGlassMaterial, PropMaterial } from './PropMaterials';
 import {
   createLavenderClusterGeometry,
   createLeafBladeGeometry,
@@ -35,9 +35,6 @@ import {
  * objectAuditSpecs), Interaktionen/Kollisionen bleiben unverändert.
  */
 
-const WOOD_N = new THREE.Vector2(0.45, 0.45);
-const STONE_N = new THREE.Vector2(0.75, 0.75);
-const FOLIAGE_N = new THREE.Vector2(0.45, 0.45);
 
 function useGeo<T extends THREE.BufferGeometry>(factory: () => T): T {
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -53,36 +50,13 @@ function latheGeo(profile: LatheProfile, segments = 24): THREE.LatheGeometry {
   );
 }
 
+// Paket D (Texturen): zentrales Materialsystem statt Einzelwerte.
 function WoodMat({ color, roughness = 0.82 }: { color: string; roughness?: number }) {
-  const tex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  return (
-    <meshStandardMaterial
-      color={color}
-      map={tex.map}
-      normalMap={tex.normalMap}
-      normalScale={WOOD_N}
-      roughnessMap={tex.roughnessMap}
-      aoMap={tex.aoMap}
-      aoMapIntensity={0.45}
-      roughness={roughness}
-    />
-  );
+  return <PropMaterial surface="wood-oak" color={color} roughness={roughness} sizeM={[0.9, 0.9]} />;
 }
 
 function StoneMat({ color = '#8d897e' }: { color?: string }) {
-  const tex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  return (
-    <meshStandardMaterial
-      color={color}
-      map={tex.map}
-      normalMap={tex.normalMap}
-      normalScale={STONE_N}
-      roughnessMap={tex.roughnessMap}
-      aoMap={tex.aoMap}
-      aoMapIntensity={0.45}
-      roughness={0.92}
-    />
-  );
+  return <PropMaterial surface="granite" color={color} sizeM={[0.8, 0.8]} weathering={0.45} />;
 }
 
 export interface BenchFooting {
@@ -148,7 +122,7 @@ export function SlattedBenchModel({
             position={[sx * (length / 2 - 0.14), seatTopY + 0.002, pz]}
           >
             <cylinderGeometry args={[0.013, 0.013, 0.01, 8]} />
-            <meshStandardMaterial color="#45484d" roughness={0.35} metalness={0.85} />
+            <PropMaterial surface="steel" color="#45484d" roughness={0.35} sizeM={[0.1, 0.1]} />
           </mesh>
         )),
       )}
@@ -206,7 +180,7 @@ export function WickerBasketModel({
       {/* Korpus-Innenwand (dunkel, damit Fugen nicht durchsichtig wirken) */}
       <mesh position={[0, height / 2, 0]} castShadow receiveShadow>
         <boxGeometry args={[width * 0.9, height, depth * 0.9]} />
-        <meshStandardMaterial color="#7d5a36" roughness={0.94} />
+        <PropMaterial surface="wicker" color="#7d5a36" roughness={0.94} sizeM={[0.5, 0.35]} />
       </mesh>
       {/* Horizontale Weidenbänder */}
       {spec.bands.map(([y, halfW, halfD], i) => (
@@ -251,7 +225,7 @@ export function WickerBasketModel({
       {[-width * 0.25, width * 0.25].map((px) => (
         <mesh key={`basket-strap-${px}`} position={[px, height * 0.62, depth / 2 + 0.012]}>
           <boxGeometry args={[0.035, height * 0.72, 0.012]} />
-          <meshStandardMaterial color="#6e4a2f" roughness={0.72} />
+          <PropMaterial surface="leather" color="#6e4a2f" roughness={0.72} sizeM={[0.15, 0.3]} />
         </mesh>
       ))}
       <mesh geometry={handleGeo} castShadow>
@@ -299,22 +273,22 @@ export function TeapotModel({
   return (
     <group scale={scale}>
       <mesh geometry={bodyGeo} castShadow receiveShadow>
-        <meshPhysicalMaterial color={color} roughness={0.3} clearcoat={0.55} />
+        <PropMaterial surface="ceramic" color={color} roughness={0.3} cylinderM={{ radius: 0.075, height: 0.17 }} />
       </mesh>
       <mesh geometry={spoutGeo} castShadow>
-        <meshPhysicalMaterial color={color} roughness={0.3} clearcoat={0.55} />
+        <PropMaterial surface="ceramic" color={color} roughness={0.3} cylinderM={{ radius: 0.075, height: 0.17 }} />
       </mesh>
       <mesh geometry={handleGeo} castShadow>
-        <meshPhysicalMaterial color={color} roughness={0.32} clearcoat={0.5} />
+        <PropMaterial surface="ceramic" color={color} roughness={0.32} sizeM={[0.2, 0.2]} />
       </mesh>
       <mesh position={[0, 0.182, 0]} castShadow>
         <sphereGeometry args={[0.02, 12, 9]} />
-        <meshStandardMaterial color="#d4a459" roughness={0.35} metalness={0.6} />
+        <PropMaterial surface="gold" color="#d4a459" roughness={0.35} sizeM={[0.1, 0.1]} />
       </mesh>
       {/* Goldrand an der Schulter */}
       <mesh position={[0, 0.146, 0]} rotation={[Math.PI / 2, 0, 0]}>
         <torusGeometry args={[0.05, 0.0035, 6, 24]} />
-        <meshStandardMaterial color="#d4a459" roughness={0.35} metalness={0.65} />
+        <PropMaterial surface="gold" color="#d4a459" roughness={0.35} sizeM={[0.12, 0.05]} />
       </mesh>
     </group>
   );
@@ -327,18 +301,18 @@ export function TeacupModel({ color = '#f8f4ec' }: { color?: string }) {
   return (
     <group>
       <mesh geometry={saucerGeo} castShadow receiveShadow>
-        <meshPhysicalMaterial color={color} roughness={0.28} clearcoat={0.5} />
+        <PropMaterial surface="ceramic" color={color} roughness={0.28} cylinderM={{ radius: 0.055, height: 0.07 }} />
       </mesh>
       <mesh geometry={cupGeo} position={[0, 0.008, 0]} castShadow>
-        <meshPhysicalMaterial color={color} roughness={0.26} clearcoat={0.55} />
+        <PropMaterial surface="ceramic" color={color} roughness={0.26} cylinderM={{ radius: 0.045, height: 0.07 }} />
       </mesh>
       <mesh position={[0, 0.066, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <circleGeometry args={[0.039, 18]} />
-        <meshStandardMaterial color="#b47b47" roughness={0.16} />
+        <PropMaterial surface="glass" color="#b47b47" roughness={0.12} opacity={0.96} />
       </mesh>
       <mesh position={[0.048, 0.04, 0]}>
         <torusGeometry args={[0.019, 0.005, 6, 14]} />
-        <meshPhysicalMaterial color={color} roughness={0.28} clearcoat={0.5} />
+        <PropMaterial surface="ceramic" color={color} roughness={0.28} cylinderM={{ radius: 0.055, height: 0.07 }} />
       </mesh>
     </group>
   );
@@ -352,9 +326,7 @@ export function TeacupModel({ color = '#f8f4ec' }: { color?: string }) {
 export function BrassLanternModel() {
   const glassGeo = useGeo(() => latheGeo(BRASS_LANTERN_GLASS_PROFILE, 20));
   const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
-  const brass = (
-    <meshStandardMaterial color="#b38945" roughness={0.34} metalness={0.8} />
-  );
+  const brass = <PropMaterial surface="brass" color="#b38945" roughness={0.34} sizeM={[0.25, 0.25]} />;
   return (
     <group>
       <mesh position={[0, 0.016, 0]} castShadow receiveShadow>
@@ -380,19 +352,12 @@ export function BrassLanternModel() {
         );
       })}
       <mesh geometry={glassGeo} position={[0, 0.045, 0]}>
-        <meshPhysicalMaterial
-          color="#fff1cc"
-          emissive="#ffd688"
-          emissiveIntensity={0.85}
-          roughness={0.18}
-          transparent
-          opacity={0.82}
-        />
+        <LanternGlassMaterial lit={1} />
       </mesh>
       {/* Flamme */}
       <mesh position={[0, 0.115, 0]} scale={[0.55, 1.25, 0.55]}>
         <sphereGeometry args={[0.026, 10, 9]} />
-        <meshBasicMaterial color="#ffe9b0" />
+        <meshBasicMaterial color="#ffdca8" />
       </mesh>
       <mesh position={[0, 0.245, 0]} castShadow>
         <cylinderGeometry args={[0.055, 0.088, 0.035, 14]} />
@@ -409,7 +374,7 @@ export function BrassLanternModel() {
       <sprite position={[0, 0.14, 0]} scale={[0.55, 0.55, 1]}>
         <spriteMaterial
           map={haloTex}
-          color="#ffd991"
+          color="#ffbe78"
           transparent
           opacity={0.32}
           blending={THREE.AdditiveBlending}
@@ -459,7 +424,7 @@ export function WateringCanModel({
       ),
   );
   const metal = (
-    <meshStandardMaterial color={color} roughness={0.3} metalness={0.78} />
+    <PropMaterial surface="copper" color={color} roughness={0.34} cylinderM={{ radius: 0.12, height: 0.24 }} />
   );
   return (
     <group scale={mister ? 0.88 : 1}>
@@ -487,7 +452,7 @@ export function WateringCanModel({
           </mesh>
           <mesh position={[0, 0.3, 0]} castShadow>
             <sphereGeometry args={[0.028, 12, 9]} />
-            <meshStandardMaterial color="#5d422d" roughness={0.6} />
+            <PropMaterial surface="wood-dark" color="#5d422d" roughness={0.6} sizeM={[0.12, 0.12]} />
           </mesh>
         </>
       ) : (
@@ -510,13 +475,13 @@ export function StarScrollModel() {
     <group rotation={[0.1, 0.55, Math.PI / 2]}>
       <mesh castShadow>
         <cylinderGeometry args={[0.042, 0.042, 0.34, 16]} />
-        <meshStandardMaterial color="#e8d8b5" roughness={0.82} />
+        <PropMaterial surface="parchment" color="#e8d8b5" roughness={0.82} cylinderM={{ radius: 0.042, height: 0.34 }} />
       </mesh>
       {/* Sichtbare Rollenwindungen an beiden Enden */}
       {[-0.172, 0.172].map((py) => (
         <mesh key={`scroll-end-${py}`} position={[0, py, 0]}>
           <torusGeometry args={[0.03, 0.011, 7, 18]} />
-          <meshStandardMaterial color="#dcc69c" roughness={0.85} />
+          <PropMaterial surface="parchment" color="#dcc69c" roughness={0.85} sizeM={[0.12, 0.12]} />
         </mesh>
       ))}
       {[-0.19, 0.19].map((py) => (
@@ -528,17 +493,17 @@ export function StarScrollModel() {
       {[-0.215, 0.215].map((py) => (
         <mesh key={`scroll-knob-${py}`} position={[0, py, 0]} castShadow>
           <sphereGeometry args={[0.02, 10, 8]} />
-          <meshStandardMaterial color="#d4a459" roughness={0.35} metalness={0.65} />
+          <PropMaterial surface="gold" color="#d4a459" roughness={0.35} sizeM={[0.12, 0.05]} />
         </mesh>
       ))}
       {/* Band mit Wachssiegel */}
       <mesh>
         <cylinderGeometry args={[0.046, 0.046, 0.05, 16]} />
-        <meshStandardMaterial color="#3c5a8a" roughness={0.6} />
+        <PropMaterial surface="fabric" color="#3c5a8a" roughness={0.85} cylinderM={{ radius: 0.046, height: 0.05 }} />
       </mesh>
       <mesh position={[0.044, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
         <cylinderGeometry args={[0.02, 0.02, 0.01, 12]} />
-        <meshStandardMaterial color="#a63d40" roughness={0.45} />
+        <PropMaterial surface="ceramic" color="#a63d40" roughness={0.45} sizeM={[0.08, 0.08]} />
       </mesh>
     </group>
   );
@@ -559,8 +524,6 @@ export function GatherSpotModel({
   ready: boolean;
 }) {
   const layout = useMemo(() => buildGatherLayout(kind), [kind]);
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
-  const earthTex = useMemo(() => getProceduralTextureSet('earth', 1, 1), []);
   const lavenderGeo = useGeo(() => createLavenderClusterGeometry(11));
   const chamomileGeo = useGeo(() => createWildflowerSprayGeometry(13));
   const fernGeo = useGeo(() => createOrganicFernGeometry(8, 17));
@@ -569,14 +532,7 @@ export function GatherSpotModel({
   const bowlGeo = useGeo(() => latheGeo(ORCHID_BOWL_PROFILE, 26));
 
   const foliageMat = (
-    <meshStandardMaterial
-      color="#ffffff"
-      vertexColors
-      map={foliageTex.map}
-      normalMap={foliageTex.normalMap}
-      normalScale={FOLIAGE_N}
-      roughness={0.86}
-    />
+    <PropMaterial surface="foliage" color="#ffffff" vertexColors roughness={0.86} sizeM={[0.5, 0.5]} />
   );
 
   return (
@@ -584,16 +540,11 @@ export function GatherSpotModel({
       {kind === 'orchid-bowl' ? (
         <>
           <mesh geometry={bowlGeo} castShadow receiveShadow>
-            <meshPhysicalMaterial color="#7d94a6" roughness={0.32} clearcoat={0.6} />
+            <PropMaterial surface="ceramic" color="#7d94a6" roughness={0.32} cylinderM={{ radius: 0.28, height: 0.14 }} />
           </mesh>
           <mesh position={[0, 0.105, 0]} receiveShadow>
             <cylinderGeometry args={[0.26, 0.26, 0.03, 20]} />
-            <meshStandardMaterial
-              color="#4c3a2a"
-              map={earthTex.map}
-              normalMap={earthTex.normalMap}
-              roughness={0.96}
-            />
+            <PropMaterial surface="earth" color="#4c3a2a" roughness={0.96} sizeM={[0.55, 0.55]} />
           </mesh>
         </>
       ) : (
@@ -603,12 +554,7 @@ export function GatherSpotModel({
             <cylinderGeometry
               args={[layout.bedRadius, layout.bedRadius + 0.05, 0.07, 22]}
             />
-            <meshStandardMaterial
-              color="#5d4630"
-              map={earthTex.map}
-              normalMap={earthTex.normalMap}
-              roughness={0.96}
-            />
+            <PropMaterial surface="earth" color="#5d4630" roughness={0.96} sizeM={[0.8, 0.8]} />
           </mesh>
           {Array.from({ length: 10 }, (_, i) => {
             const a = (i / 10) * Math.PI * 2;
@@ -704,16 +650,18 @@ export function GatherSpotModel({
                   scale={1.15}
                   castShadow
                 >
-                  <meshStandardMaterial
+                  <PropMaterial
+                    surface="foliage"
                     color="#4f7e49"
                     side={THREE.DoubleSide}
                     roughness={0.7}
+                    sizeM={[0.2, 0.2]}
                   />
                 </mesh>
               ))}
               <mesh position={[0.03, 0.2, 0]} rotation={[0, 0, -0.16]} castShadow>
                 <cylinderGeometry args={[0.006, 0.009, 0.42, 7]} />
-                <meshStandardMaterial color="#5d8a52" roughness={0.75} />
+                <PropMaterial surface="foliage" color="#5d8a52" roughness={0.75} sizeM={[0.15, 0.4]} />
               </mesh>
             </group>
           );
@@ -732,7 +680,7 @@ export function GatherSpotModel({
                     rotation={[Math.sin(a) * 0.35, 0, -Math.cos(a) * 0.35]}
                   >
                     <cylinderGeometry args={[0.004, 0.006, h, 6]} />
-                    <meshStandardMaterial color="#4a7a44" roughness={0.8} />
+                    <PropMaterial surface="foliage" color="#4a7a44" roughness={0.8} sizeM={[0.1, 0.2]} />
                   </mesh>
                   <mesh
                     geometry={leafGeo}
@@ -741,10 +689,12 @@ export function GatherSpotModel({
                     scale={scale * (kind === 'clover' ? 0.62 : 0.85)}
                     castShadow
                   >
-                    <meshStandardMaterial
+                    <PropMaterial
+                      surface="foliage"
                       color={leafColor}
                       side={THREE.DoubleSide}
                       roughness={0.72}
+                      sizeM={[0.2, 0.2]}
                     />
                   </mesh>
                 </group>
@@ -773,21 +723,27 @@ export function GatherSpotModel({
                 <sphereGeometry
                   args={[kind === 'glow-berries' ? 0.032 : 0.042, 10, 8]}
                 />
-                <meshStandardMaterial
+                <PropMaterial
+                  surface="ceramic"
                   color={color}
                   emissive={color}
-                  emissiveIntensity={kind === 'glow-berries' ? 1.15 : 0.3}
+                  emissiveIntensity={kind === 'glow-berries' ? 0.6 : 0.3}
+                  glowKind="bioluminescent"
                   roughness={0.45}
+                  sizeM={[0.1, 0.1]}
                 />
               </mesh>
               {kind === 'orchid-bowl' && (
                 <mesh position={[0.045, -0.03, 0.02]}>
                   <sphereGeometry args={[0.03, 9, 7]} />
-                  <meshStandardMaterial
+                  <PropMaterial
+                    surface="ceramic"
                     color="#e5a8d2"
                     emissive="#e5a8d2"
                     emissiveIntensity={0.25}
+                    glowKind="bioluminescent"
                     roughness={0.5}
+                    sizeM={[0.1, 0.1]}
                   />
                 </mesh>
               )}
@@ -880,11 +836,7 @@ export function ShoreBasinModel({
           </mesh>
           <mesh position={[0, wallH + 0.008, 0]} rotation={[Math.PI / 2, 0, 0]}>
             <torusGeometry args={[rimR + 0.02, 0.016, 7, 30]} />
-            <meshStandardMaterial
-              color="#c8ccd2"
-              roughness={0.32}
-              metalness={0.82}
-            />
+            <PropMaterial surface="steel" color="#c8ccd2" roughness={0.32} sizeM={[0.9, 0.1]} />
           </mesh>
         </>
       ) : (
@@ -896,7 +848,7 @@ export function ShoreBasinModel({
             scale={[1.3, 0.42, 1]}
           >
             <sphereGeometry args={[0.1, 10, 7]} />
-            <meshStandardMaterial color="#5d7d4a" roughness={0.96} />
+            <PropMaterial surface="moss" color="#5d7d4a" roughness={0.96} sizeM={[0.3, 0.3]} />
           </mesh>
         ))
       )}

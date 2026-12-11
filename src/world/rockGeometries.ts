@@ -4,6 +4,10 @@ import {
   getProceduralTextureSet,
   type ProceduralSurfaceKind,
 } from './proceduralTextures';
+import {
+  applyBoxProjectedUvs,
+  ROCK_TILE_METERS,
+} from './vegetationMaterials';
 
 /**
  * Paket B: vollständiges Stein-/Fels-System.
@@ -668,14 +672,13 @@ function shapeRock(
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
-  // UV-Dichte an die Größe koppeln (große Klippen nicht verwaschen).
-  const uv = geo.attributes.uv as THREE.BufferAttribute | undefined;
-  if (uv) {
-    const repeat = THREE.MathUtils.clamp(radius * 1.7, 0.85, 3.4);
-    for (let i = 0; i < uv.count; i++) {
-      uv.setXY(i, uv.getX(i) * repeat, uv.getY(i) * repeat);
-    }
-  }
+  // Weltmaß-UVs per Box-Projektion statt Icosahedron-Azimut-UVs:
+  // Letztere klemmen die Textur an den Polen (Krone/Fuß matschig
+  // gestreckt) und ihre Dichte hing nur grob am Radius. Jetzt hat
+  // jeder Fels – Kiesel wie Klippe, jede Archetyp-Fläche – dieselbe
+  // Texeldichte in Metern pro Kachel; Seed-Offset bricht die
+  // Wiederholung desselben Texturausschnitts zwischen Varianten.
+  applyBoxProjectedUvs(geo, ROCK_TILE_METERS, seed);
 
   creaseVertexNormals(geo, pebble ? 68 : params.creaseAngle);
   geo.computeBoundingSphere();
@@ -891,6 +894,7 @@ export function createRiverSteppingStoneRockGeometry(
     colors[i * 3 + 2] = b;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  applyBoxProjectedUvs(geo, ROCK_TILE_METERS, seed);
   creaseVertexNormals(geo, 62);
   geo.computeBoundingSphere();
   return geo;
@@ -937,7 +941,9 @@ export function createFlatSlabGeometry(
     top: boolean,
   ) => {
     positions.push(x, y, z);
-    uvs.push(x / (radiusX * 2) + 0.5, z / (radiusZ * 2) + 0.5);
+    // UV in Metern pro Kachel (vorher 0..1 über die Platte: kleine
+    // und große Platten hatten völlig verschiedene Texeldichten).
+    uvs.push(x / ROCK_TILE_METERS, z / ROCK_TILE_METERS);
     const grain = fbm3(x * 9 + seed, y * 9, z * 9, noiseSeed + 33);
     let shade = (top ? 0.86 : 0.62) + grain * 0.26;
     // Riss über die Krone.
@@ -1085,17 +1091,36 @@ export function createRockMaterial(
   const material = new THREE.MeshStandardMaterial({
     color: options.color ?? '#f2efe8',
     vertexColors: true,
-    roughness: options.roughness ?? (options.wet ? 0.58 : params.roughness),
+    roughness: options.roughness ?? (options.wet ? 0.52 : params.roughness),
     metalness: 0.0,
+    // Stein ist dielektrisch: nur dezentes Umgebungslicht, nasser
+    // Stein reflektiert etwas mehr (feuchter Glanz statt Plastik).
+    envMapIntensity: options.wet ? 0.65 : 0.38,
   });
   if (typeof document !== 'undefined') {
     const tex = getProceduralTextureSet(params.texture, 1, 1);
     material.map = tex.map;
     material.normalMap = tex.normalMap;
-    material.normalScale = new THREE.Vector2(0.85, 0.85);
+    // Relief je Gesteinsart: Schiefer-Lamination und Granit-Kristalle
+    // brauchen mehr Normal-Tiefe als runder Flussstein.
+    const normalScale =
+      kind === 'slate' || kind === 'basalt'
+        ? 1.0
+        : kind === 'river'
+          ? 0.55
+          : kind === 'limestone'
+            ? 0.8
+            : 0.9;
+    material.normalScale = new THREE.Vector2(normalScale, normalScale);
     material.roughnessMap = tex.roughnessMap;
+    // Integration (Paket A): Map deckt 0,68–0,98 ab (Mittel 0,83);
+    // Skalar normieren, damit Ziel-Roughness im Mittel gilt.
+    material.roughness = Math.max(
+      0.05,
+      Math.min(1.3, material.roughness / 0.83),
+    );
     material.aoMap = tex.aoMap;
-    material.aoMapIntensity = 0.5;
+    material.aoMapIntensity = 0.55;
   }
   return material;
 }

@@ -15,6 +15,14 @@ import {
   getWhisperingBrookStreamCenterZ,
 } from './terrainMath';
 import {
+  creatureIndividualTint,
+  creatureSurfaceProps,
+} from './creatureTextures';
+import {
+  applyArcLengthLatheUvs,
+  normalizeShapeUvs,
+} from './creatureUvs';
+import {
   getWaterLifeActivity,
   stepBrookCritter,
   type BrookCritterKind,
@@ -71,6 +79,7 @@ function createFishBodyGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.0, 0.115),
   ];
   const geom = new THREE.LatheGeometry(pts, 12);
+  applyArcLengthLatheUvs(geom, pts);
   geom.scale(0.62, 1.0, 1.0);
   geom.rotateX(Math.PI / 2);
   geom.computeVertexNormals();
@@ -85,6 +94,7 @@ function createFishTailGeometry(): THREE.BufferGeometry {
   shape.lineTo(0, 0);
   shape.closePath();
   const geom = new THREE.ShapeGeometry(shape, 6);
+  normalizeShapeUvs(geom, 0.09);
   geom.rotateY(Math.PI / 2);
   geom.translate(0, 0, -0.1);
   geom.computeVertexNormals();
@@ -100,6 +110,7 @@ function createTadpoleGeometry(): THREE.BufferGeometry {
   tailShape.quadraticCurveTo(0.008, -0.04, 0, -0.085);
   tailShape.quadraticCurveTo(-0.008, -0.04, 0, 0.012);
   const tail = new THREE.ShapeGeometry(tailShape, 6);
+  normalizeShapeUvs(tail, 0.09);
   tail.rotateX(-Math.PI / 2);
   tail.translate(0, 0, -0.01);
   const merged = mergeGeometries(
@@ -220,6 +231,12 @@ export function BrookWaterLife() {
     }
   });
 
+  // Paket E: Schuppen/Finnenmembran/feuchte Haut/Chitin statt glatt.
+  const scaleTex = creatureSurfaceProps('scale', 3, 3);
+  const finTex = creatureSurfaceProps('membrane', 1, 1);
+  const tadpoleTex = creatureSurfaceProps('skin', 2, 2);
+  const striderTex = creatureSurfaceProps('chitin', 2, 2);
+
   return (
     <group>
       {CRITTER_SEEDS.map((seed, idx) => (
@@ -232,10 +249,14 @@ export function BrookWaterLife() {
           {seed.kind === 'fish' && (
             <>
               <mesh geometry={fishBodyGeo}>
-                <meshStandardMaterial
-                  color={seed.color}
-                  roughness={0.35}
-                  metalness={0.25}
+                <meshPhysicalMaterial
+                  {...scaleTex}
+                  color={creatureIndividualTint(seed.color, 200 + idx)}
+                  roughness={0.8}
+                  metalness={0.18}
+                  iridescence={0.35}
+                  clearcoat={0.5}
+                  clearcoatRoughness={0.25}
                 />
               </mesh>
               <mesh
@@ -244,24 +265,25 @@ export function BrookWaterLife() {
                   tailRefs.current[idx] = el;
                 }}
               >
-                <meshStandardMaterial
-                  color={seed.color}
-                  roughness={0.45}
+                <meshPhysicalMaterial
+                  {...finTex}
+                  color={creatureIndividualTint(seed.color, 200 + idx)}
                   side={THREE.DoubleSide}
                   transparent
-                  opacity={0.85}
+                  opacity={0.9}
+                  iridescence={0.3}
                 />
               </mesh>
             </>
           )}
           {seed.kind === 'tadpole' && (
             <mesh geometry={tadpoleGeo}>
-              <meshStandardMaterial color={seed.color} roughness={0.5} />
+              <meshPhysicalMaterial {...tadpoleTex} color={creatureIndividualTint(seed.color, 220 + idx)} roughness={0.6} clearcoat={0.6} clearcoatRoughness={0.25} />
             </mesh>
           )}
           {seed.kind === 'strider' && (
             <mesh geometry={striderGeo}>
-              <meshStandardMaterial color={seed.color} roughness={0.6} />
+              <meshPhysicalMaterial {...striderTex} color={creatureIndividualTint(seed.color, 240 + idx)} />
             </mesh>
           )}
         </group>

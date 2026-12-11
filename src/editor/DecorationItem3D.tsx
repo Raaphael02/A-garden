@@ -1,3 +1,4 @@
+import { createPropMaterial, PropMaterial } from '../world/props/PropMaterials';
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -33,7 +34,6 @@ import {
   lanternHaloOpacity,
   lanternPointLightIntensity,
 } from '../world/lightingCalibration';
-import { getProceduralTextureSet } from '../world/proceduralTextures';
 import { getDecorationDefinition } from './decorationCatalog';
 import { Cushion } from '../world/architectureDetail';
 import { DECO_BENCH_CUSHION } from '../world/placementGeometry';
@@ -136,7 +136,6 @@ function getDecorationBank(): DecorationBank {
 function LanternModel({ realLight = true }: { realLight?: boolean }) {
   const bank = useMemo(() => getDecorationBank(), []);
   const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const lightRef = useRef<THREE.PointLight>(null);
   const glassMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const haloMatRef = useRef<THREE.SpriteMaterial>(null);
@@ -185,36 +184,29 @@ function LanternModel({ realLight = true }: { realLight?: boolean }) {
       {/* Stone base collar */}
       <mesh position={[0, 0.03, 0]} castShadow receiveShadow>
         <cylinderGeometry args={[0.07, 0.095, 0.06, 12]} />
-        <meshStandardMaterial
-          color="#676b63"
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          roughnessMap={stoneTex.roughnessMap}
-          aoMap={stoneTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.88}
-        />
+        <PropMaterial surface="stone" color="#676b63" roughness={0.88} sizeM={[1.6, 1.6]} />
       </mesh>
       {/* Curved iron shepherd hook */}
       <mesh geometry={bank.hook} castShadow>
-        <meshStandardMaterial color="#38403a" roughness={0.4} metalness={0.74} />
+        <PropMaterial surface="steel" color="#38403a" roughness={0.4} sizeM={[0.7, 0.7]} />
       </mesh>
       {/* Hanging Lantern Assembly */}
       <group position={[0, 0.78, 0.21]}>
         {/* Top cap */}
         <mesh position={[0, 0.1, 0]} castShadow>
           <coneGeometry args={[0.09, 0.065, 8]} />
-          <meshStandardMaterial color="#38403a" roughness={0.38} metalness={0.74} />
+          <PropMaterial surface="steel" color="#38403a" roughness={0.38} sizeM={[0.7, 0.7]} />
         </mesh>
         {/* Warm Glowing Glass Core */}
         <mesh position={[0, 0.02, 0]}>
           <cylinderGeometry args={[0.056, 0.048, 0.12, 8]} />
           <meshStandardMaterial
             ref={glassMatRef}
-            color="#fff0c9"
-            emissive="#ffca72"
-            emissiveIntensity={1.35}
-            roughness={0.2}
+            color="#ffd9a0"
+            emissive="#ffb45e"
+            emissiveIntensity={0.85}
+            roughness={0.18}
+            envMapIntensity={0.9}
           />
         </mesh>
         <sprite position={[0, 0.02, 0]} scale={[0.48, 0.48, 1]}>
@@ -231,7 +223,7 @@ function LanternModel({ realLight = true }: { realLight?: boolean }) {
         {/* Bottom tray */}
         <mesh position={[0, -0.05, 0]} castShadow>
           <cylinderGeometry args={[0.062, 0.045, 0.024, 8]} />
-          <meshStandardMaterial color="#38403a" roughness={0.4} metalness={0.74} />
+          <PropMaterial surface="steel" color="#38403a" roughness={0.4} sizeM={[0.7, 0.7]} />
         </mesh>
         {/* Echtes PointLight nur im Lichtbudget (decorationLightBudget);
             sonst tragen Emissive + Halo den Leuchteindruck allein. */}
@@ -252,8 +244,6 @@ function LanternModel({ realLight = true }: { realLight?: boolean }) {
 
 function MossyStoneGroupModel() {
   const bank = useMemo(() => getDecorationBank(), []);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
   return (
     <group>
       <mesh
@@ -264,16 +254,7 @@ function MossyStoneGroupModel() {
         castShadow
         receiveShadow
       >
-        <meshStandardMaterial
-          vertexColors
-          color="#969a8f"
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          roughnessMap={stoneTex.roughnessMap}
-          aoMap={stoneTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.88}
-        />
+        <PropMaterial surface="stone" color="#969a8f" roughness={0.88} vertexColors sizeM={[1.6, 1.6]} />
       </mesh>
       <mesh
         geometry={bank.rockB}
@@ -283,16 +264,7 @@ function MossyStoneGroupModel() {
         castShadow
         receiveShadow
       >
-        <meshStandardMaterial
-          vertexColors
-          color="#868d7f"
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          roughnessMap={stoneTex.roughnessMap}
-          aoMap={stoneTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.88}
-        />
+        <PropMaterial surface="stone" color="#868d7f" roughness={0.88} vertexColors sizeM={[1.6, 1.6]} />
       </mesh>
       <mesh
         geometry={bank.rockC}
@@ -302,16 +274,7 @@ function MossyStoneGroupModel() {
         castShadow
         receiveShadow
       >
-        <meshStandardMaterial
-          vertexColors
-          color="#a4a89b"
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          roughnessMap={stoneTex.roughnessMap}
-          aoMap={stoneTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.86}
-        />
+        <PropMaterial surface="stone" color="#a4a89b" roughness={0.86} vertexColors sizeM={[1.6, 1.6]} />
       </mesh>
       {/* Moosiges Geröll statt Mooskugel */}
       <mesh
@@ -320,13 +283,7 @@ function MossyStoneGroupModel() {
         scale={[0.12, 0.075, 0.11]}
         receiveShadow
       >
-        <meshStandardMaterial
-          vertexColors
-          color="#688d4f"
-          map={mossTex.map}
-          normalMap={mossTex.normalMap}
-          roughness={0.95}
-        />
+        <PropMaterial surface="moss" color="#688d4f" roughness={0.95} vertexColors sizeM={[0.8, 0.8]} />
       </mesh>
     </group>
   );
@@ -334,9 +291,6 @@ function MossyStoneGroupModel() {
 
 function WoodenSignpostModel() {
   const bank = useMemo(() => getDecorationBank(), []);
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
   // Paket E: Alt-Modell ersetzt (glatter Zylinder + Kugel + flache
   // Tafel ohne Textur). Jetzt: verjüngter Pfosten mit Holz-PBR,
   // Stein-Fundament, zwei versetzte Wegweiser-Tafeln mit
@@ -352,38 +306,16 @@ function WoodenSignpostModel() {
         castShadow
         receiveShadow
       >
-        <meshStandardMaterial
-          vertexColors
-          color="#9a958a"
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          roughnessMap={stoneTex.roughnessMap}
-          aoMap={stoneTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.9}
-        />
+        <PropMaterial surface="stone" color="#9a958a" roughness={0.9} vertexColors sizeM={[1.6, 1.6]} />
       </mesh>
       <mesh position={[0.09, 0.02, 0.07]} scale={[1, 0.4, 1]} receiveShadow>
         <sphereGeometry args={[0.055, 10, 8]} />
-        <meshStandardMaterial
-          color="#6c9152"
-          map={mossTex.map}
-          normalMap={mossTex.normalMap}
-          roughness={0.95}
-        />
+        <PropMaterial surface="moss" color="#6c9152" roughness={0.95} sizeM={[0.8, 0.8]} />
       </mesh>
       {/* Verjüngter Holzpfosten mit Maserung */}
       <mesh position={[0, 0.38, 0]} castShadow receiveShadow>
         <cylinderGeometry args={[0.034, 0.05, 0.72, 12]} />
-        <meshStandardMaterial
-          color="#7b583d"
-          map={woodTex.map}
-          normalMap={woodTex.normalMap}
-          roughnessMap={woodTex.roughnessMap}
-          aoMap={woodTex.aoMap}
-          aoMapIntensity={0.4}
-          roughness={0.86}
-        />
+        <PropMaterial surface="wood-oak" color="#7b583d" roughness={0.86} sizeM={[1.1, 1.1]} />
       </mesh>
       {/* Haupt-Tafel (Pfeilform) mit Gravur-Linien */}
       <mesh
@@ -393,20 +325,12 @@ function WoodenSignpostModel() {
         castShadow
         receiveShadow
       >
-        <meshStandardMaterial
-          color="#ad7d52"
-          map={woodTex.map}
-          normalMap={woodTex.normalMap}
-          roughnessMap={woodTex.roughnessMap}
-          aoMap={woodTex.aoMap}
-          aoMapIntensity={0.35}
-          roughness={0.78}
-        />
+        <PropMaterial surface="wood-oak" color="#ad7d52" roughness={0.78} sizeM={[1.1, 1.1]} />
       </mesh>
       {[-0.028, 0.012].map((dy) => (
         <mesh key={dy} position={[0.0, 0.58 + dy, 0.052]} rotation={[0, 0, 0.03]}>
           <boxGeometry args={[0.26, 0.008, 0.004]} />
-          <meshStandardMaterial color="#6e4c2e" roughness={0.9} />
+          <PropMaterial surface="wood-oak" color="#6e4c2e" roughness={0.9} sizeM={[1.1, 1.1]} />
         </mesh>
       ))}
       {/* Zweite, kleinere Tafel in Gegenrichtung */}
@@ -418,15 +342,7 @@ function WoodenSignpostModel() {
         castShadow
         receiveShadow
       >
-        <meshStandardMaterial
-          color="#9c6f47"
-          map={woodTex.map}
-          normalMap={woodTex.normalMap}
-          roughnessMap={woodTex.roughnessMap}
-          aoMap={woodTex.aoMap}
-          aoMapIntensity={0.35}
-          roughness={0.8}
-        />
+        <PropMaterial surface="wood-oak" color="#9c6f47" roughness={0.8} sizeM={[1.1, 1.1]} />
       </mesh>
       {/* Messing-Nägel an beiden Tafeln */}
       {[
@@ -439,31 +355,17 @@ function WoodenSignpostModel() {
           rotation={[Math.PI / 2, 0, 0]}
         >
           <cylinderGeometry args={[0.013, 0.013, 0.012, 10]} />
-          <meshStandardMaterial
-            color="#d4a459"
-            roughness={0.3}
-            metalness={0.82}
-          />
+          <PropMaterial surface="gold" color="#d4a459" roughness={0.3} sizeM={[0.5, 0.5]} />
         </mesh>
       ))}
       {/* Gedrechselter Knauf statt Kugel */}
       <mesh position={[0, 0.755, 0]} castShadow>
         <cylinderGeometry args={[0.02, 0.042, 0.045, 12]} />
-        <meshStandardMaterial
-          color="#8f6647"
-          map={woodTex.map}
-          normalMap={woodTex.normalMap}
-          roughness={0.84}
-        />
+        <PropMaterial surface="wood-oak" color="#8f6647" roughness={0.84} sizeM={[1.1, 1.1]} />
       </mesh>
       <mesh position={[0, 0.795, 0]} castShadow>
         <sphereGeometry args={[0.028, 12, 10]} />
-        <meshStandardMaterial
-          color="#8f6647"
-          map={woodTex.map}
-          normalMap={woodTex.normalMap}
-          roughness={0.84}
-        />
+        <PropMaterial surface="wood-oak" color="#8f6647" roughness={0.84} sizeM={[1.1, 1.1]} />
       </mesh>
     </group>
   );
@@ -474,8 +376,6 @@ function RaisedFlowerBedModel() {
     () => Array.from({ length: 12 }, (_, i) => (i / 12) * Math.PI * 2),
     [],
   );
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  const earthTex = useMemo(() => getProceduralTextureSet('earth', 2, 2), []);
   const clods = useMemo(
     () =>
       [
@@ -496,15 +396,7 @@ function RaisedFlowerBedModel() {
       {/* Rich Soil Fill */}
       <mesh position={[0, 0.11, 0]} receiveShadow>
         <cylinderGeometry args={[0.56, 0.56, 0.2, 24]} />
-        <meshStandardMaterial
-          color="#5c4938"
-          map={earthTex.map}
-          normalMap={earthTex.normalMap}
-          roughnessMap={earthTex.roughnessMap}
-          aoMap={earthTex.aoMap}
-          aoMapIntensity={0.5}
-          roughness={0.96}
-        />
+        <PropMaterial surface="earth" color="#5c4938" roughness={0.96} sizeM={[1.0, 1.0]} />
       </mesh>
       {clods.map(([x, z, r]) => (
         <mesh
@@ -515,12 +407,7 @@ function RaisedFlowerBedModel() {
           receiveShadow
         >
           <sphereGeometry args={[r, 10, 8]} />
-          <meshStandardMaterial
-            color="#66513c"
-            map={earthTex.map}
-            normalMap={earthTex.normalMap}
-            roughness={0.97}
-          />
+          <PropMaterial surface="earth" color="#66513c" roughness={0.97} sizeM={[1.0, 1.0]} />
         </mesh>
       ))}
 
@@ -534,15 +421,7 @@ function RaisedFlowerBedModel() {
           receiveShadow
         >
           <boxGeometry args={[0.29, 0.26, 0.055]} />
-          <meshStandardMaterial
-            color={idx % 2 === 0 ? '#9c6c46' : '#a8764e'}
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            roughnessMap={woodTex.roughnessMap}
-            aoMap={woodTex.aoMap}
-            aoMapIntensity={0.4}
-            roughness={0.8}
-          />
+          <PropMaterial surface="wood-oak" color={idx % 2 === 0 ? '#9c6c46' : '#a8764e'} roughness={0.8} sizeM={[1.1, 1.1]} />
         </mesh>
       ))}
 
@@ -550,11 +429,7 @@ function RaisedFlowerBedModel() {
       {[0.06, 0.2].map((y) => (
         <mesh key={y} position={[0, y, 0]} rotation={[Math.PI / 2, 0, 0]}>
           <torusGeometry args={[0.612, 0.013, 8, 32]} />
-          <meshStandardMaterial
-            color="#464d44"
-            roughness={0.38}
-            metalness={0.72}
-          />
+          <PropMaterial surface="steel" color="#464d44" roughness={0.38} sizeM={[0.7, 0.7]} />
         </mesh>
       ))}
     </group>
@@ -581,7 +456,7 @@ function FlowerVaseArrangementModel({
       {/* Low oak plinth coaster */}
       <mesh position={[0, 0.025, 0]} castShadow receiveShadow>
         <cylinderGeometry args={[0.17, 0.19, 0.05, 16]} />
-        <meshStandardMaterial color="#8c6747" roughness={0.82} />
+        <PropMaterial surface="wood-oak" color="#8c6747" roughness={0.82} sizeM={[1.1, 1.1]} />
       </mesh>
 
       {/* Vessel body */}
@@ -597,30 +472,20 @@ function FlowerVaseArrangementModel({
                   : [0.088, 0.118, 0.25, 16]
           }
         />
-        <meshStandardMaterial
-          color={vesselColor}
-          roughness={isTranslucent ? 0.16 : vesselType === 'terracotta' ? 0.78 : 0.36}
-          transparent={isTranslucent}
-          opacity={vesselType === 'glass' ? 0.72 : vesselType === 'moonstone' ? 0.88 : 1}
-          emissive={luminous ? vesselColor : '#000000'}
-          emissiveIntensity={luminous ? 0.18 : 0}
-        />
+        <PropMaterial surface={vesselType === 'glass' || vesselType === 'moonstone' ? 'crystal' : vesselType === 'terracotta' ? 'terracotta' : 'ceramic'} color={vesselColor} sizeM={[0.35, 0.35]} roughness={isTranslucent ? 0.16 : vesselType === 'terracotta' ? 0.78 : 0.36} emissive={luminous ? vesselColor : '#000000'} emissiveIntensity={luminous ? 0.18 : 0} opacity={vesselType === 'glass' ? 0.72 : vesselType === 'moonstone' ? 0.88 : 1} transparent={isTranslucent} glowKind="magic-rune" />
       </mesh>
 
       {/* Flared rim */}
       <mesh position={[0, 0.305, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
         <torusGeometry args={[0.092, 0.015, 8, 18]} />
-        <meshStandardMaterial
-          color={vesselColor}
-          roughness={isTranslucent ? 0.18 : vesselType === 'terracotta' ? 0.76 : 0.32}
-        />
+        <PropMaterial surface="ceramic" color={vesselColor} roughness={isTranslucent ? 0.18 : vesselType === 'terracotta' ? 0.76 : 0.32} sizeM={[0.4, 0.4]} />
       </mesh>
 
       {/* Optional pitcher handle */}
       {vesselType === 'pitcher' && (
         <mesh position={[0.11, 0.19, 0]} rotation={[0, 0, -0.22]} castShadow>
           <torusGeometry args={[0.065, 0.014, 8, 14, Math.PI]} />
-          <meshStandardMaterial color={vesselColor} roughness={0.34} />
+          <PropMaterial surface="ceramic" color={vesselColor} roughness={0.34} sizeM={[0.4, 0.4]} />
         </mesh>
       )}
 
@@ -634,7 +499,7 @@ function FlowerVaseArrangementModel({
       ].map(([sx, sy, sz, rx, rz], idx) => (
         <mesh key={idx} position={[sx, sy, sz]} rotation={[rx, 0, rz]} castShadow>
           <cylinderGeometry args={[0.008, 0.01, 0.19, 6]} />
-          <meshStandardMaterial color="#58894c" roughness={0.82} />
+          <PropMaterial surface="foliage" color="#58894c" roughness={0.82} sizeM={[0.9, 0.9]} />
         </mesh>
       ))}
 
@@ -646,7 +511,7 @@ function FlowerVaseArrangementModel({
       ].map(([lx, ly, lz], idx) => (
         <mesh key={idx} position={[lx, ly, lz]} scale={[1.2, 0.55, 0.8]} castShadow>
           <sphereGeometry args={[0.052, 8, 6]} />
-          <meshStandardMaterial color="#679b57" roughness={0.84} />
+          <PropMaterial surface="foliage" color="#679b57" roughness={0.84} sizeM={[0.9, 0.9]} />
         </mesh>
       ))}
 
@@ -659,16 +524,11 @@ function FlowerVaseArrangementModel({
         <group key={idx} position={[bx, by, bz]}>
           <mesh castShadow>
             <sphereGeometry args={[r, 10, 8]} />
-            <meshStandardMaterial
-              color={primaryBloomColor}
-              roughness={0.5}
-              emissive={luminous ? primaryBloomColor : '#000000'}
-              emissiveIntensity={luminous ? 0.35 : 0}
-            />
+            <PropMaterial surface="ceramic" color={primaryBloomColor} sizeM={[0.15, 0.15]} roughness={0.5} emissive={luminous ? primaryBloomColor : '#000000'} emissiveIntensity={luminous ? 0.35 : 0} glowKind="magic-rune" />
           </mesh>
           <mesh position={[0, r * 0.55, 0]}>
             <sphereGeometry args={[r * 0.38, 8, 6]} />
-            <meshStandardMaterial color="#f5c95d" roughness={0.5} />
+            <PropMaterial surface="wood-oak" color="#f5c95d" roughness={0.5} sizeM={[1.1, 1.1]} />
           </mesh>
         </group>
       ))}
@@ -680,12 +540,7 @@ function FlowerVaseArrangementModel({
       ].map(([bx, by, bz], idx) => (
         <mesh key={idx} position={[bx, by, bz]} castShadow>
           <sphereGeometry args={[0.042, 8, 6]} />
-          <meshStandardMaterial
-            color={secondaryBloomColor}
-            roughness={0.5}
-            emissive={luminous ? secondaryBloomColor : '#000000'}
-            emissiveIntensity={luminous ? 0.32 : 0}
-          />
+          <PropMaterial surface="ceramic" color={secondaryBloomColor} sizeM={[0.15, 0.15]} roughness={0.5} emissive={luminous ? secondaryBloomColor : '#000000'} emissiveIntensity={luminous ? 0.32 : 0} glowKind="magic-rune" />
         </mesh>
       ))}
     </group>
@@ -707,73 +562,63 @@ function PressedFlowerEaselModel({
       {/* Back support leg */}
       <mesh position={[0, 0.24, -0.14]} rotation={[0.38, 0, 0]} castShadow>
         <boxGeometry args={[0.045, 0.52, 0.035]} />
-        <meshStandardMaterial color="#7b563a" roughness={0.82} />
+        <PropMaterial surface="wood-oak" color="#7b563a" roughness={0.82} sizeM={[1.1, 1.1]} />
       </mesh>
       {/* Front easel A-frame legs */}
       <mesh position={[-0.14, 0.27, 0.02]} rotation={[-0.14, 0, -0.1]} castShadow>
         <boxGeometry args={[0.04, 0.58, 0.035]} />
-        <meshStandardMaterial color="#8f6645" roughness={0.8} />
+        <PropMaterial surface="wood-oak" color="#8f6645" roughness={0.8} sizeM={[1.1, 1.1]} />
       </mesh>
       <mesh position={[0.14, 0.27, 0.02]} rotation={[-0.14, 0, 0.1]} castShadow>
         <boxGeometry args={[0.04, 0.58, 0.035]} />
-        <meshStandardMaterial color="#8f6645" roughness={0.8} />
+        <PropMaterial surface="wood-oak" color="#8f6645" roughness={0.8} sizeM={[1.1, 1.1]} />
       </mesh>
       {/* Ledge bar */}
       <mesh position={[0, 0.19, 0.05]} rotation={[-0.14, 0, 0]} castShadow>
         <boxGeometry args={[0.42, 0.032, 0.055]} />
-        <meshStandardMaterial color="#7b563a" roughness={0.8} />
+        <PropMaterial surface="wood-oak" color="#7b563a" roughness={0.8} sizeM={[1.1, 1.1]} />
       </mesh>
 
       {/* Framed pressed botanical display */}
       <group position={[0, 0.38, 0.02]} rotation={[-0.14, 0, 0]}>
         <mesh castShadow receiveShadow>
           <boxGeometry args={[isHerbarium ? 0.42 : 0.36, 0.32, 0.03]} />
-          <meshStandardMaterial color={isHerbarium ? '#573d29' : '#6d4c33'} roughness={0.74} />
+          <PropMaterial surface="ceramic" color={isHerbarium ? '#573d29' : '#6d4c33'} roughness={0.74} sizeM={[0.4, 0.4]} />
         </mesh>
         <mesh position={[0, 0, 0.017]}>
           <planeGeometry args={[isHerbarium ? 0.36 : 0.3, 0.26]} />
-          <meshStandardMaterial color={matColor} roughness={0.88} />
+          <PropMaterial surface="ceramic" color={matColor} roughness={0.88} sizeM={[0.4, 0.4]} />
         </mesh>
         {/* Left pressed specimen */}
         <mesh position={[-0.065, -0.02, 0.02]} rotation={[0, 0, 0.12]}>
           <boxGeometry args={[0.008, 0.12, 0.004]} />
-          <meshStandardMaterial color="#5c7e49" roughness={0.85} />
+          <PropMaterial surface="foliage" color="#5c7e49" roughness={0.85} sizeM={[0.9, 0.9]} />
         </mesh>
         <mesh position={[-0.075, 0.045, 0.022]}>
           <circleGeometry args={[0.034, 12]} />
-          <meshStandardMaterial
-            color={leftBloomColor}
-            roughness={0.6}
-            emissive={isHerbarium ? leftBloomColor : '#000000'}
-            emissiveIntensity={isHerbarium ? 0.25 : 0}
-          />
+          <PropMaterial surface="parchment" color={leftBloomColor} sizeM={[0.15, 0.15]} roughness={0.6} emissive={isHerbarium ? leftBloomColor : '#000000'} emissiveIntensity={isHerbarium ? 0.25 : 0} glowKind="magic-rune" />
         </mesh>
         <mesh position={[-0.075, 0.045, 0.024]}>
           <circleGeometry args={[0.014, 10]} />
-          <meshStandardMaterial color="#e8b84b" roughness={0.6} />
+          <PropMaterial surface="wood-oak" color="#e8b84b" roughness={0.6} sizeM={[1.1, 1.1]} />
         </mesh>
         {/* Right pressed specimen */}
         <mesh position={[0.065, -0.025, 0.02]} rotation={[0, 0, -0.15]}>
           <boxGeometry args={[0.008, 0.11, 0.004]} />
-          <meshStandardMaterial color="#5c7e49" roughness={0.85} />
+          <PropMaterial surface="foliage" color="#5c7e49" roughness={0.85} sizeM={[0.9, 0.9]} />
         </mesh>
         <mesh position={[0.078, 0.038, 0.022]}>
           <circleGeometry args={[0.028, 10]} />
-          <meshStandardMaterial
-            color={rightBloomColor}
-            roughness={0.55}
-            emissive={isHerbarium ? rightBloomColor : '#000000'}
-            emissiveIntensity={isHerbarium ? 0.35 : 0}
-          />
+          <PropMaterial surface="parchment" color={rightBloomColor} sizeM={[0.15, 0.15]} roughness={0.55} emissive={isHerbarium ? rightBloomColor : '#000000'} emissiveIntensity={isHerbarium ? 0.35 : 0} glowKind="magic-rune" />
         </mesh>
         <mesh position={[0.048, 0.012, 0.022]}>
           <circleGeometry args={[0.02, 10]} />
-          <meshStandardMaterial color="#9cc8ee" roughness={0.65} />
+          <PropMaterial surface="fabric" color="#9cc8ee" roughness={0.65} sizeM={[0.45, 0.45]} />
         </mesh>
         {/* Brass frame pin */}
         <mesh position={[0, 0.115, 0.02]}>
           <sphereGeometry args={[0.01, 8, 8]} />
-          <meshStandardMaterial color="#d4a459" roughness={0.3} metalness={0.8} />
+          <PropMaterial surface="gold" color="#d4a459" roughness={0.3} sizeM={[0.5, 0.5]} />
         </mesh>
       </group>
     </group>
@@ -788,19 +633,19 @@ function GardenBenchDecoModel() {
         <group key={idx} position={[x, 0, 0]}>
           <mesh position={[0, 0.2, 0.2]} castShadow>
             <boxGeometry args={[0.05, 0.4, 0.05]} />
-            <meshStandardMaterial color="#3c433e" roughness={0.45} metalness={0.65} />
+            <PropMaterial surface="steel" color="#3c433e" roughness={0.45} sizeM={[0.7, 0.7]} />
           </mesh>
           <mesh position={[0, 0.2, -0.2]} castShadow>
             <boxGeometry args={[0.05, 0.4, 0.05]} />
-            <meshStandardMaterial color="#3c433e" roughness={0.45} metalness={0.65} />
+            <PropMaterial surface="steel" color="#3c433e" roughness={0.45} sizeM={[0.7, 0.7]} />
           </mesh>
           <mesh position={[0, 0.56, -0.22]} rotation={[-0.14, 0, 0]} castShadow>
             <boxGeometry args={[0.05, 0.44, 0.05]} />
-            <meshStandardMaterial color="#3c433e" roughness={0.45} metalness={0.65} />
+            <PropMaterial surface="steel" color="#3c433e" roughness={0.45} sizeM={[0.7, 0.7]} />
           </mesh>
           <mesh position={[0, 0.53, 0]} castShadow>
             <boxGeometry args={[0.055, 0.045, 0.48]} />
-            <meshStandardMaterial color="#9f724c" roughness={0.78} />
+            <PropMaterial surface="wood-oak" color="#9f724c" roughness={0.78} sizeM={[1.1, 1.1]} />
           </mesh>
         </group>
       ))}
@@ -808,7 +653,7 @@ function GardenBenchDecoModel() {
       {[-0.12, 0.0, 0.12].map((z, idx) => (
         <mesh key={`seat-${idx}`} position={[0, 0.39, z]} castShadow receiveShadow>
           <boxGeometry args={[1.28, 0.045, 0.1]} />
-          <meshStandardMaterial color="#b38258" roughness={0.76} />
+          <PropMaterial surface="wood-oak" color="#b38258" roughness={0.76} sizeM={[1.1, 1.1]} />
         </mesh>
       ))}
       {/* Backrest slats */}
@@ -821,7 +666,7 @@ function GardenBenchDecoModel() {
           receiveShadow
         >
           <boxGeometry args={[1.28, 0.095, 0.042]} />
-          <meshStandardMaterial color="#a87950" roughness={0.78} />
+          <PropMaterial surface="wood-oak" color="#a87950" roughness={0.78} sizeM={[1.1, 1.1]} />
         </mesh>
       ))}
       {/* Cozy linen seat cushion: vollständig auf den Sitzlatten */}
@@ -837,7 +682,6 @@ function GardenBenchDecoModel() {
 
 function HydrangeaBushModel() {
   const bank = useMemo(() => getDecorationBank(), []);
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const puffs: Array<[number, number, number, number, string]> = [
     [0, 0.34, 0, 0.36, '#588948'],
     [-0.25, 0.27, 0.16, 0.26, '#629651'],
@@ -864,22 +708,14 @@ function HydrangeaBushModel() {
           castShadow
           receiveShadow
         >
-          <meshStandardMaterial
-            color={col}
-            vertexColors
-            normalMap={foliageTex.normalMap}
-            roughnessMap={foliageTex.roughnessMap}
-            aoMap={foliageTex.aoMap}
-            aoMapIntensity={0.45}
-            roughness={0.82}
-          />
+          <PropMaterial surface="ceramic" color={col} roughness={0.82} vertexColors sizeM={[0.4, 0.4]} />
         </mesh>
       ))}
       {flowers.map(([x, y, z, col], idx) => (
         <group key={`hb-${idx}`} position={[x, y, z]}>
           {/* Blütenkopf als organische Lobe statt glatter Kugel */}
           <mesh geometry={bank.foliageLobe} scale={[0.125, 0.105, 0.125]} castShadow>
-            <meshPhysicalMaterial color={col} vertexColors roughness={0.54} sheen={0.35} />
+            <PropMaterial surface="ceramic" color={col} roughness={0.54} vertexColors sizeM={[0.4, 0.4]} />
           </mesh>
           {[0, 1, 2, 3].map((fIdx) => {
             const ang = (fIdx / 4) * Math.PI * 2 + idx;
@@ -890,7 +726,7 @@ function HydrangeaBushModel() {
                 castShadow
               >
                 <sphereGeometry args={[0.052, 8, 8]} />
-                <meshPhysicalMaterial color={col} roughness={0.52} sheen={0.38} />
+                <PropMaterial surface="ceramic" color={col} roughness={0.52} sizeM={[0.4, 0.4]} />
               </mesh>
             );
           })}
@@ -902,8 +738,6 @@ function HydrangeaBushModel() {
 
 function BlossomSaplingTreeModel() {
   const bank = useMemo(() => getDecorationBank(), []);
-  const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 1), []);
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const swayRef = useRef<THREE.Group>(null);
   const saplingTrunkGeo = useMemo(
     () =>
@@ -973,31 +807,16 @@ function BlossomSaplingTreeModel() {
       {/* Soil/mulch ring */}
       <mesh position={[0, 0.03, 0]} receiveShadow>
         <cylinderGeometry args={[0.38, 0.44, 0.06, 16]} />
-        <meshStandardMaterial color="#624d3b" roughness={0.94} />
+        <PropMaterial surface="wood-dark" color="#624d3b" roughness={0.94} sizeM={[1.1, 1.1]} />
       </mesh>
       {/* Junger, leicht gebogener Stamm mit Wurzelanlauf und
           verjüngten Ästen (statt gerader Zylinder, Paket D) */}
       <mesh geometry={saplingTrunkGeo} castShadow receiveShadow>
-        <meshStandardMaterial
-          color="#785842"
-          map={barkTex.map}
-          normalMap={barkTex.normalMap}
-          roughnessMap={barkTex.roughnessMap}
-          aoMap={barkTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.88}
-          vertexColors
-        />
+        <PropMaterial surface="bark" color="#785842" roughness={0.88} vertexColors sizeM={[0.9, 0.9]} />
       </mesh>
       {saplingBranchGeos.map((geo, i) => (
         <mesh key={`sapling-branch-${i}`} geometry={geo} castShadow>
-          <meshStandardMaterial
-            color="#785842"
-            map={barkTex.map}
-            normalMap={barkTex.normalMap}
-            roughness={0.88}
-            vertexColors
-          />
+          <PropMaterial surface="bark" color="#785842" roughness={0.88} vertexColors sizeM={[0.9, 0.9]} />
         </mesh>
       ))}
       {/* Swaying pink blossom canopy */}
@@ -1018,13 +837,7 @@ function BlossomSaplingTreeModel() {
             castShadow
             receiveShadow
           >
-            <meshPhysicalMaterial
-              color={col as string}
-              vertexColors
-              normalMap={foliageTex.normalMap}
-              roughness={0.64}
-              sheen={0.35}
-            />
+            <PropMaterial surface="ceramic" color={col as string} roughness={0.64} vertexColors sizeM={[0.4, 0.4]} />
           </mesh>
         ))}
       </group>
@@ -1177,53 +990,53 @@ function PaintedBirdhousePostModel() {
     <group ref={postRootRef}>
       <mesh position={[0, 0.52, 0]} castShadow receiveShadow>
         <cylinderGeometry args={[0.042, 0.055, 1.04, 10]} />
-        <meshStandardMaterial color="#8c6745" roughness={0.86} />
+        <PropMaterial surface="wood-oak" color="#8c6745" roughness={0.86} sizeM={[1.1, 1.1]} />
       </mesh>
       <mesh position={[0, 1.035, 0]} castShadow>
         <boxGeometry args={[0.25, 0.035, 0.25]} />
-        <meshStandardMaterial color="#735136" roughness={0.85} />
+        <PropMaterial surface="wood-oak" color="#735136" roughness={0.85} sizeM={[1.1, 1.1]} />
       </mesh>
       {/* Watertight cottage gable birdhouse */}
       <group position={[0, 1.05, 0]}>
         <mesh geometry={bodyGeo} castShadow receiveShadow>
-          <meshStandardMaterial color="#c9d7bf" roughness={0.72} />
+          <PropMaterial surface="parchment" color="#c9d7bf" roughness={0.72} sizeM={[0.6, 0.6]} />
         </mesh>
         {/* Seamless pitched roof & ridge cap */}
         <mesh geometry={roofGeo} castShadow receiveShadow>
-          <meshStandardMaterial color="#9e6d4b" roughness={0.78} />
+          <PropMaterial surface="wood-oak" color="#9e6d4b" roughness={0.78} sizeM={[1.1, 1.1]} />
         </mesh>
         <mesh position={[0, peakTopY + 0.004, 0]} castShadow>
           <boxGeometry args={[0.038, 0.022, 0.32]} />
-          <meshStandardMaterial color="#7a5237" roughness={0.8} />
+          <PropMaterial surface="wood-oak" color="#7a5237" roughness={0.8} sizeM={[1.1, 1.1]} />
         </mesh>
         {/* Recessed entrance cavity & trim ring */}
         <mesh position={[0, 0.155, 0.116]} rotation={[Math.PI / 2, 0, 0]}>
           <cylinderGeometry args={[0.036, 0.036, 0.016, 14]} />
-          <meshStandardMaterial color="#231c17" roughness={0.95} />
+          <PropMaterial surface="stone" color="#231c17" roughness={0.95} sizeM={[1.6, 1.6]} />
         </mesh>
         <mesh position={[0, 0.155, 0.121]} castShadow>
           <torusGeometry args={[0.04, 0.0085, 8, 16]} />
-          <meshStandardMaterial color="#8c5f41" roughness={0.8} />
+          <PropMaterial surface="wood-oak" color="#8c5f41" roughness={0.8} sizeM={[1.1, 1.1]} />
         </mesh>
         {/* Perch dowel */}
         <mesh position={[0, 0.07, 0.155]} rotation={[Math.PI / 2, 0, 0]} castShadow>
           <cylinderGeometry args={[0.01, 0.01, 0.075, 8]} />
-          <meshStandardMaterial color="#735136" roughness={0.8} />
+          <PropMaterial surface="wood-oak" color="#735136" roughness={0.8} sizeM={[1.1, 1.1]} />
         </mesh>
       </group>
       {/* Songbird perched cleanly atop the dowel */}
       <group ref={birdRef} position={[0.018, 1.158, 0.168]}>
         <mesh scale={[0.92, 0.9, 1.15]} castShadow>
           <sphereGeometry args={[0.036, 12, 10]} />
-          <meshPhysicalMaterial color="#7aa8d6" roughness={0.62} sheen={0.32} />
+          <PropMaterial surface="fabric" color="#7aa8d6" roughness={0.62} sizeM={[0.45, 0.45]} />
         </mesh>
         <mesh position={[0, 0.032, 0.016]} castShadow>
           <sphereGeometry args={[0.024, 12, 10]} />
-          <meshPhysicalMaterial color="#87b4e0" roughness={0.6} sheen={0.32} />
+          <PropMaterial surface="fabric" color="#87b4e0" roughness={0.6} sizeM={[0.45, 0.45]} />
         </mesh>
         <mesh position={[0, 0.03, 0.044]} rotation={[Math.PI / 2, 0, 0]}>
           <coneGeometry args={[0.0075, 0.022, 10]} />
-          <meshStandardMaterial color="#e8a94a" roughness={0.45} />
+          <PropMaterial surface="ceramic" color="#e8a94a" roughness={0.45} sizeM={[0.4, 0.4]} />
         </mesh>
         <mesh
           ref={leftWingRef}
@@ -1231,14 +1044,14 @@ function PaintedBirdhousePostModel() {
           position={[-0.026, 0.008, 0]}
           scale={[-1, 1, 1]}
         >
-          <meshPhysicalMaterial color="#5885b8" roughness={0.68} sheen={0.28} />
+          <PropMaterial surface="fabric" color="#5885b8" roughness={0.68} sizeM={[0.45, 0.45]} />
         </mesh>
         <mesh
           ref={rightWingRef}
           geometry={getDecorationBank().miniBirdWing}
           position={[0.026, 0.008, 0]}
         >
-          <meshPhysicalMaterial color="#5885b8" roughness={0.68} sheen={0.28} />
+          <PropMaterial surface="fabric" color="#5885b8" roughness={0.68} sizeM={[0.45, 0.45]} />
         </mesh>
       </group>
     </group>
@@ -1267,34 +1080,29 @@ function CopperWindChimeModel() {
     <group>
       <mesh position={[0, 0.025, 0]} castShadow receiveShadow>
         <cylinderGeometry args={[0.1, 0.12, 0.05, 14]} />
-        <meshStandardMaterial color="#6d7269" roughness={0.88} />
+        <PropMaterial surface="foliage" color="#6d7269" roughness={0.88} sizeM={[0.9, 0.9]} />
       </mesh>
       <mesh position={[-0.1, 0.62, 0]} castShadow>
         <cylinderGeometry args={[0.026, 0.034, 1.24, 10]} />
-        <meshStandardMaterial color="#7b583d" roughness={0.82} />
+        <PropMaterial surface="wood-oak" color="#7b583d" roughness={0.82} sizeM={[1.1, 1.1]} />
       </mesh>
       <mesh position={[0.04, 1.22, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
         <cylinderGeometry args={[0.022, 0.024, 0.32, 10]} />
-        <meshStandardMaterial color="#7b583d" roughness={0.82} />
+        <PropMaterial surface="wood-oak" color="#7b583d" roughness={0.82} sizeM={[1.1, 1.1]} />
       </mesh>
       <group ref={chimeGroupRef} position={[0.12, 1.2, 0]}>
         <mesh position={[0, -0.04, 0]}>
           <cylinderGeometry args={[0.08, 0.08, 0.016, 14]} />
-          <meshStandardMaterial color="#966a45" roughness={0.7} />
+          <PropMaterial surface="wood-oak" color="#966a45" roughness={0.7} sizeM={[1.1, 1.1]} />
         </mesh>
         {tubes.map(([x, len], idx) => (
           <mesh key={idx} position={[x, -0.06 - len * 0.5, 0]}>
             <cylinderGeometry args={[0.008, 0.008, len, 10]} />
-            <meshStandardMaterial color="#d89262" roughness={0.28} metalness={0.84} />
+            <PropMaterial surface="gold" color="#d89262" roughness={0.28} sizeM={[0.5, 0.5]} />
           </mesh>
         ))}
         <mesh geometry={bank.chimeCrystal} position={[0, -0.45, 0]}>
-          <meshPhysicalMaterial
-            color="#e8b86b"
-            roughness={0.24}
-            metalness={0.72}
-            iridescence={0.35}
-          />
+          <PropMaterial surface="gold" color="#e8b86b" roughness={0.24} sizeM={[0.5, 0.5]} />
         </mesh>
       </group>
     </group>
@@ -1303,8 +1111,6 @@ function CopperWindChimeModel() {
 
 function SteppingStoneTileModel() {
   const bank = useMemo(() => getDecorationBank(), []);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
   return (
     <group>
       <mesh
@@ -1315,16 +1121,7 @@ function SteppingStoneTileModel() {
         receiveShadow
         castShadow
       >
-        <meshStandardMaterial
-          vertexColors
-          color="#cfc5b0"
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          roughnessMap={stoneTex.roughnessMap}
-          aoMap={stoneTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.88}
-        />
+        <PropMaterial surface="stone" color="#cfc5b0" roughness={0.88} vertexColors sizeM={[1.6, 1.6]} />
       </mesh>
       <mesh
         geometry={bank.steppingStoneB}
@@ -1334,16 +1131,7 @@ function SteppingStoneTileModel() {
         receiveShadow
         castShadow
       >
-        <meshStandardMaterial
-          vertexColors
-          color="#c2b7a1"
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          roughnessMap={stoneTex.roughnessMap}
-          aoMap={stoneTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.9}
-        />
+        <PropMaterial surface="stone" color="#c2b7a1" roughness={0.9} vertexColors sizeM={[1.6, 1.6]} />
       </mesh>
       <mesh
         geometry={bank.mossPebble}
@@ -1351,13 +1139,7 @@ function SteppingStoneTileModel() {
         scale={[0.072, 0.036, 0.068]}
         receiveShadow
       >
-        <meshStandardMaterial
-          vertexColors
-          color="#6c9152"
-          map={mossTex.map}
-          normalMap={mossTex.normalMap}
-          roughness={0.94}
-        />
+        <PropMaterial surface="moss" color="#6c9152" roughness={0.94} vertexColors sizeM={[0.8, 0.8]} />
       </mesh>
     </group>
   );
@@ -1370,8 +1152,6 @@ function FairyArchTrellisModel({
 }) {
   const bank = useMemo(() => getDecorationBank(), []);
   const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 2), []);
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const bulbLights = [-0.65, -0.35, 0, 0.35, 0.65];
   const lightRef = useRef<THREE.PointLight>(null);
   // Geteilte Materialien für alle Bulbs/Halos: ein Update pro Frame
@@ -1380,11 +1160,12 @@ function FairyArchTrellisModel({
   // 0,95 – auch mittags im Sonnenschein.
   const bulbMaterial = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
-        color: '#fff1bf',
-        emissive: '#ffcf70',
+      createPropMaterial('lantern-glass', {
+        color: '#ffd9a0',
+        emissive: '#ffb45e',
         emissiveIntensity: 0.6,
-        roughness: 0.22,
+        glowKind: 'fairy-bulb',
+        roughness: 0.18,
       }),
     [],
   );
@@ -1441,21 +1222,11 @@ function FairyArchTrellisModel({
         <group key={idx} position={[x, 0, 0]}>
           <mesh position={[0, 0.95, -0.18]} castShadow receiveShadow>
             <boxGeometry args={[0.085, 1.9, 0.085]} />
-            <meshStandardMaterial
-              color="#876042"
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              roughness={0.82}
-            />
+            <PropMaterial surface="wood-oak" color="#876042" roughness={0.82} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[0, 0.95, 0.18]} castShadow receiveShadow>
             <boxGeometry args={[0.085, 1.9, 0.085]} />
-            <meshStandardMaterial
-              color="#876042"
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              roughness={0.82}
-            />
+            <PropMaterial surface="wood-oak" color="#876042" roughness={0.82} sizeM={[1.1, 1.1]} />
           </mesh>
           {/* Climbing organic foliage & roses */}
           <mesh
@@ -1464,12 +1235,7 @@ function FairyArchTrellisModel({
             scale={[0.17, 0.3, 0.2]}
             castShadow
           >
-            <meshStandardMaterial
-              color="#588948"
-              vertexColors
-              normalMap={foliageTex.normalMap}
-              roughness={0.84}
-            />
+            <PropMaterial surface="foliage" color="#588948" roughness={0.84} vertexColors sizeM={[0.9, 0.9]} />
           </mesh>
           <mesh
             geometry={bank.foliageLobe}
@@ -1478,28 +1244,18 @@ function FairyArchTrellisModel({
             scale={[0.16, 0.28, 0.19]}
             castShadow
           >
-            <meshStandardMaterial
-              color="#619450"
-              vertexColors
-              normalMap={foliageTex.normalMap}
-              roughness={0.84}
-            />
+            <PropMaterial surface="foliage" color="#619450" roughness={0.84} vertexColors sizeM={[0.9, 0.9]} />
           </mesh>
           <mesh position={[0.06 * (idx === 0 ? 1 : -1), 1.15, 0.14]}>
             <sphereGeometry args={[0.055, 10, 8]} />
-            <meshPhysicalMaterial color="#eba3ba" roughness={0.5} sheen={0.35} />
+            <PropMaterial surface="ceramic" color="#eba3ba" roughness={0.5} sizeM={[0.4, 0.4]} />
           </mesh>
         </group>
       ))}
       {/* Curved top arch */}
       <mesh position={[0, 1.88, 0]} rotation={[0, 0, 0]} castShadow>
         <torusGeometry args={[0.88, 0.055, 10, 28, Math.PI]} />
-        <meshStandardMaterial
-          color="#876042"
-          map={woodTex.map}
-          normalMap={woodTex.normalMap}
-          roughness={0.8}
-        />
+        <PropMaterial surface="wood-oak" color="#876042" roughness={0.8} sizeM={[1.1, 1.1]} />
       </mesh>
       {/* Top foliage & warm fairy lights */}
       <mesh
@@ -1508,12 +1264,7 @@ function FairyArchTrellisModel({
         scale={[0.38, 0.16, 0.2]}
         castShadow
       >
-        <meshStandardMaterial
-          color="#5b8d4b"
-          vertexColors
-          normalMap={foliageTex.normalMap}
-          roughness={0.84}
-        />
+        <PropMaterial surface="foliage" color="#5b8d4b" roughness={0.84} vertexColors sizeM={[0.9, 0.9]} />
       </mesh>
       {bulbLights.map((x, idx) => {
         const y = 1.92 + Math.sqrt(Math.max(0, 0.82 * 0.82 - x * x));

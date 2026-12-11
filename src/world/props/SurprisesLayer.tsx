@@ -17,6 +17,7 @@ import {
   createRockClusterGeometry,
   createRockMaterial,
 } from '../rockGeometries';
+import { CrystalMaterial, PropMaterial } from './PropMaterials';
 
 function SurpriseVisualModel({
   category,
@@ -57,28 +58,21 @@ function SurpriseVisualModel({
           {/* Woven seed pouch body */}
           <mesh castShadow receiveShadow>
             <cylinderGeometry args={[0.1, 0.13, 0.22, 14]} />
-            <meshStandardMaterial color="#b99364" roughness={0.86} />
+            <PropMaterial surface="fabric" color="#b99364" roughness={0.9} cylinderM={{ radius: 0.12, height: 0.22 }} />
           </mesh>
           {/* Tied ribbon collar */}
           <mesh position={[0, 0.11, 0]} castShadow>
             <cylinderGeometry args={[0.068, 0.088, 0.04, 14]} />
-            <meshStandardMaterial color="#4b7b56" roughness={0.62} />
+            <PropMaterial surface="fabric" color="#4b7b56" roughness={0.8} cylinderM={{ radius: 0.08, height: 0.05 }} />
           </mesh>
           {/* Frilled pouch top */}
           <mesh position={[0, 0.15, 0]} castShadow>
             <coneGeometry args={[0.09, 0.08, 12]} />
-            <meshStandardMaterial color="#c8a578" roughness={0.84} />
+            <PropMaterial surface="fabric" color="#c8a578" roughness={0.88} sizeM={[0.2, 0.15]} />
           </mesh>
           {/* Glowing golden sprout crystal emblem */}
           <mesh position={[0, 0.24, 0]} geometry={sproutCrystalGeo}>
-            <meshPhysicalMaterial
-              color="#9be084"
-              emissive="#f5d97e"
-              emissiveIntensity={glowIntensity}
-              roughness={0.14}
-              clearcoat={0.9}
-              iridescence={0.5}
-            />
+            <CrystalMaterial color="#9be084" glow={glowIntensity * 0.55} />
           </mesh>
         </group>
       );
@@ -97,19 +91,11 @@ function SurpriseVisualModel({
           {/* Brass star pedestal */}
           <mesh position={[0, 0.12, 0]} castShadow>
             <cylinderGeometry args={[0.06, 0.08, 0.04, 12]} />
-            <meshStandardMaterial color="#b48a46" roughness={0.38} metalness={0.65} />
+            <PropMaterial surface="brass" color="#b48a46" roughness={0.38} cylinderM={{ radius: 0.07, height: 0.05 }} />
           </mesh>
           {/* Hovering brilliant prism crystal */}
           <mesh position={[0, 0.27, 0]} geometry={prismCrystalGeo}>
-            <meshPhysicalMaterial
-              color="#f3d88e"
-              emissive="#ffe39b"
-              emissiveIntensity={glowIntensity * 1.2}
-              roughness={0.1}
-              metalness={0.1}
-              clearcoat={1.0}
-              iridescence={0.7}
-            />
+            <CrystalMaterial color="#f3d88e" glow={glowIntensity * 0.55} />
           </mesh>
         </group>
       );
@@ -120,20 +106,22 @@ function SurpriseVisualModel({
           {/* Resting stone disc */}
           <mesh position={[0, -0.09, 0]} receiveShadow>
             <cylinderGeometry args={[0.17, 0.19, 0.06, 14]} />
-            <meshStandardMaterial color="#8d9189" roughness={0.9} />
+            <PropMaterial surface="stone" color="#8d9189" roughness={0.92} cylinderM={{ radius: 0.18, height: 0.07 }} weathering={0.5} />
           </mesh>
           {/* Brass chime keepsake */}
           <mesh castShadow>
             <cylinderGeometry args={[0.085, 0.085, 0.04, 16]} />
-            <meshStandardMaterial color="#cca252" roughness={0.32} metalness={0.75} />
+            <PropMaterial surface="brass" color="#cca252" roughness={0.32} cylinderM={{ radius: 0.085, height: 0.05 }} />
           </mesh>
           <mesh position={[0, 0.05, 0]}>
             <sphereGeometry args={[0.052, 12, 12]} />
-            <meshStandardMaterial
+            <PropMaterial
+              surface="crystal"
               color="#fff1c4"
               emissive="#ffdf8a"
-              emissiveIntensity={glowIntensity}
-              roughness={0.25}
+              emissiveIntensity={glowIntensity * 0.55}
+              glowKind="crystal"
+              roughness={0.2}
             />
           </mesh>
         </group>
@@ -146,26 +134,28 @@ function SurpriseVisualModel({
           {/* Linen-wrapped keepsake parcel */}
           <mesh castShadow receiveShadow>
             <boxGeometry args={[0.26, 0.06, 0.19]} />
-            <meshStandardMaterial color="#faf2df" roughness={0.78} />
+            <PropMaterial surface="fabric" color="#faf2df" roughness={0.85} sizeM={[0.3, 0.2]} />
           </mesh>
           {/* Ribbon bands */}
           <mesh position={[0, 0.004, 0]}>
             <boxGeometry args={[0.27, 0.064, 0.032]} />
-            <meshStandardMaterial color="#c97064" roughness={0.52} />
+            <PropMaterial surface="fabric" color="#c97064" roughness={0.75} sizeM={[0.3, 0.1]} />
           </mesh>
           <mesh position={[0, 0.004, 0]}>
             <boxGeometry args={[0.032, 0.064, 0.2]} />
-            <meshStandardMaterial color="#c97064" roughness={0.52} />
+            <PropMaterial surface="fabric" color="#c97064" roughness={0.75} sizeM={[0.3, 0.1]} />
           </mesh>
           {/* Golden seal */}
           <mesh position={[0, 0.045, 0]}>
             <cylinderGeometry args={[0.03, 0.03, 0.014, 12]} />
-            <meshStandardMaterial
+            <PropMaterial
+              surface="gold"
               color="#e6be6a"
               emissive="#ffe296"
-              emissiveIntensity={glowIntensity}
+              emissiveIntensity={glowIntensity * 0.45}
+              glowKind="star-ornament"
               roughness={0.3}
-              metalness={0.55}
+              sizeM={[0.08, 0.08]}
             />
           </mesh>
         </group>

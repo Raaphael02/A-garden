@@ -1,3 +1,4 @@
+import { PropMaterial } from './props/PropMaterials';
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -93,7 +94,7 @@ function WaystoneMarker({
       {/* Inner carved compass inlay */}
       <mesh position={[0, 0.033, 0]} receiveShadow>
         <cylinderGeometry args={[0.24, 0.25, 0.01, 12]} />
-        <meshStandardMaterial color="#b4ad9a" roughness={0.85} />
+        <PropMaterial surface="limestone" color="#b4ad9a" roughness={0.82} cylinderM={{ radius: 0.25, height: 0.03 }} weathering={0.4} />
       </mesh>
       {/* Gentle warm shimmer ring */}
       <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -102,7 +103,7 @@ function WaystoneMarker({
           ref={ringMatRef}
           color="#d9f0c7"
           transparent
-          opacity={0.26}
+          opacity={0.22}
           depthWrite={false}
         />
       </mesh>

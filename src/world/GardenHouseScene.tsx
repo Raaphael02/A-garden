@@ -48,7 +48,8 @@ import {
   WindowSurround,
   type BoxTransform,
 } from './architectureDetail';
-import { getProceduralTextureSet } from './proceduralTextures';
+import { applyWorldUv, SURFACE_SPECS } from './buildingMaterials';
+import { BuildingMaterial, GlassMaterial } from './buildingMaterials.tsx';
 import {
   buildGardenHouseDoorLeafParts,
   GARDEN_HOUSE_DOOR_GLASS,
@@ -109,7 +110,6 @@ const ATTIC_MOTE_OFFSETS: ReadonlyArray<[number, number, number, number]> = [
  * am Pivot und ein fehlendes Blatt.
  */
 function GardenHouseDoorLeaf({ glassEmissive }: { glassEmissive: string }) {
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
   const parts = useMemo(() => buildGardenHouseDoorLeafParts(), []);
   const handle = GARDEN_HOUSE_DOOR_HANDLE;
   return (
@@ -123,12 +123,22 @@ function GardenHouseDoorLeaf({ glassEmissive }: { glassEmissive: string }) {
           frustumCulled={false}
         >
           <boxGeometry args={part.size} />
-          <meshStandardMaterial
-            color={part.side === 'core' ? '#6b4a30' : '#5d4029'}
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            roughness={0.8}
-          />
+          {/* Planken/Sprossen: Maserung senkrecht; Riegel/Leisten
+              waagerecht. Beschläge (strap-hinge/kick-plate) Metall. */}
+          {part.name.startsWith('strap-hinge') || part.name === 'kick-plate' ? (
+            <BuildingMaterial surface="metal" color="#3a3d40" size={[part.size[0], part.size[1]]} roughness={0.46} metalness={0.82} />
+          ) : (
+            <BuildingMaterial
+              surface={
+                part.name.startsWith('plank') || part.name === 'muntin-vertical'
+                  ? 'timber-vertical'
+                  : 'timber'
+              }
+              color={part.side === 'core' ? '#6b4a30' : '#5d4029'}
+              size={[part.size[0], part.size[1]]}
+              roughness={0.78}
+            />
+          )}
         </mesh>
       ))}
       {/* Diagonalstrebe außen zwischen unterer und mittlerer Leiste */}
@@ -152,12 +162,7 @@ function GardenHouseDoorLeaf({ glassEmissive }: { glassEmissive: string }) {
             0.032,
           ]}
         />
-        <meshStandardMaterial
-          color="#5d4029"
-          map={woodTex.map}
-          normalMap={woodTex.normalMap}
-          roughness={0.8}
-        />
+        <BuildingMaterial surface="timber" color="#5d4029" roughness={0.8} />
       </mesh>
       {/* Glas in der echten Öffnung; depthWrite aus, damit dahinter
           nichts durchscheint bzw. falsch sortiert wird */}
@@ -176,17 +181,7 @@ function GardenHouseDoorLeaf({ glassEmissive }: { glassEmissive: string }) {
             GARDEN_HOUSE_DOOR_GLASS.depth,
           ]}
         />
-        <meshPhysicalMaterial
-          color="#d7e6e2"
-          emissive={glassEmissive}
-          emissiveIntensity={0.3}
-          roughness={0.08}
-          clearcoat={1}
-          transparent
-          opacity={0.45}
-          depthWrite={false}
-          side={THREE.DoubleSide}
-        />
+        <GlassMaterial variant="door" emissive={glassEmissive} emissiveIntensity={0.28} />
       </mesh>
       {/* Ringgriffe außen und innen */}
       <RingHandle position={[handle.x, handle.y, handle.z]} radius={0.05} />
@@ -196,7 +191,7 @@ function GardenHouseDoorLeaf({ glassEmissive }: { glassEmissive: string }) {
       {/* Schlüsselschild außen */}
       <mesh position={[handle.x, handle.y - 0.17, 0.068]} castShadow>
         <boxGeometry args={[0.045, 0.09, 0.014]} />
-        <meshStandardMaterial color="#6e5a33" roughness={0.34} metalness={0.86} />
+        <BuildingMaterial surface="metal" color="#6e5a33" size={[0.045, 0.09]} roughness={0.34} metalness={0.86} />
       </mesh>
     </group>
   );
@@ -241,14 +236,6 @@ export function GardenHouseScene() {
   const rugPalette = RUG_COLORS[houseInterior.rugStyle];
   const lightPalette = LIGHT_WARMTH_PALETTE[houseInterior.lightingWarmth];
 
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 2, 1), []);
-  const shingleTex = useMemo(() => getProceduralTextureSet('shingle', 1, 1), []);
-  const plasterTex = useMemo(() => getProceduralTextureSet('plaster', 1, 1), []);
-  const woodNormalScale = useMemo(() => new THREE.Vector2(0.45, 0.45), []);
-  const stoneNormalScale = useMemo(() => new THREE.Vector2(0.65, 0.65), []);
-  const shingleNormalScale = useMemo(() => new THREE.Vector2(0.7, 0.7), []);
-  const plasterNormalScale = useMemo(() => new THREE.Vector2(0.3, 0.3), []);
   const detailTier = useMemo(() => currentArchitectureDetailTier(), []);
   const foundationStones = useMemo(
     () =>
@@ -579,21 +566,26 @@ export function GardenHouseScene() {
       { cx: 0.55, cy: windowLocalY, w: 0.68, h: 0.72 }, // z = -0.55 maps to +0.55 before rotateY(PI/2)
     ]);
     westWallExt.rotateY(Math.PI / 2);
+    // Welt-UVs im Schalungs-Maßstab statt Extrude-Standard-UVs.
+    applyWorldUv(westWallExt, SURFACE_SPECS.siding.tileMeters);
     const westWallInt = createWallWithHoles(sideLen - 0.04, wallHeight - 0.16, 0.015, [
       { cx: 0.55, cy: windowLocalY + 0.05, w: 0.68, h: 0.72 },
     ]);
     westWallInt.rotateY(Math.PI / 2);
+    applyWorldUv(westWallInt, SURFACE_SPECS.wallpaper.tileMeters);
 
     const eastWallExt = createWallWithHoles(sideLen, wallHeight, wallT, [
       { cx: 0.52, cy: windowLocalY, w: 0.76, h: 0.78 }, // z = -0.52
       { cx: -0.92, cy: windowLocalY, w: 0.76, h: 0.78 }, // z = +0.92
     ]);
     eastWallExt.rotateY(Math.PI / 2);
+    applyWorldUv(eastWallExt, SURFACE_SPECS.siding.tileMeters);
     const eastWallInt = createWallWithHoles(sideLen - 0.04, wallHeight - 0.16, 0.015, [
       { cx: 0.52, cy: windowLocalY + 0.05, w: 0.76, h: 0.78 },
       { cx: -0.92, cy: windowLocalY + 0.05, w: 0.76, h: 0.78 },
     ]);
     eastWallInt.rotateY(Math.PI / 2);
+    applyWorldUv(eastWallInt, SURFACE_SPECS.wallpaper.tileMeters);
 
     const doorRightEdgeLocal = GARDEN_HOUSE_DOOR_LOCAL_X + 0.49;
     const southRightLenLocal = GARDEN_HOUSE_HALF_W - doorRightEdgeLocal;
@@ -609,6 +601,8 @@ export function GardenHouseScene() {
       0.015,
       [{ cx: southWinOffset, cy: windowLocalY + 0.05, w: 1.24, h: 0.8 }],
     );
+    applyWorldUv(southEastWallExt, SURFACE_SPECS.siding.tileMeters);
+    applyWorldUv(southEastWallInt, SURFACE_SPECS.wallpaper.tileMeters);
 
     return {
       westWallExt,
@@ -665,6 +659,8 @@ export function GardenHouseScene() {
     });
     roofGeometry.translate(0, 0, -roofLengthZ / 2);
     roofGeometry.computeVertexNormals();
+    // Ziegelreihen im realen Deckmaß entlang der Schräge (nicht projiziert).
+    applyWorldUv(roofGeometry, SURFACE_SPECS['roof-tile'].tileMeters);
 
     // Warm interior timber ceiling lining bonded under the roof inside the walls
     const innerSpanX = halfW - wallT * 0.65;
@@ -686,6 +682,7 @@ export function GardenHouseScene() {
     });
     innerCeilingGeometry.translate(0, 0, -innerCeilingLen / 2);
     innerCeilingGeometry.computeVertexNormals();
+    applyWorldUv(innerCeilingGeometry, SURFACE_SPECS.floorboards.tileMeters);
 
     // Matching front/back gable bargeboard fascia wrapping the roof edge cleanly
     const fasciaThick = 0.165;
@@ -712,6 +709,7 @@ export function GardenHouseScene() {
     });
     bargeboardGeometry.translate(0, 0, -fasciaDepth / 2);
     bargeboardGeometry.computeVertexNormals();
+    applyWorldUv(bargeboardGeometry, SURFACE_SPECS.timber.tileMeters);
 
     // Exact triangular gable wall geometry overlapping walls & roof core with round attic window hole
     const gableShape = new THREE.Shape();
@@ -732,6 +730,7 @@ export function GardenHouseScene() {
     });
     gableGeometry.translate(0, 0, -wallT / 2);
     gableGeometry.computeVertexNormals();
+    applyWorldUv(gableGeometry, SURFACE_SPECS.siding.tileMeters);
 
     // Interior gable wall lining matching room theme (zero exterior color bleed indoors)
     const intGableW = halfW - wallT * 0.95;
@@ -751,6 +750,7 @@ export function GardenHouseScene() {
     });
     interiorGableGeometry.translate(0, 0, -0.0075);
     interiorGableGeometry.computeVertexNormals();
+    applyWorldUv(interiorGableGeometry, SURFACE_SPECS.wallpaper.tileMeters);
 
     // Sloped West & East eave wall-plate wedges with explicit CCW winding (no negative scale!)
     const eaveWallLen = halfD * 2 - wallT * 2 + 0.02;
@@ -767,6 +767,7 @@ export function GardenHouseScene() {
     });
     westEavePlateGeometry.translate(0, 0, -eaveWallLen / 2);
     westEavePlateGeometry.computeVertexNormals();
+    applyWorldUv(westEavePlateGeometry, SURFACE_SPECS.timber.tileMeters);
 
     const eastEavePlateShape = new THREE.Shape();
     eastEavePlateShape.moveTo(halfW - wallT, -0.018);
@@ -781,6 +782,7 @@ export function GardenHouseScene() {
     });
     eastEavePlateGeometry.translate(0, 0, -eaveWallLen / 2);
     eastEavePlateGeometry.computeVertexNormals();
+    applyWorldUv(eastEavePlateGeometry, SURFACE_SPECS.timber.tileMeters);
 
     return {
       roofLengthZ,
@@ -903,21 +905,12 @@ export function GardenHouseScene() {
         <boxGeometry
           args={[GARDEN_HOUSE_HALF_W * 2 + 0.1, 0.56, GARDEN_HOUSE_HALF_D * 2 + 0.1]}
         />
-        <meshStandardMaterial
-          color="#8d897f"
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          normalScale={stoneNormalScale}
-          roughnessMap={stoneTex.roughnessMap}
-          aoMap={stoneTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.92}
-        />
+        <BuildingMaterial surface="sandstone" color="#8d897f" size={[5.2, 0.56]} roughness={0.92} />
       </mesh>
 
       {/* Bruchstein-Sockel: zwei Steinlagen, Abdeckgesims, Moos am Fuß */}
-      <InstancedBoxes items={foundationStones} surface="stone" tint="#a8a296" roughness={0.94} />
-      <InstancedBoxes items={mossSkirt} surface="moss" tint="#7d9a66" roughness={0.96} castShadow={false} />
+      <InstancedBoxes items={foundationStones} surface="sandstone" repeat={[0.5, 0.25]} tint="#a8a296" roughness={0.94} />
+      <InstancedBoxes items={mossSkirt} surface="moss" repeat={[0.5, 0.5]} tint="#7d9a66" roughness={0.96} castShadow={false} />
       {[
         { pos: [0, 0.335, -GARDEN_HOUSE_HALF_D - 0.045] as const, size: [GARDEN_HOUSE_HALF_W * 2 + 0.22, 0.055, 0.16] as const },
         // Süd-Gesims endet beidseits der Türöffnung statt quer vor
@@ -929,13 +922,7 @@ export function GardenHouseScene() {
       ].map((ledge, i) => (
         <mesh key={`plinth-ledge-${i}`} position={[ledge.pos[0], ledge.pos[1], ledge.pos[2]]} castShadow receiveShadow>
           <boxGeometry args={[ledge.size[0], ledge.size[1], ledge.size[2]]} />
-          <meshStandardMaterial
-            color="#8f8b81"
-            map={stoneTex.map}
-            normalMap={stoneTex.normalMap}
-            normalScale={stoneNormalScale}
-            roughness={0.9}
-          />
+          <BuildingMaterial surface="limestone" color="#8f8b81" size={[ledge.size[0], 0.16]} roughness={0.88} />
         </mesh>
       ))}
 
@@ -946,27 +933,27 @@ export function GardenHouseScene() {
         {[-0.88, 0.88].map((sx, i) => (
           <mesh key={`porch-stringer-${i}`} position={[sx, 0.17, 0]} castShadow receiveShadow>
             <boxGeometry args={[0.07, 0.34, 0.62]} />
-            <meshStandardMaterial color="#6e4f33" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={woodNormalScale} roughness={0.84} />
+            <BuildingMaterial surface="timber" color="#6e4f33" size={[0.62, 0.34]} roughness={0.84} />
           </mesh>
         ))}
         <mesh position={[0, 0.17, 0.285]} castShadow receiveShadow>
           <boxGeometry args={[1.83, 0.34, 0.06]} />
-          <meshStandardMaterial color="#75563c" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={woodNormalScale} roughness={0.84} />
+          <BuildingMaterial surface="timber" color="#75563c" size={[1.83, 0.34]} roughness={0.84} />
         </mesh>
         {[-0.78, 0, 0.78].map((px, i) => (
           <mesh key={`porch-post-${i}`} position={[px, 0.02, 0.24]} castShadow>
             <boxGeometry args={[0.09, 0.4, 0.09]} />
-            <meshStandardMaterial color="#5d4029" map={woodTex.map} roughness={0.86} />
+            <BuildingMaterial surface="timber" color="#5d4029" size={[0.09, 0.4]} roughness={0.86} />
           </mesh>
         ))}
         {[-0.6, -0.2, 0.2, 0.6].map((px, i) => (
           <mesh key={`porch-joist-${i}`} position={[px, 0.325, 0]} castShadow>
             <boxGeometry args={[0.06, 0.07, 0.6]} />
-            <meshStandardMaterial color="#65462e" map={woodTex.map} roughness={0.85} />
+            <BuildingMaterial surface="timber" color="#65462e" size={[0.6, 0.07]} roughness={0.85} />
           </mesh>
         ))}
       </group>
-      <InstancedBoxes items={porchPlanks} surface="wood" tint="#8a6544" roughness={0.84} />
+      <InstancedBoxes items={porchPlanks} surface="timber-vertical" repeat={[0.25, 0.75]} tint="#8a6544" roughness={0.84} />
       {/* Veranda-Geländer beidseitig (außerhalb der Treppenbreite) */}
       {[-0.88, 0.88].map((rx, i) => (
         <group
@@ -991,21 +978,12 @@ export function GardenHouseScene() {
             receiveShadow
           >
             <boxGeometry args={[1.54, stepH, 0.27]} />
-            <meshStandardMaterial
-              color={step.color}
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              normalScale={woodNormalScale}
-              roughnessMap={woodTex.roughnessMap}
-              aoMap={woodTex.aoMap}
-              aoMapIntensity={0.45}
-              roughness={0.86}
-            />
+            <BuildingMaterial surface="floorboards" color={step.color} size={[1.54, 0.27]} roughness={0.84} />
           </mesh>
           {/* Abgenutzte Stufenkante (heller, wo Füße auftreten) */}
           <mesh position={[GARDEN_HOUSE_DOOR_LOCAL_X, step.topY + 0.006, step.z + 0.1]} receiveShadow>
             <boxGeometry args={[1.3, 0.014, 0.09]} />
-            <meshStandardMaterial color="#a07c55" map={woodTex.map} roughness={0.7} />
+            <BuildingMaterial surface="timber" color="#a07c55" size={[1.3, 0.014]} roughness={0.7} />
           </mesh>
           </group>
         );
@@ -1020,13 +998,7 @@ export function GardenHouseScene() {
           receiveShadow
         >
           <boxGeometry args={[0.08, 0.2, 0.96]} />
-          <meshStandardMaterial
-            color="#5c402b"
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            normalScale={woodNormalScale}
-            roughness={0.88}
-          />
+          <BuildingMaterial surface="timber" color="#5c402b" size={[0.96, 0.2]} roughness={0.88} />
         </mesh>
       ))}
       {/* Grounded Stone Landing Slab at Foot of Steps */}
@@ -1036,24 +1008,13 @@ export function GardenHouseScene() {
         receiveShadow
       >
         <boxGeometry args={[1.76, 0.18, 0.42]} />
-        <meshStandardMaterial
-          color="#8f8b81"
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          normalScale={stoneNormalScale}
-          roughness={0.92}
-        />
+        <BuildingMaterial surface="stone-flags" color="#8f8b81" size={[1.76, 0.18]} roughness={0.9} />
       </mesh>
       {/* Porch Lantern Post & Flower Pot */}
       <group position={[GARDEN_HOUSE_DOOR_LOCAL_X + 0.76, GARDEN_HOUSE_FLOOR_LOCAL_Y, GARDEN_HOUSE_HALF_D + 0.42]}>
         <mesh position={[0, 0.11, 0]} castShadow>
           <cylinderGeometry args={[0.12, 0.09, 0.22, 10]} />
-          <meshStandardMaterial
-            color="#b97252"
-            normalMap={plasterTex.normalMap}
-            normalScale={plasterNormalScale}
-            roughness={0.84}
-          />
+          <BuildingMaterial surface="terracotta" color="#b97252" size={[0.754, 0.22]} roughness={0.84} />
         </mesh>
         <mesh position={[0, 0.26, 0]} castShadow>
           <sphereGeometry args={[0.14, 10, 8]} />
@@ -1065,27 +1026,12 @@ export function GardenHouseScene() {
       {/* North Wall */}
       <mesh position={[0, wallCenterY, -wallZ]} castShadow receiveShadow>
         <boxGeometry args={[GARDEN_HOUSE_HALF_W * 2, wallHeight, wallT]} />
-        <meshStandardMaterial
-          color={wallPalette.exterior}
-          map={woodTex.map}
-          normalMap={woodTex.normalMap}
-          normalScale={woodNormalScale}
-          roughnessMap={woodTex.roughnessMap}
-          aoMap={woodTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.82}
-        />
+        <BuildingMaterial surface="siding" color={wallPalette.exterior} size={[5.1, wallHeight]} roughness={0.82} />
       </mesh>
       {/* Interior North Accent Lining */}
       <mesh position={[0, wallCenterY - 0.05, -wallZ + wallT / 2 + 0.008]} receiveShadow>
         <boxGeometry args={[GARDEN_HOUSE_HALF_W * 2 - 0.28, wallHeight - 0.16, 0.015]} />
-        <meshStandardMaterial
-          color={wallPalette.interiorPanel}
-          map={plasterTex.map}
-          normalMap={plasterTex.normalMap}
-          normalScale={plasterNormalScale}
-          roughness={0.88}
-        />
+        <BuildingMaterial surface="wallpaper" color={wallPalette.interiorPanel} size={[4.8, wallHeight - 0.16]} roughness={0.9} />
       </mesh>
 
       {/* West Wall (with Window Opening) & Sloped Eave Wall-Plate */}
@@ -1095,29 +1041,14 @@ export function GardenHouseScene() {
         castShadow
         receiveShadow
       >
-        <meshStandardMaterial
-          color={wallPalette.exterior}
-          map={woodTex.map}
-          normalMap={woodTex.normalMap}
-          normalScale={woodNormalScale}
-          roughnessMap={woodTex.roughnessMap}
-          aoMap={woodTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.82}
-        />
+        <BuildingMaterial surface="siding" color={wallPalette.exterior} worldUv roughness={0.82} />
       </mesh>
       <mesh
         geometry={wallSpecs.westWallInt}
         position={[-wallX + wallT / 2 + 0.008, wallCenterY - 0.05, 0]}
         receiveShadow
       >
-        <meshStandardMaterial
-          color={wallPalette.interiorPanel}
-          map={plasterTex.map}
-          normalMap={plasterTex.normalMap}
-          normalScale={plasterNormalScale}
-          roughness={0.88}
-        />
+        <BuildingMaterial surface="wallpaper" color={wallPalette.interiorPanel} worldUv roughness={0.9} />
       </mesh>
       <mesh
         geometry={roofSpecs.westEavePlateGeometry}
@@ -1125,7 +1056,7 @@ export function GardenHouseScene() {
         castShadow
         receiveShadow
       >
-        <meshStandardMaterial color="#674831" roughness={0.82} />
+        <BuildingMaterial surface="timber" color="#674831" worldUv roughness={0.82} />
       </mesh>
 
       {/* East Wall (with 2 Window Openings) & Explicitly-Wound Sloped Eave Wall-Plate */}
@@ -1135,29 +1066,14 @@ export function GardenHouseScene() {
         castShadow
         receiveShadow
       >
-        <meshStandardMaterial
-          color={wallPalette.exterior}
-          map={woodTex.map}
-          normalMap={woodTex.normalMap}
-          normalScale={woodNormalScale}
-          roughnessMap={woodTex.roughnessMap}
-          aoMap={woodTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.82}
-        />
+        <BuildingMaterial surface="siding" color={wallPalette.exterior} worldUv roughness={0.82} />
       </mesh>
       <mesh
         geometry={wallSpecs.eastWallInt}
         position={[wallX - wallT / 2 - 0.008, wallCenterY - 0.05, 0]}
         receiveShadow
       >
-        <meshStandardMaterial
-          color={wallPalette.interiorPanel}
-          map={plasterTex.map}
-          normalMap={plasterTex.normalMap}
-          normalScale={plasterNormalScale}
-          roughness={0.88}
-        />
+        <BuildingMaterial surface="wallpaper" color={wallPalette.interiorPanel} worldUv roughness={0.9} />
       </mesh>
       <mesh
         geometry={roofSpecs.eastEavePlateGeometry}
@@ -1165,7 +1081,7 @@ export function GardenHouseScene() {
         castShadow
         receiveShadow
       >
-        <meshStandardMaterial color="#674831" roughness={0.82} />
+        <BuildingMaterial surface="timber" color="#674831" worldUv roughness={0.82} />
       </mesh>
 
       {/* South-West Wall (left of doorway) & Interior Lining */}
@@ -1175,16 +1091,7 @@ export function GardenHouseScene() {
         receiveShadow
       >
         <boxGeometry args={[southLeftLen, wallHeight, wallT]} />
-        <meshStandardMaterial
-          color={wallPalette.exterior}
-          map={woodTex.map}
-          normalMap={woodTex.normalMap}
-          normalScale={woodNormalScale}
-          roughnessMap={woodTex.roughnessMap}
-          aoMap={woodTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.82}
-        />
+        <BuildingMaterial surface="siding" color={wallPalette.exterior} size={[southLeftLen, wallHeight]} roughness={0.82} />
       </mesh>
       <mesh
         position={[
@@ -1195,13 +1102,7 @@ export function GardenHouseScene() {
         receiveShadow
       >
         <boxGeometry args={[southLeftLen - wallT - 0.04, wallHeight - 0.16, 0.015]} />
-        <meshStandardMaterial
-          color={wallPalette.interiorPanel}
-          map={plasterTex.map}
-          normalMap={plasterTex.normalMap}
-          normalScale={plasterNormalScale}
-          roughness={0.88}
-        />
+        <BuildingMaterial surface="wallpaper" color={wallPalette.interiorPanel} size={[southLeftLen, wallHeight - 0.16]} roughness={0.9} />
       </mesh>
 
       {/* South-East Wall (right of doorway, with Double Window Opening) */}
@@ -1211,16 +1112,7 @@ export function GardenHouseScene() {
         castShadow
         receiveShadow
       >
-        <meshStandardMaterial
-          color={wallPalette.exterior}
-          map={woodTex.map}
-          normalMap={woodTex.normalMap}
-          normalScale={woodNormalScale}
-          roughnessMap={woodTex.roughnessMap}
-          aoMap={woodTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.82}
-        />
+        <BuildingMaterial surface="siding" color={wallPalette.exterior} worldUv roughness={0.82} />
       </mesh>
       <mesh
         geometry={wallSpecs.southEastWallInt}
@@ -1231,13 +1123,7 @@ export function GardenHouseScene() {
         ]}
         receiveShadow
       >
-        <meshStandardMaterial
-          color={wallPalette.interiorPanel}
-          map={plasterTex.map}
-          normalMap={plasterTex.normalMap}
-          normalScale={plasterNormalScale}
-          roughness={0.88}
-        />
+        <BuildingMaterial surface="wallpaper" color={wallPalette.interiorPanel} worldUv roughness={0.9} />
       </mesh>
 
       {/* Exterior Corner Timber Posts sealing all 4 wall junctions */}
@@ -1254,18 +1140,12 @@ export function GardenHouseScene() {
           receiveShadow
         >
           <boxGeometry args={[wallT + 0.03, wallHeight + 0.02, wallT + 0.03]} />
-          <meshStandardMaterial
-            color={wallPalette.trim}
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            normalScale={woodNormalScale}
-            roughness={0.82}
-          />
+          <BuildingMaterial surface="timber-vertical" color={wallPalette.trim} size={[0.15, wallHeight]} roughness={0.8} />
         </mesh>
       ))}
 
       {/* Fachwerk: Schwelle/Rähm/Ständer/Eckstreben (instanziert) + Holznägel */}
-      <InstancedBoxes items={timberFrame} surface="wood" tint={wallPalette.trim} roughness={0.82} />
+      <InstancedBoxes items={timberFrame} surface="timber" repeat={[1.5, 0.25]} tint={wallPalette.trim} roughness={0.8} />
       {[-2.42, -0.68, 0.02, 2.42].map((px, i) => (
         <TimberPeg key={`peg-s-${i}`} position={[px, GARDEN_HOUSE_FLOOR_LOCAL_Y + 0.07, GARDEN_HOUSE_HALF_D + 0.062]} />
       ))}
@@ -1290,13 +1170,7 @@ export function GardenHouseScene() {
             wallT,
           ]}
         />
-        <meshStandardMaterial
-          color={wallPalette.exterior}
-          map={woodTex.map}
-          normalMap={woodTex.normalMap}
-          normalScale={woodNormalScale}
-          roughness={0.82}
-        />
+        <BuildingMaterial surface="siding" color={wallPalette.exterior} size={[0.98, wallHeight - GARDEN_HOUSE_DOOR_HEIGHT]} roughness={0.82} />
       </mesh>
       <mesh
         position={[
@@ -1307,27 +1181,21 @@ export function GardenHouseScene() {
         receiveShadow
       >
         <boxGeometry args={[0.94, wallHeight - GARDEN_HOUSE_DOOR_HEIGHT - 0.08, 0.015]} />
-        <meshStandardMaterial
-          color={wallPalette.interiorPanel}
-          map={plasterTex.map}
-          normalMap={plasterTex.normalMap}
-          normalScale={plasterNormalScale}
-          roughness={0.88}
-        />
+        <BuildingMaterial surface="wallpaper" color={wallPalette.interiorPanel} size={[0.94, wallHeight - GARDEN_HOUSE_DOOR_HEIGHT]} roughness={0.9} />
       </mesh>
 
       {/* Timber Door Jambs & Threshold */}
       <mesh position={[doorLeftEdge - 0.03, GARDEN_HOUSE_FLOOR_LOCAL_Y + 0.86, wallZ]} castShadow>
         <boxGeometry args={[0.06, GARDEN_HOUSE_DOOR_HEIGHT, wallT + 0.04]} />
-        <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+        <BuildingMaterial surface="timber-vertical" color={wallPalette.trim} size={[0.06, GARDEN_HOUSE_DOOR_HEIGHT]} roughness={0.8} />
       </mesh>
       <mesh position={[doorRightEdge + 0.03, GARDEN_HOUSE_FLOOR_LOCAL_Y + 0.86, wallZ]} castShadow>
         <boxGeometry args={[0.06, GARDEN_HOUSE_DOOR_HEIGHT, wallT + 0.04]} />
-        <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+        <BuildingMaterial surface="timber-vertical" color={wallPalette.trim} size={[0.06, GARDEN_HOUSE_DOOR_HEIGHT]} roughness={0.8} />
       </mesh>
       <mesh position={[GARDEN_HOUSE_DOOR_LOCAL_X, GARDEN_HOUSE_FLOOR_LOCAL_Y + 0.015, wallZ]} receiveShadow>
         <boxGeometry args={[0.98, 0.03, wallT + 0.04]} />
-        <meshStandardMaterial color="#5d4029" roughness={0.82} />
+        <BuildingMaterial surface="timber" color="#5d4029" roughness={0.82} />
       </mesh>
 
       {/* Innere Tuerzierleisten (Architrav) auf der Raumseite: decken den
@@ -1351,13 +1219,7 @@ export function GardenHouseScene() {
                 GARDEN_HOUSE_DOOR_INTERIOR_TRIM.depth,
               ]}
             />
-            <meshStandardMaterial
-              color={wallPalette.trim}
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              normalScale={woodNormalScale}
-              roughness={0.8}
-            />
+            <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.8} />
           </mesh>
         ),
       )}
@@ -1379,13 +1241,7 @@ export function GardenHouseScene() {
             GARDEN_HOUSE_DOOR_INTERIOR_TRIM.depth,
           ]}
         />
-        <meshStandardMaterial
-          color={wallPalette.trim}
-          map={woodTex.map}
-          normalMap={woodTex.normalMap}
-          normalScale={woodNormalScale}
-          roughness={0.8}
-        />
+        <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.8} />
       </mesh>
 
       {/* Tür-Einfassung: Sturzbalken mit Konsolen + Wandlaterne daneben */}
@@ -1394,7 +1250,7 @@ export function GardenHouseScene() {
         castShadow
       >
         <boxGeometry args={[1.24, 0.11, wallT + 0.1]} />
-        <meshStandardMaterial color={wallPalette.trim} map={woodTex.map} normalMap={woodTex.normalMap} normalScale={woodNormalScale} roughness={0.8} />
+        <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.8} />
       </mesh>
       {[-1, 1].map((sd) => (
         <KneeBrace
@@ -1409,37 +1265,29 @@ export function GardenHouseScene() {
       <group position={[doorRightEdge + 0.34, GARDEN_HOUSE_FLOOR_LOCAL_Y + 1.52, wallZ + 0.1]}>
         <mesh position={[0, 0.14, -0.05]} castShadow>
           <boxGeometry args={[0.04, 0.3, 0.04]} />
-          <meshStandardMaterial color="#33363a" roughness={0.45} metalness={0.8} />
+          <BuildingMaterial surface="metal" color="#33363a" size={[0.04, 0.3]} roughness={0.45} metalness={0.8} />
         </mesh>
         <mesh position={[0, 0.28, 0.03]} rotation={[0.5, 0, 0]} castShadow>
           <cylinderGeometry args={[0.014, 0.014, 0.2, 8]} />
-          <meshStandardMaterial color="#33363a" roughness={0.45} metalness={0.8} />
+          <BuildingMaterial surface="metal" color="#33363a" size={[0.04, 0.3]} roughness={0.45} metalness={0.8} />
         </mesh>
         <mesh position={[0, 0.16, 0.1]} castShadow>
           <coneGeometry args={[0.11, 0.09, 8]} />
-          <meshStandardMaterial color="#3a3d40" roughness={0.42} metalness={0.82} />
+          <BuildingMaterial surface="metal" color="#3a3d40" size={[0.691, 0.09]} roughness={0.42} metalness={0.82} />
         </mesh>
         <mesh position={[0, 0.02, 0.1]}>
           <cylinderGeometry args={[0.062, 0.052, 0.17, 8]} />
-          <meshPhysicalMaterial
-            color="#f3e3bc"
-            emissive={lightPalette.emissive}
-            emissiveIntensity={0.9}
-            roughness={0.18}
-            clearcoat={0.8}
-            transparent
-            opacity={0.88}
-          />
+          <GlassMaterial variant="gableWarm" emissive={lightPalette.emissive} emissiveIntensity={0.85} opacity={0.85} />
         </mesh>
         {[0, 1.57, 3.14, 4.71].map((a, i) => (
           <mesh key={i} position={[Math.cos(a) * 0.068, 0.02, 0.1 + Math.sin(a) * 0.068]}>
             <boxGeometry args={[0.012, 0.19, 0.012]} />
-            <meshStandardMaterial color="#33363a" roughness={0.45} metalness={0.8} />
+            <BuildingMaterial surface="metal" color="#33363a" size={[0.012, 0.19]} roughness={0.45} metalness={0.8} />
           </mesh>
         ))}
         <mesh position={[0, -0.08, 0.1]} castShadow>
           <cylinderGeometry args={[0.07, 0.055, 0.035, 8]} />
-          <meshStandardMaterial color="#3a3d40" roughness={0.42} metalness={0.82} />
+          <BuildingMaterial surface="metal" color="#3a3d40" size={[0.012, 0.19]} roughness={0.42} metalness={0.82} />
         </mesh>
       </group>
 
@@ -1459,7 +1307,7 @@ export function GardenHouseScene() {
         {GARDEN_HOUSE_DOOR_HINGE_YS.map((hy) => (
           <mesh key={`door-hinge-barrel-${hy}`} position={[0, hy, 0]} castShadow>
             <cylinderGeometry args={[0.028, 0.028, 0.16, 10]} />
-            <meshStandardMaterial color="#3a3d40" roughness={0.42} metalness={0.82} />
+            <BuildingMaterial surface="metal" color="#3a3d40" size={[0.176, 0.16]} roughness={0.42} metalness={0.82} />
           </mesh>
         ))}
       </group>
@@ -1473,23 +1321,23 @@ export function GardenHouseScene() {
         {/* Top lintel, bottom sill, left/right jambs & center mullion */}
         <mesh position={[0, 0.43, 0]} castShadow>
           <boxGeometry args={[1.38, 0.07, wallT + 0.04]} />
-          <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+          <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.82} />
         </mesh>
         <mesh position={[0, -0.43, 0.01]} castShadow>
           <boxGeometry args={[1.42, 0.07, wallT + 0.07]} />
-          <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+          <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.82} />
         </mesh>
         <mesh position={[-0.655, 0, 0]} castShadow>
           <boxGeometry args={[0.07, 0.82, wallT + 0.035]} />
-          <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+          <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.82} />
         </mesh>
         <mesh position={[0.655, 0, 0]} castShadow>
           <boxGeometry args={[0.07, 0.82, wallT + 0.035]} />
-          <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+          <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.82} />
         </mesh>
         <mesh position={[0, 0, 0]} castShadow>
           <boxGeometry args={[0.05, 0.8, wallT + 0.025]} />
-          <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+          <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.82} />
         </mesh>
         <WindowSurround width={1.24} height={0.8} color={wallPalette.trim} />
         <group ref={southWinLeftRef} position={[-0.62, 0, 0.02]}>
@@ -1524,7 +1372,7 @@ export function GardenHouseScene() {
             <cylinderGeometry
               args={[0.014, 0.014, SOUTH_WINDOW_CURTAIN.rodLength, 8]}
             />
-            <meshStandardMaterial color="#6e5a33" roughness={0.36} metalness={0.84} />
+            <BuildingMaterial surface="metal" color="#6e5a33" roughness={0.36} metalness={0.84} />
           </mesh>
           {[-1, 1].map((sd) => (
             <group key={`curtain-rod-end-${sd}`}>
@@ -1533,7 +1381,7 @@ export function GardenHouseScene() {
                 castShadow
               >
                 <sphereGeometry args={[0.028, 10, 8]} />
-                <meshStandardMaterial color="#6e5a33" roughness={0.36} metalness={0.84} />
+                <BuildingMaterial surface="metal" color="#6e5a33" size={[0.056, 0.056]} roughness={0.36} metalness={0.84} />
               </mesh>
               <mesh
                 position={[sd * 0.68, 0, 0.045]}
@@ -1541,7 +1389,7 @@ export function GardenHouseScene() {
                 castShadow
               >
                 <cylinderGeometry args={[0.01, 0.01, 0.09, 8]} />
-                <meshStandardMaterial color="#3a3d40" roughness={0.44} metalness={0.8} />
+                <BuildingMaterial surface="metal" color="#3a3d40" size={[0.0628, 0.09]} roughness={0.44} metalness={0.8} />
               </mesh>
             </group>
           ))}
@@ -1557,22 +1405,22 @@ export function GardenHouseScene() {
       <group position={[1.15, 0.94, wallZ + 0.17]}>
         <mesh castShadow receiveShadow>
           <boxGeometry args={[1.42, 0.22, 0.24]} />
-          <meshStandardMaterial color="#6a4932" roughness={0.85} />
+          <BuildingMaterial surface="timber" color="#6a4932" size={[1.42, 0.22]} roughness={0.85} />
         </mesh>
         {/* Erde, Eisenbänder und Wandkonsolen des Blumenkastens */}
         <mesh position={[0, 0.105, 0]} receiveShadow>
           <boxGeometry args={[1.36, 0.03, 0.19]} />
-          <meshStandardMaterial color="#3d2c20" roughness={0.98} />
+          <BuildingMaterial surface="timber" color="#3d2c20" size={[1.36, 0.03]} roughness={0.98} />
         </mesh>
         {[-0.5, 0.5].map((bx, i) => (
           <group key={`fb-bracket-${i}`}>
             <mesh position={[bx, -0.02, -0.1]} rotation={[0.7, 0, 0]} castShadow>
               <boxGeometry args={[0.045, 0.3, 0.045]} />
-              <meshStandardMaterial color="#33363a" roughness={0.45} metalness={0.8} />
+              <BuildingMaterial surface="metal" color="#33363a" size={[0.045, 0.3]} roughness={0.45} metalness={0.8} />
             </mesh>
             <mesh position={[bx, 0, 0.125]}>
               <boxGeometry args={[0.05, 0.23, 0.015]} />
-              <meshStandardMaterial color="#33363a" roughness={0.45} metalness={0.8} />
+              <BuildingMaterial surface="metal" color="#33363a" size={[0.05, 0.23]} roughness={0.45} metalness={0.8} />
             </mesh>
           </group>
         ))}
@@ -1600,19 +1448,19 @@ export function GardenHouseScene() {
         >
           <mesh position={[0, 0.42, 0]} castShadow>
             <boxGeometry args={[wallT + 0.04, 0.065, 0.88]} />
-            <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+            <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.82} />
           </mesh>
           <mesh position={[0.01, -0.42, 0]} castShadow>
             <boxGeometry args={[wallT + 0.07, 0.065, 0.92]} />
-            <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+            <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.82} />
           </mesh>
           <mesh position={[0, 0, -0.405]} castShadow>
             <boxGeometry args={[wallT + 0.035, 0.8, 0.065]} />
-            <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+            <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.82} />
           </mesh>
           <mesh position={[0, 0, 0.405]} castShadow>
             <boxGeometry args={[wallT + 0.035, 0.8, 0.065]} />
-            <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+            <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.82} />
           </mesh>
           <WindowSurround width={0.76} height={0.78} color={wallPalette.trim} axis="x" />
           <group ref={refObj} position={[0.02, 0, -0.37]}>
@@ -1633,7 +1481,7 @@ export function GardenHouseScene() {
           ))}
           <mesh position={[-0.16, 0.47, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
             <cylinderGeometry args={[0.012, 0.012, 0.98, 8]} />
-            <meshStandardMaterial color="#6e5a33" roughness={0.36} metalness={0.84} />
+            <BuildingMaterial surface="metal" color="#6e5a33" size={[0.0754, 0.98]} roughness={0.36} metalness={0.84} />
           </mesh>
         </group>
       ))}
@@ -1646,19 +1494,19 @@ export function GardenHouseScene() {
       >
         <mesh position={[0, 0.39, 0]} castShadow>
           <boxGeometry args={[wallT + 0.04, 0.065, 0.8]} />
-          <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+          <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.82} />
         </mesh>
         <mesh position={[-0.01, -0.39, 0]} castShadow>
           <boxGeometry args={[wallT + 0.07, 0.065, 0.84]} />
-          <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+          <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.82} />
         </mesh>
         <mesh position={[0, 0, -0.365]} castShadow>
           <boxGeometry args={[wallT + 0.035, 0.74, 0.065]} />
-          <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+          <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.82} />
         </mesh>
         <mesh position={[0, 0, 0.365]} castShadow>
           <boxGeometry args={[wallT + 0.035, 0.74, 0.065]} />
-          <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+          <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.82} />
         </mesh>
         <WindowSurround width={0.68} height={0.72} color={wallPalette.trim} axis="x" />
         <group ref={westWinRef} position={[-0.02, 0, -0.33]}>
@@ -1679,7 +1527,7 @@ export function GardenHouseScene() {
         ))}
         <mesh position={[0.16, 0.45, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
           <cylinderGeometry args={[0.012, 0.012, 0.92, 8]} />
-          <meshStandardMaterial color="#6e5a33" roughness={0.36} metalness={0.84} />
+          <BuildingMaterial surface="metal" color="#6e5a33" size={[0.0754, 0.92]} roughness={0.36} metalness={0.84} />
         </mesh>
       </group>
 
@@ -1704,16 +1552,7 @@ export function GardenHouseScene() {
               GARDEN_HOUSE_HALF_D * 2 - wallT * 2 - 0.04,
             ]}
           />
-          <meshStandardMaterial
-            color="#7d593c"
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            normalScale={woodNormalScale}
-            roughnessMap={woodTex.roughnessMap}
-            aoMap={woodTex.aoMap}
-            aoMapIntensity={0.45}
-            roughness={0.78}
-          />
+          <BuildingMaterial surface="floorboards" color="#7d593c" size={[4.8, 4.0]} roughness={0.72} />
         </mesh>
         {/* Attic Ladder Hatch Coaming & Return-to-Ground Hatch */}
         <group
@@ -1729,48 +1568,36 @@ export function GardenHouseScene() {
         >
           <mesh position={[0, 0.015, 0]} receiveShadow>
             <boxGeometry args={[0.72, 0.03, 0.62]} />
-            <meshStandardMaterial color="#4b3220" roughness={0.85} />
+            <BuildingMaterial surface="timber" color="#4b3220" size={[0.72, 0.03]} roughness={0.85} />
           </mesh>
           <mesh position={[0, 0.035, 0]}>
             <boxGeometry args={[0.58, 0.02, 0.48]} />
-            <meshStandardMaterial color="#271a12" roughness={0.95} />
+            <BuildingMaterial surface="timber" color="#271a12" size={[0.58, 0.02]} roughness={0.95} />
           </mesh>
         </group>
 
         {/* Cozy Woven Attic Runner Rug */}
         <mesh position={[-0.1, 0.008, 0.25]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
           <planeGeometry args={[2.1, 2.45]} />
-          <meshStandardMaterial
-            color={rugPalette.outer}
-            map={plasterTex.map}
-            normalMap={plasterTex.normalMap}
-            normalScale={plasterNormalScale}
-            roughness={0.92}
-          />
+          <BuildingMaterial surface="rug-pattern" color={rugPalette.outer} repeat={[1, 1]} roughness={0.94} />
         </mesh>
         <mesh position={[-0.1, 0.012, 0.25]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
           <planeGeometry args={[1.72, 2.08]} />
-          <meshStandardMaterial
-            color={rugPalette.inner}
-            map={plasterTex.map}
-            normalMap={plasterTex.normalMap}
-            normalScale={plasterNormalScale}
-            roughness={0.94}
-          />
+          <BuildingMaterial surface="carpet" color={rugPalette.inner} size={[1.72, 2.08]} roughness={0.94} />
         </mesh>
 
         {/* Sparren + Kehlbalken der Dachkonstruktion (instanziert) */}
-        <InstancedBoxes items={atticRafters} surface="wood" tint="#5f4129" roughness={0.84} />
+        <InstancedBoxes items={atticRafters} surface="timber" repeat={[1, 0.25]} tint="#5f4129" roughness={0.84} />
         {/* Timber Attic Knee-Posts & Rafter Framing along West/East eaves */}
         {[-1.55, 0, 1.55].map((rz, idx) => (
           <group key={idx} position={[0, 0, rz]}>
             <mesh position={[-1.56, 0.45, 0]} castShadow>
               <boxGeometry args={[0.09, 0.9, 0.09]} />
-              <meshStandardMaterial color="#583b26" roughness={0.82} />
+              <BuildingMaterial surface="timber" color="#583b26" size={[0.09, 0.9]} roughness={0.82} />
             </mesh>
             <mesh position={[1.56, 0.45, 0]} castShadow>
               <boxGeometry args={[0.09, 0.9, 0.09]} />
-              <meshStandardMaterial color="#583b26" roughness={0.82} />
+              <BuildingMaterial surface="timber" color="#583b26" size={[0.09, 0.9]} roughness={0.82} />
             </mesh>
             <KneeBrace position={[-1.4, 0.82, 0]} rotationZ={0.72} length={0.46} color="#583b26" />
             <KneeBrace position={[1.4, 0.82, 0]} rotationZ={-0.72} length={0.46} color="#583b26" />
@@ -1790,21 +1617,21 @@ export function GardenHouseScene() {
         >
           <mesh position={[0, 0.22, 0]} castShadow receiveShadow>
             <boxGeometry args={[0.68, 0.44, 0.46]} />
-            <meshStandardMaterial color="#67462d" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={woodNormalScale} roughness={0.78} />
+            <BuildingMaterial surface="timber" color="#67462d" size={[0.68, 0.44]} roughness={0.78} />
           </mesh>
           <mesh position={[0, 0.46, 0]} castShadow>
             <boxGeometry args={[0.72, 0.07, 0.49]} />
-            <meshStandardMaterial color="#7a5438" roughness={0.74} />
+            <BuildingMaterial surface="timber" color="#7a5438" size={[0.72, 0.07]} roughness={0.74} />
           </mesh>
           <mesh position={[0, 0.42, 0.24]} castShadow>
             <boxGeometry args={[0.09, 0.08, 0.025]} />
-            <meshStandardMaterial color="#d2a556" roughness={0.28} metalness={0.82} />
+            <BuildingMaterial surface="metal" color="#d2a556" size={[0.09, 0.08]} roughness={0.28} metalness={0.82} />
           </mesh>
           {/* Eisenbänder + seitliche Tragegriffe der Truhe */}
           {[-0.22, 0.22].map((bx, i) => (
             <mesh key={`trunk-strap-${i}`} position={[bx, 0.25, 0]} castShadow>
               <boxGeometry args={[0.055, 0.52, 0.485]} />
-              <meshStandardMaterial color="#3a3d40" roughness={0.44} metalness={0.8} />
+              <BuildingMaterial surface="metal" color="#3a3d40" size={[0.055, 0.52]} roughness={0.44} metalness={0.8} />
             </mesh>
           ))}
           {[-1, 1].map((sd) => (
@@ -1837,7 +1664,7 @@ export function GardenHouseScene() {
         >
           <mesh position={[0, 0.07, 0]} castShadow receiveShadow>
             <cylinderGeometry args={[0.42, 0.45, 0.14, 16]} />
-            <meshStandardMaterial color="#e7dcc9" map={plasterTex.map} normalMap={plasterTex.normalMap} normalScale={plasterNormalScale} roughness={0.94} />
+            <BuildingMaterial surface="boucle" color="#e7dcc9" size={[2.64, 0.14]} roughness={0.95} />
           </mesh>
           {ATTIC_CUSHIONS.map((cushion, i) => (
             <Cushion
@@ -1884,34 +1711,29 @@ export function GardenHouseScene() {
         >
           <mesh position={[0, 0.18, 0]} castShadow receiveShadow>
             <boxGeometry args={[0.42, 0.36, 0.42]} />
-            <meshStandardMaterial color="#6a4931" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={woodNormalScale} roughness={0.82} />
+            <BuildingMaterial surface="timber" color="#6a4931" size={[0.42, 0.36]} roughness={0.82} />
           </mesh>
           <mesh position={[0, 0.41, 0]} castShadow>
             <cylinderGeometry args={[0.14, 0.14, 0.03, 14]} />
-            <meshStandardMaterial color="#2c2522" roughness={0.5} />
+            <BuildingMaterial surface="leather" color="#2c2522" size={[0.88, 0.03]} roughness={0.42} />
           </mesh>
           <mesh position={[0.04, 0.56, -0.05]} rotation={[0.45, 0, -0.25]} castShadow>
             <coneGeometry args={[0.14, 0.24, 14, 1, true]} />
-            <meshStandardMaterial
-              color="#d4aa5a"
-              roughness={0.28}
-              metalness={0.82}
-              side={THREE.DoubleSide}
-            />
+            <BuildingMaterial surface="metal" color="#d4aa5a" size={[0.88, 0.24]} roughness={0.28} metalness={0.82} side={THREE.DoubleSide} />
           </mesh>
           {/* Tragarm des Trichters + Aufziehkurbel */}
           <mesh position={[0.1, 0.48, -0.12]} rotation={[0.3, 0, -0.35]} castShadow>
             <cylinderGeometry args={[0.012, 0.012, 0.3, 8]} />
-            <meshStandardMaterial color="#3a3d40" roughness={0.42} metalness={0.8} />
+            <BuildingMaterial surface="metal" color="#3a3d40" size={[0.0754, 0.3]} roughness={0.42} metalness={0.8} />
           </mesh>
           <group position={[0.23, 0.2, 0.08]} rotation={[0, 0, 0.6]}>
             <mesh rotation={[0, 0, Math.PI / 2]}>
               <cylinderGeometry args={[0.011, 0.011, 0.12, 8]} />
-              <meshStandardMaterial color="#3a3d40" roughness={0.42} metalness={0.8} />
+              <BuildingMaterial surface="metal" color="#3a3d40" size={[0.0691, 0.12]} roughness={0.42} metalness={0.8} />
             </mesh>
             <mesh position={[0.06, -0.05, 0]}>
               <cylinderGeometry args={[0.016, 0.016, 0.09, 8]} />
-              <meshStandardMaterial color="#67462d" roughness={0.8} />
+              <BuildingMaterial surface="timber" color="#67462d" size={[0.101, 0.09]} roughness={0.8} />
             </mesh>
           </group>
         </group>
@@ -1920,11 +1742,11 @@ export function GardenHouseScene() {
         <group position={[-0.22, 0, 1.32]}>
           <mesh position={[0, 0.06, 0]} castShadow>
             <boxGeometry args={[0.26, 0.05, 0.2]} />
-            <meshStandardMaterial color="#875f50" roughness={0.8} />
+            <BuildingMaterial surface="book-cloth" color="#875f50" size={[0.26, 0.2]} roughness={0.8} />
           </mesh>
           <mesh position={[0.01, 0.11, -0.01]} rotation={[0, 0.25, 0]} castShadow>
             <boxGeometry args={[0.22, 0.045, 0.17]} />
-            <meshStandardMaterial color="#5c7a62" roughness={0.8} />
+            <BuildingMaterial surface="book-cloth" color="#5c7a62" size={[0.22, 0.17]} roughness={0.88} />
           </mesh>
           <mesh position={[0.32, 0.14, -0.08]} castShadow>
             <cylinderGeometry args={[0.08, 0.09, 0.22, 8]} />
@@ -1943,7 +1765,7 @@ export function GardenHouseScene() {
             {[-1.25, 1.25].map((px, idx) => (
               <mesh key={`peg-${idx}`} position={[px, 0.92, -0.02]} rotation={[Math.PI / 2, 0, 0]}>
                 <cylinderGeometry args={[0.016, 0.018, 0.06, 6]} />
-                <meshStandardMaterial color="#4b3222" roughness={0.8} />
+                <BuildingMaterial surface="timber" color="#4b3222" size={[0.101, 0.06]} roughness={0.8} />
               </mesh>
             ))}
             {[-1.25, -0.75, -0.25, 0.25, 0.75, 1.25].map((lx, idx) => {
@@ -1968,13 +1790,13 @@ export function GardenHouseScene() {
         {/* Hanging Dried Herb & Flower Bundles mounted on West Rafter Peg Rail */}
         <mesh position={[-1.42, 1.0, 0.14]} castShadow>
           <boxGeometry args={[0.055, 0.055, 1.48]} />
-          <meshStandardMaterial color="#583c26" roughness={0.82} />
+          <BuildingMaterial surface="timber" color="#583c26" size={[1.48, 0.055]} roughness={0.82} />
         </mesh>
         {[-0.45, 0.15, 0.72].map((hx, idx) => (
           <group key={idx} position={[-1.42, 0.88, hx]}>
             <mesh position={[0, 0.11, 0]}>
               <cylinderGeometry args={[0.008, 0.008, 0.08, 6]} />
-              <meshStandardMaterial color="#8d7252" roughness={0.9} />
+              <BuildingMaterial surface="rope" color="#8d7252" size={[0.05, 0.08]} roughness={0.92} />
             </mesh>
             <mesh rotation={[0, 0, 0.1]} castShadow>
               <coneGeometry args={[0.065, 0.22, 7]} />
@@ -2003,12 +1825,12 @@ export function GardenHouseScene() {
         </group>
 
         {/* Punkt 11: Detail-Lage (instanziert je Material) */}
-        <InstancedBoxes items={atticDetailLayout.timber} surface="wood" tint="#e9e2d4" roughness={0.84} />
-        <InstancedBoxes items={atticDetailLayout.textile} surface="plaster" tint="#e9e2d4" roughness={0.94} castShadow={false} />
-        <InstancedBoxes items={atticDetailLayout.ceramic} surface="plaster" tint="#e9e2d4" roughness={0.45} />
-        <InstancedBoxes items={atticDetailLayout.metal} surface="metal" tint="#c9c2b2" roughness={0.45} metalness={0.7} />
-        <InstancedBoxes items={atticDetailLayout.paper} surface="plaster" tint="#e9e2d4" roughness={0.88} castShadow={false} />
-        <InstancedBoxes items={atticDetailLayout.stone} surface="stone" tint="#e9e2d4" roughness={0.92} />
+        <InstancedBoxes items={atticDetailLayout.timber} surface="timber" repeat={[0.5, 0.5]} tint="#e9e2d4" roughness={0.84} />
+        <InstancedBoxes items={atticDetailLayout.textile} surface="twill" repeat={[1, 1]} tint="#e9e2d4" roughness={0.94} castShadow={false} />
+        <InstancedBoxes items={atticDetailLayout.ceramic} surface="ceramic" repeat={[0.5, 0.5]} tint="#e9e2d4" roughness={0.32} />
+        <InstancedBoxes items={atticDetailLayout.metal} surface="metal" repeat={[0.5, 0.5]} tint="#c9c2b2" roughness={0.45} metalness={0.7} />
+        <InstancedBoxes items={atticDetailLayout.paper} surface="paper" repeat={[0.5, 0.5]} tint="#e9e2d4" roughness={0.9} castShadow={false} />
+        <InstancedBoxes items={atticDetailLayout.stone} surface="stone" repeat={[0.5, 0.5]} tint="#e9e2d4" roughness={0.92} />
 
         {/* Gerollte Teppiche unter der Ost-Traufe (auf dem Boden) */}
         {[
@@ -2018,12 +1840,12 @@ export function GardenHouseScene() {
           <group key={i} position={[rx as number, ry as number, rz as number]}>
             <mesh rotation={[Math.PI / 2, 0, 0]} castShadow receiveShadow>
               <cylinderGeometry args={[ry as number, ry as number, 0.85, 12]} />
-              <meshStandardMaterial color={col as string} map={plasterTex.map} normalMap={plasterTex.normalMap} normalScale={plasterNormalScale} roughness={0.94} />
+              <BuildingMaterial surface="carpet" color={col as string} size={[0.8, 0.85]} roughness={0.95} />
             </mesh>
             {[-0.25, 0.25].map((dz, j) => (
               <mesh key={j} position={[0, 0, dz]} rotation={[0, 0, 0]}>
                 <torusGeometry args={[(ry as number) + 0.004, 0.012, 6, 16]} />
-                <meshStandardMaterial color="#6e4f33" roughness={0.85} />
+                <BuildingMaterial surface="timber" color="#6e4f33" roughness={0.85} />
               </mesh>
             ))}
           </group>
@@ -2058,23 +1880,14 @@ export function GardenHouseScene() {
       <group ref={roofGroupRef} position={[0, wallTopY, 0]}>
         {/* Main Extruded Roof Shell */}
         <mesh geometry={roofSpecs.roofGeometry} castShadow receiveShadow>
-          <meshStandardMaterial
-            color="#5f412e"
-            map={shingleTex.map}
-            normalMap={shingleTex.normalMap}
-            normalScale={shingleNormalScale}
-            roughnessMap={shingleTex.roughnessMap}
-            aoMap={shingleTex.aoMap}
-            aoMapIntensity={0.45}
-            roughness={0.78}
-          />
+          <BuildingMaterial surface="roof-tile" color="#8a5f47" worldUv roughness={0.86} />
         </mesh>
 
         {/* Ziegelreihen + Firstziegel (instanziert) über der Dachschale */}
-        <InstancedBoxes items={roofTiles.tiles} surface="shingle" tint="#e9e2d4" roughness={0.84} useMap={false} />
+        <InstancedBoxes items={roofTiles.tiles} surface="terracotta" repeat={[0.5, 0.5]} tint="#e9e2d4" roughness={0.86} useMap={false} />
         <InstancedRidgeTiles items={roofTiles.ridge} />
         {/* Sparrenköpfe an der Traufe */}
-        <InstancedBoxes items={rafterTails} surface="wood" tint="#4f3624" roughness={0.84} />
+        <InstancedBoxes items={rafterTails} surface="timber" repeat={[0.5, 0.25]} tint="#4f3624" roughness={0.84} />
         {/* Regenrinnen beidseitig mit Rinnenhaltern */}
         {[-1, 1].map((sd) => (
           <group key={`gutter-${sd}`}>
@@ -2084,12 +1897,12 @@ export function GardenHouseScene() {
               castShadow
             >
               <cylinderGeometry args={[0.055, 0.055, roofSpecs.roofLengthZ - 0.06, 12, 1, true]} />
-              <meshStandardMaterial color="#4a4d4a" roughness={0.42} metalness={0.72} side={THREE.DoubleSide} envMapIntensity={0.8} />
+              <BuildingMaterial surface="metal" color="#4a4d4a" size={[4.8, 0.35]} roughness={0.46} metalness={0.72} side={THREE.DoubleSide} />
             </mesh>
             {[-1.9, -0.95, 0, 0.95, 1.9].map((gz, i) => (
               <mesh key={i} position={[sd * (roofSpecs.eaveX + 0.02), roofSpecs.eaveUnderY + 0.01, gz]} rotation={[0, 0, sd * 0.5]}>
                 <boxGeometry args={[0.16, 0.02, 0.03]} />
-                <meshStandardMaterial color="#3a3d40" roughness={0.45} metalness={0.78} />
+                <BuildingMaterial surface="metal" color="#3a3d40" size={[0.16, 0.02]} roughness={0.45} metalness={0.78} />
               </mesh>
             ))}
           </group>
@@ -2097,13 +1910,7 @@ export function GardenHouseScene() {
 
         {/* Warm Timber Interior Roof Ceiling Lining */}
         <mesh geometry={roofSpecs.innerCeilingGeometry} receiveShadow>
-          <meshStandardMaterial
-            color="#7d593e"
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            normalScale={woodNormalScale}
-            roughness={0.84}
-          />
+          <BuildingMaterial surface="floorboards" color="#7d593e" worldUv roughness={0.8} />
         </mesh>
 
         {/* West & East Eave Fascia Trim closing the overhanging roof edge cleanly */}
@@ -2112,14 +1919,14 @@ export function GardenHouseScene() {
           castShadow
         >
           <boxGeometry args={[0.055, 0.14, roofSpecs.roofLengthZ + 0.02]} />
-          <meshStandardMaterial color="#4a3121" roughness={0.78} />
+          <BuildingMaterial surface="timber" color="#4a3121" size={[4.8, 0.14]} roughness={0.78} />
         </mesh>
         <mesh
           position={[roofSpecs.eaveX - 0.02, (roofSpecs.eaveUnderY + roofSpecs.eaveTopY) / 2, 0]}
           castShadow
         >
           <boxGeometry args={[0.055, 0.14, roofSpecs.roofLengthZ + 0.02]} />
-          <meshStandardMaterial color="#4a3121" roughness={0.78} />
+          <BuildingMaterial surface="timber" color="#4a3121" size={[4.8, 0.14]} roughness={0.78} />
         </mesh>
 
         {/* North & South Solid Gable Walls (flush with perimeter walls, sealed to roof) */}
@@ -2129,29 +1936,14 @@ export function GardenHouseScene() {
           castShadow
           receiveShadow
         >
-          <meshStandardMaterial
-            color={wallPalette.exterior}
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            normalScale={woodNormalScale}
-            roughnessMap={woodTex.roughnessMap}
-            aoMap={woodTex.aoMap}
-            aoMapIntensity={0.45}
-            roughness={0.82}
-          />
+          <BuildingMaterial surface="siding" color={wallPalette.exterior} worldUv roughness={0.82} />
         </mesh>
         <mesh
           geometry={roofSpecs.interiorGableGeometry}
           position={[0, 0, -wallZ + wallT / 2 + 0.008]}
           receiveShadow
         >
-          <meshStandardMaterial
-            color={wallPalette.interiorPanel}
-            map={plasterTex.map}
-            normalMap={plasterTex.normalMap}
-            normalScale={plasterNormalScale}
-            roughness={0.88}
-          />
+          <BuildingMaterial surface="wallpaper" color={wallPalette.interiorPanel} worldUv roughness={0.9} />
         </mesh>
         <mesh
           geometry={roofSpecs.gableGeometry}
@@ -2159,39 +1951,24 @@ export function GardenHouseScene() {
           castShadow
           receiveShadow
         >
-          <meshStandardMaterial
-            color={wallPalette.exterior}
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            normalScale={woodNormalScale}
-            roughnessMap={woodTex.roughnessMap}
-            aoMap={woodTex.aoMap}
-            aoMapIntensity={0.45}
-            roughness={0.82}
-          />
+          <BuildingMaterial surface="siding" color={wallPalette.exterior} worldUv roughness={0.82} />
         </mesh>
         <mesh
           geometry={roofSpecs.interiorGableGeometry}
           position={[0, 0, wallZ - wallT / 2 - 0.008]}
           receiveShadow
         >
-          <meshStandardMaterial
-            color={wallPalette.interiorPanel}
-            map={plasterTex.map}
-            normalMap={plasterTex.normalMap}
-            normalScale={plasterNormalScale}
-            roughness={0.88}
-          />
+          <BuildingMaterial surface="wallpaper" color={wallPalette.interiorPanel} worldUv roughness={0.9} />
         </mesh>
 
         {/* Horizontal Timber Tie-Beam Trim along North & South Gable Base */}
         <mesh position={[0, 0, -wallZ]} castShadow receiveShadow>
           <boxGeometry args={[GARDEN_HOUSE_HALF_W * 2 + 0.04, 0.08, wallT + 0.035]} />
-          <meshStandardMaterial color="#5b3e28" roughness={0.82} />
+          <BuildingMaterial surface="timber" color="#5b3e28" size={[5.14, 0.08]} roughness={0.8} />
         </mesh>
         <mesh position={[0, 0, wallZ]} castShadow receiveShadow>
           <boxGeometry args={[GARDEN_HOUSE_HALF_W * 2 + 0.04, 0.08, wallT + 0.035]} />
-          <meshStandardMaterial color="#5b3e28" roughness={0.82} />
+          <BuildingMaterial surface="timber" color="#5b3e28" size={[5.14, 0.08]} roughness={0.8} />
         </mesh>
 
         {/* Round Cozy Attic Gable Windows recessed cleanly inside the Gable Cutout */}
@@ -2199,33 +1976,24 @@ export function GardenHouseScene() {
           <group key={idx} position={[0, 0.82, gz]}>
             <mesh position={[0, 0, wallT / 2 + 0.005]}>
               <torusGeometry args={[0.245, 0.034, 10, 24]} />
-              <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+              <BuildingMaterial surface="timber" color={wallPalette.trim} size={[1.54, 0.068]} roughness={0.82} />
             </mesh>
             <mesh position={[0, 0, -wallT / 2 - 0.005]}>
               <torusGeometry args={[0.245, 0.034, 10, 24]} />
-              <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+              <BuildingMaterial surface="timber" color={wallPalette.trim} size={[1.54, 0.068]} roughness={0.82} />
             </mesh>
             {/* Crossed wooden window mullions */}
             <mesh>
               <boxGeometry args={[0.45, 0.025, 0.035]} />
-              <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+              <BuildingMaterial surface="timber" color={wallPalette.trim} size={[0.45, 0.025]} roughness={0.82} />
             </mesh>
             <mesh>
               <boxGeometry args={[0.025, 0.45, 0.035]} />
-              <meshStandardMaterial color={wallPalette.trim} roughness={0.82} />
+              <BuildingMaterial surface="timber" color={wallPalette.trim} size={[0.025, 0.45]} roughness={0.82} />
             </mesh>
             <mesh rotation={[Math.PI / 2, 0, 0]}>
               <cylinderGeometry args={[0.228, 0.228, 0.022, 18]} />
-              <meshPhysicalMaterial
-                color="#fbebc3"
-                emissive={lightPalette.emissive}
-                emissiveIntensity={0.65}
-                roughness={0.08}
-                clearcoat={1}
-                envMapIntensity={1.5}
-                transparent
-                opacity={0.78}
-              />
+              <GlassMaterial variant="gableWarm" emissive={lightPalette.emissive} emissiveIntensity={0.55} />
             </mesh>
           </group>
         ))}
@@ -2240,7 +2008,7 @@ export function GardenHouseScene() {
               castShadow
               receiveShadow
             >
-              <meshStandardMaterial color="#4a3121" roughness={0.78} />
+              <BuildingMaterial surface="timber" color="#4a3121" worldUv roughness={0.78} />
             </mesh>
           ),
         )}
@@ -2251,12 +2019,12 @@ export function GardenHouseScene() {
             {[-0.58, 0.58].map((px, i) => (
               <mesh key={i} position={[px, 0.72, 0]} castShadow>
                 <boxGeometry args={[0.09, 1.44, 0.06]} />
-                <meshStandardMaterial color={wallPalette.trim} map={woodTex.map} normalMap={woodTex.normalMap} normalScale={woodNormalScale} roughness={0.82} />
+                <BuildingMaterial surface="timber" color={wallPalette.trim} size={[0.09, 1.44]} roughness={0.82} />
               </mesh>
             ))}
             <mesh position={[0, 1.32, 0]} castShadow>
               <boxGeometry args={[1.3, 0.09, 0.06]} />
-              <meshStandardMaterial color={wallPalette.trim} map={woodTex.map} roughness={0.82} />
+              <BuildingMaterial surface="timber" color={wallPalette.trim} size={[1.3, 0.09]} roughness={0.82} />
             </mesh>
             {[-1, 1].map((sd) => (
               <KneeBrace key={sd} position={[sd * 0.34, 1.12, 0]} rotationZ={sd * 0.72} length={0.52} color={wallPalette.trim} />
@@ -2268,11 +2036,11 @@ export function GardenHouseScene() {
           <group key={`finial-${sz}`} position={[0, roofSpecs.peakTopY + 0.1, sz * (roofSpecs.roofLengthZ / 2 - 0.02)]}>
             <mesh castShadow>
               <sphereGeometry args={[0.055, 12, 9]} />
-              <meshStandardMaterial color="#4a3121" map={woodTex.map} roughness={0.78} />
+              <BuildingMaterial surface="timber" color="#4a3121" size={[0.11, 0.11]} roughness={0.78} />
             </mesh>
             <mesh position={[0, 0.11, 0]} castShadow>
               <coneGeometry args={[0.04, 0.16, 10]} />
-              <meshStandardMaterial color="#4a3121" map={woodTex.map} roughness={0.78} />
+              <BuildingMaterial surface="timber" color="#4a3121" size={[0.251, 0.16]} roughness={0.78} />
             </mesh>
           </group>
         ))}
@@ -2280,7 +2048,7 @@ export function GardenHouseScene() {
         {/* Ridge Beam */}
         <mesh position={[0, roofSpecs.peakTopY + 0.015, 0]} castShadow>
           <boxGeometry args={[0.16, 0.12, roofSpecs.roofLengthZ + 0.05]} />
-          <meshStandardMaterial color="#472f20" roughness={0.76} />
+          <BuildingMaterial surface="timber" color="#472f20" size={[4.87, 0.12]} roughness={0.76} />
         </mesh>
 
         {/* Grounded Stone Chimney with Roof Flashing Collar & Flue Cap */}
@@ -2288,56 +2056,36 @@ export function GardenHouseScene() {
           {/* Continuous chimney shaft seated cleanly onto attic floor */}
           <mesh position={[0, 1.15, 0]} castShadow receiveShadow>
             <boxGeometry args={[0.46, 2.74, 0.46]} />
-            <meshStandardMaterial
-              color="#7d7970"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
-              normalScale={stoneNormalScale}
-              roughnessMap={stoneTex.roughnessMap}
-              aoMap={stoneTex.aoMap}
-              aoMapIntensity={0.45}
-              roughness={0.92}
-            />
+            <BuildingMaterial surface="brick" color="#9a6a58" size={[0.46, 2.74]} roughness={0.92} />
           </mesh>
           {/* Sloped slate roof flashing collar sealing roof-to-chimney junction */}
           <mesh position={[0, 1.72, 0]} rotation={[0, 0, 0.66]} castShadow>
             <boxGeometry args={[0.68, 0.1, 0.56]} />
-            <meshStandardMaterial color="#585550" roughness={0.86} />
+            <BuildingMaterial surface="slate" color="#585550" size={[0.68, 0.1]} roughness={0.82} />
           </mesh>
           {/* Stone chimney crown */}
           <mesh position={[0, 2.54, 0]} castShadow>
             <boxGeometry args={[0.56, 0.09, 0.56]} />
-            <meshStandardMaterial
-              color="#6b675f"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
-              normalScale={stoneNormalScale}
-              roughness={0.9}
-            />
+            <BuildingMaterial surface="limestone" color="#6b675f" size={[0.56, 0.09]} roughness={0.88} />
           </mesh>
           {/* Terracotta chimney pot */}
           <mesh position={[0, 2.66, 0]} castShadow>
             <cylinderGeometry args={[0.11, 0.13, 0.18, 12]} />
-            <meshStandardMaterial
-              color="#a66246"
-              normalMap={plasterTex.normalMap}
-              normalScale={plasterNormalScale}
-              roughness={0.82}
-            />
+            <BuildingMaterial surface="terracotta" color="#a66246" size={[0.691, 0.18]} roughness={0.84} />
           </mesh>
           {/* Topfrand, Rußband, Steinlagen-Gesimse und Moos an der Nordseite */}
           <mesh position={[0, 2.755, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
             <torusGeometry args={[0.115, 0.022, 8, 18]} />
-            <meshStandardMaterial color="#96573d" roughness={0.82} />
+            <BuildingMaterial surface="terracotta" color="#96573d" size={[0.723, 0.044]} roughness={0.84} />
           </mesh>
           <mesh position={[0, 2.44, 0]}>
             <boxGeometry args={[0.475, 0.1, 0.475]} />
-            <meshStandardMaterial color="#4c463f" roughness={0.95} />
+            <BuildingMaterial surface="brick" color="#4c463f" size={[0.475, 0.1]} roughness={0.96} />
           </mesh>
           {[1.95, 2.2].map((cy, i) => (
             <mesh key={`chimney-course-${i}`} position={[0, cy, 0]} castShadow>
               <boxGeometry args={[0.5, 0.045, 0.5]} />
-              <meshStandardMaterial color="#6b675f" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={stoneNormalScale} roughness={0.9} />
+              <BuildingMaterial surface="limestone" color="#6b675f" size={[0.5, 0.045]} roughness={0.88} />
             </mesh>
           ))}
           <mesh position={[0.08, 2.05, -0.245]} scale={[1, 1.6, 0.35]}>
@@ -2352,25 +2100,25 @@ export function GardenHouseScene() {
         <group key={`downspout-${sd}`} position={[sd * (GARDEN_HOUSE_HALF_W + 0.34), 0, GARDEN_HOUSE_HALF_D - 0.28]}>
           <mesh position={[0, 1.28, 0]} castShadow>
             <cylinderGeometry args={[0.04, 0.04, 2.62, 10]} />
-            <meshStandardMaterial color="#4a4d4a" roughness={0.42} metalness={0.72} envMapIntensity={0.8} />
+            <BuildingMaterial surface="metal" color="#4a4d4a" size={[0.251, 2.62]} roughness={0.42} metalness={0.72} />
           </mesh>
           <mesh position={[-sd * 0.05, 2.62, 0]} rotation={[0, 0, sd * 0.7]} castShadow>
             <cylinderGeometry args={[0.04, 0.04, 0.22, 10]} />
-            <meshStandardMaterial color="#4a4d4a" roughness={0.42} metalness={0.72} />
+            <BuildingMaterial surface="metal" color="#4a4d4a" size={[0.251, 0.22]} roughness={0.42} metalness={0.72} />
           </mesh>
           {[0.55, 1.45, 2.3].map((cy, i) => (
             <mesh key={i} position={[0, cy, 0]} rotation={[Math.PI / 2, 0, 0]}>
               <torusGeometry args={[0.046, 0.01, 6, 14]} />
-              <meshStandardMaterial color="#33363a" roughness={0.45} metalness={0.78} />
+              <BuildingMaterial surface="metal" color="#33363a" size={[0.289, 0.02]} roughness={0.45} metalness={0.78} />
             </mesh>
           ))}
           <mesh position={[0, 0.02, 0.08]} rotation={[0.5, 0, 0]} castShadow>
             <cylinderGeometry args={[0.04, 0.045, 0.22, 10]} />
-            <meshStandardMaterial color="#4a4d4a" roughness={0.42} metalness={0.72} />
+            <BuildingMaterial surface="metal" color="#4a4d4a" size={[0.251, 0.22]} roughness={0.42} metalness={0.72} />
           </mesh>
           <mesh position={[0, -0.08, 0.22]} receiveShadow castShadow>
             <cylinderGeometry args={[0.24, 0.3, 0.12, 12]} />
-            <meshStandardMaterial color="#8f8b81" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={stoneNormalScale} roughness={0.92} />
+            <BuildingMaterial surface="stone-flags" color="#8f8b81" size={[1.51, 0.12]} roughness={0.9} />
           </mesh>
         </group>
       ))}

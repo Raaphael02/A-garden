@@ -7,6 +7,7 @@ import { useGameStore } from '../../state/useGameStore';
 import type { AreaId } from '../../storage/saveSchema';
 import { getAreaHeight } from '../terrainMath';
 import { createBrilliantCrystalGeometry } from '../organicGeometries';
+import { CrystalMaterial, PropMaterial } from './PropMaterials';
 
 export interface BotanicalGatherSpot {
   id: string;
@@ -185,7 +186,7 @@ function GatherSpotMesh({ spot }: { spot: BotanicalGatherSpot }) {
       {/* Woven coaster / wooden tray base */}
       <mesh position={[0, 0.025, 0]} castShadow receiveShadow>
         <cylinderGeometry args={[0.19, 0.21, 0.05, 14]} />
-        <meshStandardMaterial color="#8c6443" roughness={0.86} />
+        <PropMaterial surface="wicker" color="#8c6443" roughness={0.88} cylinderM={{ radius: 0.2, height: 0.06 }} />
       </mesh>
 
       {spot.resourceId === 'meadow-honey' && (
@@ -194,14 +195,18 @@ function GatherSpotMesh({ spot }: { spot: BotanicalGatherSpot }) {
             <cylinderGeometry args={[0.075, 0.085, 0.14, 12]} />
             <meshPhysicalMaterial
               color="#eab044"
-              roughness={0.22}
+              roughness={0.14}
               transmission={0.35}
               thickness={0.1}
+              ior={1.5}
+              clearcoat={0.8}
+              clearcoatRoughness={0.15}
+              envMapIntensity={1.4}
             />
           </mesh>
           <mesh position={[0, 0.155, 0]} castShadow>
             <cylinderGeometry args={[0.068, 0.072, 0.03, 12]} />
-            <meshStandardMaterial color="#704a2d" roughness={0.75} />
+            <PropMaterial surface="wood-dark" color="#704a2d" roughness={0.75} cylinderM={{ radius: 0.07, height: 0.04 }} />
           </mesh>
         </group>
       )}
@@ -210,11 +215,11 @@ function GatherSpotMesh({ spot }: { spot: BotanicalGatherSpot }) {
         <group position={[0, 0.05, 0]}>
           <mesh position={[-0.03, 0.045, 0.01]} rotation={[0.05, 0.3, Math.PI / 2]} castShadow>
             <cylinderGeometry args={[0.025, 0.025, 0.16, 10]} />
-            <meshStandardMaterial color="#efe3c8" roughness={0.82} />
+            <PropMaterial surface="parchment" color="#efe3c8" roughness={0.82} cylinderM={{ radius: 0.025, height: 0.16 }} />
           </mesh>
           <mesh position={[0.04, 0.06, -0.03]} castShadow>
             <cylinderGeometry args={[0.05, 0.055, 0.09, 10]} />
-            <meshStandardMaterial color="#a67c52" roughness={0.78} />
+            <PropMaterial surface="wicker" color="#a67c52" roughness={0.82} cylinderM={{ radius: 0.055, height: 0.09 }} />
           </mesh>
         </group>
       )}
@@ -223,15 +228,18 @@ function GatherSpotMesh({ spot }: { spot: BotanicalGatherSpot }) {
         <group position={[0, 0.05, 0]}>
           <mesh position={[0, 0.04, 0]} castShadow>
             <cylinderGeometry args={[0.11, 0.07, 0.07, 12]} />
-            <meshStandardMaterial color="#5c7056" roughness={0.68} />
+            <PropMaterial surface="ceramic" color="#5c7056" roughness={0.5} cylinderM={{ radius: 0.1, height: 0.08 }} />
           </mesh>
           <mesh position={[0, 0.065, 0]}>
             <sphereGeometry args={[0.055, 10, 8]} />
-            <meshStandardMaterial
+            <PropMaterial
+              surface="ceramic"
               color={spot.swatchColor}
-              roughness={0.45}
+              roughness={0.4}
               emissive={spot.swatchColor}
               emissiveIntensity={0.18}
+              glowKind="bioluminescent"
+              sizeM={[0.12, 0.12]}
             />
           </mesh>
         </group>
@@ -239,13 +247,7 @@ function GatherSpotMesh({ spot }: { spot: BotanicalGatherSpot }) {
 
       {/* Gentle glowing pickup crystal mote when ready */}
       <mesh ref={beaconRef} position={[0, 0.24, 0]} geometry={beaconGeo}>
-        <meshPhysicalMaterial
-          color={spot.swatchColor}
-          emissive={spot.swatchColor}
-          emissiveIntensity={1.15}
-          roughness={0.14}
-          clearcoat={0.9}
-        />
+        <CrystalMaterial color={spot.swatchColor} glow={0.5} />
       </mesh>
     </group>
   );
