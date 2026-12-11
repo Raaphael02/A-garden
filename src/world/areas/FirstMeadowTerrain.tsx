@@ -11,6 +11,7 @@ import {
 } from '../placementValidation';
 import { getProceduralTextureSet } from '../proceduralTextures';
 import {
+  buildTerrainShaderChunks,
   getAreaGroundProfile,
   groundTextureRepeat,
 } from '../areaGroundProfile';
@@ -109,70 +110,23 @@ export function FirstMeadowTerrain({
       metalness: 0.0,
     });
 
+    // Weltprofil-Shader (areaGroundProfile): Akzentfarben, Hang- und
+    // Nässe-Verhalten, Anti-Kachel-Detail je Welt statt globaler
+    // Konstanten für alle 9 Welten.
+    const chunks = buildTerrainShaderChunks(groundProfile);
     mat.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-           varying vec3 vTerrainWorldPos;`,
-        )
-        .replace(
-          '#include <worldpos_vertex>',
-          `#include <worldpos_vertex>
-           vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
-        );
-
+        .replace('#include <common>', chunks.vertexCommon)
+        .replace('#include <worldpos_vertex>', chunks.vertexWorldPos);
       shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', chunks.fragmentCommon)
+        .replace('#include <color_fragment>', chunks.fragmentColor)
         .replace(
-          '#include <common>',
-          `#include <common>
-           varying vec3 vTerrainWorldPos;
-           float tNoise(vec2 p) {
-             return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-           }
-           float tSmoothNoise(vec2 p) {
-             vec2 i = floor(p);
-             vec2 f = fract(p);
-             f = f * f * (3.0 - 2.0 * f);
-             float a = tNoise(i);
-             float b = tNoise(i + vec2(1.0, 0.0));
-             float c = tNoise(i + vec2(0.0, 1.0));
-             float d = tNoise(i + vec2(1.0, 1.0));
-             return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-           }
-           float tFbm(vec2 p) {
-             float v = 0.0;
-             float a = 0.5;
-             for (int k = 0; k < 3; k++) {
-               v += a * tSmoothNoise(p);
-               p *= 2.07;
-               a *= 0.5;
-             }
-             return v;
-           }`,
-        )
-        .replace(
-          '#include <color_fragment>',
-          `#include <color_fragment>
-           vec2 wp = vTerrainWorldPos.xz;
-           float macroPatch = tFbm(wp * 0.19);
-           float mossNoise = tFbm(wp * 0.62 + vec2(13.7, -8.2));
-           float bladeDetail = tSmoothNoise(wp * 3.8 + vec2(macroPatch * 2.0));
-           float dampHollow = smoothstep(0.08, -0.24, vTerrainWorldPos.y);
-           // Lush moss pockets in shaded/lower hollows and natural grass variation
-           float mossMask = clamp((mossNoise - 0.54) * 2.1 + dampHollow * 0.45, 0.0, 0.65);
-           vec3 mossTint = vec3(0.46, 0.64, 0.41);
-           vec3 sunlitClover = vec3(0.76, 0.88, 0.54);
-           vec3 loamFlecks = vec3(0.62, 0.54, 0.42);
-           diffuseColor.rgb *= mix(0.88, 1.12, macroPatch * 0.65 + bladeDetail * 0.35);
-           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * mossTint * 1.38, mossMask * 0.62 * ${groundProfile.mossAccent.toFixed(2)});
-           float cloverMask = smoothstep(0.66, 0.86, tSmoothNoise(wp * 0.44 + vec2(-5.1, 9.3)));
-           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * sunlitClover * 1.16, cloverMask * 0.35 * ${groundProfile.cloverAccent.toFixed(2)});
-           float earthMask = smoothstep(0.76, 0.94, tSmoothNoise(wp * 0.92 + vec2(4.4, 2.2))) * (1.0 - dampHollow * 0.5);
-           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * loamFlecks * 1.24, earthMask * 0.38 * ${groundProfile.earthAccent.toFixed(2)});`,
+          '#include <roughnessmap_fragment>',
+          chunks.fragmentRoughness,
         );
     };
-    mat.customProgramCacheKey = () => `garden-terrain-micro-v2-${currentArea}`;
+    mat.customProgramCacheKey = () => `garden-terrain-micro-v3-${currentArea}`;
     return mat;
   }, [groundTex, normalScale, groundProfile, currentArea]);
 

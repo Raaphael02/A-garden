@@ -6,6 +6,12 @@ import {
   createRockGeometry,
   type RockGeometryOptions,
 } from './rockGeometries';
+import {
+  applyBoxProjectedUvs,
+  BARK_TILE_METERS,
+  FOLIAGE_TILE_METERS,
+  MOSS_TILE_METERS,
+} from './vegetationMaterials';
 
 function ensureNonIndexedUniform(geo: THREE.BufferGeometry): THREE.BufferGeometry {
   const nonIndexed = geo.index ? geo.toNonIndexed() : geo;
@@ -231,6 +237,16 @@ export function createTaperedBranchGeometry(
   );
   const pos = geom.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
+  // Weltmaß-UVs für Rinde: TubeGeometry liefert u längs und v um den
+  // Umfang – die Rindentextur (Furchen variieren mit u, Höhe ist v)
+  // erschien damit als Ringe um den Stamm statt Längsfurchen.
+  // Jetzt: u = Bogenlänge um den Umfang, v = Bogenlänge entlang der
+  // Kurve, beides in Metern pro Texturkachel. Stamm, Ast, Zweig und
+  // Wurzel teilen so dieselbe Texeldichte; die Naht-Duplikate bei
+  // j = radialSegments bekommen u = voller Umfang (Wrap), damit die
+  // letzte Quad-Spalte nicht über die ganze Textur interpoliert.
+  const uvs = new Float32Array(pos.count * 2);
+  const curveLength = curve.getLength();
   const ringStride = radialSegments + 1;
   const center = new THREE.Vector3();
   const tangent = new THREE.Vector3();
@@ -289,10 +305,14 @@ export function createTaperedBranchGeometry(
       colors[idx * 3] = shade * (1 - moss * 0.42);
       colors[idx * 3 + 1] = shade * (1 - moss * 0.08);
       colors[idx * 3 + 2] = shade * (1 - moss * 0.38);
+      uvs[idx * 2] =
+        ((j / radialSegments) * 2 * Math.PI * radius) / BARK_TILE_METERS;
+      uvs[idx * 2 + 1] = (t * curveLength) / BARK_TILE_METERS;
     }
   }
 
   geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   smoothVertexNormals(geom);
   geom.computeBoundingSphere();
   return geom;
@@ -333,7 +353,9 @@ export function createLeafBladeGeometry(
         baseShade * vein * (1 + t * 0.09),
         baseShade * vein * (1 - t * 0.1),
       );
-      uvs.push(c * 0.5 + 0.5, t);
+      // UV in Metern pro Kachel statt 0..1 über das Blatt: die
+      // Ader-Normalmap behält so auf jedem Blatt dieselbe Dichte.
+      uvs.push((c * halfWidth) / FOLIAGE_TILE_METERS, z / FOLIAGE_TILE_METERS);
     }
     if (r < rows - 1) {
       const a = r * 3;
@@ -566,6 +588,9 @@ export function createMossCushionGeometry(seed = 1): THREE.BufferGeometry {
     colors[i * 3 + 2] = shade * 0.9;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  // Icosahedron-UVs klemmen an den Polen; Box-Projektion in
+  // Weltmaß gibt gleichmäßige Moos-Texeldichte.
+  applyBoxProjectedUvs(geo, MOSS_TILE_METERS, seed);
   smoothVertexNormals(geo);
   geo.computeBoundingSphere();
   return geo;
@@ -645,6 +670,7 @@ export function createShrubAccentClusterGeometry(
   const merged = mergeGeometries(normalized, false);
   parts.forEach((part) => part.dispose());
   normalized.forEach((part) => part.dispose());
+  applyBoxProjectedUvs(merged, FOLIAGE_TILE_METERS, seed);
   merged.computeBoundingSphere();
   return merged;
 }
@@ -950,6 +976,10 @@ export function createSculptedTreeCrownGeometry(
 
   const merged = mergeGeometries(parts, false);
   parts.forEach((p) => p.dispose());
+  // Box-Projektion erst nach allen Cluster-Transforms: UVs in
+  // lokalen Metern, keine Pol-Klemmung der Icosahedron-UVs und
+  // gleiche Blatt-Texeldichte in Kern und Außen-Clustern.
+  applyBoxProjectedUvs(merged, FOLIAGE_TILE_METERS, seed);
   smoothVertexNormals(merged);
   merged.computeBoundingSphere();
   return merged;
@@ -966,6 +996,7 @@ export function createOrganicFoliageLobeGeometry(
   const geo = new THREE.IcosahedronGeometry(radius, clampDetail(detail));
   const rand = vegetationRandom(seed * 3.7);
   sculptFoliageLobe(geo, seed, 0.72, rand());
+  applyBoxProjectedUvs(geo, FOLIAGE_TILE_METERS, seed);
   smoothVertexNormals(geo);
   geo.computeBoundingSphere();
   return geo;
@@ -1043,6 +1074,7 @@ export function createOrganicShrubGeometry(
 
   const merged = mergeGeometries(parts, false);
   parts.forEach((p) => p.dispose());
+  applyBoxProjectedUvs(merged, FOLIAGE_TILE_METERS, seed);
   smoothVertexNormals(merged);
   merged.computeBoundingSphere();
   return merged;
@@ -1100,6 +1132,12 @@ export function createOrganicGrassClusterGeometry(
       colors[i * 3 + 2] = temp.b * ridgeLight;
     }
     geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    // UV von 0..1 (ganze Textur auf 4-cm-Halm = Matsch) auf
+    // Weltmaß: der Halm tastet nur einen kleinen Texturausschnitt ab.
+    const guv = geom.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < guv.count; i++) {
+      guv.setXY(i, (guv.getX(i) * w) / FOLIAGE_TILE_METERS, (guv.getY(i) * h) / FOLIAGE_TILE_METERS);
+    }
     geom.rotateY(angle);
     geom.translate(Math.cos(angle) * dist, 0, Math.sin(angle) * dist);
     geom.computeVertexNormals();
@@ -1162,6 +1200,10 @@ export function createOrganicFernGeometry(
       colors[i * 3 + 2] = tmp.b * ribLight;
     }
     g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const fuv = g.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < fuv.count; i++) {
+      fuv.setXY(i, (fuv.getX(i) * width) / FOLIAGE_TILE_METERS, (fuv.getY(i) * len) / FOLIAGE_TILE_METERS);
+    }
     g.rotateY(ang);
     g.computeVertexNormals();
     fronds.push(g);
@@ -1343,6 +1385,7 @@ export function createOrganicMushroomGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.0, 0.14),
   ];
   const geo = new THREE.LatheGeometry(profile, 14);
+  applyBoxProjectedUvs(geo, MOSS_TILE_METERS, 1);
   geo.computeVertexNormals();
   geo.computeBoundingSphere();
   return geo;
@@ -1487,7 +1530,9 @@ export function createMeadowMushroomStemGeometry(
   gills.translate(lean, 0, lean * 0.35);
   parts.push(gills);
 
-  return mergePaintedParts(parts);
+  const merged = mergePaintedParts(parts);
+  applyBoxProjectedUvs(merged, 0.3, seed);
+  return merged;
 }
 
 /**
@@ -1560,7 +1605,9 @@ export function createMeadowMushroomCapGeometry(
     parts.push(spot);
   }
   parts.forEach((part) => part.translate(lean, 0, lean * 0.35));
-  return mergePaintedParts(parts);
+  const merged = mergePaintedParts(parts);
+  applyBoxProjectedUvs(merged, MOSS_TILE_METERS, seed);
+  return merged;
 }
 
 /**
@@ -1934,7 +1981,9 @@ export function createMeadowFlowerClusterGeometry(
     center.translate(bx, by + petalLen * 0.08, bz);
     parts.push(center);
   }
-  return mergePaintedParts(parts);
+  const merged = mergePaintedParts(parts);
+  applyBoxProjectedUvs(merged, FOLIAGE_TILE_METERS, seed);
+  return merged;
 }
 
 /**

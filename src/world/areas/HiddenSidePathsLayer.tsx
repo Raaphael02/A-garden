@@ -16,12 +16,12 @@ import {
   createSculptedTreeTrunkGeometry,
 } from '../organicGeometries';
 import { getProceduralTextureSet } from '../proceduralTextures';
+import { sharedBarkMaterial, sharedCanopyMaterial } from '../vegetationMaterials';
 import { rockKindForArea } from '../rockGeometries';
 import { getAreaHeight } from '../terrainMath';
 
 const STONE_N = new THREE.Vector2(0.7, 0.7);
 const FOLIAGE_N = new THREE.Vector2(0.45, 0.45);
-const BARK_N = new THREE.Vector2(0.75, 0.75);
 
 /**
  * Sichtbares Band entlang der Pfad-Polylinie aus der gemeinsamen Spec
@@ -38,8 +38,10 @@ function createPathRibbonGeometry(spec: HiddenSidePathSpec): THREE.BufferGeometr
   const colAlphas = [0.0, 0.55, 0.85, 0.55, 0.0];
   const positions: number[] = [];
   const colors: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
   const base = new THREE.Color(spec.palette.path);
+  const length = curve.getLength();
   const up = new THREE.Vector3(0, 1, 0);
   const tangent = new THREE.Vector3();
   const side = new THREE.Vector3();
@@ -55,6 +57,8 @@ function createPathRibbonGeometry(spec: HiddenSidePathSpec): THREE.BufferGeometr
       const wz = p.z + side.z * lateral;
       positions.push(wx, getAreaHeight(spec.areaId, wx, wz) + 0.018, wz);
       colors.push(base.r, base.g, base.b, colAlphas[k]);
+      // Weltmeter-UV (Kies-Kachel 0,85 m), vorher gar keine Textur.
+      uvs.push(lateral / 0.85, (t * length) / 0.85);
     }
   }
   for (let i = 0; i < segments; i++) {
@@ -68,6 +72,7 @@ function createPathRibbonGeometry(spec: HiddenSidePathSpec): THREE.BufferGeometr
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
@@ -82,6 +87,7 @@ function createClearingDiscGeometry(spec: HiddenSidePathSpec): THREE.BufferGeome
   const spokes = 28;
   const positions: number[] = [];
   const colors: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
   const base = new THREE.Color(spec.palette.path);
 
@@ -94,6 +100,8 @@ function createClearingDiscGeometry(spec: HiddenSidePathSpec): THREE.BufferGeome
       const wz = dest.z + Math.sin(ang) * radius * frac;
       positions.push(wx, getAreaHeight(spec.areaId, wx, wz) + 0.016, wz);
       colors.push(base.r, base.g, base.b, alpha);
+      // Welt-UV (Erd-Kachel ~4,6 m), kein radial verzerrtes Muster.
+      uvs.push(wx / 4.6, wz / 4.6);
     }
   }
   for (let r = 0; r < rings; r++) {
@@ -109,6 +117,7 @@ function createClearingDiscGeometry(spec: HiddenSidePathSpec): THREE.BufferGeome
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
@@ -177,8 +186,9 @@ function HiddenSidePath({ spec }: { spec: HiddenSidePathSpec }) {
   const crownGeo = useMemo(() => createSculptedTreeCrownGeometry(37, 0.9), []);
 
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
+  const gravelTex = useMemo(() => getProceduralTextureSet('gravel', 1, 1), []);
+  const earthTex = useMemo(() => getProceduralTextureSet('earth', 1, 1), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
-  const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
 
   useEffect(() => {
     return () => {
@@ -208,9 +218,15 @@ function HiddenSidePath({ spec }: { spec: HiddenSidePathSpec }) {
       <mesh geometry={ribbonGeometry} receiveShadow>
         <meshStandardMaterial
           vertexColors
+          map={gravelTex.map}
+          normalMap={gravelTex.normalMap}
+          normalScale={STONE_N}
+          roughnessMap={gravelTex.roughnessMap}
+          aoMap={gravelTex.aoMap}
+          aoMapIntensity={0.5}
           transparent
           depthWrite={false}
-          roughness={0.97}
+          roughness={1.0}
           polygonOffset
           polygonOffsetFactor={-1}
           polygonOffsetUnits={-1}
@@ -219,9 +235,15 @@ function HiddenSidePath({ spec }: { spec: HiddenSidePathSpec }) {
       <mesh geometry={discGeometry} receiveShadow>
         <meshStandardMaterial
           vertexColors
+          map={earthTex.map}
+          normalMap={earthTex.normalMap}
+          normalScale={STONE_N}
+          roughnessMap={earthTex.roughnessMap}
+          aoMap={earthTex.aoMap}
+          aoMapIntensity={0.45}
           transparent
           depthWrite={false}
-          roughness={0.97}
+          roughness={1.0}
           polygonOffset
           polygonOffsetFactor={-1}
           polygonOffsetUnits={-1}
@@ -244,7 +266,10 @@ function HiddenSidePath({ spec }: { spec: HiddenSidePathSpec }) {
             map={stoneTex.map}
             normalMap={stoneTex.normalMap}
             normalScale={STONE_N}
-            roughness={0.92}
+            roughnessMap={stoneTex.roughnessMap}
+            aoMap={stoneTex.aoMap}
+            aoMapIntensity={0.5}
+            roughness={1.0}
           />
         </mesh>
       ))}
@@ -261,27 +286,8 @@ function HiddenSidePath({ spec }: { spec: HiddenSidePathSpec }) {
               rotation={[0, prop.rotY, 0]}
               scale={prop.scale}
             >
-              <mesh geometry={trunkGeo} castShadow receiveShadow>
-                <meshStandardMaterial
-                  color="#6d4e37"
-                  map={barkTex.map}
-                  normalMap={barkTex.normalMap}
-                  normalScale={BARK_N}
-                  roughness={0.92}
-                />
-              </mesh>
-              <mesh geometry={crownGeo} castShadow receiveShadow>
-                <meshPhysicalMaterial
-                  color={spec.palette.accent}
-                  vertexColors
-                  map={foliageTex.map}
-                  normalMap={foliageTex.normalMap}
-                  normalScale={FOLIAGE_N}
-                  roughness={0.82}
-                  sheen={0.3}
-                  sheenColor="#f8dce8"
-                />
-              </mesh>
+              <mesh geometry={trunkGeo} material={sharedBarkMaterial(spec.areaId, 'generic', '#6d4e37')} castShadow receiveShadow />
+              <mesh geometry={crownGeo} material={sharedCanopyMaterial(spec.areaId, spec.palette.accent)} castShadow receiveShadow />
             </group>
           );
         }

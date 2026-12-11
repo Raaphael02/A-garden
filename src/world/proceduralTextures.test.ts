@@ -1,9 +1,16 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
+  ALL_PROCEDURAL_SURFACE_KINDS,
   cloneProceduralTextureSet,
+  computeNormalField,
+  createPeriodicNearestField,
+  disposeProceduralTextureSet,
+  estimateProceduralTextureSetBytes,
   generateSurfaceBuffers,
+  PROCEDURAL_SURFACE_CATALOG,
   resolveProceduralTextureAnisotropy,
+  resolveProceduralTextureSize,
   type ProceduralSurfaceKind,
   type ProceduralTextureSet,
 } from './proceduralTextures';
@@ -18,7 +25,15 @@ function makeSet(): ProceduralTextureSet {
     tex.repeat.set(2, 2);
     return tex;
   };
-  return { map: make(), normalMap: make(), roughnessMap: make(), aoMap: make() };
+  const orm = make();
+  return {
+    map: make(),
+    normalMap: make(),
+    roughnessMap: orm,
+    aoMap: orm,
+    metalnessMap: orm,
+    heightMap: make(),
+  };
 }
 
 describe('cloneProceduralTextureSet', () => {
@@ -246,5 +261,226 @@ describe('cavity AO + macro variation', () => {
       inner += Math.abs(r[y * size + 1] - r[y * size]);
     }
     expect(edge).toBeLessThan(inner * 3 + size * 0.02);
+  });
+});
+
+describe('texture catalog + sizes (Paket A)', () => {
+  it('covers every kind with sane sizes and world-scale tiles', () => {
+    expect(ALL_PROCEDURAL_SURFACE_KINDS.length).toBe(25);
+    for (const kind of ALL_PROCEDURAL_SURFACE_KINDS) {
+      const spec = PROCEDURAL_SURFACE_CATALOG[kind];
+      expect(spec.desktopSize).toBeGreaterThanOrEqual(256);
+      expect(spec.desktopSize).toBeLessThanOrEqual(512);
+      expect(spec.mobileSize).toBeLessThanOrEqual(spec.desktopSize);
+      expect(spec.mobileSize).toBeGreaterThanOrEqual(256);
+      expect(spec.tileMeters).toBeGreaterThan(0.3);
+      expect(spec.tileMeters).toBeLessThanOrEqual(6);
+      expect(spec.description.length).toBeGreaterThan(0);
+    }
+    // Boden-/Nahbereichsflächen groß, Glas/Wasser klein.
+    expect(PROCEDURAL_SURFACE_CATALOG.meadow.desktopSize).toBe(512);
+    expect(PROCEDURAL_SURFACE_CATALOG.glass.desktopSize).toBe(256);
+    expect(
+      resolveProceduralTextureSize('meadow', { isMobile: true, isSoftwareGl: false }),
+    ).toBe(256);
+    expect(
+      resolveProceduralTextureSize('meadow', { isMobile: false, isSoftwareGl: false }),
+    ).toBe(512);
+  });
+
+  it('estimates GPU bytes with ORM packing (3 full + half height)', () => {
+    const bytes512 = estimateProceduralTextureSetBytes(512);
+    // 3 × 512²×4×4/3 + 256²×4×4/3 ≈ 4,54 MB; vor ORM-Packing waren
+    // es 4 volle Kanäle ohne Height/Metalness.
+    expect(bytes512).toBeGreaterThan(4_000_000);
+    expect(bytes512).toBeLessThan(5_000_000);
+    expect(estimateProceduralTextureSetBytes(256)).toBeLessThan(bytes512 / 3.5);
+  });
+});
+
+describe('all surface kinds (Paket A audit)', () => {
+  it.each(ALL_PROCEDURAL_SURFACE_KINDS)(
+    '%s: complete PBR buffers, normalized roughness, seamless',
+    (kind) => {
+      const buf = generateSurfaceBuffers(kind, 128);
+      expect(buf.kind).toBe(kind);
+      expect(buf.tileMeters).toBe(PROCEDURAL_SURFACE_CATALOG[kind].tileMeters);
+      for (const field of [buf.height, buf.rough, buf.metal, buf.ao, buf.r, buf.g, buf.b]) {
+        expect(field.length).toBe(128 * 128);
+        let min = Infinity;
+        let max = -Infinity;
+        for (const v of field) {
+          if (v < min) min = v;
+          if (v > max) max = v;
+        }
+        expect(min).toBeGreaterThanOrEqual(0);
+        expect(max).toBeLessThanOrEqual(1);
+      }
+      // Roughness-Muster normiert: Textur deckt exakt
+      // [roughMin, roughMax] ab (Audit-Fix gegen Doppelt-Skalierung).
+      let roughLo = Infinity;
+      let roughHi = -Infinity;
+      for (const v of buf.rough) {
+        roughLo = Math.min(roughLo, v);
+        roughHi = Math.max(roughHi, v);
+      }
+      expect(roughLo).toBeCloseTo(0, 5);
+      expect(roughHi).toBeCloseTo(1, 5);
+      expect(buf.roughMin).toBeLessThan(buf.roughMax);
+      // Nahtlosigkeit: Die Wrap-Stufe darf nicht größer sein als
+      // die typischen inneren Nachbarstufen. (Schindeln haben an
+      // jeder Reihen-Grenze einen Überlappungs-Schritt — auch am
+      // Wrap; das ist nahtlos, solange er nicht heraussticht.)
+      const { size, height } = buf;
+      let edge = 0;
+      let innerSum = 0;
+      let innerCount = 0;
+      let innerMax = 0;
+      for (let y = 0; y < size; y++) {
+        edge += Math.abs(height[y * size] - height[y * size + size - 1]);
+        edge += Math.abs(height[y] - height[(size - 1) * size + y]);
+        for (let x = 0; x < size - 1; x++) {
+          const stepX = Math.abs(height[y * size + x + 1] - height[y * size + x]);
+          const stepY = Math.abs(height[(x + 1) * size + y] - height[x * size + y]);
+          innerSum += stepX + stepY;
+          innerMax = Math.max(innerMax, stepX, stepY);
+          innerCount += 2;
+        }
+      }
+      const edgeMean = edge / (2 * size);
+      const innerMean = innerSum / innerCount;
+      expect(edgeMean).toBeLessThan(Math.max(innerMean * 6 + 0.03, innerMax + 0.05));
+      // (Schindel-Überlappung: Stufe an jeder Reihen-Grenze,
+      // Wrap-Stufe darf nur nicht größer sein als diese.)
+      // Determinismus.
+      const again = generateSurfaceBuffers(kind, 128);
+      expect(again.height[321]).toBe(buf.height[321]);
+      expect(again.metal[654]).toBe(buf.metal[654]);
+    },
+  );
+
+  it('only metal has a metalness channel; patina lowers it', () => {
+    const metal = generateSurfaceBuffers('metal', 256);
+    expect(mean(metal.metal)).toBeGreaterThan(0.55);
+    let min = Infinity;
+    for (const v of metal.metal) min = Math.min(min, v);
+    expect(min).toBeLessThan(0.65);
+    for (const kind of ['wood', 'stone', 'glass', 'meadow'] as ProceduralSurfaceKind[]) {
+      expect(mean(generateSurfaceBuffers(kind, 128).metal)).toBe(0);
+    }
+  });
+
+  it('new kinds have their material character', () => {
+    const fabric = generateSurfaceBuffers('fabric', 256);
+    expect(stdDev(fabric.height)).toBeGreaterThan(0.08); // Webrelief
+    expect(fabric.roughMin).toBeGreaterThanOrEqual(0.7);
+
+    const glass = generateSurfaceBuffers('glass', 256);
+    expect(glass.roughMax).toBeLessThanOrEqual(0.45); // glatt
+    expect(stdDev(glass.height)).toBeLessThan(0.05); // fast eben
+    expect(mean(glass.ao)).toBeGreaterThan(0.95);
+
+    const sand = generateSurfaceBuffers('sand', 256);
+    expect(mean(sand.r)).toBeGreaterThan(mean(sand.b)); // warm
+
+    const wet = generateSurfaceBuffers('wet-earth', 256);
+    const earth = generateSurfaceBuffers('earth', 256);
+    expect(wet.roughMin).toBeLessThan(earth.roughMin); // Nassglanz
+    expect(mean(wet.r)).toBeLessThan(mean(earth.r)); // dunkler
+
+    const litter = generateSurfaceBuffers('leaf-litter', 256);
+    expect(mean(litter.r)).toBeGreaterThan(mean(litter.b));
+    expect(stdDev(litter.height)).toBeGreaterThan(0.08);
+
+    const dry = generateSurfaceBuffers('dry-grass', 256);
+    expect(mean(dry.r)).toBeGreaterThan(mean(dry.b));
+
+    const bank = generateSurfaceBuffers('brook-bank', 256);
+    expect(stdDev(bank.height)).toBeGreaterThan(0.08);
+    expect(bank.roughMin).toBeLessThan(0.75); // nasse Steinchen glatter
+  });
+});
+
+describe('computeNormalField orientation (OpenGL tangent space)', () => {
+  it('flat height gives +Z normals', () => {
+    const normals = computeNormalField(new Float32Array(16).fill(0.5), 4, 2);
+    expect(normals[0]).toBeCloseTo(0);
+    expect(normals[1]).toBeCloseTo(0);
+    expect(normals[2]).toBeCloseTo(1);
+  });
+
+  it('height rising toward canvas bottom tilts normal toward +v', () => {
+    // Canvas unten = v klein (flipY): Anstieg nach unten heißt
+    // Gefälle Richtung +v, Normale kippt nach +v (ny > 0).
+    // Die alte Version lieferte hier ny < 0 (invertiertes Relief).
+    const size = 8;
+    const height = new Float32Array(size * size);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) height[y * size + x] = y / (size - 1);
+    }
+    const normals = computeNormalField(height, size, 1);
+    const center = (4 * size + 4) * 3;
+    expect(normals[center + 1]).toBeGreaterThan(0.1);
+    expect(normals[center]).toBeCloseTo(0, 5);
+  });
+
+  it('height rising toward +u tilts normal toward -u', () => {
+    const size = 8;
+    const height = new Float32Array(size * size);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) height[y * size + x] = x / (size - 1);
+    }
+    const normals = computeNormalField(height, size, 1);
+    const center = (4 * size + 4) * 3;
+    expect(normals[center]).toBeLessThan(-0.1);
+    expect(normals[center + 1]).toBeCloseTo(0, 5);
+  });
+});
+
+describe('createPeriodicNearestField vs brute force', () => {
+  it('matches brute force for dense and sparse point sets', () => {
+    let seed = 4242;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (const count of [18, 110]) {
+      const points = Array.from({ length: count }, () => ({
+        x: rand(),
+        y: rand(),
+      }));
+      const size = 64;
+      const field = createPeriodicNearestField(size, points, 1.18, 0.86);
+      for (let y = 0; y < size; y += 7) {
+        for (let x = 0; x < size; x += 5) {
+          const u = x / size;
+          const v = y / size;
+          const dists = points
+            .map((p) => {
+              let dx = Math.abs(u - p.x);
+              let dy = Math.abs(v - p.y);
+              if (dx > 0.5) dx = 1 - dx;
+              if (dy > 0.5) dy = 1 - dy;
+              return Math.hypot(dx * 1.18, dy * 0.86);
+            })
+            .sort((a, b) => a - b);
+          const i = y * size + x;
+          expect(field.d1[i]).toBeCloseTo(dists[0], 6);
+          expect(field.d2[i]).toBeCloseTo(dists[1], 6);
+        }
+      }
+    }
+  });
+});
+
+describe('ORM sharing in clones', () => {
+  it('clone keeps roughness=ao=metalness as one texture', () => {
+    const shared = makeSet();
+    const clone = cloneProceduralTextureSet(shared);
+    expect(clone.roughnessMap).toBe(clone.aoMap);
+    expect(clone.roughnessMap).toBe(clone.metalnessMap);
+    expect(clone.roughnessMap).not.toBe(shared.roughnessMap);
+    expect(clone.heightMap).not.toBe(shared.heightMap);
+    expect(() => disposeProceduralTextureSet(clone)).not.toThrow();
   });
 });

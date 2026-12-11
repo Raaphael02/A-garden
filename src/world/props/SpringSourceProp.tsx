@@ -1,4 +1,5 @@
 /* eslint-disable react-hooks/immutability -- R3F: Materialien/Transforms werden imperativ pro Frame animiert. */
+import { PropMaterial } from './PropMaterials';
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -19,7 +20,6 @@ import {
   createRockGeometry,
 } from '../rockGeometries';
 
-const STONE_N = new THREE.Vector2(0.7, 0.7);
 
 /**
  * Quelle der geheimen Lichtung: Felsaustritt am Westufer des
@@ -45,7 +45,6 @@ export function SpringSourceProp({
     onPointerOut: () => void;
   };
 }) {
-  const stoneTex = useMemo(() => getProceduralTextureSet('limestone', 1, 1), []);
   // Paket B: Kalkstein-Felsvarianten statt Kugeln am Quellaustritt.
   const springRockGeos = useMemo(
     () => [
@@ -203,14 +202,7 @@ export function SpringSourceProp({
         castShadow
         receiveShadow
       >
-        <meshStandardMaterial
-          vertexColors
-          color="#9aa79c"
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          normalScale={STONE_N}
-          roughness={0.92}
-        />
+        <PropMaterial surface="limestone" color="#9aa79c" roughness={0.92} vertexColors sizeM={[0.9, 0.9]} />
       </mesh>
       <mesh
         geometry={springRockGeos[1]}
@@ -219,7 +211,7 @@ export function SpringSourceProp({
         scale={[0.9, 0.95, 0.9]}
         castShadow
       >
-        <meshStandardMaterial vertexColors color="#a3b0a2" map={stoneTex.map} roughness={0.78} />
+        <PropMaterial surface="limestone" color="#a3b0a2" roughness={0.78} vertexColors sizeM={[0.9, 0.9]} />
       </mesh>
       <mesh
         geometry={springRockGeos[2]}
@@ -229,7 +221,7 @@ export function SpringSourceProp({
         castShadow
         receiveShadow
       >
-        <meshStandardMaterial vertexColors color="#93a294" map={stoneTex.map} roughness={0.82} />
+        <PropMaterial surface="limestone" color="#93a294" roughness={0.82} vertexColors sizeM={[0.9, 0.9]} />
       </mesh>
       {/* Moos auf dem Felsen */}
       <mesh
@@ -237,7 +229,7 @@ export function SpringSourceProp({
         position={[-0.5, 0.74, 0.12]}
         scale={[1.25, 0.55, 1.05]}
       >
-        <meshStandardMaterial vertexColors color="#7d9a68" roughness={0.97} />
+        <PropMaterial surface="moss" color="#7d9a68" roughness={0.97} vertexColors sizeM={[0.9, 0.9]} />
       </mesh>
       {/* Steinlippe / Ausguss, aus dem das Wasser austritt */}
       <mesh
@@ -246,14 +238,7 @@ export function SpringSourceProp({
         rotation={[0, 0, -0.32]}
         castShadow
       >
-        <meshStandardMaterial
-          vertexColors
-          color="#aab5a6"
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          normalScale={STONE_N}
-          roughness={0.88}
-        />
+        <PropMaterial surface="limestone" color="#aab5a6" roughness={0.88} vertexColors sizeM={[0.9, 0.9]} />
       </mesh>
       {/* Dunkle Quellöffnung im Fels */}
       <mesh position={[-0.31, 0.65, 0]} rotation={[0, Math.PI / 2, 0]}>
@@ -319,7 +304,7 @@ export function SpringSourceProp({
           <group key={`spring-lily-${i}`} position={[lx, 0, lz]}>
             <mesh rotation={[-Math.PI / 2, 0, i * 1.4]} receiveShadow>
               <circleGeometry args={[lr, 14, 0.35, Math.PI * 1.82]} />
-              <meshStandardMaterial color="#4d7d4a" roughness={0.75} side={THREE.DoubleSide} />
+              <PropMaterial surface="foliage" color="#4d7d4a" roughness={0.75} side={THREE.DoubleSide} sizeM={[0.9, 0.9]} />
             </mesh>
             <group position={[0.04, 0.02, 0.03]}>
               {[0, 1, 2, 3, 4].map((p) => (
@@ -334,12 +319,12 @@ export function SpringSourceProp({
                   scale={[0.7, 1, 0.45]}
                 >
                   <sphereGeometry args={[0.032, 8, 6]} />
-                  <meshStandardMaterial color="#f2c4d8" roughness={0.6} />
+                  <PropMaterial surface="ceramic" color="#f2c4d8" roughness={0.6} sizeM={[0.9, 0.9]} />
                 </mesh>
               ))}
               <mesh position={[0, 0.025, 0]}>
                 <sphereGeometry args={[0.02, 8, 6]} />
-                <meshStandardMaterial color="#f7d774" roughness={0.55} />
+                <PropMaterial surface="ceramic" color="#f7d774" roughness={0.55} sizeM={[0.9, 0.9]} />
               </mesh>
             </group>
           </group>
@@ -349,28 +334,16 @@ export function SpringSourceProp({
       {/* Flache Trinkschale aus Stein vor dem Austritt */}
       <mesh position={[0.02, 0.05, 0.52]} castShadow receiveShadow>
         <cylinderGeometry args={[0.24, 0.17, 0.1, 14]} />
-        <meshStandardMaterial color="#86959c" map={stoneTex.map} roughness={0.86} />
+        <PropMaterial surface="limestone" color="#86959c" roughness={0.86} sizeM={[0.9, 0.9]} />
       </mesh>
       <mesh position={[0.02, 0.105, 0.52]} rotation={[-Math.PI / 2, 0, 0]}>
         <circleGeometry args={[0.19, 16]} />
-        <meshPhysicalMaterial
-          color="#6ca3b3"
-          roughness={0.06}
-          clearcoat={1}
-          transparent
-          opacity={0.9}
-        />
+        <PropMaterial surface="glass" color="#6ca3b3" roughness={0.06} opacity={0.9} transparent />
       </mesh>
       {/* Kleiner Quellkristall als Wegweiser, leuchtet nach dem Trinken */}
       <mesh position={[-0.12, 0.3, -0.48]} rotation={[0.15, 0.4, -0.1]}>
         <octahedronGeometry args={[0.11, 0]} />
-        <meshPhysicalMaterial
-          color="#bdeeff"
-          emissive="#8bdcff"
-          emissiveIntensity={isActive ? 1.5 : 0.5}
-          roughness={0.12}
-          clearcoat={1}
-        />
+        <PropMaterial surface="crystal" color="#bdeeff" roughness={0.12} emissive="#8bdcff" emissiveIntensity={isActive ? 1.5 : 0.5} glowKind="magic-rune" />
       </mesh>
     </group>
   );

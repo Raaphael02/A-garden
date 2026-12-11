@@ -10,6 +10,12 @@ import {
 import { ZoneStreamingSection } from './areas/ZoneStreamingSection';
 import { getProceduralTextureSet } from './proceduralTextures';
 import {
+  sharedBarkMaterial,
+  sharedCanopyMaterial,
+  sharedLeafBladeMaterial,
+  sharedPetalMaterial,
+} from './vegetationMaterials';
+import {
   createBrilliantCrystalGeometry,
   createOrganicFernGeometry,
   createOrganicShrubGeometry,
@@ -27,6 +33,7 @@ import {
   detailHash01,
 } from './architectureDetail';
 import { FallenLogsLayer, PavilionProp } from './props/QualityProps';
+import { CrystalMaterial, PropMaterial } from './props/PropMaterials';
 import { rockKindForArea } from './rockGeometries';
 import { RockInstances } from './props/RockInstances';
 import {
@@ -37,9 +44,6 @@ import {
   MONUMENT_STYLES,
 } from './monumentRuins';
 
-const N_BARK = new THREE.Vector2(0.85, 0.85);
-const N_FOLIAGE = new THREE.Vector2(0.45, 0.45);
-const N_STONE = new THREE.Vector2(0.78, 0.78);
 
 interface BiomePalette {
   seed: number;
@@ -585,32 +589,28 @@ function DistantMonument({
   // Alle Steinfarben der Bauform in ihr Materialprofil blenden
   // (Sandstein/Granit/Kalkstein/Marmor/Rotstein statt Einheitsgrau).
   const stoneTintColor = useMemo(() => new THREE.Color(style.stoneTint), [style]);
+  // Paket D (Texturen): echte Steinart je Bauform (Sandstein/
+  // Granit/Kalkstein/Marmor/Verwitterungsstein) mit maßstäblicher
+  // Kachelung inkl. Monument-Skala statt Einheits-Stein-Textur 1×1
+  // auf 3–7 m hohen Bauteilen (matschig/gestreckt).
+  void stoneTex;
+  void mossTex;
   const stoneMat = (color: string) => (
-    <meshStandardMaterial
+    <PropMaterial
+      surface={style.surface}
       color={`#${new THREE.Color(color).lerp(stoneTintColor, 0.55).getHexString()}`}
-      map={stoneTex.map}
-      normalMap={stoneTex.normalMap}
-      normalScale={N_STONE}
       roughness={style.roughness}
+      weathering={style.weathering}
+      sizeM={[1.7 * monumentScale, 1.7 * monumentScale]}
     />
   );
   const mossMat = (
-    <meshStandardMaterial
-      color={style.mossTint}
-      map={mossTex.map}
-      normalMap={mossTex.normalMap}
-      roughness={0.95}
-    />
+    <PropMaterial surface="moss" color={style.mossTint} sizeM={[0.9, 0.9]} weathering={style.weathering} />
   );
   const crystal = (pos: [number, number, number], s = 1) => (
     <mesh position={pos} geometry={crystalGeo} scale={s}>
-      <meshPhysicalMaterial
-        color="#eaf6ff"
-        emissive={crystalColor}
-        emissiveIntensity={0.85}
-        roughness={0.14}
-        clearcoat={0.9}
-      />
+      {/* Emissive im Kristall-Budget (vorher 0,85 = Überstrahlen) */}
+      <CrystalMaterial color={crystalColor} glow={0.45} />
     </mesh>
   );
   // Fundamentsteine + Moossaum um den Sockel (instanziert, tier-abhängig)
@@ -659,19 +659,19 @@ function DistantMonument({
             {[1.35, 1.95, 2.55].map((by, i) => (
               <mesh key={i} position={[0, by, 0]} castShadow>
                 <boxGeometry args={[0.6 - i * 0.07, 0.055, 0.6 - i * 0.07]} />
-                <meshStandardMaterial color="#8a6f3f" roughness={0.35} metalness={0.8} />
+                <PropMaterial surface="bronze" color="#8a6f3f" sizeM={[0.6, 0.2]} />
               </mesh>
             ))}
             {[1.15, 1.6, 2.05, 2.5].map((gy, i) => (
               <mesh key={i} position={[0, gy, 0.315 - i * 0.028]}>
                 <boxGeometry args={[0.16, 0.2, 0.015]} />
-                <meshStandardMaterial color="#5d594f" roughness={0.95} />
+                <PropMaterial surface="slate" color="#5d594f" sizeM={[0.2, 0.25]} weathering={0.6} />
               </mesh>
             ))}
             {/* Vergoldetes Pyramidion + Kristallspitze */}
             <mesh position={[0, 3.19, 0]} rotation={[0, Math.PI / 4, 0]} castShadow>
               <coneGeometry args={[0.3, 0.42, 4]} />
-              <meshStandardMaterial color="#c9a24f" roughness={0.3} metalness={0.85} />
+              <PropMaterial surface="gold" color="#c9a24f" sizeM={[0.5, 0.4]} />
             </mesh>
             {crystal([0, 3.52, 0], 0.8)}
             {/* Eckpoller mit Kugelkappen */}
@@ -783,11 +783,12 @@ function DistantMonument({
                 </mesh>
                 <mesh position={[sd * 0.13, 2.22, 0.28]}>
                   <sphereGeometry args={[0.055, 10, 8]} />
-                  <meshStandardMaterial
+                  <PropMaterial
+                    surface="crystal"
                     color="#fff2cb"
                     emissive={crystalColor}
-                    emissiveIntensity={1.1}
-                    roughness={0.25}
+                    emissiveIntensity={0.5}
+                    glowKind="crystal"
                   />
                 </mesh>
                 <mesh
@@ -801,13 +802,13 @@ function DistantMonument({
                 </mesh>
                 <mesh position={[sd * 0.16, 1.12, 0.22]} castShadow>
                   <cylinderGeometry args={[0.05, 0.06, 0.1, 8]} />
-                  <meshStandardMaterial color="#8a6f3f" roughness={0.4} metalness={0.75} />
+                  <PropMaterial surface="bronze" color="#8a6f3f" sizeM={[0.5, 0.3]} />
                 </mesh>
               </group>
             ))}
             <mesh position={[0, 2.1, 0.32]} rotation={[Math.PI / 2.4, 0, 0]} castShadow>
               <coneGeometry args={[0.07, 0.16, 8]} />
-              <meshStandardMaterial color="#8a6f3f" roughness={0.4} metalness={0.75} />
+              <PropMaterial surface="bronze" color="#8a6f3f" sizeM={[0.5, 0.3]} />
             </mesh>
             <mesh position={[0, 1.22, -0.42]} rotation={[0.5, 0, 0]} castShadow>
               <boxGeometry args={[0.34, 0.5, 0.09]} />
@@ -1003,8 +1004,6 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
   const flowerRef = useRef<THREE.InstancedMesh>(null);
   const fernRef = useRef<THREE.InstancedMesh>(null);
 
-  const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
 
@@ -1106,64 +1105,20 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
       {/* Distant Woodland Groves Framing the Open Horizon */}
       <instancedMesh
         ref={trunkRef}
-        args={[trunkGeo, undefined, outerData.trees.length]}
-        castShadow
-        receiveShadow
-      >
-        <meshStandardMaterial
-          map={barkTex.map}
-          normalMap={barkTex.normalMap}
-          normalScale={N_BARK}
-          roughnessMap={barkTex.roughnessMap}
-          aoMap={barkTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.92}
-        />
-      </instancedMesh>
+        args={[trunkGeo, sharedBarkMaterial(areaId, 'generic', '#ffffff'), outerData.trees.length]} castShadow receiveShadow />
       <instancedMesh
         ref={crownRef}
-        args={[crownGeo, undefined, outerData.trees.length]}
-        castShadow
-        receiveShadow
-      >
-        <meshPhysicalMaterial
-          vertexColors
-          map={foliageTex.map}
-          normalMap={foliageTex.normalMap}
-          normalScale={N_FOLIAGE}
-          roughnessMap={foliageTex.roughnessMap}
-          aoMap={foliageTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.82}
-          sheen={0.28}
-          sheenColor="#cbe8a0"
-        />
-      </instancedMesh>
+        args={[crownGeo, sharedCanopyMaterial(areaId, '#ffffff'), outerData.trees.length]} castShadow receiveShadow />
 
       {/* Outer Shrubs, Wildflower Colonies, Ferns & Weathered Rocks */}
       <instancedMesh
         ref={shrubRef}
-        args={[shrubGeo, undefined, outerData.shrubs.length]}
-        castShadow
-        receiveShadow
-      >
-        <meshPhysicalMaterial
-          vertexColors
-          map={foliageTex.map}
-          normalMap={foliageTex.normalMap}
-          normalScale={N_FOLIAGE}
-          roughness={0.84}
-          sheen={0.22}
-        />
-      </instancedMesh>
+        args={[shrubGeo, sharedCanopyMaterial(areaId, '#ffffff'), outerData.shrubs.length]} castShadow receiveShadow />
 
       {outerData.flowers.length > 0 && (
         <instancedMesh
           ref={flowerRef}
-          args={[flowerGeo, undefined, outerData.flowers.length]}
-        >
-          <meshPhysicalMaterial roughness={0.62} sheen={0.26} />
-        </instancedMesh>
+          args={[flowerGeo, sharedPetalMaterial(areaId), outerData.flowers.length]} />
       )}
 
       {/* Paket B: 6 Fels-Varianten (Cluster mit Satelliten/Kies) je
@@ -1189,17 +1144,7 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
 
       <instancedMesh
         ref={fernRef}
-        args={[fernGeo, undefined, outerData.ferns.length]}
-        receiveShadow
-      >
-        <meshPhysicalMaterial
-          vertexColors
-          normalMap={foliageTex.normalMap}
-          normalScale={N_FOLIAGE}
-          roughness={0.8}
-          side={THREE.DoubleSide}
-        />
-      </instancedMesh>
+        args={[fernGeo, sharedLeafBladeMaterial(areaId), outerData.ferns.length]} receiveShadow />
 
       <RockInstances
         placements={outerData.trailStones.map((stone, idx) => ({

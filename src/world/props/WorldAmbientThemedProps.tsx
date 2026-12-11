@@ -34,6 +34,7 @@ import {
   TerracottaPotProp,
   WheelbarrowProp,
 } from './QualityProps';
+import { PropMaterial } from './PropMaterials';
 import {
   AMBIENT_RUIN_MATERIALS,
   MEMORY_FOREST_RUIN,
@@ -41,7 +42,6 @@ import {
   SUNLIT_GLADE_WALLS,
 } from '../monumentRuins';
 
-const STONE_N = new THREE.Vector2(0.7, 0.7);
 const FOLIAGE_N = new THREE.Vector2(0.45, 0.45);
 
 interface ScatterSeed {
@@ -173,7 +173,6 @@ function InstancedAreaTufts({ areaId }: { areaId: AreaId }) {
 
 export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
   const detailTier = useMemo(() => currentArchitectureDetailTier(), []);
-  const stoneTex = useMemo(() => getProceduralTextureSet('slate', 1, 1), []);
   const rockGeos = useMemo(
     () =>
       [513, 521.4, 529.8, 538.2].map((seed, idx) =>
@@ -241,12 +240,12 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
             {[0.32, 0.95, 1.55].map((cy, i) => (
               <mesh key={i} position={[i % 2 === 0 ? 0.015 : -0.015, cy, 0]} castShadow receiveShadow>
                 <boxGeometry args={[0.42, 0.62, 0.42]} />
-                <meshStandardMaterial color={i % 2 === 0 ? AMBIENT_RUIN_MATERIALS.memoryForestGate.stoneAlt : AMBIENT_RUIN_MATERIALS.memoryForestGate.stone} map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.92} />
+                <PropMaterial surface={AMBIENT_RUIN_MATERIALS.memoryForestGate.surface} weathering={AMBIENT_RUIN_MATERIALS.memoryForestGate.weathering} color={i % 2 === 0 ? AMBIENT_RUIN_MATERIALS.memoryForestGate.stoneAlt : AMBIENT_RUIN_MATERIALS.memoryForestGate.stone} roughness={0.92} sizeM={[1.6, 1.6]} />
               </mesh>
             ))}
             <mesh position={[0, 1.92, 0]} rotation={[0, 0.06, 0.03]} castShadow>
               <boxGeometry args={[0.56, 0.14, 0.56]} />
-              <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.memoryForestGate.cap} map={stoneTex.map} roughness={0.92} />
+              <PropMaterial surface={AMBIENT_RUIN_MATERIALS.memoryForestGate.surface} weathering={AMBIENT_RUIN_MATERIALS.memoryForestGate.weathering} color={AMBIENT_RUIN_MATERIALS.memoryForestGate.cap} roughness={0.92} sizeM={[1.6, 1.6]} />
             </mesh>
           </group>
           {/* Gebrochener Pfeiler: nur zwei Lagen + schiefer Bruchstein */}
@@ -254,12 +253,12 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
             {[0.26, 0.76].map((cy, i) => (
               <mesh key={i} position={[i % 2 === 0 ? -0.012 : 0.012, cy, 0]} castShadow receiveShadow>
                 <boxGeometry args={[0.42, 0.5, 0.42]} />
-                <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.memoryForestGate.stone} map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.94} />
+                <PropMaterial surface={AMBIENT_RUIN_MATERIALS.memoryForestGate.surface} weathering={AMBIENT_RUIN_MATERIALS.memoryForestGate.weathering} color={AMBIENT_RUIN_MATERIALS.memoryForestGate.stone} roughness={0.94} sizeM={[1.6, 1.6]} />
               </mesh>
             ))}
             <mesh position={[0.06, 1.06, 0.03]} rotation={[0.12, 0.4, 0.18]} castShadow>
               <boxGeometry args={[0.34, 0.16, 0.36]} />
-              <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.memoryForestGate.cap} map={stoneTex.map} roughness={0.94} />
+              <PropMaterial surface={AMBIENT_RUIN_MATERIALS.memoryForestGate.surface} weathering={AMBIENT_RUIN_MATERIALS.memoryForestGate.weathering} color={AMBIENT_RUIN_MATERIALS.memoryForestGate.cap} roughness={0.94} sizeM={[1.6, 1.6]} />
             </mesh>
           </group>
           {/* Gefallener Sturzbalken vor dem Tor (eigener Collider) */}
@@ -270,11 +269,11 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
             receiveShadow
           >
             <boxGeometry args={[1.7, 0.34, 0.46]} />
-            <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.memoryForestGate.stone} map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.94} />
+            <PropMaterial surface={AMBIENT_RUIN_MATERIALS.memoryForestGate.surface} weathering={AMBIENT_RUIN_MATERIALS.memoryForestGate.weathering} color={AMBIENT_RUIN_MATERIALS.memoryForestGate.stone} roughness={0.94} sizeM={[1.6, 1.6]} />
           </mesh>
           <mesh position={[-0.3, 0.37, 0.78]} scale={[1.6, 0.35, 0.8]}>
             <sphereGeometry args={[0.22, 8, 6]} />
-            <meshStandardMaterial color="#52703f" roughness={0.96} />
+            <PropMaterial surface="moss" color="#52703f" roughness={0.96} sizeM={[0.9, 0.9]} />
           </mesh>
           {/* Efeu am hohen Pfeiler + Pilzgruppe am Fuß */}
           {[
@@ -284,7 +283,7 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
           ].map(([vx, vy, vz], i) => (
             <mesh key={i} position={[vx, vy, vz]} scale={[0.8, 1.1, 0.5]}>
               <sphereGeometry args={[0.17, 8, 6]} />
-              <meshStandardMaterial color="#4d6e42" roughness={0.96} />
+              <PropMaterial surface="moss" color="#4d6e42" roughness={0.96} sizeM={[0.9, 0.9]} />
             </mesh>
           ))}
           {[
@@ -354,16 +353,10 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
           ].map(([cx, cz], idx) => (
             <group key={idx} position={[cx, getAreaHeight('star-garden', cx, cz), cz]}>
               <mesh geometry={rockGeos[idx]} scale={[0.7, 0.45, 0.7]} position={[0, 0.12, 0]} castShadow>
-                <meshStandardMaterial vertexColors color="#7d8b9a" map={stoneTex.map} roughness={0.88} />
+                <PropMaterial surface="stone" color="#7d8b9a" roughness={0.88} vertexColors sizeM={[1.6, 1.6]} />
               </mesh>
               <mesh position={[0.06, 0.36, 0]} geometry={crystalGeo}>
-                <meshPhysicalMaterial
-                  color="#9ed9ff"
-                  emissive="#6bb8ff"
-                  emissiveIntensity={0.95}
-                  roughness={0.14}
-                  clearcoat={1}
-                />
+                <PropMaterial surface="crystal" color="#9ed9ff" roughness={0.14} emissive="#6bb8ff" emissiveIntensity={0.95} glowKind="magic-rune" />
               </mesh>
             </group>
           ))}
@@ -382,15 +375,15 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
             <group key={idx} position={[gx, 2.75, gz]}>
               <mesh position={[0, 0.35, 0]}>
                 <cylinderGeometry args={[0.01, 0.01, 0.7, 6]} />
-                <meshStandardMaterial color="#4e5951" metalness={0.6} roughness={0.4} />
+                <PropMaterial surface="steel" color="#4e5951" roughness={0.4} sizeM={[0.7, 0.7]} />
               </mesh>
               <mesh castShadow>
                 <cylinderGeometry args={[0.2, 0.12, 0.22, 12]} />
-                <meshStandardMaterial color="#b36b4b" roughness={0.82} />
+                <PropMaterial surface="terracotta" color="#b36b4b" roughness={0.82} sizeM={[0.55, 0.55]} />
               </mesh>
               <mesh position={[0, 0.09, 0]}>
                 <sphereGeometry args={[0.22, 10, 8]} />
-                <meshStandardMaterial color="#4d8556" roughness={0.84} />
+                <PropMaterial surface="foliage" color="#4d8556" roughness={0.84} sizeM={[0.9, 0.9]} />
               </mesh>
             </group>
           ))}
@@ -410,11 +403,11 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
                 <group>
                   <mesh position={[0, 0.1, 0]} castShadow receiveShadow>
                     <cylinderGeometry args={[0.34, 0.4, 0.2, 14]} />
-                    <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.secretGroveColumn.stoneAlt} map={stoneTex.map} roughness={0.9} />
+                    <PropMaterial surface={AMBIENT_RUIN_MATERIALS.secretGroveColumn.surface} weathering={AMBIENT_RUIN_MATERIALS.secretGroveColumn.weathering} color={AMBIENT_RUIN_MATERIALS.secretGroveColumn.stoneAlt} roughness={0.9} sizeM={[1.6, 1.6]} />
                   </mesh>
                   <mesh position={[0, 0.2 + (ruin.height - 0.2) / 2, 0]} castShadow receiveShadow>
                     <cylinderGeometry args={[0.23, 0.29, ruin.height - 0.2, 14]} />
-                    <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.secretGroveColumn.stone} map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.9} />
+                    <PropMaterial surface={AMBIENT_RUIN_MATERIALS.secretGroveColumn.surface} weathering={AMBIENT_RUIN_MATERIALS.secretGroveColumn.weathering} color={AMBIENT_RUIN_MATERIALS.secretGroveColumn.stone} roughness={0.9} sizeM={[1.6, 1.6]} />
                   </mesh>
                   <group position={[0, ruin.height / 2 + 0.1, 0]}>
                     <ColumnFluting radius={0.27} height={ruin.height - 0.3} tier={detailTier} />
@@ -422,12 +415,12 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
                   {/* Schief abgebrochene Trommel obenauf */}
                   <mesh position={[0.05, ruin.height + 0.08, 0.02]} rotation={[0.16, 0.3, 0.22]} castShadow>
                     <cylinderGeometry args={[0.2, 0.22, 0.24, 12]} />
-                    <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.secretGroveColumn.cap} map={stoneTex.map} roughness={0.92} />
+                    <PropMaterial surface={AMBIENT_RUIN_MATERIALS.secretGroveColumn.surface} weathering={AMBIENT_RUIN_MATERIALS.secretGroveColumn.weathering} color={AMBIENT_RUIN_MATERIALS.secretGroveColumn.cap} roughness={0.92} sizeM={[1.6, 1.6]} />
                   </mesh>
                   {/* Kapitell-Fragment am Fuß */}
                   <mesh position={[0.48, 0.12, 0.3]} rotation={[0.4, 0.8, 0.2]} castShadow receiveShadow>
                     <boxGeometry args={[0.42, 0.16, 0.42]} />
-                    <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.secretGroveColumn.stoneAlt} map={stoneTex.map} roughness={0.92} />
+                    <PropMaterial surface={AMBIENT_RUIN_MATERIALS.secretGroveColumn.surface} weathering={AMBIENT_RUIN_MATERIALS.secretGroveColumn.weathering} color={AMBIENT_RUIN_MATERIALS.secretGroveColumn.stoneAlt} roughness={0.92} sizeM={[1.6, 1.6]} />
                   </mesh>
                 </group>
               ) : (
@@ -436,46 +429,34 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
                   {[0.26, 0.72, 1.18].map((cy, i) => (
                     <mesh key={i} position={[i % 2 === 0 ? 0.012 : -0.012, cy, 0]} castShadow receiveShadow>
                       <boxGeometry args={[0.56, 0.45, 0.56]} />
-                      <meshStandardMaterial color={i % 2 === 0 ? AMBIENT_RUIN_MATERIALS.secretGroveNichePier.stoneAlt : AMBIENT_RUIN_MATERIALS.secretGroveNichePier.stone} map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.92} />
+                      <PropMaterial surface={AMBIENT_RUIN_MATERIALS.secretGroveNichePier.surface} weathering={AMBIENT_RUIN_MATERIALS.secretGroveNichePier.weathering} color={i % 2 === 0 ? AMBIENT_RUIN_MATERIALS.secretGroveNichePier.stoneAlt : AMBIENT_RUIN_MATERIALS.secretGroveNichePier.stone} roughness={0.92} sizeM={[1.6, 1.6]} />
                     </mesh>
                   ))}
                   <mesh position={[0, ruin.height + 0.05, 0]} rotation={[0, 0.04, 0.02]} castShadow>
                     <boxGeometry args={[0.68, 0.12, 0.68]} />
-                    <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.secretGroveNichePier.cap} map={stoneTex.map} roughness={0.92} />
+                    <PropMaterial surface={AMBIENT_RUIN_MATERIALS.secretGroveNichePier.surface} weathering={AMBIENT_RUIN_MATERIALS.secretGroveNichePier.weathering} color={AMBIENT_RUIN_MATERIALS.secretGroveNichePier.cap} roughness={0.92} sizeM={[1.6, 1.6]} />
                   </mesh>
                   <mesh position={[0, ruin.height + 0.14, 0]} scale={[1.4, 0.3, 1.4]}>
                     <sphereGeometry args={[0.24, 8, 6]} />
-                    <meshStandardMaterial color="#52703f" roughness={0.96} />
+                    <PropMaterial surface="moss" color="#52703f" roughness={0.96} sizeM={[0.9, 0.9]} />
                   </mesh>
                   {/* Nische: dunkle Vertiefung + Bogenrahmen + Kristall darin */}
                   <mesh position={[0, 0.95, 0.27]}>
                     <boxGeometry args={[0.3, 0.52, 0.05]} />
-                    <meshStandardMaterial color="#39423c" roughness={0.97} />
+                    <PropMaterial surface="foliage" color="#39423c" roughness={0.97} sizeM={[0.9, 0.9]} />
                   </mesh>
                   <mesh position={[0, 1.21, 0.28]} rotation={[0, 0, 0]}>
                     <torusGeometry args={[0.16, 0.035, 7, 14, Math.PI]} />
-                    <meshStandardMaterial color={AMBIENT_RUIN_MATERIALS.secretGroveNichePier.cap} map={stoneTex.map} roughness={0.92} />
+                    <PropMaterial surface={AMBIENT_RUIN_MATERIALS.secretGroveNichePier.surface} weathering={AMBIENT_RUIN_MATERIALS.secretGroveNichePier.weathering} color={AMBIENT_RUIN_MATERIALS.secretGroveNichePier.cap} roughness={0.92} sizeM={[1.6, 1.6]} />
                   </mesh>
                   <mesh position={[0, 0.92, 0.3]} geometry={crystalGeo} scale={0.85}>
-                    <meshPhysicalMaterial
-                      color="#9af0d8"
-                      emissive="#58d6b8"
-                      emissiveIntensity={1.05}
-                      roughness={0.14}
-                      clearcoat={1}
-                    />
+                    <PropMaterial surface="crystal" color="#9af0d8" roughness={0.14} emissive="#58d6b8" emissiveIntensity={1.05} glowKind="magic-rune" />
                   </mesh>
                 </group>
               )}
               {ruin.kind === 'fluted-column' && (
                 <mesh position={[0.2, 0.3, 0.18]} geometry={crystalGeo}>
-                  <meshPhysicalMaterial
-                    color="#9af0d8"
-                    emissive="#58d6b8"
-                    emissiveIntensity={1.05}
-                    roughness={0.14}
-                    clearcoat={1}
-                  />
+                  <PropMaterial surface="crystal" color="#9af0d8" roughness={0.14} emissive="#58d6b8" emissiveIntensity={1.05} glowKind="magic-rune" />
                 </mesh>
               )}
             </group>
@@ -525,11 +506,11 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
                 <>
                   <mesh position={[0.55, 0.09, 0.42]} rotation={[0.3, 0.7, 0.15]} castShadow receiveShadow>
                     <boxGeometry args={[0.32, 0.16, 0.3]} />
-                    <meshStandardMaterial color="#97917f" map={stoneTex.map} roughness={0.94} />
+                    <PropMaterial surface="stone" color="#97917f" roughness={0.94} sizeM={[1.6, 1.6]} />
                   </mesh>
                   <mesh position={[-0.3, wall.height + 0.02, 0]} scale={[1.8, 0.3, 1]}>
                     <sphereGeometry args={[0.2, 8, 6]} />
-                    <meshStandardMaterial color="#5d7d4a" roughness={0.96} />
+                    <PropMaterial surface="moss" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
                   </mesh>
                 </>
               )}

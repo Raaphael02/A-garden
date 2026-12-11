@@ -102,6 +102,13 @@ export interface FoliageShaderOptions {
   flutterAmplitude?: number;
   /** Stärke des Gegenlicht-Terms (0 = aus). */
   translucency?: number;
+  /**
+   * Weltpositions-Farbvariation (0..1): großflächige, weiche
+   * Warm-/Kühl-Nuancen über die Fläche, damit sich die prozedurale
+   * Textur nicht als erkennbares Kachelmuster wiederholt und
+   * Nachbarbäume/Büsche nicht exakt denselben Ton haben.
+   */
+  hueVariation?: number;
 }
 
 /**
@@ -118,6 +125,7 @@ export function applyFoliageShader(
   const heightMax = Math.max(heightMin + 0.001, options.windHeightMax ?? 1);
   const flutter = options.flutterAmplitude ?? 0.006;
   const translucency = options.translucency ?? 0.35;
+  const hueVariation = Math.min(1, Math.max(0, options.hueVariation ?? 0));
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uFoliageTime = sharedUniforms.uFoliageTime;
@@ -134,6 +142,7 @@ export function applyFoliageShader(
         'uniform vec3 uSunDirection;',
         'varying vec3 vFoliageSunView;',
         'varying vec3 vFoliageNormalView;',
+        'varying vec3 vFoliageWorldPos;',
       ].join('\n') +
       '\n' +
       shader.vertexShader;
@@ -151,6 +160,7 @@ export function applyFoliageShader(
           foliageWorld = instanceMatrix * foliageWorld;
         #endif
         foliageWorld = modelMatrix * foliageWorld;
+        vFoliageWorldPos = foliageWorld.xyz;
         float foliagePhase = foliageWorld.x * 0.55 + foliageWorld.z * 0.42
           + position.x * 1.7 + position.y * 1.3 + position.z * 1.1;
         float foliageGust = 0.72
@@ -186,9 +196,40 @@ export function applyFoliageShader(
         'uniform float uSunIntensity;',
         'varying vec3 vFoliageSunView;',
         'varying vec3 vFoliageNormalView;',
+        'varying vec3 vFoliageWorldPos;',
       ].join('\n') +
       '\n' +
       shader.fragmentShader;
+
+    if (hueVariation > 0) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        /* glsl */ `
+        #include <color_fragment>
+        {
+          // Zwei weiche, nicht-periodisch wirkende Skalen (goldener
+          // Winkel-Versatz) als Warm/Kühl- und Hell/Dunkel-Nuance.
+          float foliageMacro = sin(vFoliageWorldPos.x * 0.31
+              + vFoliageWorldPos.z * 0.47 + vFoliageWorldPos.y * 0.53)
+            * 0.6
+            + sin(vFoliageWorldPos.x * 1.13 - vFoliageWorldPos.z * 0.71
+              + vFoliageWorldPos.y * 1.71) * 0.4;
+          float foliageNuance = foliageMacro * ${hueVariation.toFixed(4)};
+          diffuseColor.rgb *= 1.0 + foliageNuance * 0.055;
+          diffuseColor.rgb = mix(
+            diffuseColor.rgb,
+            diffuseColor.rgb * vec3(1.09, 1.03, 0.86),
+            clamp(foliageNuance, 0.0, 1.0) * 0.55
+          );
+          diffuseColor.rgb = mix(
+            diffuseColor.rgb,
+            diffuseColor.rgb * vec3(0.9, 1.0, 1.08),
+            clamp(-foliageNuance, 0.0, 1.0) * 0.55
+          );
+        }
+        `,
+      );
+    }
 
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <emissivemap_fragment>',
@@ -204,7 +245,11 @@ export function applyFoliageShader(
           dot(normalize(vFoliageNormalView), vFoliageSunView) * 0.5 + 0.5,
           0.0, 1.0
         );
-        totalEmissiveRadiance += diffuseColor.rgb
+        // Durchscheinendes Blattlicht ist wärmer/gelbgrüner als die
+        // Auflichtfarbe (Chlorophyll absorbiert Blau/Rot stärker).
+        vec3 foliageTransmitted = diffuseColor.rgb
+          * vec3(1.18, 1.08, 0.58);
+        totalEmissiveRadiance += foliageTransmitted
           * foliageBacklight * ${translucency.toFixed(4)}
           * uSunIntensity * (0.35 + 0.65 * foliageWrap);
       }
@@ -214,7 +259,7 @@ export function applyFoliageShader(
   // Unterschiedliche Konstanten => unterschiedliche Programme; ohne
   // eigenen Cache-Key würde Three das erste Programm für alle nehmen.
   material.customProgramCacheKey = () =>
-    `foliage-${amplitude}-${heightMin}-${heightMax}-${flutter}-${translucency}`;
+    `foliage-${amplitude}-${heightMin}-${heightMax}-${flutter}-${translucency}-${hueVariation}`;
 }
 
 /**

@@ -18,6 +18,16 @@ import {
   stepGroundWetness,
 } from './wildlifeActivity';
 import { AnimalCoatFlakes, AnimalEyes } from './animalDetail';
+import {
+  creatureIndividualTint,
+  creatureSurfaceProps,
+  furSurfaceProps,
+} from './creatureTextures';
+import {
+  applyArcLengthLatheUvs,
+  normalizeShapeUvs,
+  orientTubeUvsAlongLength,
+} from './creatureUvs';
 import { ContactShadowDisc } from './ContactShadow';
 
 /**
@@ -103,6 +113,7 @@ export function AmbientFauna() {
     shape.bezierCurveTo(0.02, 0.016, 0.055, 0.014, 0.068, 0.0);
     shape.bezierCurveTo(0.05, -0.013, 0.015, -0.011, 0, 0);
     const geo = new THREE.ShapeGeometry(shape, 10);
+    normalizeShapeUvs(geo, 0.09);
     geo.rotateX(-Math.PI / 2);
     geo.computeVertexNormals();
     return geo;
@@ -117,6 +128,7 @@ export function AmbientFauna() {
       new THREE.Vector2(0.0, 0.17),
     ];
     const geo = new THREE.LatheGeometry(pts, 24);
+    applyArcLengthLatheUvs(geo, pts);
     geo.scale(0.92, 1, 1.02);
     geo.computeVertexNormals();
     return geo;
@@ -131,6 +143,7 @@ export function AmbientFauna() {
       depth: 0.012, bevelEnabled: true, bevelThickness: 0.006,
       bevelSize: 0.006, bevelSegments: 2, curveSegments: 14,
     });
+    normalizeShapeUvs(geo, 0.1);
     geo.rotateX(-Math.PI / 2);
     geo.computeVertexNormals();
     return geo;
@@ -162,6 +175,8 @@ export function AmbientFauna() {
         );
       }
     }
+    // u = Spirallänge (Wachstumsriefen/Bänder der Schalentextur).
+    orientTubeUvsAlongLength(geo, 3, 1);
     geo.computeVertexNormals();
     return geo;
   }, []);
@@ -173,6 +188,7 @@ export function AmbientFauna() {
     shape.quadraticCurveTo(0.07, -0.05, 0, -0.03);
     shape.closePath();
     const geo = new THREE.ShapeGeometry(shape, 14);
+    normalizeShapeUvs(geo, 0.09);
     geo.rotateX(-Math.PI / 2);
     return geo;
   }, []);
@@ -360,6 +376,18 @@ export function AmbientFauna() {
     }
   });
 
+  // Paket E: Oberflächen im Körpermaßstab statt glatter Flächen.
+  const beeFurTex = furSurfaceProps(0.2, 0.24);
+  const chitinTex = creatureSurfaceProps('chitin', 2, 2);
+  const membraneTex = creatureSurfaceProps('membrane', 1, 1);
+  const owlFeatherTex = creatureSurfaceProps('feather', 7, 3);
+  const owlFaceTex = creatureSurfaceProps('feather', 4, 3);
+  const owlWingTex = creatureSurfaceProps('feather', 1, 1);
+  const keratinTex = creatureSurfaceProps('keratin', 2, 1);
+  const batFurTex = furSurfaceProps(0.3, 0.2);
+  const snailSkinTex = creatureSurfaceProps('skin', 3, 2);
+  const snailShellTex = creatureSurfaceProps('shell', 1, 1);
+
   return (
     <group>
       {/* Bienen & Hummeln */}
@@ -372,37 +400,39 @@ export function AmbientFauna() {
           visible={false}
         >
           <mesh geometry={beeBodyGeo}>
-            <meshStandardMaterial
-              color={cfg.bumble ? '#d9a84e' : '#e8bc4a'}
-              roughness={0.85}
+            <meshPhysicalMaterial
+              {...beeFurTex}
+              color={creatureIndividualTint(cfg.bumble ? '#d9a84e' : '#e8bc4a', 40 + i)}
+              sheen={0.45}
+              sheenColor="#ffe9b0"
             />
           </mesh>
           <mesh geometry={beeStripeGeo} position={[0, 0, -0.012]}>
-            <meshStandardMaterial color="#3a2f22" roughness={0.8} />
+            <meshPhysicalMaterial {...chitinTex} color="#3a2f22" sheen={0.3} />
           </mesh>
           <mesh geometry={beeStripeGeo} position={[0, 0, 0.016]} scale={0.85}>
-            <meshStandardMaterial color="#3a2f22" roughness={0.8} />
+            <meshPhysicalMaterial {...chitinTex} color="#3a2f22" sheen={0.3} />
           </mesh>
           <AnimalCoatFlakes radii={[0.026, 0.024, 0.038]} color={cfg.bumble ? '#d9a84e' : '#e8bc4a'} seed={40 + i} count={36} flakeLength={0.016} />
           {/* Kopf mit Facettenaugen und Fühlern */}
           <mesh position={[0, 0.004, 0.042]} scale={[0.9, 0.85, 0.8]}>
             <sphereGeometry args={[0.02, 16, 12]} />
-            <meshStandardMaterial color="#3a2f22" roughness={0.55} />
+            <meshPhysicalMaterial {...chitinTex} color="#3a2f22" />
           </mesh>
           {[-1, 1].map((side) => (
             <group key={side}>
               <mesh position={[side * 0.011, 0.008, 0.052]} scale={[0.75, 1, 0.9]}>
                 <sphereGeometry args={[0.009, 12, 10]} />
-                <meshPhysicalMaterial color="#241a12" roughness={0.18} clearcoat={0.8} />
+                <meshPhysicalMaterial {...chitinTex} color="#241a12" roughness={0.4} clearcoat={0.8} iridescence={0.3} />
               </mesh>
               <mesh position={[side * 0.008, 0.022, 0.052]} rotation={[0.8, 0, side * -0.45]}>
                 <capsuleGeometry args={[0.0014, 0.02, 3, 6]} />
-                <meshStandardMaterial color="#3a2f22" roughness={0.6} />
+                <meshPhysicalMaterial {...chitinTex} color="#3a2f22" />
               </mesh>
               {[-0.018, 0, 0.018].map((z) => (
                 <mesh key={z} position={[side * 0.024, -0.024, z]} rotation={[0, 0, side * 0.7]}>
                   <capsuleGeometry args={[0.0022, 0.026, 3, 6]} />
-                  <meshStandardMaterial color="#3a2f22" roughness={0.65} />
+                  <meshPhysicalMaterial {...chitinTex} color="#3a2f22" />
                 </mesh>
               ))}
             </group>
@@ -414,19 +444,23 @@ export function AmbientFauna() {
             position={[0, 0.028, 0]}
           >
             <mesh geometry={wingGeo} position={[-0.006, 0, 0]} scale={[-1, 1, 1]}>
-              <meshBasicMaterial
+              <meshPhysicalMaterial
+                {...membraneTex}
                 color="#eef3ec"
                 transparent
-                opacity={0.45}
+                opacity={0.55}
+                iridescence={0.45}
                 depthWrite={false}
                 side={THREE.DoubleSide}
               />
             </mesh>
             <mesh geometry={wingGeo} position={[0.006, 0, 0]}>
-              <meshBasicMaterial
+              <meshPhysicalMaterial
+                {...membraneTex}
                 color="#eef3ec"
                 transparent
-                opacity={0.45}
+                opacity={0.55}
+                iridescence={0.45}
                 depthWrite={false}
                 side={THREE.DoubleSide}
               />
@@ -438,35 +472,35 @@ export function AmbientFauna() {
       {/* Eule (nachtaktiv) */}
       <group ref={owlRef} visible={false}>
         <mesh geometry={owlBodyGeo} castShadow>
-          <meshPhysicalMaterial color="#8a6f52" roughness={0.92} sheen={0.4} sheenRoughness={0.85} />
+          <meshPhysicalMaterial {...owlFeatherTex} color="#8a6f52" sheen={0.4} sheenRoughness={0.85} sheenColor="#c9a97e" />
         </mesh>
         <AnimalCoatFlakes radii={[0.105, 0.155, 0.115]} color="#8a6f52" seed={77} count={70} flakeLength={0.045} kind="feather" />
         {/* Herzförmige Gesichtsscheibe */}
         <mesh position={[0, 0.1, 0.085]} scale={[1, 0.95, 0.42]}>
           <sphereGeometry args={[0.105, 24, 18]} />
-          <meshPhysicalMaterial color="#cdb593" roughness={0.92} sheen={0.45} sheenRoughness={0.85} />
+          <meshPhysicalMaterial {...owlFaceTex} color="#cdb593" sheen={0.45} sheenRoughness={0.85} sheenColor="#e8d5ae" />
         </mesh>
         <mesh position={[0, 0.155, 0.115]} scale={[0.55, 0.5, 0.3]}>
           <sphereGeometry args={[0.07, 18, 12]} />
-          <meshPhysicalMaterial color="#8a6f52" roughness={0.92} sheen={0.4} />
+          <meshPhysicalMaterial {...owlFaceTex} color="#8a6f52" sheen={0.4} sheenColor="#c9a97e" />
         </mesh>
         <AnimalEyes y={0.12} z={0.148} spacing={0.04} radius={0.021} irisColor="#c47b24" seed={77} lateralYaw={0.08} />
         {/* Hakenschnabel */}
         <mesh position={[0, 0.062, 0.16]} rotation={[Math.PI / 2 + 0.5, 0, 0]} scale={[0.8, 1, 0.7]}>
           <coneGeometry args={[0.016, 0.042, 12]} />
-          <meshStandardMaterial color="#5c4630" roughness={0.55} />
+          <meshPhysicalMaterial {...keratinTex} color="#5c4630" clearcoat={0.2} />
         </mesh>
         {/* Ohrbüschel */}
         {[-1, 1].map((side) => (
           <mesh key={side} position={[side * 0.07, 0.21, 0.02]} rotation={[0, 0, side * -0.35]} scale={[0.55, 1, 0.4]}>
             <coneGeometry args={[0.028, 0.09, 10]} />
-            <meshPhysicalMaterial color="#7a6046" roughness={0.92} sheen={0.35} />
+            <meshPhysicalMaterial {...owlFaceTex} color="#7a6046" sheen={0.35} sheenColor="#b08d63" />
           </mesh>
         ))}
         {/* Schwanzfächer */}
         <mesh position={[0, -0.16, -0.08]} rotation={[0.5, 0, 0]} scale={[1.15, 0.18, 1]}>
           <sphereGeometry args={[0.09, 16, 10]} />
-          <meshPhysicalMaterial color="#7a6046" roughness={0.92} sheen={0.3} />
+          <meshPhysicalMaterial {...owlFeatherTex} color="#7a6046" sheen={0.3} sheenColor="#b08d63" />
         </mesh>
         {[-1, 1].map((side, idx) => (
           <group
@@ -477,10 +511,10 @@ export function AmbientFauna() {
             position={[side * 0.08, 0.07, 0.01]}
           >
             <mesh geometry={owlWingGeo} scale={[side, 1, 1]}>
-              <meshPhysicalMaterial color="#7a6046" roughness={0.92} sheen={0.35} side={THREE.DoubleSide} />
+              <meshPhysicalMaterial {...owlWingTex} color="#7a6046" sheen={0.35} sheenColor="#b08d63" side={THREE.DoubleSide} />
             </mesh>
             <mesh geometry={owlWingGeo} position={[0, 0.012, 0.03]} scale={[side * 0.72, 1, 0.8]}>
-              <meshPhysicalMaterial color="#8a6f52" roughness={0.92} sheen={0.35} side={THREE.DoubleSide} />
+              <meshPhysicalMaterial {...owlWingTex} color="#8a6f52" sheen={0.35} sheenColor="#c9a97e" side={THREE.DoubleSide} />
             </mesh>
           </group>
         ))}
@@ -497,22 +531,22 @@ export function AmbientFauna() {
         >
           <mesh scale={[0.8, 0.75, 1.2]}>
             <sphereGeometry args={[0.045, 18, 14]} />
-            <meshPhysicalMaterial color="#4a3b4d" roughness={0.92} sheen={0.4} />
+            <meshPhysicalMaterial {...batFurTex} color={creatureIndividualTint('#4a3b4d', 90 + i)} sheen={0.4} sheenColor="#8a7396" />
           </mesh>
           <AnimalCoatFlakes radii={[0.034, 0.032, 0.052]} color="#4a3b4d" seed={90 + i} count={30} flakeLength={0.02} />
           <mesh position={[0, -0.004, 0.05]} scale={[0.8, 0.65, 0.9]}>
             <sphereGeometry args={[0.024, 14, 10]} />
-            <meshPhysicalMaterial color="#5d4a5e" roughness={0.85} sheen={0.3} />
+            <meshPhysicalMaterial {...batFurTex} color={creatureIndividualTint('#5d4a5e', 90 + i)} sheen={0.3} sheenColor="#9a829e" />
           </mesh>
           {[-1, 1].map((side) => (
             <group key={side}>
               <mesh position={[side * 0.02, 0.038, 0.028]} rotation={[0, 0, side * -0.25]} scale={[0.6, 1, 0.35]}>
                 <coneGeometry args={[0.016, 0.042, 10]} />
-                <meshPhysicalMaterial color="#4a3b4d" roughness={0.9} sheen={0.3} />
+                <meshPhysicalMaterial {...batFurTex} color="#4a3b4d" sheen={0.3} sheenColor="#8a7396" />
               </mesh>
               <mesh position={[side * 0.016, 0.008, 0.062]}>
                 <sphereGeometry args={[0.005, 10, 8]} />
-                <meshPhysicalMaterial color="#17101c" roughness={0.15} clearcoat={0.9} />
+                <meshPhysicalMaterial {...chitinTex} color="#17101c" roughness={0.35} clearcoat={0.9} />
               </mesh>
             </group>
           ))}
@@ -522,16 +556,22 @@ export function AmbientFauna() {
             }}
           >
             <mesh geometry={batWingGeo}>
-              <meshStandardMaterial
-                color="#5a4763"
-                roughness={0.9}
+              <meshPhysicalMaterial
+                {...membraneTex}
+                color={creatureIndividualTint('#5a4763', 90 + i)}
+                roughness={1.15}
+                sheen={0.3}
+                sheenColor="#8a7396"
                 side={THREE.DoubleSide}
               />
             </mesh>
             <mesh geometry={batWingGeo} scale={[-1, 1, 1]}>
-              <meshStandardMaterial
-                color="#5a4763"
-                roughness={0.9}
+              <meshPhysicalMaterial
+                {...membraneTex}
+                color={creatureIndividualTint('#5a4763', 90 + i)}
+                roughness={1.15}
+                sheen={0.3}
+                sheenColor="#8a7396"
                 side={THREE.DoubleSide}
               />
             </mesh>
@@ -551,20 +591,20 @@ export function AmbientFauna() {
           <ContactShadowDisc radius={0.075} stretchZ={1.5} y={0.004} />
           <mesh position={[0, 0.02, 0.01]} scale={[0.75, 0.45, 1.5]}>
             <sphereGeometry args={[0.045, 20, 14]} />
-            <meshPhysicalMaterial color="#cbb59a" roughness={0.38} clearcoat={0.55} clearcoatRoughness={0.3} sheen={0.3} />
+            <meshPhysicalMaterial {...snailSkinTex} color="#cbb59a" roughness={0.65} clearcoat={0.55} clearcoatRoughness={0.3} sheen={0.3} sheenColor="#e8dcc4" />
           </mesh>
           <mesh geometry={snailShellGeo2} position={[0, 0.062, -0.038]} rotation={[0, Math.PI / 2, 0.4]}>
-            <meshPhysicalMaterial color={cfg.shellColor} roughness={0.42} clearcoat={0.45} clearcoatRoughness={0.35} />
+            <meshPhysicalMaterial {...snailShellTex} color={creatureIndividualTint(cfg.shellColor, 120 + i)} roughness={0.85} clearcoat={0.45} clearcoatRoughness={0.35} />
           </mesh>
           {[-0.014, 0.014].map((x) => (
             <group key={x} position={[x, 0.045, 0.07]} rotation={[0.5, 0, 0]}>
               <mesh position={[0, 0.02, 0]}>
                 <cylinderGeometry args={[0.0035, 0.0045, 0.045, 6]} />
-                <meshStandardMaterial color="#cbb59a" roughness={0.65} />
+                <meshPhysicalMaterial {...snailSkinTex} color="#cbb59a" roughness={0.8} clearcoat={0.4} />
               </mesh>
               <mesh position={[0, 0.045, 0]}>
                 <sphereGeometry args={[0.007, 8, 6]} />
-                <meshStandardMaterial color="#4a3a2c" roughness={0.5} />
+                <meshPhysicalMaterial {...chitinTex} color="#4a3a2c" clearcoat={0.6} />
               </mesh>
             </group>
           ))}

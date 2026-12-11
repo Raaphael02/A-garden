@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
-import { getProceduralTextureSet } from '../proceduralTextures';
+import { PropMaterial } from './PropMaterials';
 import {
   createRowboatHullGeometry,
   createRowboatStrakeGeometry,
@@ -13,8 +13,6 @@ import {
   rowboatStationAtZ,
 } from './rowboatGeometry';
 
-const WOOD_N = new THREE.Vector2(0.5, 0.5);
-
 /**
  * Ruderboot des Flüsterbachs (Punkt 10): gelofteter Holzrumpf mit
  * Plankenbändern, Heckspiegel, Spanten, Bodenbrettern, drei
@@ -23,8 +21,6 @@ const WOOD_N = new THREE.Vector2(0.5, 0.5);
  * Ruder. Sitzfunktion/Bobbing bleiben in InteractiveSeatProp.
  */
 export function RowboatProp() {
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-
   const geometries = useMemo(() => {
     const hull = createRowboatHullGeometry();
     const transom = createRowboatTransomGeometry();
@@ -65,14 +61,17 @@ export function RowboatProp() {
     [geometries],
   );
 
+  // Paket D (Texturen): verwittertes Boots-Holz mit vollem PBR-Set;
+  // die Rumpf-UVs sind weltmaßstäblich (rowboatGeometry), daher
+  // Repeat 1×1. Kleine Bauteile bekommen ihre echte Größe als sizeM.
   const woodMat = (color: string, roughness = 0.8) => (
-    <meshStandardMaterial
+    <PropMaterial
+      surface="wood-weathered"
       color={color}
-      map={woodTex.map}
-      normalMap={woodTex.normalMap}
-      normalScale={WOOD_N}
       roughness={roughness}
+      weathering={0.65}
       side={THREE.DoubleSide}
+      sizeM={[1.1, 1.1]}
     />
   );
 
@@ -148,7 +147,7 @@ export function RowboatProp() {
           {/* Plankenfuge der Ducht */}
           <mesh position={[0, thwart.topY + 0.001, 0]}>
             <boxGeometry args={[thwart.width * 0.96, 0.004, 0.014]} />
-            <meshStandardMaterial color="#4c3524" roughness={0.9} />
+            <PropMaterial surface="wood-dark" color="#4c3524" roughness={0.9} sizeM={[0.7, 0.1]} />
           </mesh>
           {[-1, 1].map((side) => (
             <mesh
@@ -173,11 +172,11 @@ export function RowboatProp() {
         <group key={`oarlock-${side}`} position={[side * 0.45, 0.22, 0.02]}>
           <mesh castShadow>
             <cylinderGeometry args={[0.016, 0.02, 0.07, 8]} />
-            <meshStandardMaterial color="#4c5054" roughness={0.4} metalness={0.8} />
+            <PropMaterial surface="iron" color="#4c5054" roughness={0.4} sizeM={[0.15, 0.15]} />
           </mesh>
           <mesh position={[0, 0.045, 0]} rotation={[0, 0, Math.PI / 2]}>
             <torusGeometry args={[0.032, 0.009, 6, 14, Math.PI]} />
-            <meshStandardMaterial color="#5d6165" roughness={0.35} metalness={0.85} />
+            <PropMaterial surface="steel" color="#5d6165" roughness={0.35} sizeM={[0.15, 0.15]} />
           </mesh>
         </group>
       ))}
@@ -210,7 +209,7 @@ export function RowboatProp() {
           {/* Leder-Manschette am Dollenpunkt */}
           <mesh position={[0, 0.002, 0.1]} rotation={[Math.PI / 2, 0, 0]}>
             <cylinderGeometry args={[0.024, 0.024, 0.09, 8]} />
-            <meshStandardMaterial color="#5d4232" roughness={0.9} />
+            <PropMaterial surface="leather" color="#5d4232" roughness={0.9} sizeM={[0.2, 0.2]} />
           </mesh>
         </group>
       ))}
@@ -218,10 +217,10 @@ export function RowboatProp() {
       {/* Seilrolle + Vertäuung zum Steg */}
       <mesh position={[-0.18, 0.02, -0.78]} rotation={[Math.PI / 2, 0, 0]} castShadow>
         <torusGeometry args={[0.09, 0.028, 7, 18]} />
-        <meshStandardMaterial color="#b39a72" roughness={0.95} />
+        <PropMaterial surface="rope" color="#b39a72" roughness={0.95} sizeM={[0.3, 0.3]} />
       </mesh>
       <mesh geometry={geometries.rope} castShadow>
-        <meshStandardMaterial color="#b39a72" roughness={0.95} />
+        <PropMaterial surface="rope" color="#b39a72" roughness={0.95} sizeM={[0.3, 0.3]} />
       </mesh>
       {/* Messing-Nieten an Dollbord und Spiegel */}
       {[-0.7, -0.35, 0, 0.35, 0.7].map((rz, i) => {
@@ -229,7 +228,7 @@ export function RowboatProp() {
         return [-1, 1].map((side) => (
           <mesh key={`rivet-${i}-${side}`} position={[side * (halfBeam + 0.01), 0.14, rz]}>
             <sphereGeometry args={[0.013, 7, 6]} />
-            <meshStandardMaterial color="#caa257" roughness={0.3} metalness={0.85} />
+            <PropMaterial surface="brass" color="#caa257" roughness={0.3} sizeM={[0.1, 0.1]} />
           </mesh>
         ));
       })}

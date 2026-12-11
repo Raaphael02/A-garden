@@ -1,7 +1,8 @@
 import { useEffect, useMemo } from 'react';
 import type { ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
-import { getProceduralTextureSet } from '../proceduralTextures';
+import { PropMaterial } from './PropMaterials';
+import { worldScaleBoxUVs } from './propUv';
 import { getFirstMeadowHeight } from '../terrainMath';
 import { useGameStore } from '../../state/useGameStore';
 import {
@@ -86,19 +87,28 @@ export function GardenBench() {
   const benchY = useMemo(() => getFirstMeadowHeight(BENCH_X, BENCH_Z) - 0.01, []);
   const sideFrameGeo = useMemo(() => createBenchFrameSideGeometry(), []);
   const heartPlaqueGeo = useMemo(() => createHeartPlaqueGeometry(), []);
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 2, 1), []);
-  const ironTex = useMemo(() => getProceduralTextureSet('metal', 1, 1), []);
-  const woodNormalScale = useMemo(() => new THREE.Vector2(0.5, 0.5), []);
-  const ironNormalScale = useMemo(() => new THREE.Vector2(0.25, 0.25), []);
+  // Latten-UVs weltmaßstäblich: Vorher zeigte jede 10-cm-Latte die
+  // volle 5-Planken-Textur (Repeat 2×1 auf Box-UV 0..1) — Maserung
+  // quer gequetscht. Jetzt ~eine Planke je Latte, längs echte Größe.
+  const seatSlatGeo = useMemo(
+    () => worldScaleBoxUVs(new THREE.BoxGeometry(1.56, 0.036, 0.1), 1.56, 0.036, 0.1, 1.1),
+    [],
+  );
+  const backSlatGeo = useMemo(
+    () => worldScaleBoxUVs(new THREE.BoxGeometry(1.56, 0.085, 0.035), 1.56, 0.085, 0.035, 1.1),
+    [],
+  );
   const sitOnTarget = useGameStore((state) => state.sitOnTarget);
 
   useEffect(() => {
     return () => {
       sideFrameGeo.dispose();
       heartPlaqueGeo.dispose();
+      seatSlatGeo.dispose();
+      backSlatGeo.dispose();
       document.body.style.cursor = 'auto';
     };
-  }, [sideFrameGeo, heartPlaqueGeo]);
+  }, [sideFrameGeo, heartPlaqueGeo, seatSlatGeo, backSlatGeo]);
 
   const handleClick = (event: ThreeEvent<MouseEvent>) => {
     if (event.delta > 6) return;
@@ -138,36 +148,16 @@ export function GardenBench() {
     >
       {/* Left & Right Scrolled Bronze-Iron Side Frames */}
       <mesh geometry={sideFrameGeo} position={[-0.72, 0, 0]} castShadow receiveShadow>
-        <meshStandardMaterial
-          color="#3c463e"
-          map={ironTex.map}
-          normalMap={ironTex.normalMap}
-          normalScale={ironNormalScale}
-          roughnessMap={ironTex.roughnessMap}
-          aoMap={ironTex.aoMap}
-          aoMapIntensity={0.55}
-          roughness={0.9}
-          metalness={0.76}
-        />
+        <PropMaterial surface="iron" color="#3c463e" roughness={0.62} weathering={0.4} sizeM={[0.7, 0.9]} />
       </mesh>
       <mesh geometry={sideFrameGeo} position={[0.72, 0, 0]} castShadow receiveShadow>
-        <meshStandardMaterial
-          color="#3c463e"
-          map={ironTex.map}
-          normalMap={ironTex.normalMap}
-          normalScale={ironNormalScale}
-          roughnessMap={ironTex.roughnessMap}
-          aoMap={ironTex.aoMap}
-          aoMapIntensity={0.55}
-          roughness={0.9}
-          metalness={0.76}
-        />
+        <PropMaterial surface="iron" color="#3c463e" roughness={0.62} weathering={0.4} sizeM={[0.7, 0.9]} />
       </mesh>
 
       {/* Under-seat structural cross bar */}
       <mesh position={[0, 0.36, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
         <cylinderGeometry args={[0.02, 0.02, 1.44, 10]} />
-        <meshStandardMaterial color="#3c463e" roughness={0.36} metalness={0.76} />
+        <PropMaterial surface="iron" color="#3c463e" roughness={0.42} sizeM={[1.4, 0.1]} />
       </mesh>
 
       {/* Wooden Seat Slats */}
@@ -179,17 +169,12 @@ export function GardenBench() {
           castShadow
           receiveShadow
         >
-          <boxGeometry args={[1.56, 0.036, 0.1]} />
-          <meshStandardMaterial
+          <primitive object={seatSlatGeo} attach="geometry" />
+          <PropMaterial
+            surface="wood-oak"
             color={i % 2 === 0 ? '#a6754d' : '#9c6c46'}
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            normalScale={woodNormalScale}
-            roughnessMap={woodTex.roughnessMap}
-            aoMap={woodTex.aoMap}
-            aoMapIntensity={0.55}
-            roughness={0.82}
-            metalness={0.02}
+            roughness={0.8}
+            sizeM={[1.1, 1.1]}
           />
         </mesh>
       ))}
@@ -203,17 +188,12 @@ export function GardenBench() {
           castShadow
           receiveShadow
         >
-          <boxGeometry args={[1.56, 0.085, 0.035]} />
-          <meshStandardMaterial
+          <primitive object={backSlatGeo} attach="geometry" />
+          <PropMaterial
+            surface="wood-oak"
             color={i === 1 ? '#ad7c52' : '#9c6c46'}
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            normalScale={woodNormalScale}
-            roughnessMap={woodTex.roughnessMap}
-            aoMap={woodTex.aoMap}
-            aoMapIntensity={0.55}
-            roughness={0.8}
-            metalness={0.02}
+            roughness={0.78}
+            sizeM={[1.1, 1.1]}
           />
         </mesh>
       ))}
@@ -225,7 +205,7 @@ export function GardenBench() {
         rotation={[-0.18, 0, 0]}
         castShadow
       >
-        <meshStandardMaterial color="#cfa15a" roughness={0.24} metalness={0.86} />
+        <PropMaterial surface="brass" color="#cfa15a" roughness={0.24} sizeM={[0.15, 0.15]} />
       </mesh>
     </group>
   );

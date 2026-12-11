@@ -3,6 +3,7 @@ import { useThree, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGameStore } from '../state/useGameStore';
 import type { PersonalPhotoAsset } from '../storage/personalContentSchema';
+import { BuildingMaterial, GlassMaterial } from './buildingMaterials.tsx';
 
 function createPlaceholderFrameTexture(
   variant: number,
@@ -182,17 +183,22 @@ function FramedKeepsakePicture({
       {/* Outer wooden picture frame */}
       <mesh castShadow>
         <boxGeometry args={[w + 0.06, h + 0.06, 0.028]} />
-        <meshStandardMaterial color="#67462f" roughness={0.74} />
+        <BuildingMaterial surface="timber" color="#67462f" size={[w + 0.06, h + 0.06]} roughness={0.68} />
       </mesh>
       {/* Cream passe-partout mat */}
       <mesh position={[0, 0, 0.012]}>
         <planeGeometry args={[w + 0.015, h + 0.015]} />
-        <meshStandardMaterial color="#f5efe4" roughness={0.9} />
+        <BuildingMaterial surface="paper" color="#f5efe4" size={[w, h]} roughness={0.92} />
       </mesh>
       {/* Photo / Botanical Sketch canvas */}
       <mesh position={[0, 0, 0.016]}>
         <planeGeometry args={[w - 0.04, h - 0.04]} />
         <meshStandardMaterial map={activeMap} roughness={0.55} />
+      </mesh>
+      {/* Bildglas: dezente Reflexion über dem Foto */}
+      <mesh position={[0, 0, 0.02]} renderOrder={3}>
+        <planeGeometry args={[w - 0.02, h - 0.02]} />
+        <GlassMaterial variant="picture" size={[w, h]} />
       </mesh>
     </group>
   );
@@ -219,7 +225,7 @@ export function HousePhotoWall() {
       {/* Wooden gallery rail */}
       <mesh position={[0, 0.34, 0]} castShadow>
         <boxGeometry args={[1.38, 0.036, 0.036]} />
-        <meshStandardMaterial color="#573b26" roughness={0.82} />
+        <BuildingMaterial surface="timber" color="#573b26" size={[1.38, 0.036]} roughness={0.82} />
       </mesh>
 
       <FramedKeepsakePicture

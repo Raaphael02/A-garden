@@ -9,6 +9,7 @@ import type {
 } from '../storage/personalContentSchema';
 import { getAreaHeight } from './terrainMath';
 import { GardenPet3D } from './GardenPet3D';
+import { creatureSurfaceProps } from './creatureTextures';
 import {
   BREEDING_MAX_DISTANCE,
   BREEDING_MIN_HUNGER,
@@ -306,7 +307,7 @@ function PetEgg3D({ egg }: { egg: PetEggRecord }) {
     <group ref={groupRef} position={[egg.x, y + 0.09, egg.z]}>
       <mesh scale={[0.82, 1.08, 0.82]} castShadow>
         <sphereGeometry args={[0.11, 16, 14]} />
-        <meshPhysicalMaterial color="#f6efdc" roughness={0.55} clearcoat={0.25} />
+        <meshPhysicalMaterial {...creatureSurfaceProps('egg', 3, 3)} color="#f6efdc" roughness={0.9} clearcoat={0.25} />
       </mesh>
       {[
         [0.05, 0.05, 0.07],
@@ -315,7 +316,7 @@ function PetEgg3D({ egg }: { egg: PetEggRecord }) {
       ].map(([x, yy, z], i) => (
         <mesh key={i} position={[x, yy, z]} scale={[1, 0.6, 1]}>
           <sphereGeometry args={[0.022, 8, 8]} />
-          <meshStandardMaterial color="#cbb489" roughness={0.8} />
+          <meshPhysicalMaterial {...creatureSurfaceProps('egg', 2, 2)} color="#cbb489" roughness={1.1} />
         </mesh>
       ))}
     </group>

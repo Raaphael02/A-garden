@@ -13,17 +13,24 @@
  *   (weniger Instanzen), Desktop das volle Raster. Keine Allokationen
  *   pro Frame — alle Transform-Listen entstehen einmalig in useMemo.
  *
- * Materialien nutzen ausschließlich die vorhandenen prozeduralen
- * PBR-Texturen (proceduralTextures.ts wird nur gelesen, nicht geändert).
- * Helle Flächen sind bewusst off-white mit Struktur statt reinem Weiß.
+ * Materialien kommen aus buildingMaterials (Paket C: Massivholz ohne
+ * Plankenfugen, Gewebe mit Webstruktur, Glas-Spezifikation) und der
+ * vorhandenen prozeduralen API (proceduralTextures.ts, nur gelesen).
+ * Helle Flächen sind bewusst off-white mit Struktur statt reinem Weiß
+ * und werden gegen Ausbrennen im Sonnenlicht gedeckelt.
  */
 import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { getGraphicsCapabilities } from '../core/graphics';
 import {
-  getProceduralTextureSet,
-  type ProceduralSurfaceKind,
-} from './proceduralTextures';
+  materialRoughnessFor,
+  repeatForSize,
+  resolveSurfaceTextures,
+  SURFACE_SPECS,
+  type AnySurfaceKind,
+  type BuildingSurfaceKind,
+} from './buildingMaterials';
+import { BuildingMaterial, GlassMaterial } from './buildingMaterials.tsx';
 
 export type ArchitectureDetailTier = 'reduced' | 'full';
 
@@ -57,33 +64,17 @@ export interface BoxTransform {
   color?: string;
 }
 
-const WOOD_N = new THREE.Vector2(0.5, 0.5);
-const STONE_N = new THREE.Vector2(0.7, 0.7);
-const SHINGLE_N = new THREE.Vector2(0.65, 0.65);
-const PLASTER_N = new THREE.Vector2(0.3, 0.3);
-const MOSS_N = new THREE.Vector2(0.55, 0.55);
-const METAL_N = new THREE.Vector2(0.35, 0.35);
-
-function normalScaleFor(kind: ProceduralSurfaceKind): THREE.Vector2 {
-  switch (kind) {
-    case 'stone':
-      return STONE_N;
-    case 'shingle':
-      return SHINGLE_N;
-    case 'plaster':
-      return PLASTER_N;
-    case 'moss':
-      return MOSS_N;
-    case 'metal':
-      return METAL_N;
-    default:
-      return WOOD_N;
-  }
-}
 
 interface InstancedBoxesProps {
   items: ReadonlyArray<BoxTransform>;
-  surface: ProceduralSurfaceKind;
+  surface: AnySurfaceKind;
+  /**
+   * Texturwiederholung je Instanz. Ohne Angabe 1×1 (Altverhalten);
+   * für kleine Bauteile (Baluster, Bücher, Ziegel) sollte sie zum
+   * Bauteilmaß passen, sonst wird eine ganze Kachel auf wenige
+   * Zentimeter gestaucht.
+   */
+  repeat?: readonly [number, number];
   /** Material-Grundfarbe; Instanzfarben multiplizieren sie. */
   tint?: string;
   roughness?: number;
@@ -149,29 +140,52 @@ export function createInstancedBoxMesh(
 export function InstancedBoxes({
   items,
   surface,
+  repeat,
   tint = '#e9e2d4',
-  roughness = 0.85,
+  roughness,
   metalness = 0,
   useMap = true,
   castShadow = true,
   receiveShadow = true,
 }: InstancedBoxesProps) {
-  const tex = useMemo(() => getProceduralTextureSet(surface, 1, 1), [surface]);
+  const repeatX = repeat?.[0] ?? 1;
+  const repeatY = repeat?.[1] ?? 1;
+  const tex = useMemo(
+    () => resolveSurfaceTextures(surface, repeatX, repeatY),
+    [surface, repeatX, repeatY],
+  );
 
   const mesh = useMemo(() => {
     const geometry = new THREE.BoxGeometry(1, 1, 1);
-    const material = new THREE.MeshStandardMaterial({
+    const spec = SURFACE_SPECS[surface];
+    const params = {
       color: tint,
       map: useMap ? tex.map : null,
       normalMap: tex.normalMap,
-      normalScale: normalScaleFor(surface),
+      normalScale: new THREE.Vector2(spec.normalScale, spec.normalScale),
       roughnessMap: tex.roughnessMap,
       aoMap: tex.aoMap,
-      aoMapIntensity: 0.45,
-      roughness,
+      aoMapIntensity: spec.aoIntensity,
+      roughness: materialRoughnessFor(surface, roughness ?? spec.roughAvg),
+      // ORM-B-Kanal (Paket A) wie in BuildingMaterial.
+      metalnessMap: metalness > 0 ? tex.metalnessMap : null,
       metalness,
-      envMapIntensity: metalness > 0.3 ? 0.9 : 0.45,
-    });
+      envMapIntensity:
+        metalness > 0.3 ? Math.max(spec.envMapIntensity, 0.85) : spec.envMapIntensity,
+    };
+    // Stoff-/Glasur-Oberflächen brauchen Sheen/Clearcoat (Physical),
+    // alles andere bleibt beim günstigeren Standard-Shader.
+    const material =
+      spec.sheen > 0 || spec.clearcoat > 0
+        ? new THREE.MeshPhysicalMaterial({
+            ...params,
+            sheen: spec.sheen,
+            sheenRoughness: spec.sheenRoughness,
+            sheenColor: new THREE.Color('#efe7d6'),
+            clearcoat: spec.clearcoat,
+            clearcoatRoughness: spec.clearcoatRoughness,
+          })
+        : new THREE.MeshStandardMaterial(params);
     return createInstancedBoxMesh(items, geometry, material, {
       castShadow,
       receiveShadow,
@@ -290,18 +304,21 @@ export function buildRoofTileLayout(options: {
 
 /** Halbrunde Firstziegel als instanzierte Zylinder (ein Draw-Call). */
 export function InstancedRidgeTiles({ items }: { items: BoxTransform[] }) {
-  const tex = useMemo(() => getProceduralTextureSet('shingle', 1, 1), []);
+  // Gebrannter Ton (Terrakotta-Struktur), Farbe je Instanz; die
+  // Wiederholung passt zum Firstziegelmaß (~21 cm Ø, ~30 cm lang).
+  const tex = useMemo(() => resolveSurfaceTextures('terracotta', 1.25, 0.5), []);
   const mesh = useMemo(() => {
     const geometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 12, 1, false);
+    const spec = SURFACE_SPECS.terracotta;
     const material = new THREE.MeshStandardMaterial({
       color: '#e9e2d4',
       normalMap: tex.normalMap,
-      normalScale: SHINGLE_N,
+      normalScale: new THREE.Vector2(spec.normalScale, spec.normalScale),
       roughnessMap: tex.roughnessMap,
       aoMap: tex.aoMap,
-      aoMapIntensity: 0.45,
-      roughness: 0.82,
-      envMapIntensity: 0.45,
+      aoMapIntensity: spec.aoIntensity,
+      roughness: materialRoughnessFor('terracotta', 0.84),
+      envMapIntensity: spec.envMapIntensity,
     });
     // Gleiche synchrone Matrizen-Erzeugung wie InstancedBoxes
     // (kein Identitäts-Kisten-Zustand bei Neuerzeugung).
@@ -511,18 +528,12 @@ export function GlassPane({
     // transparent ohne depthWrite und darf nie durch sie scheinen.
     <mesh renderOrder={3}>
       <boxGeometry args={[width, height, 0.012]} />
-      <meshPhysicalMaterial
-        color="#d7e6e2"
+      <GlassMaterial
+        variant="window"
         emissive={emissive}
-        emissiveIntensity={0.34}
-        roughness={0.07}
-        metalness={0}
-        clearcoat={1}
-        clearcoatRoughness={0.08}
-        envMapIntensity={1.5}
-        transparent
-        depthWrite={false}
+        emissiveIntensity={0.3}
         opacity={opacity}
+        size={[width, height]}
       />
     </mesh>
   );
@@ -536,6 +547,8 @@ interface CasementSashProps {
   /** 'z' = Flügel in XY-Ebene (Südwand), 'x' = in ZY-Ebene (Ost/West). */
   axis?: 'z' | 'x';
   handleSide?: -1 | 1;
+  /** Rahmenmaterial: Holz (Standard) oder lackiertes Metall (Gewächshaus). */
+  frameSurface?: 'timber' | 'metal';
 }
 
 /**
@@ -549,20 +562,26 @@ export function CasementSash({
   glassEmissive,
   axis = 'z',
   handleSide = 1,
+  frameSurface = 'timber',
 }: CasementSashProps) {
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
   const stile = 0.045;
   const depth = 0.05;
   const muntinV = width > 0.62 ? [-width / 6, width / 6] : [0];
   const muntinH = height > 0.62 ? [-height / 6, height / 6] : [0];
-  const frameMat = (
-    <meshStandardMaterial
-      color={frameColor}
-      map={woodTex.map}
-      normalMap={woodTex.normalMap}
-      normalScale={WOOD_N}
-      roughness={0.78}
-    />
+  // Massivholz ohne Plankenfugen; Maserung läuft längs der Leiste
+  // (Stile/Sprossen senkrecht, Riegel waagerecht), Maßstab real.
+  const metalFrame = frameSurface === 'metal';
+  const stileMat = (
+    <BuildingMaterial surface={metalFrame ? 'metal' : 'timber-vertical'} color={frameColor} size={[stile, height]} roughness={metalFrame ? 0.44 : 0.72} metalness={metalFrame ? 0.62 : 0} />
+  );
+  const railMat = (
+    <BuildingMaterial surface={metalFrame ? 'metal' : 'timber'} color={frameColor} size={[width, stile]} roughness={metalFrame ? 0.44 : 0.72} metalness={metalFrame ? 0.62 : 0} />
+  );
+  const muntinVMat = (
+    <BuildingMaterial surface={metalFrame ? 'metal' : 'timber-vertical'} color={frameColor} size={[0.024, height]} roughness={metalFrame ? 0.44 : 0.72} metalness={metalFrame ? 0.62 : 0} />
+  );
+  const muntinHMat = (
+    <BuildingMaterial surface={metalFrame ? 'metal' : 'timber'} color={frameColor} size={[width, 0.024]} roughness={metalFrame ? 0.44 : 0.72} metalness={metalFrame ? 0.62 : 0} />
   );
   return (
     <group rotation={axis === 'x' ? [0, Math.PI / 2, 0] : [0, 0, 0]}>
@@ -580,7 +599,7 @@ export function CasementSash({
           castShadow
         >
           <boxGeometry args={[stile, height, depth]} />
-          {frameMat}
+          {stileMat}
         </mesh>
       ))}
       {[-1, 1].map((s) => (
@@ -590,31 +609,31 @@ export function CasementSash({
           castShadow
         >
           <boxGeometry args={[width - stile * 2, stile, depth]} />
-          {frameMat}
+          {railMat}
         </mesh>
       ))}
       {/* Sprossen */}
       {muntinV.map((mx, i) => (
         <mesh key={`mv-${i}`} position={[mx, 0, 0.004]}>
           <boxGeometry args={[0.024, height - stile * 2, 0.032]} />
-          {frameMat}
+          {muntinVMat}
         </mesh>
       ))}
       {muntinH.map((my, i) => (
         <mesh key={`mh-${i}`} position={[0, my, 0.004]}>
           <boxGeometry args={[width - stile * 2, 0.024, 0.032]} />
-          {frameMat}
+          {muntinHMat}
         </mesh>
       ))}
       {/* Fenstergriff (Olive) mit Rosette */}
       <group position={[handleSide * (width / 2 - stile - 0.012), -0.02, depth / 2]}>
         <mesh rotation={[Math.PI / 2, 0, 0]}>
           <cylinderGeometry args={[0.02, 0.02, 0.014, 10]} />
-          <meshStandardMaterial color="#8a6f3f" roughness={0.32} metalness={0.85} />
+          <BuildingMaterial surface="metal" color="#8a6f3f" size={[0.04, 0.04]} roughness={0.34} metalness={0.85} />
         </mesh>
         <mesh position={[0, -0.045, 0.026]} rotation={[0.5, 0, 0]} castShadow>
           <cylinderGeometry args={[0.009, 0.011, 0.1, 8]} />
-          <meshStandardMaterial color="#a8843f" roughness={0.28} metalness={0.88} />
+          <BuildingMaterial surface="metal" color="#a8843f" size={[0.03, 0.1]} roughness={0.3} metalness={0.88} />
         </mesh>
       </group>
     </group>
@@ -639,22 +658,18 @@ export function WindowSurround({
   color,
   axis = 'z',
 }: WindowSurroundProps) {
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  const mat = (
-    <meshStandardMaterial
-      color={color}
-      map={woodTex.map}
-      normalMap={woodTex.normalMap}
-      normalScale={WOOD_N}
-      roughness={0.8}
-    />
+  const beamMat = (
+    <BuildingMaterial surface="timber" color={color} size={[width + 0.16, 0.09]} roughness={0.78} />
+  );
+  const postMat = (
+    <BuildingMaterial surface="timber-vertical" color={color} size={[0.07, height]} roughness={0.78} />
   );
   return (
     <group rotation={axis === 'x' ? [0, Math.PI / 2, 0] : [0, 0, 0]}>
       {/* Sturz */}
       <mesh position={[0, height / 2 + 0.045, 0.015]} castShadow>
         <boxGeometry args={[width + 0.16, 0.09, 0.2]} />
-        {mat}
+        {beamMat}
       </mesh>
       {/* Architrave */}
       {[-1, 1].map((s) => (
@@ -664,7 +679,7 @@ export function WindowSurround({
           castShadow
         >
           <boxGeometry args={[0.07, height + 0.02, 0.17]} />
-          {mat}
+          {postMat}
         </mesh>
       ))}
       {/* Fensterbank mit leichtem Gefälle + Tropfkante */}
@@ -675,11 +690,11 @@ export function WindowSurround({
         receiveShadow
       >
         <boxGeometry args={[width + 0.18, 0.05, 0.26]} />
-        {mat}
+        {beamMat}
       </mesh>
       <mesh position={[0, -height / 2 - 0.062, 0.15]} castShadow>
         <boxGeometry args={[width + 0.18, 0.022, 0.03]} />
-        {mat}
+        {beamMat}
       </mesh>
       {/* Konsolen unter der Bank */}
       {[-1, 1].map((s) => (
@@ -690,7 +705,7 @@ export function WindowSurround({
           castShadow
         >
           <boxGeometry args={[0.055, 0.16, 0.055]} />
-          {mat}
+          {beamMat}
         </mesh>
       ))}
     </group>
@@ -709,7 +724,6 @@ export function ShutterPanel({
   color: string;
   axis?: 'z' | 'x';
 }) {
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
   const slats = useMemo<BoxTransform[]>(() => {
     const items: BoxTransform[] = [];
     const count = Math.max(4, Math.floor(height / 0.085));
@@ -724,34 +738,31 @@ export function ShutterPanel({
     }
     return items;
   }, [width, height]);
-  const mat = (
-    <meshStandardMaterial
-      color={color}
-      map={woodTex.map}
-      normalMap={woodTex.normalMap}
-      normalScale={WOOD_N}
-      roughness={0.82}
-    />
+  const stileMat = (
+    <BuildingMaterial surface="timber-vertical" color={color} size={[0.05, height]} roughness={0.8} />
+  );
+  const railMat = (
+    <BuildingMaterial surface="timber" color={color} size={[width, 0.07]} roughness={0.8} />
   );
   return (
     <group rotation={axis === 'x' ? [0, Math.PI / 2, 0] : [0, 0, 0]}>
       {[-1, 1].map((s) => (
         <mesh key={`st-${s}`} position={[s * (width / 2 - 0.025), 0, 0]} castShadow>
           <boxGeometry args={[0.05, height, 0.04]} />
-          {mat}
+          {stileMat}
         </mesh>
       ))}
       {[-1, 1].map((s) => (
         <mesh key={`rl-${s}`} position={[0, s * (height / 2 - 0.035), 0]} castShadow>
           <boxGeometry args={[width, 0.07, 0.04]} />
-          {mat}
+          {railMat}
         </mesh>
       ))}
-      <InstancedBoxes items={slats} surface="wood" tint={color} roughness={0.84} />
+      <InstancedBoxes items={slats} surface="timber" repeat={[0.5, 0.125]} tint={color} roughness={0.82} />
       {/* Ladenhaken */}
       <mesh position={[0, -height / 2 + 0.05, 0.035]}>
         <torusGeometry args={[0.028, 0.007, 6, 12]} />
-        <meshStandardMaterial color="#3a3d40" roughness={0.42} metalness={0.8} />
+        <BuildingMaterial surface="metal" color="#3a3d40" size={[0.06, 0.06]} roughness={0.44} metalness={0.8} />
       </mesh>
     </group>
   );
@@ -771,16 +782,11 @@ export function StrapHinge({
     <group position={position} rotation={[0, rotationY, 0]}>
       <mesh position={[length / 2, 0, 0]} castShadow>
         <boxGeometry args={[length, 0.045, 0.014]} />
-        <meshStandardMaterial
-          color="#33363a"
-          roughness={0.44}
-          metalness={0.82}
-          envMapIntensity={0.8}
-        />
+        <BuildingMaterial surface="metal" color="#33363a" size={[length, 0.045]} roughness={0.46} metalness={0.82} />
       </mesh>
       <mesh position={[0, 0, 0]} castShadow>
         <cylinderGeometry args={[0.026, 0.026, 0.11, 10]} />
-        <meshStandardMaterial color="#2c2f33" roughness={0.4} metalness={0.85} />
+        <BuildingMaterial surface="metal" color="#2c2f33" size={[0.08, 0.11]} roughness={0.42} metalness={0.85} />
       </mesh>
       {[0.25, 0.55, 0.85].map((t, i) => (
         <mesh
@@ -789,7 +795,7 @@ export function StrapHinge({
           rotation={[Math.PI / 2, 0, 0]}
         >
           <cylinderGeometry args={[0.011, 0.011, 0.012, 8]} />
-          <meshStandardMaterial color="#4a4e53" roughness={0.35} metalness={0.88} />
+          <BuildingMaterial surface="metal" color="#4a4e53" size={[0.03, 0.03]} roughness={0.37} metalness={0.88} />
         </mesh>
       ))}
     </group>
@@ -808,21 +814,11 @@ export function RingHandle({
     <group position={position}>
       <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
         <cylinderGeometry args={[radius * 0.55, radius * 0.62, 0.018, 12]} />
-        <meshStandardMaterial
-          color="#6e5a33"
-          roughness={0.34}
-          metalness={0.86}
-          envMapIntensity={0.9}
-        />
+        <BuildingMaterial surface="metal" color="#6e5a33" size={[radius * 2, radius * 2]} roughness={0.36} metalness={0.86} />
       </mesh>
       <mesh position={[0, -radius * 0.85, 0.022]} rotation={[0.18, 0, 0]} castShadow>
         <torusGeometry args={[radius, radius * 0.16, 8, 20]} />
-        <meshStandardMaterial
-          color="#7d683a"
-          roughness={0.3}
-          metalness={0.88}
-          envMapIntensity={0.95}
-        />
+        <BuildingMaterial surface="metal" color="#7d683a" size={[radius * 4, radius * 2]} roughness={0.32} metalness={0.88} />
       </mesh>
     </group>
   );
@@ -838,19 +834,15 @@ interface RailingProps {
 
 /** Holzgeländer: Endpfosten mit Kugelkappen, Handlauf, Baluster, Fußleiste. */
 export function Railing({ length, height, color, tier }: RailingProps) {
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
   const balusters = useMemo(
     () => buildBalusterLayout({ length: length - 0.16, height: height - 0.14, tier }),
     [length, height, tier],
   );
-  const mat = (
-    <meshStandardMaterial
-      color={color}
-      map={woodTex.map}
-      normalMap={woodTex.normalMap}
-      normalScale={WOOD_N}
-      roughness={0.8}
-    />
+  const postMat = (
+    <BuildingMaterial surface="timber-vertical" color={color} size={[0.09, height]} roughness={0.78} />
+  );
+  const railMat = (
+    <BuildingMaterial surface="timber" color={color} size={[length, 0.09]} roughness={0.74} />
   );
   return (
     <group>
@@ -858,29 +850,29 @@ export function Railing({ length, height, color, tier }: RailingProps) {
         <group key={s} position={[0, 0, s * (length / 2 - 0.045)]}>
           <mesh position={[0, height / 2, 0]} castShadow receiveShadow>
             <boxGeometry args={[0.09, height, 0.09]} />
-            {mat}
+            {postMat}
           </mesh>
           <mesh position={[0, height + 0.035, 0]} castShadow>
             <sphereGeometry args={[0.058, 12, 9]} />
-            {mat}
+            {postMat}
           </mesh>
           <mesh position={[0, 0.035, 0]} castShadow>
             <boxGeometry args={[0.13, 0.07, 0.13]} />
-            {mat}
+            {postMat}
           </mesh>
         </group>
       ))}
-      {/* Handlauf (gerundet) + Fußleiste */}
+      {/* Handlauf (gerundet, abgegriffen glatter) + Fußleiste */}
       <mesh position={[0, height - 0.035, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
         <cylinderGeometry args={[0.042, 0.042, length, 12]} />
-        {mat}
+        {railMat}
       </mesh>
       <mesh position={[0, 0.075, 0]} castShadow>
         <boxGeometry args={[0.055, 0.05, length - 0.08]} />
-        {mat}
+        {railMat}
       </mesh>
       <group position={[0, 0.1, 0]}>
-        <InstancedBoxes items={balusters} surface="wood" tint={color} roughness={0.82} />
+        <InstancedBoxes items={balusters} surface="timber-vertical" repeat={[0.125, 0.5]} tint={color} roughness={0.8} />
       </group>
     </group>
   );
@@ -898,17 +890,10 @@ export function KneeBrace({
   length?: number;
   color: string;
 }) {
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
   return (
     <mesh position={position} rotation={[0, 0, rotationZ]} castShadow>
       <boxGeometry args={[length, 0.07, 0.07]} />
-      <meshStandardMaterial
-        color={color}
-        map={woodTex.map}
-        normalMap={woodTex.normalMap}
-        normalScale={WOOD_N}
-        roughness={0.82}
-      />
+      <BuildingMaterial surface="timber" color={color} size={[length, 0.07]} roughness={0.8} />
     </mesh>
   );
 }
@@ -927,7 +912,7 @@ export function TimberPeg({
       rotation={axis === 'z' ? [Math.PI / 2, 0, 0] : [0, 0, Math.PI / 2]}
     >
       <cylinderGeometry args={[0.016, 0.016, 0.03, 8]} />
-      <meshStandardMaterial color="#3f2b1a" roughness={0.85} />
+      <BuildingMaterial surface="timber-vertical" color="#3f2b1a" size={[0.03, 0.03]} roughness={0.85} />
     </mesh>
   );
 }
@@ -973,7 +958,7 @@ export function VoussoirArch({
     return list;
   }, [radius, depth, tier]);
   return (
-    <InstancedBoxes items={items} surface="stone" tint={color} roughness={0.92} />
+    <InstancedBoxes items={items} surface="limestone" repeat={[0.25, 0.25]} tint={color} roughness={0.9} />
   );
 }
 
@@ -1004,9 +989,10 @@ export function ColumnFluting({
   return (
     <InstancedBoxes
       items={items}
-      surface="stone"
+      surface="limestone"
+      repeat={repeatForSize('limestone', [0.02, height])}
       tint="#b9b3a6"
-      roughness={0.95}
+      roughness={0.92}
       castShadow={false}
     />
   );
@@ -1022,7 +1008,6 @@ export function TurnedLeg({
   radius: number;
   color: string;
 }) {
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
   const geometry = useMemo(() => {
     const profile: Array<[number, number]> = [
       [0.72, 0],
@@ -1043,12 +1028,11 @@ export function TurnedLeg({
   useEffect(() => () => geometry.dispose(), [geometry]);
   return (
     <mesh geometry={geometry} castShadow receiveShadow>
-      <meshStandardMaterial
+      <BuildingMaterial
+        surface="timber-vertical"
         color={color}
-        map={woodTex.map}
-        normalMap={woodTex.normalMap}
-        normalScale={WOOD_N}
-        roughness={0.78}
+        size={[Math.PI * 2 * radius, height]}
+        roughness={0.68}
       />
     </mesh>
   );
@@ -1128,13 +1112,15 @@ export function Cushion({
   color,
   position = [0, 0, 0],
   rotation = [0, 0, 0],
+  fabric = 'twill',
 }: {
   size: [number, number, number];
   color: string;
   position?: [number, number, number];
   rotation?: [number, number, number];
+  /** Bezugstoff mit erkennbarer Web-/Florstruktur. */
+  fabric?: Extract<BuildingSurfaceKind, 'twill' | 'velvet' | 'boucle' | 'linen'>;
 }) {
-  const textileTex = useMemo(() => getProceduralTextureSet('plaster', 2, 2), []);
   const geometry = useMemo(
     () => createCushionGeometry(size),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- size als Tupel stabil über Werte
@@ -1147,26 +1133,19 @@ export function Cushion({
   return (
     <group position={position} rotation={rotation}>
       <mesh geometry={geometry} castShadow receiveShadow>
-        <meshPhysicalMaterial
-          color={color}
-          normalMap={textileTex.normalMap}
-          normalScale={PLASTER_N}
-          roughness={0.92}
-          sheen={0.45}
-          sheenColor="#e9e2d4"
-        />
+        <BuildingMaterial surface={fabric} color={color} size={[size[0], size[2]]} roughness={0.94} />
       </mesh>
       <mesh
         rotation={[Math.PI / 2, 0, 0]}
         scale={[size[0] / 2 - pipingTube, size[2] / 2 - pipingTube, 1]}
       >
         <torusGeometry args={[1, pipingTube, 6, 36]} />
-        <meshPhysicalMaterial color={color} roughness={0.9} sheen={0.4} />
+        <BuildingMaterial surface={fabric} color={color} size={[size[0] * 2, 0.03]} roughness={0.92} />
       </mesh>
       {size[1] >= 0.07 && (
         <mesh position={[0, size[1] / 2 - 0.012, 0]}>
           <cylinderGeometry args={[0.016, 0.016, 0.012, 10]} />
-          <meshPhysicalMaterial color={color} roughness={0.85} sheen={0.35} />
+          <BuildingMaterial surface={fabric} color={color} size={[0.04, 0.04]} roughness={0.9} />
         </mesh>
       )}
     </group>
@@ -1191,7 +1170,7 @@ export function BookRow({
   );
   return (
     <group position={position}>
-      <InstancedBoxes items={items} surface="plaster" tint="#e9e2d4" roughness={0.84} />
+      <InstancedBoxes items={items} surface="book-cloth" repeat={[0.25, 1]} tint="#e9e2d4" roughness={0.88} />
     </group>
   );
 }
@@ -1211,7 +1190,7 @@ export function FairyWire({
   useEffect(() => () => geometry.dispose(), [geometry]);
   return (
     <mesh geometry={geometry}>
-      <meshStandardMaterial color="#3c3428" roughness={0.8} />
+      <BuildingMaterial surface="rope" color="#3c3428" repeat={[6, 0.25]} roughness={0.88} />
     </mesh>
   );
 }
@@ -1228,7 +1207,6 @@ export function CurtainPanel({
   color: string;
   axis?: 'z' | 'x';
 }) {
-  const textileTex = useMemo(() => getProceduralTextureSet('plaster', 2, 2), []);
   const folds = 5;
   return (
     <group rotation={axis === 'x' ? [0, Math.PI / 2, 0] : [0, 0, 0]}>
@@ -1242,13 +1220,14 @@ export function CurtainPanel({
             castShadow
           >
             <cylinderGeometry args={[width / folds / 2, width / folds / 1.7, height, 10]} />
-            <meshPhysicalMaterial
+            {/* Voile mit feiner Webstruktur; bewusst opak statt
+                transparent, damit die Sortierung gegen das Glas
+                dahinter stabil bleibt. */}
+            <BuildingMaterial
+              surface="curtain-sheer"
               color={color}
-              normalMap={textileTex.normalMap}
-              normalScale={PLASTER_N}
+              size={[width / folds, height]}
               roughness={0.94}
-              sheen={0.5}
-              sheenColor="#efe7d6"
               side={THREE.DoubleSide}
             />
           </mesh>
@@ -1257,7 +1236,7 @@ export function CurtainPanel({
       {/* Saum + Raffband */}
       <mesh position={[0, -height / 2 + 0.02, 0]}>
         <boxGeometry args={[width, 0.035, 0.03]} />
-        <meshPhysicalMaterial color={color} roughness={0.92} sheen={0.4} />
+        <BuildingMaterial surface="linen" color={color} size={[width, 0.035]} roughness={0.92} />
       </mesh>
     </group>
   );

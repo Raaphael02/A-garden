@@ -30,6 +30,7 @@ import {
   isPuddleAreaAllowed,
   stepGroundWetness,
 } from './groundAtmosphere';
+import { getProceduralTextureSet } from './proceduralTextures';
 import {
   SECRET_GROVE_SPRING_CENTER,
   SECRET_GROVE_SPRING_RADIUS,
@@ -191,12 +192,17 @@ export function AtmosphereGroundEffects() {
     return geom;
   }, []);
 
-  const puddleMaterial = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
+  const puddleMaterial = useMemo(() => {
+    // Wasser-Normalen für Regenringe/Kräuselung statt glatter Scheibe;
+    // geteiltes Cache-Set (kein Scrollen, kein Klon nötig).
+    const waterTex = getProceduralTextureSet('water-normal', 1, 1);
+    return new THREE.MeshStandardMaterial({
         color: '#b9d2dc',
-        roughness: 0.06,
-        metalness: 0.05,
+        normalMap: waterTex.normalMap,
+        normalScale: new THREE.Vector2(0.18, 0.18),
+        roughnessMap: waterTex.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.0,
         transparent: true,
         opacity: 0,
         alphaMap: softDiscTexture,
@@ -204,9 +210,8 @@ export function AtmosphereGroundEffects() {
         envMapIntensity: 1.4,
         polygonOffset: true,
         polygonOffsetFactor: -2,
-      }),
-    [softDiscTexture],
-  );
+      });
+  }, [softDiscTexture]);
 
   const cloudShadowMaterial = useMemo(
     () =>

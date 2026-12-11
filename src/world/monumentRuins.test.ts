@@ -161,3 +161,40 @@ describe('Ruinen-Varianten (Punkt 12)', () => {
     expect(mats.sunlitCopedWall[0]).not.toBe(mats.sunlitCollapsedWall[0]);
   });
 });
+
+describe('Monument-/Ruinen-Material je Bauform (Paket D Texturen)', () => {
+  it('jede Monument-Bauform hat eine eigene Steinart (nicht nur Tönung)', () => {
+    const surfaces = MONUMENT_VARIANTS.map((v) => MONUMENT_STYLES[v].surface);
+    expect(new Set(surfaces).size).toBe(MONUMENT_VARIANTS.length);
+    expect(MONUMENT_STYLES.obelisk.surface).toBe('sandstone');
+    expect(MONUMENT_STYLES['stone-circle'].surface).toBe('granite');
+    expect(MONUMENT_STYLES['fountain-columns'].surface).toBe('marble');
+    // Marmor polierter als verwitterter Bogenstein.
+    expect(MONUMENT_STYLES['fountain-columns'].roughness).toBeLessThan(
+      MONUMENT_STYLES['ruin-arch'].roughness,
+    );
+    for (const variant of MONUMENT_VARIANTS) {
+      expect(MONUMENT_STYLES[variant].weathering).toBeGreaterThanOrEqual(0);
+      expect(MONUMENT_STYLES[variant].weathering).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('Ruinen-Entwürfe haben materialgerechte Oberflächen', () => {
+    expect(getRuinWeathering('slate-calendar', 'site-a').surface).toBe('slate');
+    expect(getRuinWeathering('clay-lectern', 'site-a').surface).toBe('terracotta');
+    expect(getRuinWeathering('birch-arch', 'site-a').surface).toBe('birch-bark');
+    expect(getRuinWeathering('star-mosaic', 'site-a').accentSurface).toBe('ceramic');
+    const designs = [
+      'rose-column', 'sunken-gateway', 'slate-calendar', 'star-mosaic',
+      'clay-lectern', 'stele-figure', 'birch-arch', 'spiral-mosaic',
+    ] as const;
+    const surfaces = designs.map((d) => getRuinWeathering(d, 'site-a').surface);
+    expect(new Set(surfaces).size).toBeGreaterThanOrEqual(6);
+  });
+
+  it('Ambient-Ruinen unterscheiden Basalt/Kalkstein/Schiefer', () => {
+    expect(AMBIENT_RUIN_MATERIALS.memoryForestGate.surface).toBe('granite');
+    expect(AMBIENT_RUIN_MATERIALS.secretGroveColumn.surface).toBe('limestone');
+    expect(AMBIENT_RUIN_MATERIALS.secretGroveNichePier.surface).toBe('slate');
+  });
+});

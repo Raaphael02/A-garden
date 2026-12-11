@@ -1,4 +1,5 @@
 /* eslint-disable react-hooks/immutability -- R3F scene component: three.js objects are created once (useMemo/refs) and mutated imperatively in useFrame. The React Compiler is not used; making this immutable would require rewriting the render loop. */
+import { createPropMaterial, PropMaterial } from './PropMaterials';
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -7,10 +8,14 @@ import {
   resolveGraphicsQualityProfile,
 } from '../../core/graphics';
 import { useGameStore } from '../../state/useGameStore';
+import { refreshSharedFoliageUniforms } from '../foliageMaterial';
 import {
-  applyFoliageShader,
-  refreshSharedFoliageUniforms,
-} from '../foliageMaterial';
+  createBarkMaterial,
+  createCanopyMaterial,
+  createMushroomCapMaterial,
+  createMushroomStemMaterial,
+  createPetalMaterial,
+} from '../vegetationMaterials';
 import {
   createAtmosphereFrameState,
   getAtmosphereElapsedSec,
@@ -289,95 +294,79 @@ export function MeadowPerimeterScenery() {
   const firewoodGeo = useMemo(() => createFirewoodStackGeometry(9.7), []);
   const birdhouseGeos = useMemo(() => createWatertightBirdhouseGeometries(), []);
 
-  const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
-  const birchBarkTex = useMemo(
-    () => getProceduralTextureSet('birch-bark', 1, 2),
-    [],
-  );
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const graniteTex = useMemo(() => getProceduralTextureSet('granite', 1, 1), []);
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  const metalTex = useMemo(() => getProceduralTextureSet('metal', 1, 1), []);
-  const barkNormalScale = useMemo(() => new THREE.Vector2(0.9, 0.9), []);
-  const foliageNormalScale = useMemo(() => new THREE.Vector2(0.5, 0.5), []);
   const stoneNormalScale = useMemo(() => new THREE.Vector2(0.85, 0.85), []);
-  const canopySheenColor = useMemo(() => new THREE.Color('#bce098'), []);
 
   // Stamm-Material je Art: Birken bekommen Birkenrinde (helle Rinde
   // mit Lentizellen) statt der Längsfurchen-Rinde von Eiche/Blüte.
   const trunkMaterials = useMemo(
     () =>
-      treeBuckets.map((bucket) => {
-        const tex = bucket.kind === 'birch' ? birchBarkTex : barkTex;
-        return new THREE.MeshStandardMaterial({
-          vertexColors: true,
-          map: tex.map,
-          normalMap: tex.normalMap,
-          normalScale: barkNormalScale,
-          roughnessMap: tex.roughnessMap,
-          aoMap: tex.aoMap,
-          aoMapIntensity: 0.55,
-          roughness: bucket.kind === 'birch' ? 0.84 : 0.92,
-          metalness: 0.0,
-        });
-      }),
-    [treeBuckets, barkTex, birchBarkTex, barkNormalScale],
+      treeBuckets.map((bucket) =>
+        createBarkMaterial({
+          species: bucket.kind,
+          // Instanzfarbe = Artfarbe (Eiche/Birke/Blüte), nicht doppelt tönen
+          color: '#ffffff',
+          areaId: 'first-meadow',
+        }),
+      ),
+    [treeBuckets],
   );
-  const crownMaterial = useMemo(() => {
-    const mat = new THREE.MeshPhysicalMaterial({
-      vertexColors: true,
-      map: foliageTex.map,
-      normalMap: foliageTex.normalMap,
-      normalScale: foliageNormalScale,
-      roughnessMap: foliageTex.roughnessMap,
-      aoMap: foliageTex.aoMap,
-      aoMapIntensity: 0.55,
-      roughness: 0.82,
-      sheen: 0.3,
-      sheenRoughness: 0.7,
-      sheenColor: canopySheenColor,
-      metalness: 0.0,
-      // Blatt-Hülle ist in die Krone gemergt
-      side: THREE.DoubleSide,
-    });
-    applyFoliageShader(mat, {
-      windAmplitude: 0.045,
-      windHeightMin: 2.3,
-      windHeightMax: 4.6,
-      flutterAmplitude: 0.01,
-      translucency: 0.38,
-    });
-    return mat;
-  }, [foliageTex, foliageNormalScale, canopySheenColor]);
-  const bushMaterial = useMemo(() => {
-    const mat = new THREE.MeshPhysicalMaterial({
-      vertexColors: true,
-      map: foliageTex.map,
-      normalMap: foliageTex.normalMap,
-      normalScale: foliageNormalScale,
-      roughness: 0.84,
-      sheen: 0.26,
-      sheenRoughness: 0.72,
-      sheenColor: canopySheenColor,
-      metalness: 0.0,
-      side: THREE.DoubleSide,
-    });
-    applyFoliageShader(mat, {
-      windAmplitude: 0.018,
-      windHeightMin: 0.08,
-      windHeightMax: 0.75,
-      flutterAmplitude: 0.006,
-      translucency: 0.3,
-    });
-    return mat;
-  }, [foliageTex, foliageNormalScale, canopySheenColor]);
+  const crownMaterial = useMemo(
+    () =>
+      createCanopyMaterial({
+        // Instanzfarben tragen die Art-/Clusterfarbe, Material bleibt weiß
+        color: '#ffffff',
+        areaId: 'first-meadow',
+        doubleSide: true,
+        shader: {
+          windAmplitude: 0.045,
+          windHeightMin: 2.3,
+          windHeightMax: 4.6,
+          flutterAmplitude: 0.01,
+          translucency: 0.4,
+        },
+      }),
+    [],
+  );
+  const bushMaterial = useMemo(
+    () =>
+      createCanopyMaterial({
+        // Instanzfarben tragen die Art-/Clusterfarbe, Material bleibt weiß
+        color: '#ffffff',
+        areaId: 'first-meadow',
+        doubleSide: true,
+        shader: {
+          windAmplitude: 0.018,
+          windHeightMin: 0.08,
+          windHeightMax: 0.75,
+          flutterAmplitude: 0.006,
+          translucency: 0.32,
+        },
+      }),
+    [],
+  );
+  // Knospen/Beeren: seidiges Blütenmaterial statt flacher Farbe.
   const bushDotsMaterial = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
+      createPetalMaterial({
+        color: '#ffffff',
+        areaId: 'first-meadow',
         vertexColors: true,
-        roughness: 0.52,
-        metalness: 0.0,
+        roughness: 0.5,
+        glow: 0,
+      }),
+    [],
+  );
+  const mushroomStemMaterial = useMemo(
+    () => createMushroomStemMaterial(),
+    [],
+  );
+  const mushroomCapMaterial = useMemo(
+    () =>
+      createMushroomCapMaterial({
+        color: '#ffffff',
+        areaId: 'first-meadow',
+        glow: 0.03,
       }),
     [],
   );
@@ -390,16 +379,16 @@ export function MeadowPerimeterScenery() {
     const lanternCapGeo = new THREE.ConeGeometry(0.15, 0.12, 6);
     const lanternFinialGeo = new THREE.SphereGeometry(0.028, 8, 6);
 
-    const lanternStoneMat = new THREE.MeshStandardMaterial({ color: '#8f8b80', roughness: 0.9, metalness: 0.02 });
-    const lanternWoodMat = new THREE.MeshStandardMaterial({ color: '#684a34', roughness: 0.84, metalness: 0.02 });
-    const lanternIronMat = new THREE.MeshStandardMaterial({ color: '#3c433d', map: metalTex.map, normalMap: metalTex.normalMap, roughnessMap: metalTex.roughnessMap, aoMap: metalTex.aoMap, aoMapIntensity: 0.45, roughness: 1.0, metalness: 0.74 });
-    const lanternBrassMat = new THREE.MeshStandardMaterial({ color: '#cfa15a', map: metalTex.map, normalMap: metalTex.normalMap, roughnessMap: metalTex.roughnessMap, aoMap: metalTex.aoMap, aoMapIntensity: 0.45, roughness: 0.85, metalness: 0.82 });
-    const lanternGlassMat = new THREE.MeshStandardMaterial({
-      color: '#fff2cf',
-      emissive: '#ffca6b',
+    const lanternStoneMat = createPropMaterial('sandstone', { color: '#c8b088', roughness: 0.9, weathering: 0.25, cylinderM: { radius: 0.15, height: 0.14 } });
+    const lanternWoodMat = createPropMaterial('wood-oak', { color: '#9a744e', roughness: 0.84, cylinderM: { radius: 0.055, height: 1.04 } });
+    const lanternIronMat = createPropMaterial('iron', { color: '#45484d', roughness: 0.5, sizeM: [0.3, 0.3] });
+    const lanternBrassMat = createPropMaterial('brass', { color: '#cfa15a', roughness: 0.38, sizeM: [0.2, 0.2] });
+    const lanternGlassMat = createPropMaterial('lantern-glass', {
+      color: '#ffd9a0',
+      emissive: '#ffb45e',
       emissiveIntensity: 0.65,
-      roughness: 0.22,
-      metalness: 0.05,
+      glowKind: 'lantern-glass',
+      roughness: 0.18,
     });
 
     const bhPostGeo = new THREE.CylinderGeometry(0.04, 0.05, 1.32, 8);
@@ -409,12 +398,12 @@ export function MeadowPerimeterScenery() {
     const bhPerchGeo = new THREE.CylinderGeometry(0.01, 0.01, 0.075, 8);
     const bhRidgeGeo = new THREE.BoxGeometry(0.038, 0.022, 0.32);
 
-    const bhPostMat = new THREE.MeshStandardMaterial({ color: '#70513b', roughness: 0.88 });
-    const bhPlateMat = new THREE.MeshStandardMaterial({ color: '#5d4230', roughness: 0.85 });
-    const bhHoleMat = new THREE.MeshStandardMaterial({ color: '#1f1813', roughness: 0.95 });
-    const bhRoofMat = new THREE.MeshStandardMaterial({ color: '#6a4631', roughness: 0.72 });
-    const bhPerchMat = new THREE.MeshStandardMaterial({ color: '#6e4f38', roughness: 0.84 });
-    const bhRidgeMat = new THREE.MeshStandardMaterial({ color: '#4e3222', roughness: 0.78 });
+    const bhPostMat = createPropMaterial('wood-weathered', { color: '#70513b', roughness: 0.9, cylinderM: { radius: 0.045, height: 1.32 } });
+    const bhPlateMat = createPropMaterial('wood-dark', { color: '#5d4230', roughness: 0.85, sizeM: [0.3, 0.3] });
+    const bhHoleMat = createPropMaterial('earth', { color: '#1f1813', roughness: 0.97, sizeM: [0.12, 0.12] });
+    const bhRoofMat = createPropMaterial('shingle', { color: '#6a4631', roughness: 0.85, sizeM: [0.5, 0.4] });
+    const bhPerchMat = createPropMaterial('wood-oak', { color: '#6e4f38', roughness: 0.84, sizeM: [0.15, 0.15] });
+    const bhRidgeMat = createPropMaterial('wood-dark', { color: '#4e3222', roughness: 0.82, sizeM: [0.35, 0.1] });
 
     return {
       lanternPedestalGeo,
@@ -441,7 +430,7 @@ export function MeadowPerimeterScenery() {
       bhPerchMat,
       bhRidgeMat,
     };
-  }, [metalTex]);
+  }, []);
 
   const rockInstances = useMemo(() => {
     const list: Array<{
@@ -721,6 +710,8 @@ export function MeadowPerimeterScenery() {
       crownMaterial.dispose();
       bushMaterial.dispose();
       bushDotsMaterial.dispose();
+      mushroomStemMaterial.dispose();
+      mushroomCapMaterial.dispose();
       Object.values(sharedPropResources).forEach((res) => res.dispose());
     };
   }, [
@@ -739,6 +730,8 @@ export function MeadowPerimeterScenery() {
     crownMaterial,
     bushMaterial,
     bushDotsMaterial,
+    mushroomStemMaterial,
+    mushroomCapMaterial,
     sharedPropResources,
   ]);
 
@@ -817,20 +810,16 @@ export function MeadowPerimeterScenery() {
             ref={(el) => {
               mushroomStemRefs.current[variant] = el;
             }}
-            args={[geos.stem, undefined, mushroomInstances.length]}
+            args={[geos.stem, mushroomStemMaterial, mushroomInstances.length]}
             castShadow
-          >
-            <meshStandardMaterial vertexColors roughness={0.78} metalness={0.0} />
-          </instancedMesh>
+          />
           <instancedMesh
             ref={(el) => {
               mushroomCapRefs.current[variant] = el;
             }}
-            args={[geos.cap, undefined, mushroomInstances.length]}
+            args={[geos.cap, mushroomCapMaterial, mushroomInstances.length]}
             castShadow
-          >
-            <meshStandardMaterial vertexColors roughness={0.58} metalness={0.02} />
-          </instancedMesh>
+          />
         </group>
       ))}
 
@@ -908,7 +897,7 @@ export function MeadowPerimeterScenery() {
             />
             <group position={[0, 1.345, 0]}>
               <mesh geometry={birdhouseGeos.bodyGeo} castShadow receiveShadow>
-                <meshStandardMaterial color={house.tint} roughness={0.76} />
+                <PropMaterial surface="wood-painted" color={house.tint} roughness={0.76} sizeM={[0.4, 0.4]} />
               </mesh>
               <mesh
                 position={[0, 0.155, 0.116]}
@@ -959,17 +948,7 @@ export function MeadowPerimeterScenery() {
             castShadow
             receiveShadow
           >
-            <meshStandardMaterial
-              vertexColors
-              color="#7d5d43"
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              roughnessMap={woodTex.roughnessMap}
-              aoMap={woodTex.aoMap}
-              aoMapIntensity={0.5}
-              roughness={0.88}
-              metalness={0.0}
-            />
+            <PropMaterial surface="wood-oak" color="#7d5d43" roughness={0.88} vertexColors sizeM={[1.1, 1.1]} />
           </mesh>
         );
       })}
@@ -994,7 +973,7 @@ export function MeadowPerimeterScenery() {
             roughnessMap={graniteTex.roughnessMap}
             aoMap={graniteTex.aoMap}
             aoMapIntensity={0.55}
-            roughness={0.9}
+            roughness={1.08}
             metalness={0.02}
           />
         </instancedMesh>
@@ -1005,17 +984,7 @@ export function MeadowPerimeterScenery() {
       {treeNests.map((nest) => (
         <group key={nest.id} position={[nest.x, nest.y, nest.z]}>
           <mesh geometry={nestGeo} castShadow receiveShadow>
-            <meshStandardMaterial
-              vertexColors
-              color="#8a6a48"
-              map={barkTex.map}
-              normalMap={barkTex.normalMap}
-              normalScale={barkNormalScale}
-              roughnessMap={barkTex.roughnessMap}
-              aoMap={barkTex.aoMap}
-              aoMapIntensity={0.5}
-              roughness={0.95}
-            />
+            <PropMaterial surface="bark" color="#8a6a48" roughness={0.95} vertexColors sizeM={[0.9, 0.9]} />
           </mesh>
           {[
             [-0.04, 0.015, 0.02],
@@ -1029,7 +998,7 @@ export function MeadowPerimeterScenery() {
               rotation={[0.3, eIdx * 2.1, 0.18]}
               scale={0.95}
             >
-              <meshStandardMaterial vertexColors color="#d8e7e4" roughness={0.42} />
+              <PropMaterial surface="ceramic" color="#d8e7e4" roughness={0.42} vertexColors sizeM={[0.4, 0.4]} />
             </mesh>
           ))}
         </group>
@@ -1119,15 +1088,15 @@ export function MeadowPerimeterScenery() {
         >
           <mesh position={[0.38, 0.18, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
             <cylinderGeometry args={[0.17, 0.17, 0.06, 12]} />
-            <meshStandardMaterial color="#4e3d30" roughness={0.88} />
+            <PropMaterial surface="wood-dark" color="#4e3d30" roughness={0.88} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[0, 0.32, 0]} castShadow receiveShadow>
             <boxGeometry args={[0.64, 0.24, 0.42]} />
-            <meshStandardMaterial color="#8f6642" roughness={0.86} />
+            <PropMaterial surface="wood-dark" color="#8f6642" roughness={0.86} sizeM={[0.55, 0.55]} />
           </mesh>
           <mesh position={[0, 0.44, 0]}>
             <boxGeometry args={[0.56, 0.08, 0.34]} />
-            <meshStandardMaterial color="#584333" roughness={0.94} />
+            <PropMaterial surface="wood-dark" color="#584333" roughness={0.94} sizeM={[1.1, 1.1]} />
           </mesh>
           {[
             [-0.14, 0.46, 0.05],
@@ -1141,24 +1110,16 @@ export function MeadowPerimeterScenery() {
               castShadow
               receiveShadow
             >
-              <meshStandardMaterial
-                vertexColors
-                normalMap={foliageTex.normalMap}
-                normalScale={foliageNormalScale}
-                roughnessMap={foliageTex.roughnessMap}
-                aoMap={foliageTex.aoMap}
-                aoMapIntensity={0.45}
-                roughness={0.8}
-              />
+              <PropMaterial surface="ceramic" roughness={0.8} vertexColors sizeM={[0.4, 0.4]} />
             </mesh>
           ))}
           <mesh position={[-0.48, 0.26, -0.14]} rotation={[0, 0, 0.22]} castShadow>
             <boxGeometry args={[0.42, 0.045, 0.045]} />
-            <meshStandardMaterial color="#755235" map={woodTex.map} roughness={0.88} />
+            <PropMaterial surface="wood-oak" color="#755235" roughness={0.88} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[-0.48, 0.26, 0.14]} rotation={[0, 0, 0.22]} castShadow>
             <boxGeometry args={[0.42, 0.045, 0.045]} />
-            <meshStandardMaterial color="#755235" map={woodTex.map} roughness={0.88} />
+            <PropMaterial surface="wood-oak" color="#755235" roughness={0.88} sizeM={[1.1, 1.1]} />
           </mesh>
         </group>
 
@@ -1172,17 +1133,7 @@ export function MeadowPerimeterScenery() {
           ]}
         >
           <mesh geometry={firewoodGeo} castShadow receiveShadow>
-            <meshStandardMaterial
-              vertexColors
-              color="#a67c52"
-              map={barkTex.map}
-              normalMap={barkTex.normalMap}
-              normalScale={barkNormalScale}
-              roughnessMap={barkTex.roughnessMap}
-              aoMap={barkTex.aoMap}
-              aoMapIntensity={0.5}
-              roughness={0.9}
-            />
+            <PropMaterial surface="bark" color="#a67c52" roughness={0.9} vertexColors sizeM={[0.9, 0.9]} />
           </mesh>
         </group>
 
@@ -1201,7 +1152,7 @@ export function MeadowPerimeterScenery() {
             ]}
           >
             <mesh geometry={potGeo} position={[0, 0.16, 0]} castShadow receiveShadow>
-              <meshStandardMaterial vertexColors color="#bc7352" roughness={0.82} />
+              <PropMaterial surface="terracotta" color="#bc7352" roughness={0.82} vertexColors sizeM={[0.55, 0.55]} />
             </mesh>
             <mesh
               geometry={porchPlantGeos[idx]}
@@ -1209,15 +1160,7 @@ export function MeadowPerimeterScenery() {
               castShadow
               receiveShadow
             >
-              <meshStandardMaterial
-                vertexColors
-                normalMap={foliageTex.normalMap}
-                normalScale={foliageNormalScale}
-                roughnessMap={foliageTex.roughnessMap}
-                aoMap={foliageTex.aoMap}
-                aoMapIntensity={0.45}
-                roughness={0.82}
-              />
+              <PropMaterial surface="ceramic" roughness={0.82} vertexColors sizeM={[0.4, 0.4]} />
             </mesh>
           </group>
         ))}
@@ -1264,21 +1207,15 @@ export function MeadowPerimeterScenery() {
                 <group key={`tea-lantern-post-${idx}`} position={[post.px, post.py, post.pz]}>
                   <mesh position={[0, 0.14, 0]} castShadow receiveShadow>
                     <cylinderGeometry args={[0.16, 0.2, 0.28, 10]} />
-                    <meshStandardMaterial
-                      color="#8a8478"
-                      map={stoneTex.map}
-                      normalMap={stoneTex.normalMap}
-                      normalScale={stoneNormalScale}
-                      roughness={0.92}
-                    />
+                    <PropMaterial surface="stone" color="#8a8478" roughness={0.92} sizeM={[1.6, 1.6]} />
                   </mesh>
                   <mesh position={[0, 1.16, 0]} castShadow receiveShadow>
                     <cylinderGeometry args={[0.085, 0.11, 2.04, 10]} />
-                    <meshStandardMaterial color="#674830" map={woodTex.map} roughness={0.86} />
+                    <PropMaterial surface="wood-oak" color="#674830" roughness={0.86} sizeM={[1.1, 1.1]} />
                   </mesh>
                   <mesh position={[0, 2.21, 0]} castShadow>
                     <coneGeometry args={[0.16, 0.14, 6]} />
-                    <meshStandardMaterial color="#523826" roughness={0.88} />
+                    <PropMaterial surface="wood-dark" color="#523826" roughness={0.88} sizeM={[0.55, 0.55]} />
                   </mesh>
                 </group>
               ))}
@@ -1300,28 +1237,22 @@ export function MeadowPerimeterScenery() {
               <group key={`south-gateway-post-${idx}`} position={[px, py, 24.2]}>
                 <mesh position={[0, 0.16, 0]} castShadow receiveShadow>
                   <boxGeometry args={[0.38, 0.32, 0.38]} />
-                  <meshStandardMaterial
-                    color="#8c877d"
-                    map={stoneTex.map}
-                    normalMap={stoneTex.normalMap}
-                    normalScale={stoneNormalScale}
-                    roughness={0.92}
-                  />
+                  <PropMaterial surface="stone" color="#8c877d" roughness={0.92} sizeM={[1.6, 1.6]} />
                 </mesh>
                 <mesh position={[0, 1.28, 0]} castShadow receiveShadow>
                   <cylinderGeometry args={[0.11, 0.13, 2.24, 8]} />
-                  <meshStandardMaterial color="#684a34" map={woodTex.map} roughness={0.86} />
+                  <PropMaterial surface="wood-oak" color="#684a34" roughness={0.86} sizeM={[1.1, 1.1]} />
                 </mesh>
                 <mesh position={[0, 2.44, 0]} castShadow>
                   <coneGeometry args={[0.22, 0.18, 4]} />
-                  <meshStandardMaterial color="#543a28" roughness={0.88} />
+                  <PropMaterial surface="wood-dark" color="#543a28" roughness={0.88} sizeM={[0.55, 0.55]} />
                 </mesh>
                 <mesh
                   position={[idx === 0 ? 0.14 : -0.14, 2.22, 0]}
                   rotation={[0, 0, Math.PI / 2]}
                 >
                   <torusGeometry args={[0.045, 0.012, 6, 12]} />
-                  <meshStandardMaterial color="#3a3f3b" roughness={0.4} metalness={0.75} />
+                  <PropMaterial surface="steel" color="#3a3f3b" roughness={0.4} sizeM={[0.7, 0.7]} />
                 </mesh>
               </group>
             );
@@ -1361,23 +1292,11 @@ export function MeadowPerimeterScenery() {
               <group key={`glade-abutment-${idx}`} position={[bx, by - 0.34, 0]}>
                 <mesh castShadow receiveShadow>
                   <boxGeometry args={[0.56, 0.66, 1.66]} />
-                  <meshStandardMaterial
-                    color="#888c83"
-                    map={stoneTex.map}
-                    normalMap={stoneTex.normalMap}
-                    normalScale={stoneNormalScale}
-                    roughness={0.92}
-                  />
+                  <PropMaterial surface="stone" color="#888c83" roughness={0.92} sizeM={[1.6, 1.6]} />
                 </mesh>
                 <mesh position={[dir * 0.34, 0.25, 0]} castShadow receiveShadow>
                   <boxGeometry args={[0.38, 0.16, 1.56]} />
-                  <meshStandardMaterial
-                    color="#91948a"
-                    map={stoneTex.map}
-                    normalMap={stoneTex.normalMap}
-                    normalScale={stoneNormalScale}
-                    roughness={0.9}
-                  />
+                  <PropMaterial surface="stone" color="#91948a" roughness={0.9} sizeM={[1.6, 1.6]} />
                 </mesh>
               </group>
             );
@@ -1390,15 +1309,15 @@ export function MeadowPerimeterScenery() {
               <group key={`glade-trestle-${idx}`} position={[px, py - 0.38, 0]}>
                 <mesh position={[0, -0.08, -0.62]} castShadow receiveShadow>
                   <cylinderGeometry args={[0.075, 0.09, 0.88, 8]} />
-                  <meshStandardMaterial color="#684a34" map={woodTex.map} roughness={0.88} />
+                  <PropMaterial surface="wood-oak" color="#684a34" roughness={0.88} sizeM={[1.1, 1.1]} />
                 </mesh>
                 <mesh position={[0, -0.08, 0.62]} castShadow receiveShadow>
                   <cylinderGeometry args={[0.075, 0.09, 0.88, 8]} />
-                  <meshStandardMaterial color="#684a34" map={woodTex.map} roughness={0.88} />
+                  <PropMaterial surface="wood-oak" color="#684a34" roughness={0.88} sizeM={[1.1, 1.1]} />
                 </mesh>
                 <mesh position={[0, 0.22, 0]} castShadow>
                   <boxGeometry args={[0.14, 0.12, 1.48]} />
-                  <meshStandardMaterial color="#5e412d" map={woodTex.map} roughness={0.86} />
+                  <PropMaterial surface="wood-oak" color="#5e412d" roughness={0.86} sizeM={[1.1, 1.1]} />
                 </mesh>
               </group>
             );
@@ -1422,7 +1341,7 @@ export function MeadowPerimeterScenery() {
                     castShadow
                   >
                     <boxGeometry args={[segLen + 0.02, 0.1, 0.11]} />
-                    <meshStandardMaterial color="#644630" map={woodTex.map} roughness={0.88} />
+                    <PropMaterial surface="wood-oak" color="#644630" roughness={0.88} sizeM={[1.1, 1.1]} />
                   </mesh>
                 );
               })}
@@ -1446,11 +1365,7 @@ export function MeadowPerimeterScenery() {
                 receiveShadow
               >
                 <boxGeometry args={[0.29, 0.065, 1.52]} />
-                <meshStandardMaterial
-                  color={idx % 2 === 0 ? '#9c734c' : '#8d653f'}
-                  map={woodTex.map}
-                  roughness={0.85}
-                />
+                <PropMaterial surface="wood-oak" color={idx % 2 === 0 ? '#9c734c' : '#8d653f'} roughness={0.85} sizeM={[1.1, 1.1]} />
               </mesh>
             );
           })}
@@ -1470,11 +1385,11 @@ export function MeadowPerimeterScenery() {
                   <group key={`post-${pIdx}-${zIdx}`} position={[px, py + 0.36, pz]}>
                     <mesh castShadow receiveShadow>
                       <boxGeometry args={[0.095, 0.78, 0.095]} />
-                      <meshStandardMaterial color="#6f4e35" map={woodTex.map} roughness={0.86} />
+                      <PropMaterial surface="wood-oak" color="#6f4e35" roughness={0.86} sizeM={[1.1, 1.1]} />
                     </mesh>
                     <mesh position={[0, 0.43, 0]} castShadow>
                       <coneGeometry args={[0.075, 0.08, 4]} />
-                      <meshStandardMaterial color="#5c3f29" roughness={0.88} />
+                      <PropMaterial surface="wood-dark" color="#5c3f29" roughness={0.88} sizeM={[0.55, 0.55]} />
                     </mesh>
                   </group>
                 ))}
@@ -1504,7 +1419,7 @@ export function MeadowPerimeterScenery() {
                     castShadow
                   >
                     <boxGeometry args={[len + 0.02, 0.065, 0.07]} />
-                    <meshStandardMaterial color="#7e5a3c" map={woodTex.map} roughness={0.84} />
+                    <PropMaterial surface="wood-oak" color="#7e5a3c" roughness={0.84} sizeM={[1.1, 1.1]} />
                   </mesh>
                 );
               })}

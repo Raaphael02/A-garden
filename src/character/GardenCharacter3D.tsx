@@ -31,6 +31,10 @@ import {
 } from '../world/ContactShadow';
 import { airborneContactShadow } from '../world/contactShadow';
 import { getProceduralTextureSet } from '../world/proceduralTextures';
+import {
+  creatureRepeatForSize,
+  creatureSurfaceProps,
+} from '../world/creatureTextures';
 import { resolveCharacterWorldCollision } from '../world/worldCollision';
 import {
   SIT_BODY_PIVOT_Y,
@@ -267,16 +271,25 @@ export function GardenCharacter3D() {
   }, []);
 
   const materials = useMemo(() => {
-    const textileTex = getProceduralTextureSet('plaster', 2, 2);
-    const woodTex = getProceduralTextureSet('wood', 2, 2);
-    const furTex = getProceduralTextureSet('fur', 2, 2);
+    // Paket E: echte Kreaturen-Oberflächen statt Putz- („plaster“),
+    // Fell- und Holz-Texturen. Repeats aus Körpermaßen abgeleitet
+    // (creatureRepeatForSize), damit Maschen-/Web-/Strähnenmaßstab
+    // absolut stimmt; Albedo ist neutrale Multiplikationskarte,
+    // die Farbe trägt weiterhin `color`.
+    const metalTex = getProceduralTextureSet('metal', 1, 1);
+    const skinRep = creatureRepeatForSize('skin', 0.85, 0.3);
+    const knitRep = creatureRepeatForSize('knit', 0.8, 0.43);
+    const sleeveRep = creatureRepeatForSize('knit', 0.29, 0.3);
+    const blouseRep = creatureRepeatForSize('cotton', 0.62, 0.36);
+    const skirtRep = creatureRepeatForSize('linen', 1.16, 0.3);
+    const leggingRep = creatureRepeatForSize('cotton', 0.36, 0.62);
+    const leatherRep = creatureRepeatForSize('leather', 0.42, 0.28);
+    const hairRep = creatureRepeatForSize('hair', 0.94, 0.3);
+    const strawRep = creatureRepeatForSize('straw', 1.28, 0.32);
 
     const skin = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('skin', skinRep.repeatX, skinRep.repeatY),
       color: '#f4cfb6',
-      normalMap: textileTex.normalMap,
-      normalScale: new THREE.Vector2(0.06, 0.06),
-      roughness: 0.58,
-      metalness: 0.0,
       // Leichte Lichtstreuung im Material statt Lack-Glanz:
       // wirkt wie Haut statt wie bemalter Kunststoff.
       thickness: 0.35,
@@ -295,105 +308,87 @@ export function GardenCharacter3D() {
       opacity: 0.42,
       depthWrite: false,
     });
+    // Strickjacke: echte V-Maschen (Normal/AO aus der Stricktextur),
+    // Woll-Sheen statt glatter Fläche.
     const knit = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('knit', knitRep.repeatX, knitRep.repeatY),
       color: '#c97962',
-      normalMap: textileTex.normalMap,
-      normalScale: new THREE.Vector2(0.32, 0.32),
-      roughnessMap: textileTex.roughnessMap,
-      aoMap: textileTex.aoMap,
-      aoMapIntensity: 0.45,
-      roughness: 0.86,
       sheen: 0.55,
       sheenRoughness: 0.82,
       sheenColor: new THREE.Color('#f2b6a4'),
     });
+    // Ärmel mit eigenem Repeat: gleicher Maschenmaßstab wie am Torso
+    // statt zusammengestauchter Maschen am schmalen Arm.
+    const knitSleeve = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('knit', sleeveRep.repeatX, sleeveRep.repeatY),
+      color: '#c97962',
+      sheen: 0.55,
+      sheenRoughness: 0.82,
+      sheenColor: new THREE.Color('#f2b6a4'),
+    });
+    const knitDark = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('knit', knitRep.repeatX, knitRep.repeatY),
+      color: '#b26652',
+      sheen: 0.5,
+      sheenRoughness: 0.85,
+      sheenColor: new THREE.Color('#e8a58f'),
+    });
     const blouse = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('cotton', blouseRep.repeatX, blouseRep.repeatY),
       color: '#f5efe2',
-      normalMap: textileTex.normalMap,
-      normalScale: new THREE.Vector2(0.22, 0.22),
-      roughnessMap: textileTex.roughnessMap,
-      aoMap: textileTex.aoMap,
-      aoMapIntensity: 0.45,
-      roughness: 0.78,
       sheen: 0.42,
       sheenRoughness: 0.75,
       sheenColor: new THREE.Color('#f7ecd9'),
     });
+    // Rock: Leinwandbindung mit Slubs; helle Albedo-Multiplikation
+    // hält die Webstruktur im Sonnenlicht statt auszubrennen.
     const skirtLinen = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('linen', skirtRep.repeatX, skirtRep.repeatY),
       color: '#eae0ca',
-      normalMap: textileTex.normalMap,
-      normalScale: new THREE.Vector2(0.28, 0.28),
-      roughnessMap: textileTex.roughnessMap,
-      aoMap: textileTex.aoMap,
-      aoMapIntensity: 0.45,
-      roughness: 0.84,
       sheen: 0.45,
       sheenRoughness: 0.8,
       sheenColor: new THREE.Color('#fff8eb'),
       side: THREE.DoubleSide,
     });
     const underHem = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('linen', skirtRep.repeatX, skirtRep.repeatY),
       color: '#739478',
-      normalMap: textileTex.normalMap,
-      normalScale: new THREE.Vector2(0.26, 0.26),
-      roughnessMap: textileTex.roughnessMap,
-      aoMap: textileTex.aoMap,
-      aoMapIntensity: 0.45,
-      roughness: 0.85,
       sheen: 0.35,
       sheenColor: new THREE.Color('#aac8ad'),
       side: THREE.DoubleSide,
     });
     const legging = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('cotton', leggingRep.repeatX, leggingRep.repeatY),
       color: '#4b6355',
-      normalMap: textileTex.normalMap,
-      normalScale: new THREE.Vector2(0.22, 0.22),
-      roughnessMap: textileTex.roughnessMap,
-      aoMap: textileTex.aoMap,
-      aoMapIntensity: 0.45,
-      roughness: 0.84,
       sheen: 0.24,
       sheenColor: new THREE.Color('#779683'),
     });
+    // Leder (Stiefel, Gürtel, Tasche, Riemen): Narbenkorn + Falten,
+    // polierte Kuppen glänzen über die Roughness-Map.
     const leather = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('leather', leatherRep.repeatX, leatherRep.repeatY),
       color: '#6b4734',
-      normalMap: furTex.normalMap,
-      normalScale: new THREE.Vector2(0.26, 0.26),
-      roughnessMap: furTex.roughnessMap,
-      aoMap: furTex.aoMap,
-      aoMapIntensity: 0.45,
-      roughness: 0.52,
-      metalness: 0.0,
       clearcoat: 0.22,
       clearcoatRoughness: 0.55,
       sheen: 0.2,
       sheenColor: new THREE.Color('#a97c5f'),
     });
     const leatherDark = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('leather', leatherRep.repeatX, leatherRep.repeatY),
       color: '#54382a',
-      normalMap: furTex.normalMap,
-      normalScale: new THREE.Vector2(0.24, 0.24),
-      roughness: 0.58,
       clearcoat: 0.16,
       clearcoatRoughness: 0.6,
     });
-    const knitDark = new THREE.MeshPhysicalMaterial({
-      color: '#b26652',
-      normalMap: textileTex.normalMap,
-      normalScale: new THREE.Vector2(0.34, 0.34),
-      roughnessMap: textileTex.roughnessMap,
-      roughness: 0.88,
-      sheen: 0.5,
-      sheenRoughness: 0.85,
-      sheenColor: new THREE.Color('#e8a58f'),
-    });
-    const skinShadow = new THREE.MeshStandardMaterial({
+    const skinShadow = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('skin', 3, 2),
       color: '#dfa98d',
-      roughness: 0.7,
+      sheen: 0.15,
+      sheenColor: new THREE.Color('#f0c4ac'),
     });
     const lip = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('skin', 2, 1),
       color: '#c47a6d',
-      roughness: 0.45,
+      roughness: 0.72,
       clearcoat: 0.35,
       clearcoatRoughness: 0.5,
       sheen: 0.3,
@@ -414,14 +409,18 @@ export function GardenCharacter3D() {
       roughness: 0.15,
       clearcoat: 0.9,
       clearcoatRoughness: 0.12,
+      iridescence: 0.18,
+      iridescenceIOR: 1.3,
     });
     const irisRing = new THREE.MeshStandardMaterial({
       color: '#2c422a',
       roughness: 0.3,
     });
-    const pupil = new THREE.MeshStandardMaterial({
+    const pupil = new THREE.MeshPhysicalMaterial({
       color: '#1d1714',
-      roughness: 0.15,
+      roughness: 0.08,
+      clearcoat: 1,
+      clearcoatRoughness: 0.05,
     });
     const catchlight = new THREE.MeshBasicMaterial({ color: '#fff6e2' });
     const catchlightSoft = new THREE.MeshBasicMaterial({
@@ -429,82 +428,80 @@ export function GardenCharacter3D() {
       transparent: true,
       opacity: 0.75,
     });
-    const lash = new THREE.MeshStandardMaterial({
+    const lash = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('hair', 2, 1),
       color: '#3d2a20',
-      roughness: 0.7,
+      sheen: 0.3,
+      sheenColor: new THREE.Color('#6b4c38'),
     });
-    const petal = new THREE.MeshStandardMaterial({
+    const petal = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('cotton', 1, 1),
       color: '#fff9eb',
-      roughness: 0.55,
+      sheen: 0.5,
+      sheenColor: new THREE.Color('#fff3d9'),
+      side: THREE.DoubleSide,
     });
-    const petalCenter = new THREE.MeshStandardMaterial({
+    const petalCenter = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('cotton', 1, 1),
       color: '#ebc053',
-      roughness: 0.5,
+      sheen: 0.35,
     });
-    const bootSole = new THREE.MeshStandardMaterial({
+    const bootSole = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('leather', 2, 1),
       color: '#422c21',
-      normalMap: textileTex.normalMap,
-      normalScale: new THREE.Vector2(0.3, 0.3),
-      roughness: 0.8,
+      roughness: 1.25,
     });
+    // Haare: Strähnenbündel mit Glanzkämmen + Anisotropie statt Fell.
     const hair = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('hair', hairRep.repeatX, hairRep.repeatY),
       color: '#5a3b2c',
-      normalMap: furTex.normalMap,
-      normalScale: new THREE.Vector2(0.24, 0.24),
-      roughnessMap: furTex.roughnessMap,
-      aoMap: furTex.aoMap,
-      aoMapIntensity: 0.45,
-      roughness: 0.72,
       sheen: 0.45,
       sheenRoughness: 0.6,
       sheenColor: new THREE.Color('#9a725b'),
       anisotropy: 0.55,
     });
     const hairDark = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('hair', hairRep.repeatX, hairRep.repeatY),
       color: '#4c3023',
-      normalMap: furTex.normalMap,
-      normalScale: new THREE.Vector2(0.24, 0.24),
-      roughnessMap: furTex.roughnessMap,
-      aoMap: furTex.aoMap,
-      aoMapIntensity: 0.45,
-      roughness: 0.76,
       sheen: 0.38,
       sheenColor: new THREE.Color('#84604c'),
+      anisotropy: 0.45,
     });
-    const straw = new THREE.MeshStandardMaterial({
+    // Strohhut: geflochtene Bänder statt Holzmaserung.
+    const straw = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('straw', strawRep.repeatX, strawRep.repeatY),
       color: '#e8cd96',
-      map: woodTex.map,
-      normalMap: woodTex.normalMap,
-      normalScale: new THREE.Vector2(0.38, 0.38),
-      roughness: 0.82,
+      sheen: 0.3,
+      sheenColor: new THREE.Color('#f7e3b4'),
       side: THREE.DoubleSide,
     });
     const sageRibbon = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('cotton', 3, 1),
       color: '#5c8460',
-      normalMap: textileTex.normalMap,
-      normalScale: new THREE.Vector2(0.2, 0.2),
-      roughness: 0.68,
-      sheen: 0.45,
+      roughness: 0.78,
+      sheen: 0.55,
+      sheenRoughness: 0.55,
       sheenColor: new THREE.Color('#9ec4a2'),
+      side: THREE.DoubleSide,
     });
     const brass = new THREE.MeshStandardMaterial({
       color: '#d6ae5f',
-      normalMap: textileTex.normalMap,
-      normalScale: new THREE.Vector2(0.1, 0.1),
+      normalMap: metalTex.normalMap,
+      normalScale: new THREE.Vector2(0.12, 0.12),
       roughness: 0.3,
       metalness: 0.76,
     });
     const wateringCan = new THREE.MeshStandardMaterial({
       color: '#527763',
-      normalMap: textileTex.normalMap,
-      normalScale: new THREE.Vector2(0.12, 0.12),
+      normalMap: metalTex.normalMap,
+      normalScale: new THREE.Vector2(0.14, 0.14),
       roughness: 0.42,
       metalness: 0.22,
     });
     const brassNozzle = new THREE.MeshStandardMaterial({
       color: '#d6ae5f',
-      normalMap: textileTex.normalMap,
-      normalScale: new THREE.Vector2(0.1, 0.1),
+      normalMap: metalTex.normalMap,
+      normalScale: new THREE.Vector2(0.12, 0.12),
       roughness: 0.28,
       metalness: 0.84,
     });
@@ -523,9 +520,9 @@ export function GardenCharacter3D() {
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
-    const herbRoll = new THREE.MeshStandardMaterial({
+    const herbRoll = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('cotton', 2, 1),
       color: '#f2e8cf',
-      roughness: 0.85,
     });
     const herbEmber = new THREE.MeshStandardMaterial({
       color: '#e57b42',
@@ -533,9 +530,10 @@ export function GardenCharacter3D() {
       emissiveIntensity: 1.3,
       roughness: 0.5,
     });
-    const herbCookie = new THREE.MeshStandardMaterial({
+    const herbCookie = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('egg', 2, 2),
       color: '#c98e4b',
-      roughness: 0.82,
+      roughness: 1.2,
     });
     const herbWisp = new THREE.MeshBasicMaterial({
       color: '#f3eef8',
@@ -550,10 +548,9 @@ export function GardenCharacter3D() {
       depthWrite: false,
     });
     const heldPaperBoat = new THREE.MeshPhysicalMaterial({
+      ...creatureSurfaceProps('cotton', 2, 2),
       color: '#f6efe0',
       vertexColors: true,
-      roughness: 0.76,
-      metalness: 0.0,
       sheen: 0.24,
       sheenColor: new THREE.Color('#fff9ef'),
       side: THREE.DoubleSide,
@@ -575,6 +572,7 @@ export function GardenCharacter3D() {
       petal,
       petalCenter,
       knit,
+      knitSleeve,
       knitDark,
       blouse,
       skirtLinen,
@@ -1867,18 +1865,18 @@ export function GardenCharacter3D() {
               position={[side * 0.172, SHOULDER_Y, 0]}
             >
               {/* Schulterkugel geht in den Oberarm über (Ärmelkopf) */}
-              <mesh position={[side * -0.008, 0.012, 0]} scale={[1, 0.92, 0.95]} material={materials.knit} castShadow>
+              <mesh position={[side * -0.008, 0.012, 0]} scale={[1, 0.92, 0.95]} material={materials.knitSleeve} castShadow>
                 <sphereGeometry args={[0.052, 22, 18]} />
               </mesh>
-              <mesh geometry={geometries.upperArm} material={materials.knit} castShadow receiveShadow />
+              <mesh geometry={geometries.upperArm} material={materials.knitSleeve} castShadow receiveShadow />
               <group
                 ref={side < 0 ? leftElbowRef : rightElbowRef}
                 position={[0, -0.155, 0]}
               >
-                <mesh scale={[0.95, 0.85, 0.95]} material={materials.knit} castShadow>
+                <mesh scale={[0.95, 0.85, 0.95]} material={materials.knitSleeve} castShadow>
                   <sphereGeometry args={[0.037, 18, 14]} />
                 </mesh>
-                <mesh geometry={geometries.forearm} material={materials.knit} castShadow receiveShadow />
+                <mesh geometry={geometries.forearm} material={materials.knitSleeve} castShadow receiveShadow />
                 {/* Ärmelbündchen mit Rippen */}
                 <mesh position={[0, -0.128, 0]} material={materials.blouse} castShadow>
                   <cylinderGeometry args={[0.034, 0.037, 0.034, 20]} />

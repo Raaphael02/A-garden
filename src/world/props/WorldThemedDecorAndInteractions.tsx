@@ -38,6 +38,8 @@ import {
   type InteractivePickupItemDef,
   type InteractiveSeatDef,
 } from './worldInteractionCatalog';
+import { PropMaterial } from './PropMaterials';
+import { getWorldPropStyle } from './propMaterialSpecs';
 import { getCurrentWaterLevelOffset } from '../waterLevel';
 import {
   BrassLanternModel,
@@ -97,9 +99,6 @@ import {
   type BoxTransform,
 } from '../architectureDetail';
 
-const STONE_N = new THREE.Vector2(0.7, 0.7);
-const WOOD_N = new THREE.Vector2(0.5, 0.5);
-const BARK_N = new THREE.Vector2(0.75, 0.75);
 const _ventArmUp = new THREE.Vector3(0, 1, 0);
 const _ventArmDir = new THREE.Vector3();
 
@@ -167,12 +166,12 @@ function makeClickHandler(
 }
 
 function InteractiveLightProp({ def }: { def: InteractiveLightDef }) {
+  // Materialstil der Welt (Steinart/Ton/Verwitterung je Area).
+  const worldStyle = getWorldPropStyle(def.areaId);
   const isOn = useGameStore(
     (s) => s.toggledWorldLights[def.id] ?? (def.defaultOn ?? true),
   );
   const toggleWorldLight = useGameStore((s) => s.toggleWorldLight);
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
   const flameRef = useRef<THREE.Mesh>(null);
   const y = useMemo(
@@ -212,21 +211,16 @@ function InteractiveLightProp({ def }: { def: InteractiveLightDef }) {
               castShadow
             >
               <cylinderGeometry args={[0.022, 0.028, 0.56, 8]} />
-              <meshStandardMaterial color="#34373c" roughness={0.45} metalness={0.78} />
+              <PropMaterial surface="steel" color="#34373c" roughness={0.45} sizeM={[0.7, 0.7]} />
             </mesh>
           ))}
           <mesh position={[0, 0.44, 0]} castShadow receiveShadow>
             <cylinderGeometry args={[0.34, 0.16, 0.18, 16]} />
-            <meshStandardMaterial color="#9e623f" roughness={0.36} metalness={0.72} />
+            <PropMaterial surface="brass" color="#9e623f" roughness={0.36} sizeM={[0.6, 0.6]} />
           </mesh>
           <mesh position={[0, 0.49, 0]}>
             <cylinderGeometry args={[0.25, 0.25, 0.06, 14]} />
-            <meshStandardMaterial
-              color={isOn ? '#3f2218' : '#2d2b2a'}
-              emissive={isOn ? '#ff6a22' : '#000000'}
-              emissiveIntensity={isOn ? 1.15 : 0}
-              roughness={0.85}
-            />
+            <PropMaterial surface="earth" color={isOn ? '#3f2218' : '#2d2b2a'} roughness={0.9} emissive={isOn ? '#ff6a22' : '#000000'} emissiveIntensity={isOn ? 0.9 : 0} glowKind="ember" sizeM={[0.5, 0.5]} />
           </mesh>
           {isOn && (
             <>
@@ -239,7 +233,7 @@ function InteractiveLightProp({ def }: { def: InteractiveLightDef }) {
                   map={haloTex}
                   color={def.glowColor}
                   transparent
-                  opacity={0.44}
+                  opacity={0.38}
                   blending={THREE.AdditiveBlending}
                   depthWrite={false}
                 />
@@ -258,36 +252,19 @@ function InteractiveLightProp({ def }: { def: InteractiveLightDef }) {
         <>
           <mesh position={[0, 0.12, 0]} castShadow receiveShadow>
             <cylinderGeometry args={[0.22, 0.28, 0.24, 8]} />
-            <meshStandardMaterial
-              color="#7b8078"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
-              normalScale={STONE_N}
-              roughness={0.9}
-            />
+            <PropMaterial surface={worldStyle.stoneSurface} color={worldStyle.stoneColor} roughness={0.9} weathering={worldStyle.weathering} cylinderM={{ radius: 0.24, height: 0.3 }} />
           </mesh>
           <mesh position={[0, 0.55, 0]} castShadow receiveShadow>
             <cylinderGeometry args={[0.1, 0.14, 0.64, 8]} />
-            <meshStandardMaterial
-              color="#868b82"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
-              normalScale={STONE_N}
-              roughness={0.88}
-            />
+            <PropMaterial surface={worldStyle.stoneSurface} color={worldStyle.stoneColor} roughness={0.88} weathering={worldStyle.weathering} cylinderM={{ radius: 0.12, height: 0.64 }} />
           </mesh>
           <mesh position={[0, 0.94, 0]} castShadow>
             <cylinderGeometry args={[0.18, 0.18, 0.22, 6]} />
-            <meshStandardMaterial
-              color={isOn ? '#fff2cf' : '#585b59'}
-              emissive={isOn ? def.glowColor : '#000000'}
-              emissiveIntensity={isOn ? 1.55 : 0}
-              roughness={0.35}
-            />
+            <PropMaterial surface="lantern-glass" color={isOn ? '#ffd9a0' : '#585b59'} roughness={0.35} emissive={isOn ? def.glowColor : '#000000'} emissiveIntensity={isOn ? 0.85 : 0} glowKind="lantern-glass" />
           </mesh>
           <mesh position={[0, 1.12, 0]} castShadow>
             <coneGeometry args={[0.29, 0.18, 6]} />
-            <meshStandardMaterial color="#676d65" roughness={0.86} />
+            <PropMaterial surface={worldStyle.stoneSurface} color="#676d65" roughness={0.86} weathering={worldStyle.weathering} sizeM={[0.6, 0.4]} />
           </mesh>
           {isOn && (
             <sprite position={[0, 0.94, 0]} scale={[0.92, 0.92, 1]}>
@@ -295,7 +272,7 @@ function InteractiveLightProp({ def }: { def: InteractiveLightDef }) {
                 map={haloTex}
                 color={def.glowColor}
                 transparent
-                opacity={0.42}
+                opacity={0.36}
                 blending={THREE.AdditiveBlending}
                 depthWrite={false}
               />
@@ -307,7 +284,7 @@ function InteractiveLightProp({ def }: { def: InteractiveLightDef }) {
           {/* Iron-post, paper-lantern, willow-lantern, driftwood-lantern */}
           <mesh position={[0, 0.08, 0]} castShadow receiveShadow>
             <cylinderGeometry args={[0.14, 0.18, 0.16, 10]} />
-            <meshStandardMaterial color="#585a5c" roughness={0.78} metalness={0.3} />
+            <PropMaterial surface={worldStyle.stoneSurface} color={worldStyle.stoneColor} roughness={0.88} weathering={worldStyle.weathering} cylinderM={{ radius: 0.16, height: 0.16 }} />
           </mesh>
           <mesh position={[0, 0.88, 0]} castShadow>
             <cylinderGeometry
@@ -318,18 +295,16 @@ function InteractiveLightProp({ def }: { def: InteractiveLightDef }) {
                 10,
               ]}
             />
-            <meshStandardMaterial
+            <PropMaterial
+              surface={def.style === 'iron-post' ? 'iron' : 'wood-weathered'}
               color={def.style === 'iron-post' ? '#363b40' : '#6c4d35'}
-              map={def.style === 'iron-post' ? null : woodTex.map}
-              normalMap={def.style === 'iron-post' ? null : woodTex.normalMap}
-              normalScale={WOOD_N}
-              roughness={def.style === 'iron-post' ? 0.42 : 0.84}
-              metalness={def.style === 'iron-post' ? 0.72 : 0.05}
+              roughness={def.style === 'iron-post' ? 0.42 : 0.88}
+              cylinderM={{ radius: 0.05, height: 1.56 }}
             />
           </mesh>
           <mesh position={[0.12, 1.62, 0]} rotation={[0, 0, -0.75]} castShadow>
             <cylinderGeometry args={[0.018, 0.022, 0.32, 8]} />
-            <meshStandardMaterial color="#3c4044" roughness={0.5} metalness={0.65} />
+            <PropMaterial surface="steel" color="#3c4044" roughness={0.5} sizeM={[0.7, 0.7]} />
           </mesh>
           <mesh position={[0.23, 1.48, 0]} castShadow>
             {def.style === 'paper-lantern' ? (
@@ -337,17 +312,11 @@ function InteractiveLightProp({ def }: { def: InteractiveLightDef }) {
             ) : (
               <cylinderGeometry args={[0.085, 0.072, 0.22, 8]} />
             )}
-            <meshPhysicalMaterial
-              color={isOn ? '#fff6dc' : '#7b8085'}
-              emissive={isOn ? def.glowColor : '#000000'}
-              emissiveIntensity={isOn ? 1.55 : 0}
-              roughness={0.25}
-              clearcoat={0.7}
-            />
+            <PropMaterial surface="lantern-glass" color={isOn ? '#ffd9a0' : '#7b8085'} roughness={0.25} emissive={isOn ? def.glowColor : '#000000'} emissiveIntensity={isOn ? 0.85 : 0} glowKind="lantern-glass" />
           </mesh>
           <mesh position={[0.23, 1.61, 0]}>
             <coneGeometry args={[0.11, 0.08, 8]} />
-            <meshStandardMaterial color="#363a3e" roughness={0.5} metalness={0.65} />
+            <PropMaterial surface="steel" color="#363a3e" roughness={0.5} sizeM={[0.7, 0.7]} />
           </mesh>
           {isOn && (
             <sprite position={[0.23, 1.48, 0]} scale={[0.92, 0.92, 1]}>
@@ -355,7 +324,7 @@ function InteractiveLightProp({ def }: { def: InteractiveLightDef }) {
                 map={haloTex}
                 color={def.glowColor}
                 transparent
-                opacity={0.44}
+                opacity={0.38}
                 blending={THREE.AdditiveBlending}
                 depthWrite={false}
               />
@@ -370,7 +339,6 @@ function InteractiveLightProp({ def }: { def: InteractiveLightDef }) {
 function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
   const isOpen = useGameStore((s) => Boolean(s.openedWorldObjects[def.id]));
   const toggleOpenedWorldObject = useGameStore((s) => s.toggleOpenedWorldObject);
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
   const hingeRef = useRef<THREE.Group>(null);
   const lidRef = useRef<THREE.Group>(null);
   const drawerRef = useRef<THREE.Group>(null);
@@ -453,57 +421,45 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
         <group position={[-0.78, 0, 0]}>
           <mesh position={[0, 0.09, 0]} castShadow receiveShadow>
             <cylinderGeometry args={[0.12, 0.15, 0.18, 10]} />
-            <meshStandardMaterial color="#7d7d74" roughness={0.9} />
+            <PropMaterial surface="stone" color="#7d7d74" roughness={0.9} sizeM={[1.6, 1.6]} />
           </mesh>
           <mesh position={[0, 0.62, 0]} castShadow receiveShadow>
             <boxGeometry args={[0.13, 1.1, 0.13]} />
-            <meshStandardMaterial
-              color={postColor}
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              normalScale={WOOD_N}
-              roughness={0.84}
-            />
+            <PropMaterial surface="wood-oak" color={postColor} roughness={0.84} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[0, 1.23, 0]} rotation={[0, Math.PI / 4, 0]} castShadow>
             <coneGeometry args={[0.115, 0.13, 4]} />
-            <meshStandardMaterial color={postColor} map={woodTex.map} roughness={0.8} />
+            <PropMaterial surface="wood-oak" color={postColor} roughness={0.8} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[0.1, 0.03, 0.08]} scale={[1.3, 0.4, 1]}>
             <sphereGeometry args={[0.09, 10, 7]} />
-            <meshStandardMaterial color="#5d7d4a" roughness={0.96} />
+            <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
           </mesh>
         </group>
 
         <group position={[0.78, 0, 0]}>
           <mesh position={[0, 0.09, 0]} castShadow receiveShadow>
             <cylinderGeometry args={[0.12, 0.15, 0.18, 10]} />
-            <meshStandardMaterial color="#7d7d74" roughness={0.9} />
+            <PropMaterial surface="stone" color="#7d7d74" roughness={0.9} sizeM={[1.6, 1.6]} />
           </mesh>
           <mesh position={[0, 0.62, 0]} castShadow receiveShadow>
             <boxGeometry args={[0.13, 1.1, 0.13]} />
-            <meshStandardMaterial
-              color={postColor}
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              normalScale={WOOD_N}
-              roughness={0.84}
-            />
+            <PropMaterial surface="wood-oak" color={postColor} roughness={0.84} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[0, 1.23, 0]} rotation={[0, Math.PI / 4, 0]} castShadow>
             <coneGeometry args={[0.115, 0.13, 4]} />
-            <meshStandardMaterial color={postColor} map={woodTex.map} roughness={0.8} />
+            <PropMaterial surface="wood-oak" color={postColor} roughness={0.8} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[-0.1, 0.03, -0.07]} scale={[1.3, 0.4, 1]}>
             <sphereGeometry args={[0.09, 10, 7]} />
-            <meshStandardMaterial color="#52703f" roughness={0.96} />
+            <PropMaterial surface="foliage" color="#52703f" roughness={0.96} sizeM={[0.9, 0.9]} />
           </mesh>
         </group>
         {/* Abgetretener Steinplatten-Weg unter dem Tor */}
         {[-0.42, 0, 0.42].map((px, i) => (
           <mesh key={`gate-slab-${i}`} position={[px, 0.015, (i % 2 === 0 ? 0.05 : -0.05)]} receiveShadow castShadow>
             <cylinderGeometry args={[0.24, 0.27, 0.045, 9]} />
-            <meshStandardMaterial color="#8d897e" roughness={0.92} />
+            <PropMaterial surface="stone" color="#8d897e" roughness={0.92} sizeM={[1.6, 1.6]} />
           </mesh>
         ))}
 
@@ -512,34 +468,22 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
           {/* Top & Bottom Horizontal Rails */}
           <mesh position={[0.7, 0.72, 0]} castShadow>
             <boxGeometry args={[1.38, 0.08, 0.05]} />
-            <meshStandardMaterial
-              color="#7f5c3e"
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              normalScale={WOOD_N}
-              roughness={0.82}
-            />
+            <PropMaterial surface="wood-oak" color="#7f5c3e" roughness={0.82} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[0.7, 0.16, 0]} castShadow>
             <boxGeometry args={[1.38, 0.08, 0.05]} />
-            <meshStandardMaterial color="#7f5c3e" map={woodTex.map} roughness={0.82} />
+            <PropMaterial surface="wood-oak" color="#7f5c3e" roughness={0.82} sizeM={[1.1, 1.1]} />
           </mesh>
           {/* Diagonal Brace */}
           <mesh position={[0.7, 0.44, 0]} rotation={[0, 0, 0.42]} castShadow>
             <boxGeometry args={[1.38, 0.055, 0.04]} />
-            <meshStandardMaterial color="#6e4e35" roughness={0.84} />
+            <PropMaterial surface="terracotta" color="#6e4e35" roughness={0.84} sizeM={[0.55, 0.55]} />
           </mesh>
           {/* Vertical Pickets */}
           {[0.18, 0.44, 0.7, 0.96, 1.22].map((px, idx) => (
             <mesh key={idx} position={[px, 0.46, 0]} castShadow>
               <boxGeometry args={[0.09, 0.78 - Math.abs(px - 0.7) * 0.14, 0.035]} />
-              <meshStandardMaterial
-                color="#8a6544"
-                map={woodTex.map}
-                normalMap={woodTex.normalMap}
-                normalScale={WOOD_N}
-                roughness={0.82}
-              />
+              <PropMaterial surface="wood-oak" color="#8a6544" roughness={0.82} sizeM={[1.1, 1.1]} />
             </mesh>
           ))}
           {/* Bandbeschläge, Latten-Spitzen und Ringklinke */}
@@ -554,13 +498,13 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
               castShadow
             >
               <coneGeometry args={[0.062, 0.09, 4]} />
-              <meshStandardMaterial color="#8a6544" map={woodTex.map} roughness={0.82} />
+              <PropMaterial surface="wood-oak" color="#8a6544" roughness={0.82} sizeM={[1.1, 1.1]} />
             </mesh>
           ))}
           <RingHandle position={[1.3, 0.66, 0.055]} radius={0.05} />
           <mesh position={[1.36, 0.74, 0.04]}>
             <boxGeometry args={[0.12, 0.035, 0.045]} />
-            <meshStandardMaterial color="#34383c" roughness={0.42} metalness={0.78} />
+            <PropMaterial surface="steel" color="#34383c" roughness={0.42} sizeM={[0.7, 0.7]} />
           </mesh>
         </group>
       </group>
@@ -605,7 +549,7 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
                   STAR_GARDEN_CHEST.plinthHalfDepth * 2,
                 ]}
               />
-              <meshStandardMaterial color="#8d99a2" roughness={0.9} />
+              <PropMaterial surface="granite" color="#8d99a2" roughness={0.9} sizeM={[1.1, 0.5]} />
             </mesh>
             {/* Obere Sockelstufe, Oberkante = Korpusunterkante */}
             <mesh
@@ -624,7 +568,7 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
                   STAR_GARDEN_CHEST.plinthHalfDepth * 2 - 0.08,
                 ]}
               />
-              <meshStandardMaterial color="#a7b2ba" roughness={0.86} />
+              <PropMaterial surface="granite" color="#a7b2ba" roughness={0.86} sizeM={[0.45, 0.45]} />
             </mesh>
             {/* Moos an den Sockelkanten */}
             {[-0.36, 0.3].map((mx, i) => (
@@ -634,7 +578,7 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
                 scale={[1.4, 0.35, 0.9]}
               >
                 <sphereGeometry args={[0.07, 10, 7]} />
-                <meshStandardMaterial color="#5d7d4a" roughness={0.96} />
+                <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
               </mesh>
             ))}
           </>
@@ -642,13 +586,7 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
         <group position={[0, bodyLift, 0]}>
           <mesh position={[0, 0.22, 0]} castShadow receiveShadow>
             <boxGeometry args={[0.76, 0.42, 0.46]} />
-            <meshStandardMaterial
-              color="#6e4b32"
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              normalScale={WOOD_N}
-              roughness={0.82}
-            />
+            <PropMaterial surface="wood-oak" color="#6e4b32" roughness={0.82} sizeM={[1.1, 1.1]} />
           </mesh>
           {/* Plankenfugen, Eisenbänder, Schloss und Tragegriffe.
               Die Bänder enden bündig an der Korpusunterkante (y = 0,01)
@@ -656,18 +594,18 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
           {[0.12, 0.24, 0.36].map((py, i) => (
             <mesh key={`chest-seam-${i}`} position={[0, py, 0.233]}>
               <boxGeometry args={[0.74, 0.012, 0.008]} />
-              <meshStandardMaterial color="#4c3524" roughness={0.9} />
+              <PropMaterial surface="wood-dark" color="#4c3524" roughness={0.9} sizeM={[0.55, 0.55]} />
             </mesh>
           ))}
           {[-0.26, 0.26].map((bx, i) => (
             <mesh key={`chest-band-${i}`} position={[bx, 0.22, 0]} castShadow>
               <boxGeometry args={[0.055, 0.42, 0.485]} />
-              <meshStandardMaterial color="#3a3d40" roughness={0.44} metalness={0.8} />
+              <PropMaterial surface="steel" color="#3a3d40" roughness={0.44} sizeM={[0.7, 0.7]} />
             </mesh>
           ))}
           <mesh position={[0, 0.38, 0.24]} castShadow>
             <boxGeometry args={[0.1, 0.13, 0.025]} />
-            <meshStandardMaterial color="#8a6f3f" roughness={0.32} metalness={0.85} />
+            <PropMaterial surface="brass" color="#8a6f3f" roughness={0.32} sizeM={[0.6, 0.6]} />
           </mesh>
           {[-1, 1].map((sd) => (
             <group key={`chest-handle-${sd}`} position={[sd * 0.39, 0.26, 0]} rotation={[0, sd * Math.PI / 2, 0]}>
@@ -677,12 +615,12 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
           <group ref={lidRef} position={[0, 0.43, -0.22]}>
             <mesh position={[0, 0.05, 0.22]} castShadow>
               <boxGeometry args={[0.78, 0.1, 0.48]} />
-              <meshStandardMaterial color="#7d5639" map={woodTex.map} roughness={0.8} />
+              <PropMaterial surface="wood-oak" color="#7d5639" roughness={0.8} sizeM={[1.1, 1.1]} />
             </mesh>
             {[-0.26, 0.26].map((bx, i) => (
               <mesh key={`lid-band-${i}`} position={[bx, 0.05, 0.22]} castShadow>
                 <boxGeometry args={[0.055, 0.115, 0.5]} />
-                <meshStandardMaterial color="#3a3d40" roughness={0.44} metalness={0.8} />
+                <PropMaterial surface="steel" color="#3a3d40" roughness={0.44} sizeM={[0.7, 0.7]} />
               </mesh>
             ))}
           </group>
@@ -714,17 +652,17 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
             castShadow
           >
             <boxGeometry args={[0.1, GREENHOUSE_VENT_HEIGHT, 0.07]} />
-            <meshStandardMaterial color={frameColor} roughness={0.45} metalness={0.6} />
+            <PropMaterial surface="steel" color={frameColor} roughness={0.45} sizeM={[0.6, 0.6]} />
           </mesh>
         ))}
         <mesh position={[0, GREENHOUSE_VENT_CENTER_Y + halfH - 0.03, 0]} castShadow>
           <boxGeometry args={[GREENHOUSE_VENT_WIDTH + 0.08, 0.06, 0.07]} />
-          <meshStandardMaterial color={frameColor} roughness={0.45} metalness={0.6} />
+          <PropMaterial surface="steel" color={frameColor} roughness={0.45} sizeM={[0.6, 0.6]} />
         </mesh>
         {/* Untere Rahmenleiste mit Tropfkante nach aussen */}
         <mesh position={[0, GREENHOUSE_VENT_CENTER_Y - halfH + 0.03, 0.015]} castShadow>
           <boxGeometry args={[GREENHOUSE_VENT_WIDTH + 0.08, 0.06, 0.1]} />
-          <meshStandardMaterial color={frameColor} roughness={0.45} metalness={0.6} />
+          <PropMaterial surface="steel" color={frameColor} roughness={0.45} sizeM={[0.6, 0.6]} />
         </mesh>
         {/* Scharniere an der Oberkante */}
         {[-0.32, 0.32].map((hx, i) => (
@@ -735,7 +673,7 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
             castShadow
           >
             <cylinderGeometry args={[0.02, 0.02, 0.12, 8]} />
-            <meshStandardMaterial color="#2f3236" roughness={0.4} metalness={0.82} />
+            <PropMaterial surface="steel" color="#2f3236" roughness={0.4} sizeM={[0.7, 0.7]} />
           </mesh>
         ))}
         {/* Glasfluegel, oben angeschlagen, oeffnet nach aussen (+Z) */}
@@ -747,15 +685,7 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
             <boxGeometry
               args={[GREENHOUSE_VENT_WIDTH - 0.14, GREENHOUSE_VENT_HEIGHT - 0.14, 0.018]}
             />
-            <meshPhysicalMaterial
-              color="#d9efe9"
-              roughness={0.08}
-              clearcoat={1}
-              envMapIntensity={1.4}
-              transparent
-              opacity={0.42}
-              side={THREE.DoubleSide}
-            />
+            <PropMaterial surface="glass" color="#d9efe9" roughness={0.08} opacity={0.36} side={THREE.DoubleSide} transparent />
           </mesh>
           {/* Fluegelrahmen + Mittelsprosse */}
           {[-1, 1].map((sd) => (
@@ -765,20 +695,20 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
               castShadow
             >
               <boxGeometry args={[0.045, GREENHOUSE_VENT_HEIGHT - 0.1, 0.04]} />
-              <meshStandardMaterial color={frameColor} roughness={0.45} metalness={0.6} />
+              <PropMaterial surface="steel" color={frameColor} roughness={0.45} sizeM={[0.6, 0.6]} />
             </mesh>
           ))}
           <mesh position={[0, -(GREENHOUSE_VENT_HEIGHT - 0.12), 0]} castShadow>
             <boxGeometry args={[GREENHOUSE_VENT_WIDTH - 0.1, 0.045, 0.04]} />
-            <meshStandardMaterial color={frameColor} roughness={0.45} metalness={0.6} />
+            <PropMaterial surface="steel" color={frameColor} roughness={0.45} sizeM={[0.6, 0.6]} />
           </mesh>
           <mesh position={[0, -0.025, 0]} castShadow>
             <boxGeometry args={[GREENHOUSE_VENT_WIDTH - 0.1, 0.045, 0.04]} />
-            <meshStandardMaterial color={frameColor} roughness={0.45} metalness={0.6} />
+            <PropMaterial surface="steel" color={frameColor} roughness={0.45} sizeM={[0.6, 0.6]} />
           </mesh>
           <mesh position={[0, -(halfH - 0.06), 0.012]}>
             <boxGeometry args={[0.035, GREENHOUSE_VENT_HEIGHT - 0.14, 0.03]} />
-            <meshStandardMaterial color={frameColor} roughness={0.45} metalness={0.6} />
+            <PropMaterial surface="steel" color={frameColor} roughness={0.45} sizeM={[0.6, 0.6]} />
           </mesh>
           {/* Griff an der Unterkante innen */}
           <mesh
@@ -787,14 +717,14 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
             castShadow
           >
             <cylinderGeometry args={[0.013, 0.013, 0.2, 8]} />
-            <meshStandardMaterial color="#33363a" roughness={0.42} metalness={0.8} />
+            <PropMaterial surface="steel" color="#33363a" roughness={0.42} sizeM={[0.7, 0.7]} />
           </mesh>
         </group>
         {/* Ausstellarm (Einheitszylinder, pro Frame zwischen Rahmen-
             und Flügel-Anlenkpunkt ausgerichtet) + Anlenkbleche */}
         <mesh ref={ventArmRef} castShadow>
           <cylinderGeometry args={[0.011, 0.011, 1, 8]} />
-          <meshStandardMaterial color="#33363a" roughness={0.42} metalness={0.8} />
+          <PropMaterial surface="steel" color="#33363a" roughness={0.42} sizeM={[0.7, 0.7]} />
         </mesh>
         <mesh
           position={[
@@ -805,7 +735,7 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
           castShadow
         >
           <boxGeometry args={[0.05, 0.07, 0.02]} />
-          <meshStandardMaterial color="#2f3236" roughness={0.42} metalness={0.8} />
+          <PropMaterial surface="steel" color="#2f3236" roughness={0.42} sizeM={[0.7, 0.7]} />
         </mesh>
       </group>
     );
@@ -824,32 +754,32 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
       {[-0.42, 0.42].map((px, i) => (
         <mesh key={`seed-cab-side-${i}`} position={[px, 0.48, 0]} castShadow receiveShadow>
           <boxGeometry args={[0.04, 0.96, 0.48]} />
-          <meshStandardMaterial color="#6c5139" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={WOOD_N} roughness={0.82} />
+          <PropMaterial surface="wood-oak" color="#6c5139" roughness={0.82} sizeM={[1.1, 1.1]} />
         </mesh>
       ))}
       <mesh position={[0, 0.48, -0.225]} castShadow receiveShadow>
         <boxGeometry args={[0.8, 0.96, 0.03]} />
-        <meshStandardMaterial color="#5d4530" map={woodTex.map} roughness={0.85} />
+        <PropMaterial surface="wood-oak" color="#5d4530" roughness={0.85} sizeM={[1.1, 1.1]} />
       </mesh>
       {[0.02, 0.53, 0.94].map((py, i) => (
         <mesh key={`seed-cab-shelf-${i}`} position={[0, py, 0]} castShadow receiveShadow>
           <boxGeometry args={[0.8, 0.04, 0.45]} />
-          <meshStandardMaterial color="#654a33" map={woodTex.map} roughness={0.84} />
+          <PropMaterial surface="wood-oak" color="#654a33" roughness={0.84} sizeM={[1.1, 1.1]} />
         </mesh>
       ))}
       <mesh position={[0, 0.98, 0]} castShadow>
         <boxGeometry args={[0.94, 0.06, 0.54]} />
-        <meshStandardMaterial color="#58402b" roughness={0.78} />
+        <PropMaterial surface="terracotta" color="#58402b" roughness={0.78} sizeM={[0.55, 0.55]} />
       </mesh>
       {/* Sockel und Rahmenstiles des Saatschrankes */}
       <mesh position={[0, 0.04, 0]} castShadow>
         <boxGeometry args={[0.94, 0.08, 0.54]} />
-        <meshStandardMaterial color="#4a3524" map={woodTex.map} roughness={0.84} />
+        <PropMaterial surface="wood-oak" color="#4a3524" roughness={0.84} sizeM={[1.1, 1.1]} />
       </mesh>
       {[-0.42, 0.42].map((px, i) => (
         <mesh key={`cab-stile-${i}`} position={[px, 0.5, 0.245]} castShadow>
           <boxGeometry args={[0.05, 0.92, 0.03]} />
-          <meshStandardMaterial color="#7a5638" map={woodTex.map} roughness={0.8} />
+          <PropMaterial surface="wood-oak" color="#7a5638" roughness={0.8} sizeM={[1.1, 1.1]} />
         </mesh>
       ))}
       {/* Feste untere Schubladenfronten mit Knöpfen */}
@@ -857,11 +787,11 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
         <group key={`cab-front-${i}`}>
           <mesh position={[0, py, 0.245]} castShadow>
             <boxGeometry args={[0.76, 0.19, 0.03]} />
-            <meshStandardMaterial color="#7a5638" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={WOOD_N} roughness={0.8} />
+            <PropMaterial surface="wood-oak" color="#7a5638" roughness={0.8} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[0, py, 0.275]}>
             <sphereGeometry args={[0.022, 8, 8]} />
-            <meshStandardMaterial color="#caa257" roughness={0.3} metalness={0.8} />
+            <PropMaterial surface="gold" color="#caa257" roughness={0.3} sizeM={[0.5, 0.5]} />
           </mesh>
         </group>
       ))}
@@ -869,31 +799,31 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
         {/* Schubladenkasten hinter der Front, mit Samentütchen */}
         <mesh position={[0, -0.09, 0.02]} castShadow receiveShadow>
           <boxGeometry args={[0.7, 0.02, 0.4]} />
-          <meshStandardMaterial color="#7a5c40" map={woodTex.map} roughness={0.82} />
+          <PropMaterial surface="wood-oak" color="#7a5c40" roughness={0.82} sizeM={[1.1, 1.1]} />
         </mesh>
         {[-0.34, 0.34].map((px, i) => (
           <mesh key={`seed-drawer-side-${i}`} position={[px, -0.01, 0.02]} castShadow>
             <boxGeometry args={[0.02, 0.16, 0.4]} />
-            <meshStandardMaterial color="#7a5c40" map={woodTex.map} roughness={0.82} />
+            <PropMaterial surface="wood-oak" color="#7a5c40" roughness={0.82} sizeM={[1.1, 1.1]} />
           </mesh>
         ))}
         <mesh position={[0, -0.01, -0.17]} castShadow>
           <boxGeometry args={[0.7, 0.16, 0.02]} />
-          <meshStandardMaterial color="#7a5c40" map={woodTex.map} roughness={0.82} />
+          <PropMaterial surface="wood-oak" color="#7a5c40" roughness={0.82} sizeM={[1.1, 1.1]} />
         </mesh>
         {[-0.2, 0, 0.2].map((px, i) => (
           <mesh key={`seed-packet-${i}`} position={[px, -0.03, 0.02]} rotation={[-0.18, 0, 0]} castShadow>
             <boxGeometry args={[0.13, 0.11, 0.015]} />
-            <meshStandardMaterial color={['#b67878', '#7d9a66', '#d2a45c'][i]} roughness={0.85} />
+            <PropMaterial surface="ceramic" color={['#b67878', '#7d9a66', '#d2a45c'][i]} roughness={0.85} sizeM={[0.4, 0.4]} />
           </mesh>
         ))}
         <mesh position={[0, 0, 0.24]} castShadow>
           <boxGeometry args={[0.76, 0.22, 0.06]} />
-          <meshStandardMaterial color="#876649" map={woodTex.map} roughness={0.78} />
+          <PropMaterial surface="wood-oak" color="#876649" roughness={0.78} sizeM={[1.1, 1.1]} />
         </mesh>
         <mesh position={[0, 0, 0.28]}>
           <sphereGeometry args={[0.026, 8, 8]} />
-          <meshStandardMaterial color="#caa257" roughness={0.3} metalness={0.8} />
+          <PropMaterial surface="gold" color="#caa257" roughness={0.3} sizeM={[0.5, 0.5]} />
         </mesh>
       </group>
     </group>
@@ -903,8 +833,6 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
 function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
   const isActive = useGameStore((s) => Boolean(s.activatedMechanisms[def.id]));
   const triggerWorldMechanism = useGameStore((s) => s.triggerWorldMechanism);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
   // Own clone: the waterwheel scrolls offset.y and must not move the brook/pool normals.
   const waterTex = useMemo(
     () => cloneProceduralTextureSet(getProceduralTextureSet('water-normal', 2, 2)),
@@ -1168,45 +1096,20 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
       >
         <mesh position={[0, 0.28, 0]} castShadow receiveShadow>
           <cylinderGeometry args={[0.14, 0.24, 0.56, 14]} />
-          <meshStandardMaterial
-            color="#8e9489"
-            map={stoneTex.map}
-            normalMap={stoneTex.normalMap}
-            normalScale={STONE_N}
-            roughness={0.88}
-          />
+          <PropMaterial surface="stone" color="#8e9489" roughness={0.88} sizeM={[1.6, 1.6]} />
         </mesh>
         <mesh position={[0, 0.58, 0]} castShadow receiveShadow>
           <cylinderGeometry args={[0.48, 0.22, 0.14, 18]} />
-          <meshStandardMaterial
-            color="#9fa49a"
-            map={stoneTex.map}
-            normalMap={stoneTex.normalMap}
-            normalScale={STONE_N}
-            roughness={0.84}
-          />
+          <PropMaterial surface="stone" color="#9fa49a" roughness={0.84} sizeM={[1.6, 1.6]} />
         </mesh>
         <mesh position={[0, 0.652, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <circleGeometry args={[0.42, 18]} />
-          <meshPhysicalMaterial
-            color="#6ca3b3"
-            roughness={0.08}
-            clearcoat={1.0}
-            transparent
-            opacity={0.85}
-          />
+          <PropMaterial surface="glass" color="#6ca3b3" roughness={0.08} opacity={0.85} transparent />
         </mesh>
         {isActive && (
           <mesh ref={mistRingRef} position={[0, 0.78, 0]}>
             <cylinderGeometry args={[0.04, 0.1, 0.28, 10]} />
-            <meshPhysicalMaterial
-              color="#d8f4ff"
-              emissive="#9de0ff"
-              emissiveIntensity={0.45}
-              transparent
-              opacity={0.72}
-              roughness={0.1}
-            />
+            <PropMaterial surface="crystal" color="#d8f4ff" roughness={0.1} emissive="#9de0ff" emissiveIntensity={0.45} opacity={0.72} transparent glowKind="magic-rune" />
           </mesh>
         )}
       </group>
@@ -1223,31 +1126,25 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
       >
         <mesh position={[0, 0.12, 0]} castShadow receiveShadow>
           <cylinderGeometry args={[0.26, 0.34, 0.24, 12]} />
-          <meshStandardMaterial color="#7d786f" map={stoneTex.map} roughness={0.9} />
+          <PropMaterial surface="stone" color="#7d786f" roughness={0.9} sizeM={[1.6, 1.6]} />
         </mesh>
         {/* Curved Harp Frame */}
         <mesh position={[-0.2, 0.92, 0]} rotation={[0, 0, 0.14]} castShadow>
           <cylinderGeometry args={[0.036, 0.048, 1.45, 10]} />
-          <meshStandardMaterial color="#7c5233" map={woodTex.map} roughness={0.78} />
+          <PropMaterial surface="wood-oak" color="#7c5233" roughness={0.78} sizeM={[1.1, 1.1]} />
         </mesh>
         <mesh position={[0.2, 0.85, 0]} rotation={[0, 0, -0.18]} castShadow>
           <cylinderGeometry args={[0.032, 0.044, 1.32, 10]} />
-          <meshStandardMaterial color="#8b5e3b" map={woodTex.map} roughness={0.76} />
+          <PropMaterial surface="wood-oak" color="#8b5e3b" roughness={0.76} sizeM={[1.1, 1.1]} />
         </mesh>
         <mesh position={[0, 1.54, 0]} rotation={[0, 0, 0.15]} castShadow>
           <boxGeometry args={[0.52, 0.08, 0.06]} />
-          <meshStandardMaterial color="#6e472b" map={woodTex.map} roughness={0.78} />
+          <PropMaterial surface="wood-oak" color="#6e472b" roughness={0.78} sizeM={[1.1, 1.1]} />
         </mesh>
         {[-0.12, -0.06, 0, 0.06, 0.12].map((sx, idx) => (
           <mesh key={idx} position={[sx, 0.88, 0]}>
             <cylinderGeometry args={[0.004, 0.004, 1.24, 5]} />
-            <meshStandardMaterial
-              color="#ffe5a3"
-              emissive={isActive ? '#ffce75' : '#000000'}
-              emissiveIntensity={isActive ? 0.65 : 0}
-              metalness={0.85}
-              roughness={0.2}
-            />
+            <PropMaterial surface="brass" color="#ffe5a3" roughness={0.2} emissive={isActive ? '#ffce75' : '#000000'} emissiveIntensity={isActive ? 0.65 : 0} glowKind="magic-rune" sizeM={[0.6, 0.6]} />
           </mesh>
         ))}
       </group>
@@ -1275,23 +1172,23 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         {/* Mastfuss + Mast, auf dem Deck verankert */}
         <mesh position={[0, 0.05, 0]} castShadow receiveShadow>
           <cylinderGeometry args={[0.13, 0.16, 0.1, 12]} />
-          <meshStandardMaterial color="#5c412c" map={woodTex.map} roughness={0.86} />
+          <PropMaterial surface="wood-oak" color="#5c412c" roughness={0.86} sizeM={[1.1, 1.1]} />
         </mesh>
         <mesh position={[0, 0.72, 0]} castShadow>
           <cylinderGeometry args={[0.045, 0.055, 1.45, 10]} />
-          <meshStandardMaterial color="#63452d" map={woodTex.map} roughness={0.84} />
+          <PropMaterial surface="wood-oak" color="#63452d" roughness={0.84} sizeM={[1.1, 1.1]} />
         </mesh>
         {/* Ausleger bis ueber den Korb + Diagonalstrebe zum Mast */}
         <mesh position={[0.28, 1.38, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
           <cylinderGeometry args={[0.038, 0.042, 0.65, 10]} />
-          <meshStandardMaterial color="#6e4d33" map={woodTex.map} roughness={0.82} />
+          <PropMaterial surface="wood-oak" color="#6e4d33" roughness={0.82} sizeM={[1.1, 1.1]} />
         </mesh>
         {(() => {
           const brace = beamBetween([0, 0.95, 0], [0.44, 1.36, 0]);
           return (
             <mesh position={brace.position} quaternion={brace.quaternion} castShadow>
               <cylinderGeometry args={[0.022, 0.026, brace.length, 8]} />
-              <meshStandardMaterial color="#6e4d33" map={woodTex.map} roughness={0.82} />
+              <PropMaterial surface="wood-oak" color="#6e4d33" roughness={0.82} sizeM={[1.1, 1.1]} />
             </mesh>
           );
         })()}
@@ -1299,11 +1196,11 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         <group position={[0, 0.62, 0.09]} rotation={[Math.PI / 2, 0, 0]}>
           <mesh castShadow>
             <cylinderGeometry args={[0.07, 0.07, 0.12, 12]} />
-            <meshStandardMaterial color="#7a5638" map={woodTex.map} roughness={0.8} />
+            <PropMaterial surface="wood-oak" color="#7a5638" roughness={0.8} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[0.09, 0.05, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
             <cylinderGeometry args={[0.014, 0.014, 0.12, 8]} />
-            <meshStandardMaterial color="#3a3d40" roughness={0.42} metalness={0.8} />
+            <PropMaterial surface="steel" color="#3a3d40" roughness={0.42} sizeM={[0.7, 0.7]} />
           </mesh>
         </group>
         {/* Rolle (dreht sich mit dem Seilweg) */}
@@ -1315,11 +1212,11 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
             <cylinderGeometry
               args={[PULLEY_WHEEL_RADIUS, PULLEY_WHEEL_RADIUS, 0.05, 16]}
             />
-            <meshStandardMaterial color="#4a392d" roughness={0.6} metalness={0.5} />
+            <PropMaterial surface="brass" color="#4a392d" roughness={0.6} sizeM={[0.6, 0.6]} />
           </mesh>
           <mesh position={[0, 0, 0.03]}>
             <boxGeometry args={[0.16, 0.03, 0.012]} />
-            <meshStandardMaterial color="#2f3236" roughness={0.4} metalness={0.82} />
+            <PropMaterial surface="steel" color="#2f3236" roughness={0.4} sizeM={[0.7, 0.7]} />
           </mesh>
         </group>
         {/* Hauptseil: Einheitszylinder, Laenge/Position folgen dem Korb */}
@@ -1335,7 +1232,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
           scale={[1, getPulleyRopeLength(PULLEY_BASKET_RAISED_LOCAL_Y), 1]}
         >
           <cylinderGeometry args={[0.011, 0.011, 1, 6]} />
-          <meshStandardMaterial color="#bfa780" roughness={0.92} />
+          <PropMaterial surface="wood-oak" color="#bfa780" roughness={0.92} sizeM={[1.1, 1.1]} />
         </mesh>
         {/* Korb mit flachem Boden, Randring, Bridle-Seilen und Inhalt */}
         <group
@@ -1345,29 +1242,24 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
           {bridleRopes.map((rope, i) => (
             <mesh key={`bridle-${i}`} position={rope.position} quaternion={rope.quaternion}>
               <cylinderGeometry args={[0.008, 0.008, rope.length, 5]} />
-              <meshStandardMaterial color="#bfa780" roughness={0.92} />
+              <PropMaterial surface="wood-oak" color="#bfa780" roughness={0.92} sizeM={[1.1, 1.1]} />
             </mesh>
           ))}
           <mesh position={[0, PULLEY_BASKET_RING_LOCAL_Y, 0]} rotation={[Math.PI / 2, 0, 0]}>
             <torusGeometry args={[0.035, 0.009, 6, 14]} />
-            <meshStandardMaterial color="#3a3d40" roughness={0.42} metalness={0.8} />
+            <PropMaterial surface="steel" color="#3a3d40" roughness={0.42} sizeM={[0.7, 0.7]} />
           </mesh>
           <mesh position={[0, 0, 0]} castShadow>
             <cylinderGeometry args={[0.2, 0.14, 0.24, 14, 1, true]} />
-            <meshStandardMaterial
-              color="#a67c4e"
-              map={woodTex.map}
-              roughness={0.86}
-              side={THREE.DoubleSide}
-            />
+            <PropMaterial surface="wood-oak" color="#a67c4e" roughness={0.86} side={THREE.DoubleSide} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[0, -0.11, 0]} castShadow receiveShadow>
             <cylinderGeometry args={[0.145, 0.145, 0.02, 14]} />
-            <meshStandardMaterial color="#8a6544" map={woodTex.map} roughness={0.88} />
+            <PropMaterial surface="wood-oak" color="#8a6544" roughness={0.88} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[0, 0.12, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
             <torusGeometry args={[0.2, 0.018, 8, 20]} />
-            <meshStandardMaterial color="#7a5638" map={woodTex.map} roughness={0.84} />
+            <PropMaterial surface="wood-oak" color="#7a5638" roughness={0.84} sizeM={[1.1, 1.1]} />
           </mesh>
           {[
             [-0.07, 0.1, 0.03, '#b5533c'],
@@ -1376,7 +1268,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
           ].map(([px, py, pz, col], i) => (
             <mesh key={`basket-load-${i}`} position={[px as number, py as number, pz as number]} castShadow>
               <sphereGeometry args={[0.055, 10, 8]} />
-              <meshStandardMaterial color={col as string} roughness={0.7} />
+              <PropMaterial surface="ceramic" color={col as string} roughness={0.7} sizeM={[0.4, 0.4]} />
             </mesh>
           ))}
         </group>
@@ -1393,35 +1285,24 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
       >
         <mesh position={[0, 0.44, 0]} castShadow receiveShadow>
           <cylinderGeometry args={[0.18, 0.28, 0.88, 12]} />
-          <meshStandardMaterial
-            color="#8f9aa8"
-            map={stoneTex.map}
-            normalMap={stoneTex.normalMap}
-            normalScale={STONE_N}
-            roughness={0.82}
-          />
+          <PropMaterial surface="stone" color="#8f9aa8" roughness={0.82} sizeM={[1.6, 1.6]} />
         </mesh>
         <group ref={animGroupRef} position={[0, 1.18, 0]}>
           <mesh rotation={[0.4, 0, 0]}>
             <torusGeometry args={[0.36, 0.022, 10, 28]} />
-            <meshStandardMaterial color="#d4ae5e" roughness={0.28} metalness={0.85} />
+            <PropMaterial surface="gold" color="#d4ae5e" roughness={0.28} sizeM={[0.5, 0.5]} />
           </mesh>
           <mesh rotation={[0, 0.65, Math.PI / 2]}>
             <torusGeometry args={[0.31, 0.018, 10, 24]} />
-            <meshStandardMaterial color="#c49b4a" roughness={0.3} metalness={0.85} />
+            <PropMaterial surface="gold" color="#c49b4a" roughness={0.3} sizeM={[0.5, 0.5]} />
           </mesh>
           <mesh rotation={[0.9, 0.3, 0.4]}>
             <torusGeometry args={[0.24, 0.016, 8, 22]} />
-            <meshStandardMaterial color="#e6c474" roughness={0.25} metalness={0.88} />
+            <PropMaterial surface="gold" color="#e6c474" roughness={0.25} sizeM={[0.5, 0.5]} />
           </mesh>
           <mesh>
             <sphereGeometry args={[0.075, 14, 10]} />
-            <meshStandardMaterial
-              color="#9fd3ff"
-              emissive={isActive ? '#70b8ff' : '#325a88'}
-              emissiveIntensity={isActive ? 1.45 : 0.35}
-              roughness={0.2}
-            />
+            <PropMaterial surface="crystal" color="#9fd3ff" roughness={0.2} emissive={isActive ? '#70b8ff' : '#325a88'} emissiveIntensity={isActive ? 1.45 : 0.35} glowKind="magic-rune" />
           </mesh>
         </group>
       </group>
@@ -1437,31 +1318,31 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
       >
         <mesh position={[0, 0.84, 0]} castShadow>
           <cylinderGeometry args={[0.045, 0.055, 1.68, 10]} />
-          <meshStandardMaterial color="#b38847" roughness={0.32} metalness={0.82} />
+          <PropMaterial surface="brass" color="#b38847" roughness={0.32} sizeM={[0.6, 0.6]} />
         </mesh>
         {/* Düsenleiste über den Orchideen: Quelle des Sprühnebels */}
         <mesh position={[0, SPRAY_MIST_NOZZLE_Y + 0.07, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
           <cylinderGeometry args={[0.032, 0.032, 1.72, 10]} />
-          <meshStandardMaterial color="#b38847" roughness={0.3} metalness={0.85} />
+          <PropMaterial surface="brass" color="#b38847" roughness={0.3} sizeM={[0.6, 0.6]} />
         </mesh>
         {SPRAY_MIST_NOZZLE_X.map((nx) => (
           <mesh key={`mist-nozzle-${nx}`} position={[nx, SPRAY_MIST_NOZZLE_Y + 0.02, 0]} rotation={[Math.PI, 0, 0]}>
             <coneGeometry args={[0.035, 0.09, 10]} />
-            <meshStandardMaterial color="#c99b4f" roughness={0.28} metalness={0.88} />
+            <PropMaterial surface="gold" color="#c99b4f" roughness={0.28} sizeM={[0.5, 0.5]} />
           </mesh>
         ))}
         <group ref={animGroupRef} position={[0, 0.92, 0.08]}>
           <mesh>
             <torusGeometry args={[0.16, 0.024, 10, 20]} />
-            <meshStandardMaterial color="#c99b4f" roughness={0.28} metalness={0.85} />
+            <PropMaterial surface="gold" color="#c99b4f" roughness={0.28} sizeM={[0.5, 0.5]} />
           </mesh>
           <mesh>
             <boxGeometry args={[0.28, 0.032, 0.028]} />
-            <meshStandardMaterial color="#c99b4f" roughness={0.28} metalness={0.85} />
+            <PropMaterial surface="gold" color="#c99b4f" roughness={0.28} sizeM={[0.5, 0.5]} />
           </mesh>
           <mesh rotation={[0, 0, Math.PI / 2]}>
             <boxGeometry args={[0.28, 0.032, 0.028]} />
-            <meshStandardMaterial color="#c99b4f" roughness={0.28} metalness={0.85} />
+            <PropMaterial surface="gold" color="#c99b4f" roughness={0.28} sizeM={[0.5, 0.5]} />
           </mesh>
         </group>
         <SprayMistParticles active={isActive} />
@@ -1491,33 +1372,33 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         <group position={[0, 0, 0]}>
           <mesh position={[0, 0.02, 0]} castShadow receiveShadow>
             <cylinderGeometry args={[0.24, 0.3, 0.38, 10]} />
-            <meshStandardMaterial color="#6e7278" map={stoneTex.map} roughness={0.88} />
+            <PropMaterial surface="stone" color="#6e7278" roughness={0.88} sizeM={[1.6, 1.6]} />
           </mesh>
           <mesh position={[0, 0.62, 0]} castShadow>
             <boxGeometry args={[0.26, 0.96, 0.26]} />
-            <meshStandardMaterial color="#5e412a" map={woodTex.map} roughness={0.86} />
+            <PropMaterial surface="wood-oak" color="#5e412a" roughness={0.86} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[0.14, 0.72, 0]}>
             <boxGeometry args={[0.04, 0.42, 0.12]} />
-            <meshStandardMaterial color="#2d3034" roughness={0.4} metalness={0.82} />
+            <PropMaterial surface="steel" color="#2d3034" roughness={0.4} sizeM={[0.7, 0.7]} />
           </mesh>
           {/* Pfostenkappe gegen Regen + Eisenband */}
           <mesh position={[0, 1.14, 0]} rotation={[0, Math.PI / 4, 0]} castShadow>
             <coneGeometry args={[0.21, 0.14, 4]} />
-            <meshStandardMaterial color="#4c3524" map={woodTex.map} roughness={0.84} />
+            <PropMaterial surface="wood-oak" color="#4c3524" roughness={0.84} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[0, 0.98, 0]}>
             <boxGeometry args={[0.28, 0.05, 0.28]} />
-            <meshStandardMaterial color="#2d3034" roughness={0.4} metalness={0.82} />
+            <PropMaterial surface="steel" color="#2d3034" roughness={0.4} sizeM={[0.7, 0.7]} />
           </mesh>
           <group position={[0.16, 0.78, 0]} rotation={[isActive ? 0.38 : -0.38, 0, 0]}>
             <mesh position={[0, 0.18, 0]} castShadow>
               <cylinderGeometry args={[0.02, 0.025, 0.42, 8]} />
-              <meshStandardMaterial color="#35383d" roughness={0.35} metalness={0.8} />
+              <PropMaterial surface="steel" color="#35383d" roughness={0.35} sizeM={[0.7, 0.7]} />
             </mesh>
             <mesh position={[0, 0.38, 0]}>
               <sphereGeometry args={[0.045, 8, 8]} />
-              <meshStandardMaterial color="#845934" map={woodTex.map} roughness={0.75} />
+              <PropMaterial surface="wood-oak" color="#845934" roughness={0.75} sizeM={[1.1, 1.1]} />
             </mesh>
           </group>
         </group>
@@ -1526,7 +1407,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         <group position={[0, 0, -1.04]}>
           <mesh position={[0, waterLocalY - 0.1, 0]} castShadow receiveShadow>
             <boxGeometry args={[0.78, 0.56, 0.36]} />
-            <meshStandardMaterial color="#676b70" map={stoneTex.map} roughness={0.92} />
+            <PropMaterial surface="stone" color="#676b70" roughness={0.92} sizeM={[1.6, 1.6]} />
           </mesh>
           {[-1, 1].map((dir) => (
             <mesh
@@ -1536,16 +1417,16 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
               castShadow
             >
               <boxGeometry args={[0.12, axleLocalY - waterLocalY + 0.36, 0.14]} />
-              <meshStandardMaterial color="#503724" map={woodTex.map} roughness={0.9} />
+              <PropMaterial surface="wood-oak" color="#503724" roughness={0.9} sizeM={[1.1, 1.1]} />
             </mesh>
           ))}
           <mesh position={[0, axleLocalY - 0.22, 0]} castShadow>
             <boxGeometry args={[0.58, 0.09, 0.12]} />
-            <meshStandardMaterial color="#5a3d27" map={woodTex.map} roughness={0.88} />
+            <PropMaterial surface="wood-oak" color="#5a3d27" roughness={0.88} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[0, axleLocalY, 0]} castShadow>
             <boxGeometry args={[0.22, 0.14, 0.22]} />
-            <meshStandardMaterial color="#2c2e32" roughness={0.38} metalness={0.84} />
+            <PropMaterial surface="steel" color="#2c2e32" roughness={0.38} sizeM={[0.7, 0.7]} />
           </mesh>
           {/* Diagonalstreben des A-Bocks + Lagerbolzen */}
           {[-1, 1].map((dir) => (
@@ -1556,13 +1437,13 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
               castShadow
             >
               <boxGeometry args={[0.07, 0.85, 0.07]} />
-              <meshStandardMaterial color="#503724" map={woodTex.map} roughness={0.9} />
+              <PropMaterial surface="wood-oak" color="#503724" roughness={0.9} sizeM={[1.1, 1.1]} />
             </mesh>
           ))}
           {[-0.07, 0.07].map((bx, i) => (
             <mesh key={`bearing-bolt-${i}`} position={[bx, axleLocalY + 0.02, 0.12]} rotation={[Math.PI / 2, 0, 0]}>
               <cylinderGeometry args={[0.018, 0.018, 0.03, 6]} />
-              <meshStandardMaterial color="#45484d" roughness={0.32} metalness={0.88} />
+              <PropMaterial surface="steel" color="#45484d" roughness={0.32} sizeM={[0.7, 0.7]} />
             </mesh>
           ))}
         </group>
@@ -1575,17 +1456,17 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
             return (
               <mesh key={`piling-${pIdx}`} position={[px, pBottom + pH * 0.5, 0]} castShadow>
                 <cylinderGeometry args={[0.068, 0.082, pH, 8]} />
-                <meshStandardMaterial color="#422e1e" map={woodTex.map} roughness={0.92} />
+                <PropMaterial surface="wood-oak" color="#422e1e" roughness={0.92} sizeM={[1.1, 1.1]} />
               </mesh>
             );
           })}
           <mesh position={[0, axleLocalY - 0.06, 0]} castShadow>
             <boxGeometry args={[0.6, 0.12, 0.15]} />
-            <meshStandardMaterial color="#503724" map={woodTex.map} roughness={0.88} />
+            <PropMaterial surface="wood-oak" color="#503724" roughness={0.88} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[0, axleLocalY, 0]} castShadow>
             <boxGeometry args={[0.2, 0.12, 0.2]} />
-            <meshStandardMaterial color="#2c2e32" roughness={0.38} metalness={0.84} />
+            <PropMaterial surface="steel" color="#2c2e32" roughness={0.38} sizeM={[0.7, 0.7]} />
           </mesh>
         </group>
 
@@ -1593,35 +1474,28 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         <group position={[0.3, 0, 1.15]}>
           <mesh position={[0, flumeStartY * 0.42, 0.12]} castShadow receiveShadow>
             <boxGeometry args={[0.96, flumeStartY + 0.52, 0.62]} />
-            <meshStandardMaterial color="#717772" map={stoneTex.map} roughness={0.92} />
+            <PropMaterial surface="stone" color="#717772" roughness={0.92} sizeM={[1.6, 1.6]} />
           </mesh>
           {[-0.36, 0.36].map((wx, idx) => (
             <mesh key={`weir-wing-${idx}`} position={[wx, flumeStartY * 0.46, -0.2]} castShadow receiveShadow>
               <boxGeometry args={[0.24, flumeStartY + 0.45, 0.42]} />
-              <meshStandardMaterial vertexColors color="#868e86" map={stoneTex.map} roughness={0.85} />
+              <PropMaterial surface="stone" color="#868e86" roughness={0.85} vertexColors sizeM={[1.6, 1.6]} />
             </mesh>
           ))}
           {/* Steinlagen-Fugen und Moos an der Stirnmauer */}
           {[0.35, 0.7, 1.05].map((t, i) => (
             <mesh key={`headwall-course-${i}`} position={[0, flumeStartY * t, -0.2]} receiveShadow>
               <boxGeometry args={[0.98, 0.025, 0.03]} />
-              <meshStandardMaterial color="#565c55" roughness={0.95} />
+              <PropMaterial surface="foliage" color="#565c55" roughness={0.95} sizeM={[0.9, 0.9]} />
             </mesh>
           ))}
           <mesh position={[-0.32, flumeStartY * 0.3, -0.22]} scale={[1.4, 0.7, 0.4]}>
             <sphereGeometry args={[0.14, 10, 7]} />
-            <meshStandardMaterial color="#5d7d4a" roughness={0.96} />
+            <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
           </mesh>
           <mesh position={[0, flumeStartY + 0.04, -0.02]} rotation={[-Math.PI / 2, 0, 0]}>
             <circleGeometry args={[0.28, 16]} />
-            <meshPhysicalMaterial
-              color="#4f9b9d"
-              emissive="#6dc5c4"
-              emissiveIntensity={0.28}
-              normalMap={waterTex.normalMap}
-              roughness={0.08}
-              clearcoat={1.0}
-            />
+            <PropMaterial surface="glass" color="#4f9b9d" roughness={0.08} emissive="#6dc5c4" emissiveIntensity={0.28} glowKind="magic-rune" sizeM={[0.45, 0.45]} />
           </mesh>
         </group>
 
@@ -1636,7 +1510,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
           castShadow
           receiveShadow
         >
-          <meshStandardMaterial vertexColors color="#8b948a" map={stoneTex.map} roughness={0.8} />
+          <PropMaterial surface="stone" color="#8b948a" roughness={0.8} vertexColors sizeM={[1.6, 1.6]} />
         </mesh>
         <mesh
           position={[0.3, 1.15, 2.02]}
@@ -1646,7 +1520,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
           castShadow
           receiveShadow
         >
-          <meshStandardMaterial vertexColors color="#929a90" map={stoneTex.map} roughness={0.82} />
+          <PropMaterial surface="stone" color="#929a90" roughness={0.82} vertexColors sizeM={[1.6, 1.6]} />
         </mesh>
         <mesh
           position={[-0.42, 0.55, 1.92]}
@@ -1656,31 +1530,22 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
           castShadow
           receiveShadow
         >
-          <meshStandardMaterial color="#676d68" map={stoneTex.map} roughness={0.92} />
+          <PropMaterial surface="stone" color="#676d68" roughness={0.92} sizeM={[1.6, 1.6]} />
         </mesh>
         <mesh position={[0.3, 2.08, 2.08]} geometry={springRockGeos[3]} scale={[1.05, 0.3, 0.85]} receiveShadow>
-          <meshStandardMaterial vertexColors color="#7d9a6a" map={stoneTex.map} roughness={0.94} />
+          <PropMaterial surface="stone" color="#7d9a6a" roughness={0.94} vertexColors sizeM={[1.6, 1.6]} />
         </mesh>
         {/* Dark spring mouth + lintel the jet emerges from */}
         <mesh position={[0.3, flumeStartY + 0.34, 1.68]} rotation={[0, Math.PI, 0]} scale={[1, 1.3, 1]}>
           <circleGeometry args={[0.13, 16]} />
-          <meshStandardMaterial color="#22302c" roughness={0.65} />
+          <PropMaterial surface="foliage" color="#22302c" roughness={0.65} sizeM={[0.9, 0.9]} />
         </mesh>
         <mesh position={[0.3, flumeStartY + 0.52, 1.64]} castShadow>
           <boxGeometry args={[0.46, 0.12, 0.32]} />
-          <meshStandardMaterial color="#676d68" map={stoneTex.map} roughness={0.9} />
+          <PropMaterial surface="stone" color="#676d68" roughness={0.9} sizeM={[1.6, 1.6]} />
         </mesh>
         <mesh geometry={springJetGeo}>
-          <meshPhysicalMaterial
-            color="#c2eff4"
-            emissive="#8ae0e8"
-            emissiveIntensity={0.5}
-            normalMap={waterTex.normalMap}
-            roughness={0.06}
-            clearcoat={1.0}
-            transparent
-            opacity={0.82}
-          />
+          <PropMaterial surface="crystal" color="#c2eff4" roughness={0.06} emissive="#8ae0e8" emissiveIntensity={0.5} opacity={0.82} transparent glowKind="magic-rune" />
         </mesh>
         {/* Foam in the head pool where the spring jet lands */}
         <mesh position={[0.3, flumeStartY + 0.055, 1.14]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -1698,20 +1563,12 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
             It runs stronger while the sluice is throttled. */}
         <mesh position={[0.84, 1.12, 1.13]}>
           <boxGeometry args={[0.1, 1.35, 0.16]} />
-          <meshPhysicalMaterial
-            color="#bfe9ee"
-            emissive="#8ae0e8"
-            emissiveIntensity={isActive ? 0.25 : 0.5}
-            roughness={0.08}
-            clearcoat={0.95}
-            transparent
-            opacity={isActive ? 0.35 : 0.72}
-          />
+          <PropMaterial surface="crystal" color="#bfe9ee" roughness={0.08} emissive="#8ae0e8" emissiveIntensity={isActive ? 0.25 : 0.5} opacity={isActive ? 0.35 : 0.72} transparent glowKind="magic-rune" />
         </mesh>
         <group>
           <mesh position={[0.95, 0.14, 0.32]} rotation={[-0.24, 0, 0]} castShadow receiveShadow>
             <boxGeometry args={[0.36, 0.09, 1.85]} />
-            <meshStandardMaterial color="#676d68" map={stoneTex.map} roughness={0.92} />
+            <PropMaterial surface="stone" color="#676d68" roughness={0.92} sizeM={[1.6, 1.6]} />
           </mesh>
           {[-0.19, 0.19].map((dx, idx) => (
             <mesh
@@ -1721,21 +1578,12 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
               castShadow
             >
               <boxGeometry args={[0.07, 0.15, 1.85]} />
-              <meshStandardMaterial color="#5f6660" map={stoneTex.map} roughness={0.92} />
+              <PropMaterial surface="stone" color="#5f6660" roughness={0.92} sizeM={[1.6, 1.6]} />
             </mesh>
           ))}
           <mesh position={[0.95, 0.21, 0.32]} rotation={[-Math.PI / 2 - 0.24, 0, 0]}>
             <planeGeometry args={[0.24, 1.8]} />
-            <meshPhysicalMaterial
-              color="#5ca7a8"
-              emissive="#7ed2d2"
-              emissiveIntensity={isActive ? 0.3 : 0.48}
-              normalMap={waterTex.normalMap}
-              roughness={0.07}
-              clearcoat={1.0}
-              transparent
-              opacity={isActive ? 0.6 : 0.9}
-            />
+            <PropMaterial surface="glass" color="#5ca7a8" roughness={0.07} emissive="#7ed2d2" emissiveIntensity={isActive ? 0.3 : 0.48} opacity={isActive ? 0.6 : 0.9} transparent glowKind="magic-rune" sizeM={[0.45, 0.45]} />
           </mesh>
         </group>
 
@@ -1748,13 +1596,13 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
             return (
               <mesh key={`flume-bent-leg-${idx}`} position={[bx, bBottom + bH * 0.5, 0]} castShadow>
                 <boxGeometry args={[0.09, bH, 0.09]} />
-                <meshStandardMaterial color="#553a25" map={woodTex.map} roughness={0.88} />
+                <PropMaterial surface="wood-oak" color="#553a25" roughness={0.88} sizeM={[1.1, 1.1]} />
               </mesh>
             );
           })}
           <mesh position={[0, flumeMidY - 0.05, 0]} castShadow>
             <boxGeometry args={[0.5, 0.09, 0.12]} />
-            <meshStandardMaterial color="#62432c" map={woodTex.map} roughness={0.86} />
+            <PropMaterial surface="wood-oak" color="#62432c" roughness={0.86} sizeM={[1.1, 1.1]} />
           </mesh>
           {/* Kreuzstreben des Gerinne-Bocks */}
           {[-1, 1].map((dir) => (
@@ -1765,7 +1613,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
               castShadow
             >
               <boxGeometry args={[0.06, flumeMidY - waterLocalY - 0.1, 0.06]} />
-              <meshStandardMaterial color="#503724" map={woodTex.map} roughness={0.9} />
+              <PropMaterial surface="wood-oak" color="#503724" roughness={0.9} sizeM={[1.1, 1.1]} />
             </mesh>
           ))}
         </group>
@@ -1774,12 +1622,12 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         <group position={[0.3, flumeMidY, flumeMidZ]}>
           <mesh rotation={[flumeTiltX, 0, 0]} castShadow receiveShadow>
             <boxGeometry args={[0.34, 0.05, flumeLen]} />
-            <meshStandardMaterial color="#5c3f29" map={woodTex.map} roughness={0.84} />
+            <PropMaterial surface="wood-oak" color="#5c3f29" roughness={0.84} sizeM={[1.1, 1.1]} />
           </mesh>
           {[-0.16, 0.16].map((sx, sIdx) => (
             <mesh key={`flume-side-${sIdx}`} position={[sx, 0.11, 0]} rotation={[flumeTiltX, 0, 0]} castShadow>
               <boxGeometry args={[0.04, 0.24, flumeLen]} />
-              <meshStandardMaterial color="#67472f" map={woodTex.map} roughness={0.84} />
+              <PropMaterial surface="wood-oak" color="#67472f" roughness={0.84} sizeM={[1.1, 1.1]} />
             </mesh>
           ))}
           <mesh
@@ -1788,17 +1636,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
             rotation={[-Math.PI / 2 + flumeTiltX, 0, 0]}
           >
             <planeGeometry args={[0.26, flumeLen - 0.04]} />
-            <meshPhysicalMaterial
-              color="#5ca7a8"
-              emissive="#7ed2d2"
-              emissiveIntensity={isActive ? 0.42 : 0.26}
-              normalMap={waterTex.normalMap}
-              roughness={0.07}
-              metalness={0}
-              clearcoat={1.0}
-              transparent
-              opacity={0.88}
-            />
+            <PropMaterial surface="glass" color="#5ca7a8" roughness={0.07} emissive="#7ed2d2" emissiveIntensity={isActive ? 0.42 : 0.26} opacity={0.88} transparent glowKind="magic-rune" sizeM={[0.45, 0.45]} />
           </mesh>
         </group>
 
@@ -1808,57 +1646,39 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
           {[-0.24, 0.24].map((dx, idx) => (
             <mesh key={`gate-post-${idx}`} position={[dx, flumeStartY + 0.25, 0]} castShadow>
               <boxGeometry args={[0.07, 0.62, 0.09]} />
-              <meshStandardMaterial color="#503724" map={woodTex.map} roughness={0.88} />
+              <PropMaterial surface="wood-oak" color="#503724" roughness={0.88} sizeM={[1.1, 1.1]} />
             </mesh>
           ))}
           <mesh position={[0, flumeStartY + 0.58, 0]} castShadow>
             <boxGeometry args={[0.58, 0.08, 0.1]} />
-            <meshStandardMaterial color="#5a3d27" map={woodTex.map} roughness={0.88} />
+            <PropMaterial surface="wood-oak" color="#5a3d27" roughness={0.88} sizeM={[1.1, 1.1]} />
           </mesh>
         </group>
         <group ref={sluiceGateRef} position={[0.3, flumeStartY + 0.1, 1.06]}>
           <mesh castShadow>
             <boxGeometry args={[0.42, 0.34, 0.05]} />
-            <meshStandardMaterial color="#6a482e" map={woodTex.map} roughness={0.85} />
+            <PropMaterial surface="wood-oak" color="#6a482e" roughness={0.85} sizeM={[1.1, 1.1]} />
           </mesh>
           {[-0.1, 0.1].map((dy, idx) => (
             <mesh key={`gate-strap-${idx}`} position={[0, dy, -0.032]}>
               <boxGeometry args={[0.44, 0.045, 0.015]} />
-              <meshStandardMaterial color="#2d3034" roughness={0.4} metalness={0.82} />
+              <PropMaterial surface="steel" color="#2d3034" roughness={0.4} sizeM={[0.7, 0.7]} />
             </mesh>
           ))}
           <mesh position={[0, 0.24, 0]} castShadow>
             <cylinderGeometry args={[0.022, 0.022, 0.16, 8]} />
-            <meshStandardMaterial color="#35383d" roughness={0.35} metalness={0.8} />
+            <PropMaterial surface="steel" color="#35383d" roughness={0.35} sizeM={[0.7, 0.7]} />
           </mesh>
         </group>
 
         {/* Realistic Parabolic Falling Water Jet onto Upper-Forward Wheel Buckets */}
         <mesh geometry={spoutGeo}>
-          <meshPhysicalMaterial
-            color="#c2eff4"
-            emissive="#8ae0e8"
-            emissiveIntensity={isActive ? 0.65 : 0.35}
-            normalMap={waterTex.normalMap}
-            roughness={0.06}
-            clearcoat={1.0}
-            transparent
-            opacity={isActive ? 0.86 : 0.72}
-          />
+          <PropMaterial surface="crystal" color="#c2eff4" roughness={0.06} emissive="#8ae0e8" emissiveIntensity={isActive ? 0.65 : 0.35} opacity={isActive ? 0.86 : 0.72} transparent glowKind="magic-rune" />
         </mesh>
 
         {/* Secondary Spill Veil from Loaded Descending Buckets into the Creek */}
         <mesh geometry={spillArcGeo}>
-          <meshPhysicalMaterial
-            color="#d8f5f9"
-            emissive="#98e6ee"
-            emissiveIntensity={isActive ? 0.55 : 0.28}
-            normalMap={waterTex.normalMap}
-            roughness={0.08}
-            clearcoat={0.95}
-            transparent
-            opacity={isActive ? 0.78 : 0.58}
-          />
+          <PropMaterial surface="crystal" color="#d8f5f9" roughness={0.08} emissive="#98e6ee" emissiveIntensity={isActive ? 0.55 : 0.28} opacity={isActive ? 0.78 : 0.58} transparent glowKind="magic-rune" />
         </mesh>
 
         {/* Falling Water Droplet Cascade along the Descending Rim */}
@@ -1916,14 +1736,14 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
           {/* Central Timber Axle Beam */}
           <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
             <cylinderGeometry args={[0.085, 0.085, 1.48, 12]} />
-            <meshStandardMaterial color="#4e3522" map={woodTex.map} roughness={0.88} />
+            <PropMaterial surface="wood-oak" color="#4e3522" roughness={0.88} sizeM={[1.1, 1.1]} />
           </mesh>
 
           {/* Shore-side Mill Cogwheel / Pinion Gear on Axle */}
           <group position={[0, 0, 0.52]}>
             <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
               <cylinderGeometry args={[0.28, 0.28, 0.07, 14]} />
-              <meshStandardMaterial color="#6a492f" map={woodTex.map} roughness={0.82} />
+              <PropMaterial surface="wood-oak" color="#6a492f" roughness={0.82} sizeM={[1.1, 1.1]} />
             </mesh>
             {/* Cogwheel Teeth */}
             {Array.from({ length: 12 }, (_, tIdx) => {
@@ -1936,7 +1756,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
                   castShadow
                 >
                   <boxGeometry args={[0.065, 0.045, 0.068]} />
-                  <meshStandardMaterial color="#553a25" map={woodTex.map} roughness={0.84} />
+                  <PropMaterial surface="wood-oak" color="#553a25" roughness={0.84} sizeM={[1.1, 1.1]} />
                 </mesh>
               );
             })}
@@ -1947,7 +1767,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
             <group key={`hub-${hIdx}`} position={[0, 0, hz]}>
               <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
                 <cylinderGeometry args={[0.16, 0.16, 0.08, 12]} />
-                <meshStandardMaterial color="#2d3034" roughness={0.4} metalness={0.82} />
+                <PropMaterial surface="steel" color="#2d3034" roughness={0.4} sizeM={[0.7, 0.7]} />
               </mesh>
               {Array.from({ length: 8 }, (_, bIdx) => {
                 const bAng = (bIdx / 8) * Math.PI * 2;
@@ -1957,7 +1777,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
                     position={[Math.cos(bAng) * 0.13, Math.sin(bAng) * 0.13, (hIdx === 0 ? -0.042 : 0.042)]}
                   >
                     <cylinderGeometry args={[0.015, 0.015, 0.02, 6]} />
-                    <meshStandardMaterial color="#45484d" roughness={0.3} metalness={0.9} />
+                    <PropMaterial surface="steel" color="#45484d" roughness={0.3} sizeM={[0.7, 0.7]} />
                   </mesh>
                 );
               })}
@@ -1970,12 +1790,12 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
               {/* Outer Torus Rim */}
               <mesh>
                 <torusGeometry args={[0.84, 0.048, 8, 28]} />
-                <meshStandardMaterial color="#68472f" map={woodTex.map} roughness={0.82} />
+                <PropMaterial surface="wood-oak" color="#68472f" roughness={0.82} sizeM={[1.1, 1.1]} />
               </mesh>
               {/* Inner Concentric Rim Ring */}
               <mesh>
                 <torusGeometry args={[0.54, 0.035, 6, 24]} />
-                <meshStandardMaterial color="#583c27" map={woodTex.map} roughness={0.84} />
+                <PropMaterial surface="wood-oak" color="#583c27" roughness={0.84} sizeM={[1.1, 1.1]} />
               </mesh>
               {/* 8 Radial Timber Spokes connecting Hub to Rim */}
               {Array.from({ length: 8 }, (_, sIdx) => {
@@ -1988,7 +1808,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
                     castShadow
                   >
                     <boxGeometry args={[0.62, 0.052, 0.048]} />
-                    <meshStandardMaterial color="#744f33" map={woodTex.map} roughness={0.82} />
+                    <PropMaterial surface="wood-oak" color="#744f33" roughness={0.82} sizeM={[1.1, 1.1]} />
                   </mesh>
                 );
               })}
@@ -2006,7 +1826,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
                 castShadow
               >
                 <boxGeometry args={[0.042, 0.042, 0.58]} />
-                <meshStandardMaterial color="#5a3d27" map={woodTex.map} roughness={0.85} />
+                <PropMaterial surface="wood-oak" color="#5a3d27" roughness={0.85} sizeM={[1.1, 1.1]} />
               </mesh>
             );
           })}
@@ -2025,24 +1845,24 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
                 {/* Main Paddle Board */}
                 <mesh castShadow>
                   <boxGeometry args={[0.26, 0.038, 0.62]} />
-                  <meshStandardMaterial color="#7f5739" map={woodTex.map} roughness={0.82} />
+                  <PropMaterial surface="wood-oak" color="#7f5739" roughness={0.82} sizeM={[1.1, 1.1]} />
                 </mesh>
                 {/* Bucket Lip Board */}
                 <mesh position={[0.11, 0.045, 0]} rotation={[0, 0, 0.45]} castShadow>
                   <boxGeometry args={[0.08, 0.032, 0.62]} />
-                  <meshStandardMaterial color="#6a482e" map={woodTex.map} roughness={0.84} />
+                  <PropMaterial surface="wood-oak" color="#6a482e" roughness={0.84} sizeM={[1.1, 1.1]} />
                 </mesh>
                 {/* Side Water Spillboards */}
                 {[-0.3, 0.3].map((sz, sideIdx) => (
                   <mesh key={`spill-${sideIdx}`} position={[0.04, 0.045, sz]}>
                     <boxGeometry args={[0.18, 0.09, 0.025]} />
-                    <meshStandardMaterial color="#5b3e28" map={woodTex.map} roughness={0.86} />
+                    <PropMaterial surface="wood-oak" color="#5b3e28" roughness={0.86} sizeM={[1.1, 1.1]} />
                   </mesh>
                 ))}
                 {/* Eisenband über der Schaufel */}
                 <mesh position={[0, 0.026, 0]}>
                   <boxGeometry args={[0.27, 0.012, 0.05]} />
-                  <meshStandardMaterial color="#2d3034" roughness={0.42} metalness={0.82} />
+                  <PropMaterial surface="steel" color="#2d3034" roughness={0.42} sizeM={[0.7, 0.7]} />
                 </mesh>
               </group>
             );
@@ -2071,35 +1891,22 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         {/* Gestufter Steinsockel mit Moosfuge */}
         <mesh position={[0, 0.045, 0]} castShadow receiveShadow>
           <cylinderGeometry args={[0.44, 0.5, 0.09, 9]} />
-          <meshStandardMaterial color="#767c7a" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.92} />
+          <PropMaterial surface="stone" color="#767c7a" roughness={0.92} sizeM={[1.6, 1.6]} />
         </mesh>
         <mesh position={[0, 0.12, 0]} castShadow receiveShadow>
           <cylinderGeometry args={[0.34, 0.4, 0.07, 9]} />
-          <meshStandardMaterial color="#828884" map={stoneTex.map} roughness={0.9} />
+          <PropMaterial surface="stone" color="#828884" roughness={0.9} sizeM={[1.6, 1.6]} />
         </mesh>
         <mesh position={[0.3, 0.05, 0.18]} scale={[1.3, 0.4, 1]}>
           <sphereGeometry args={[0.1, 10, 7]} />
-          <meshStandardMaterial color="#5d7d4a" roughness={0.96} />
+          <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
         </mesh>
         <mesh position={[0, 0.34, 0]} castShadow receiveShadow>
           <cylinderGeometry args={[0.24, 0.32, 0.68, 7]} />
-          <meshStandardMaterial
-            color="#6f7a7c"
-            map={stoneTex.map}
-            normalMap={stoneTex.normalMap}
-            normalScale={STONE_N}
-            roughness={0.88}
-          />
+          <PropMaterial surface="stone" color="#6f7a7c" roughness={0.88} sizeM={[1.6, 1.6]} />
         </mesh>
         <mesh position={[0, 0.88, 0]} geometry={crystalGeo} castShadow>
-          <meshPhysicalMaterial
-            color={glow}
-            emissive={glow}
-            emissiveIntensity={crystalPresentation.emissiveIntensity}
-            roughness={0.14}
-            clearcoat={1}
-            iridescence={0.6}
-          />
+          <PropMaterial surface="crystal" color={glow} roughness={0.14} emissive={glow} emissiveIntensity={crystalPresentation.emissiveIntensity} glowKind="magic-rune" />
         </mesh>
         {crystalPresentation.showHalo && (
           <sprite position={[0, 0.92, 0]} scale={[1.15, 1.15, 1]}>
@@ -2107,7 +1914,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
               map={haloTex}
               color={glow}
               transparent
-              opacity={0.48}
+              opacity={0.38}
               blending={THREE.AdditiveBlending}
               depthWrite={false}
             />
@@ -2139,34 +1946,34 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
       >
         <mesh position={[0, 0.05, 0]} castShadow receiveShadow>
           <boxGeometry args={[0.72, 0.1, 0.6]} />
-          <meshStandardMaterial color="#767c74" map={stoneTex.map} roughness={0.92} />
+          <PropMaterial surface="stone" color="#767c74" roughness={0.92} sizeM={[1.6, 1.6]} />
         </mesh>
         <mesh position={[0, 0.42, 0]} castShadow receiveShadow>
           <boxGeometry args={[0.56, 0.84, 0.44]} />
-          <meshStandardMaterial color="#6e7770" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.92} />
+          <PropMaterial surface="stone" color="#6e7770" roughness={0.92} sizeM={[1.6, 1.6]} />
         </mesh>
         <mesh position={[0, 0.86, 0]} castShadow>
           <boxGeometry args={[0.64, 0.06, 0.52]} />
-          <meshStandardMaterial color="#828884" map={stoneTex.map} roughness={0.9} />
+          <PropMaterial surface="stone" color="#828884" roughness={0.9} sizeM={[1.6, 1.6]} />
         </mesh>
         {/* Moos und Efeu am Sockel */}
         <mesh position={[-0.24, 0.12, 0.2]} scale={[1.3, 0.45, 1]}>
           <sphereGeometry args={[0.11, 9, 7]} />
-          <meshStandardMaterial color="#5d7d4a" roughness={0.96} />
+          <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
         </mesh>
         <mesh position={[0.26, 0.55, -0.18]} scale={[0.7, 1.2, 0.7]}>
           <sphereGeometry args={[0.12, 9, 7]} />
-          <meshStandardMaterial color="#4d6e42" roughness={0.96} />
+          <PropMaterial surface="foliage" color="#4d6e42" roughness={0.96} sizeM={[0.9, 0.9]} />
         </mesh>
         {/* Ruinen-Siegel: Ring + drehbare Scheibe mit Runenspeichen */}
         <mesh position={[0, 0.5, 0.225]}>
           <torusGeometry args={[0.16, 0.022, 8, 28]} />
-          <meshStandardMaterial color="#565c55" map={stoneTex.map} roughness={0.9} />
+          <PropMaterial surface="stone" color="#565c55" roughness={0.9} sizeM={[1.6, 1.6]} />
         </mesh>
         <group ref={sealRef} position={[0, 0.5, 0.235]}>
           <mesh rotation={[Math.PI / 2, 0, 0]}>
             <cylinderGeometry args={[0.145, 0.145, 0.025, 24]} />
-            <meshStandardMaterial color="#7d8a80" map={stoneTex.map} roughness={0.88} />
+            <PropMaterial surface="stone" color="#7d8a80" roughness={0.88} sizeM={[1.6, 1.6]} />
           </mesh>
           {[0, 1, 2].map((i) => (
             <mesh key={`seal-spoke-${i}`} position={[0, 0, 0.016]} rotation={[0, 0, (i / 3) * Math.PI]}>
@@ -2176,11 +1983,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
           ))}
           <mesh position={[0, 0, 0.02]}>
             <sphereGeometry args={[0.035, 10, 8]} />
-            <meshStandardMaterial
-              color="#79e0c5"
-              emissive={isActive ? '#79e0c5' : '#1b3d35'}
-              emissiveIntensity={isActive ? 1.6 : 0.3}
-            />
+            <PropMaterial surface="crystal" color="#79e0c5" emissive={isActive ? '#79e0c5' : '#1b3d35'} emissiveIntensity={isActive ? 1.6 : 0.3} glowKind="magic-rune" />
           </mesh>
         </group>
         {/* Hebel: langer Arm, Holzgriff, Kristallknauf, Gegengewicht,
@@ -2188,30 +1991,25 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         {[-0.34, 0.34].map((pz, i) => (
           <mesh key={`lever-stop-${i}`} position={[0, 0.9, pz]} castShadow>
             <boxGeometry args={[0.16, 0.09, 0.1]} />
-            <meshStandardMaterial color="#5d655e" map={stoneTex.map} roughness={0.92} />
+            <PropMaterial surface="stone" color="#5d655e" roughness={0.92} sizeM={[1.6, 1.6]} />
           </mesh>
         ))}
         <group ref={animGroupRef} position={[0, 0.88, 0]}>
           <mesh position={[0, 0.2, 0]} castShadow>
             <cylinderGeometry args={[0.028, 0.038, 0.52, 9]} />
-            <meshStandardMaterial color="#4f5459" roughness={0.45} metalness={0.75} />
+            <PropMaterial surface="steel" color="#4f5459" roughness={0.45} sizeM={[0.7, 0.7]} />
           </mesh>
           <mesh position={[0, 0.38, 0]} castShadow>
             <cylinderGeometry args={[0.042, 0.042, 0.16, 10]} />
-            <meshStandardMaterial color="#7a5638" map={woodTex.map} roughness={0.8} />
+            <PropMaterial surface="wood-oak" color="#7a5638" roughness={0.8} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[0, 0.5, 0]}>
             <sphereGeometry args={[0.065, 12, 9]} />
-            <meshStandardMaterial
-              color="#79e0c5"
-              emissive={isActive ? '#79e0c5' : '#1b3d35'}
-              emissiveIntensity={isActive ? 1.7 : 0.35}
-              roughness={0.25}
-            />
+            <PropMaterial surface="crystal" color="#79e0c5" roughness={0.25} emissive={isActive ? '#79e0c5' : '#1b3d35'} emissiveIntensity={isActive ? 1.7 : 0.35} glowKind="magic-rune" />
           </mesh>
           <mesh position={[0, -0.09, 0]} castShadow>
             <sphereGeometry args={[0.07, 10, 8]} />
-            <meshStandardMaterial color="#565c55" map={stoneTex.map} roughness={0.9} />
+            <PropMaterial surface="stone" color="#565c55" roughness={0.9} sizeM={[1.6, 1.6]} />
           </mesh>
         </group>
         {/* Runensteine (flach, immer sichtbar) mit Kristallsplittern */}
@@ -2223,15 +2021,10 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
               castShadow
               receiveShadow
             >
-              <meshStandardMaterial vertexColors color="#8d9a90" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.9} />
+              <PropMaterial surface="stone" color="#8d9a90" roughness={0.9} vertexColors sizeM={[1.6, 1.6]} />
             </mesh>
             <mesh position={[0.05, 0.14, 0.03]} rotation={[0.2, i, -0.15]} geometry={crystalGeo} scale={0.42}>
-              <meshStandardMaterial
-                color="#9af0d8"
-                emissive="#58d6b8"
-                emissiveIntensity={isActive ? 1.5 : 0.35}
-                roughness={0.2}
-              />
+              <PropMaterial surface="crystal" color="#9af0d8" roughness={0.2} emissive="#58d6b8" emissiveIntensity={isActive ? 1.5 : 0.35} glowKind="magic-rune" />
             </mesh>
           </group>
         ))}
@@ -2306,9 +2099,6 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
 
 function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
   const sitOnTarget = useGameStore((s) => s.sitOnTarget);
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 1), []);
   const boatRef = useRef<THREE.Group>(null);
 
   const y = useMemo(
@@ -2345,18 +2135,18 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
         {/* Wooden pier post & bank jetty */}
         <mesh position={[0, 0.14, 1.2]} castShadow receiveShadow>
           <boxGeometry args={[1.05, 0.12, 0.88]} />
-          <meshStandardMaterial color="#78583b" map={woodTex.map} roughness={0.84} />
+          <PropMaterial surface="wood-oak" color="#78583b" roughness={0.84} sizeM={[1.1, 1.1]} />
         </mesh>
         {[-0.36, -0.12, 0.12, 0.36].map((px, i) => (
           <mesh key={`jetty-plank-${i}`} position={[px, 0.208, 1.2]} receiveShadow>
             <boxGeometry args={[0.2, 0.02, 0.86]} />
-            <meshStandardMaterial color={i % 2 === 0 ? '#8a6544' : '#7d5a3c'} map={woodTex.map} roughness={0.84} />
+            <PropMaterial surface="wood-oak" color={i % 2 === 0 ? '#8a6544' : '#7d5a3c'} roughness={0.84} sizeM={[1.1, 1.1]} />
           </mesh>
         ))}
         {[[-0.45, 1.55], [0.45, 1.55], [0.45, 0.85]].map(([px, pz], i) => (
           <mesh key={`jetty-post-${i}`} position={[px, 0.05, pz]} castShadow>
             <cylinderGeometry args={[0.055, 0.07, 0.85, 10]} />
-            <meshStandardMaterial color="#5b402a" map={woodTex.map} roughness={0.86} />
+            <PropMaterial surface="wood-oak" color="#5b402a" roughness={0.86} sizeM={[1.1, 1.1]} />
           </mesh>
         ))}
         {/* Mooring post extended down into the channel bed so it does
@@ -2364,7 +2154,7 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
             water surface instead of the bed. */}
         <mesh position={[-0.45, 0.18, 0.85]} castShadow>
           <cylinderGeometry args={[0.06, 0.075, 1.1, 10]} />
-          <meshStandardMaterial color="#5b402a" map={woodTex.map} roughness={0.86} />
+          <PropMaterial surface="wood-oak" color="#5b402a" roughness={0.86} sizeM={[1.1, 1.1]} />
         </mesh>
         {/* Echtes Ruderboot (Punkt 10): gelofteter Plankenrumpf,
             Duchten, Spanten, Dollen und zwei Ruder statt Box-Rumpf.
@@ -2396,26 +2186,26 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
       <group position={[def.seatX, y, def.seatZ]} onClick={handleSit} {...POINTER_HANDLERS}>
         <mesh position={[0, 0.18, 0]} castShadow receiveShadow>
           <cylinderGeometry args={[0.16, 0.22, 0.36, 12]} />
-          <meshStandardMaterial color="#ece1ce" roughness={0.88} />
+          <PropMaterial surface="parchment" color="#ece1ce" roughness={0.88} sizeM={[0.6, 0.6]} />
         </mesh>
         <mesh position={[0, 0.38, 0]} scale={[1.1, 0.55, 1.1]} castShadow>
           <sphereGeometry args={[0.42, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52]} />
-          <meshPhysicalMaterial color="#c65864" roughness={0.62} sheen={0.3} />
+          <PropMaterial surface="ceramic" color="#c65864" roughness={0.62} sizeM={[0.4, 0.4]} />
         </mesh>
         {/* Lamellen, Hutpunkte und Moos am Stiel */}
         <mesh position={[0, 0.37, 0]} rotation={[Math.PI / 2, 0, 0]}>
           <torusGeometry args={[0.34, 0.035, 8, 24]} />
-          <meshStandardMaterial color="#e3d5bc" roughness={0.9} />
+          <PropMaterial surface="parchment" color="#e3d5bc" roughness={0.9} sizeM={[0.6, 0.6]} />
         </mesh>
         {[[0.16, 0.56, 0.1], [-0.2, 0.52, -0.06], [0.02, 0.6, -0.18], [-0.08, 0.55, 0.22]].map(([px, py, pz], i) => (
           <mesh key={`spot-${i}`} position={[px, py, pz]} scale={[1, 0.35, 1]}>
             <sphereGeometry args={[0.055, 10, 7]} />
-            <meshStandardMaterial color="#f0e7d6" roughness={0.85} />
+            <PropMaterial surface="parchment" color="#f0e7d6" roughness={0.85} sizeM={[0.6, 0.6]} />
           </mesh>
         ))}
         <mesh position={[0.18, 0.03, 0.12]} scale={[1.3, 0.4, 1]}>
           <sphereGeometry args={[0.11, 10, 7]} />
-          <meshStandardMaterial color="#5d7d4a" roughness={0.96} />
+          <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
         </mesh>
       </group>
     );
@@ -2431,36 +2221,30 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
       >
         <mesh position={[0, 0.22, 0]} rotation={[0, 0, Math.PI / 2]} castShadow receiveShadow>
           <cylinderGeometry args={[0.22, 0.26, 1.52, 14]} />
-          <meshStandardMaterial
-            color="#5c4632"
-            map={barkTex.map}
-            normalMap={barkTex.normalMap}
-            normalScale={BARK_N}
-            roughness={0.92}
-          />
+          <PropMaterial surface="bark" color="#5c4632" roughness={0.92} sizeM={[0.9, 0.9]} />
         </mesh>
         <mesh position={[-0.25, 0.39, 0]} scale={[1.2, 0.35, 0.85]}>
           <sphereGeometry args={[0.24, 10, 8]} />
-          <meshStandardMaterial color="#58844c" roughness={0.94} />
+          <PropMaterial surface="foliage" color="#58844c" roughness={0.94} sizeM={[0.9, 0.9]} />
         </mesh>
         {/* Jahrringe an den Schnittflächen + weitere Moospolster */}
         {[-0.77, 0.77].map((ex, i) => (
           <group key={`log-end-${i}`} position={[ex, 0.22, 0]} rotation={[0, i === 0 ? -Math.PI / 2 : Math.PI / 2, 0]}>
             <mesh>
               <circleGeometry args={[0.21, 18]} />
-              <meshStandardMaterial color="#c8a878" map={woodTex.map} roughness={0.88} />
+              <PropMaterial surface="wood-oak" color="#c8a878" roughness={0.88} sizeM={[1.1, 1.1]} />
             </mesh>
             {[0.15, 0.09].map((r, j) => (
               <mesh key={j} position={[0, 0, 0.004]}>
                 <torusGeometry args={[r, 0.008, 6, 22]} />
-                <meshStandardMaterial color="#9a7a52" roughness={0.9} />
+                <PropMaterial surface="wood-oak" color="#9a7a52" roughness={0.9} sizeM={[1.1, 1.1]} />
               </mesh>
             ))}
           </group>
         ))}
         <mesh position={[0.34, 0.4, 0.06]} scale={[1.1, 0.32, 0.8]}>
           <sphereGeometry args={[0.19, 10, 8]} />
-          <meshStandardMaterial color="#4c7a42" roughness={0.94} />
+          <PropMaterial surface="foliage" color="#4c7a42" roughness={0.94} sizeM={[0.9, 0.9]} />
         </mesh>
       </group>
     );
@@ -2484,12 +2268,12 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
           {[0, 1, 2].map((i) => (
             <mesh key={`step-${i}`} position={[-0.44 + i * 0.44, 0.13 + i * 0.02, 0]} castShadow receiveShadow>
               <boxGeometry args={[0.42, 0.26 + i * 0.04, 0.46]} />
-              <meshStandardMaterial color={i === 1 ? '#98a2ae' : '#8a94a0'} map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.9} />
+              <PropMaterial surface="stone" color={i === 1 ? '#98a2ae' : '#8a94a0'} roughness={0.9} sizeM={[1.6, 1.6]} />
             </mesh>
           ))}
           <mesh position={[-0.2, 0.3, 0.16]} scale={[1.4, 0.35, 0.8]}>
             <sphereGeometry args={[0.1, 10, 7]} />
-            <meshStandardMaterial color="#5d7d4a" roughness={0.96} />
+            <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
           </mesh>
         </>
       ) : (
@@ -2499,32 +2283,32 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
             <group key={`bench-side-${i}`} position={[px, 0, 0]}>
               <mesh position={[0, 0.2, 0.16]} castShadow>
                 <boxGeometry args={[0.06, 0.4, 0.06]} />
-                <meshStandardMaterial color={frameColor} map={isBirch ? woodTex.map : undefined} roughness={isBirch ? 0.8 : 0.45} metalness={isBirch ? 0 : 0.7} />
+                <PropMaterial surface={isBirch ? 'birch-bark' : 'iron'} color={frameColor} roughness={isBirch ? 0.8 : 0.45} sizeM={[0.5, 0.9]} />
               </mesh>
               <mesh position={[0, 0.42, -0.18]} rotation={[-0.16, 0, 0]} castShadow>
                 <boxGeometry args={[0.06, 0.88, 0.06]} />
-                <meshStandardMaterial color={frameColor} map={isBirch ? woodTex.map : undefined} roughness={isBirch ? 0.8 : 0.45} metalness={isBirch ? 0 : 0.7} />
+                <PropMaterial surface={isBirch ? 'birch-bark' : 'iron'} color={frameColor} roughness={isBirch ? 0.8 : 0.45} sizeM={[0.5, 0.9]} />
               </mesh>
               <mesh position={[0, 0.6, 0.02]} castShadow>
                 <boxGeometry args={[0.055, 0.04, 0.46]} />
-                <meshStandardMaterial color={slatColor} map={woodTex.map} roughness={0.78} />
+                <PropMaterial surface="wood-oak" color={slatColor} roughness={0.78} sizeM={[1.1, 1.1]} />
               </mesh>
               <mesh position={[0, 0.03, 0]} castShadow>
                 <boxGeometry args={[0.08, 0.06, 0.5]} />
-                <meshStandardMaterial color={frameColor} roughness={0.6} metalness={isBirch ? 0 : 0.6} />
+                <PropMaterial surface="wood-dark" color={frameColor} roughness={0.6} sizeM={[0.4, 0.4]} />
               </mesh>
             </group>
           ))}
           {[-0.15, 0, 0.15].map((pz, i) => (
             <mesh key={`seat-slat-${i}`} position={[0, 0.42, pz]} castShadow receiveShadow>
               <boxGeometry args={[1.34, 0.045, 0.12]} />
-              <meshStandardMaterial color={slatColor} map={woodTex.map} normalMap={woodTex.normalMap} normalScale={WOOD_N} roughness={0.78} />
+              <PropMaterial surface="wood-oak" color={slatColor} roughness={0.78} sizeM={[1.1, 1.1]} />
             </mesh>
           ))}
           {[0.68, 0.86].map((py, i) => (
             <mesh key={`back-slat-${i}`} position={[0, py, -0.24 - (py - 0.68) * 0.16]} rotation={[-0.16, 0, 0]} castShadow>
               <boxGeometry args={[1.34, 0.13, 0.04]} />
-              <meshStandardMaterial color={slatColor} map={woodTex.map} normalMap={woodTex.normalMap} normalScale={WOOD_N} roughness={0.78} />
+              <PropMaterial surface="wood-oak" color={slatColor} roughness={0.78} sizeM={[1.1, 1.1]} />
             </mesh>
           ))}
           {/* Schraubenköpfe an den Lattenenden */}
@@ -2532,7 +2316,7 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
             [-0.15, 0.15].map((pz) => (
               <mesh key={`bolt-${px}-${pz}`} position={[px, 0.448, pz]}>
                 <cylinderGeometry args={[0.014, 0.014, 0.012, 8]} />
-                <meshStandardMaterial color="#45484d" roughness={0.35} metalness={0.85} />
+                <PropMaterial surface="steel" color="#45484d" roughness={0.35} sizeM={[0.7, 0.7]} />
               </mesh>
             )),
           )}
@@ -2614,9 +2398,6 @@ function InteractivePickupProp({ def }: { def: InteractivePickupItemDef }) {
 
 function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef }) {
   const inspectWorldFeature = useGameStore((s) => s.inspectWorldFeature);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 1), []);
   const rockGeo = useMemo(
     () =>
       createOrganicBoulderGeometry(def.id.length * 13 + 7, 0.44, 3, {
@@ -2684,37 +2465,37 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
       <group position={[def.x, y, def.z]} onClick={onInspect} {...POINTER_HANDLERS}>
         <mesh position={[0, 0.36, 0]} castShadow receiveShadow>
           <cylinderGeometry args={[0.14, 0.2, 0.72, 14]} />
-          <meshStandardMaterial color="#cbcac0" map={stoneTex.map} roughness={0.82} />
+          <PropMaterial surface="stone" color="#cbcac0" roughness={0.82} sizeM={[1.6, 1.6]} />
         </mesh>
         <mesh position={[0, 0.75, 0]} castShadow>
           <cylinderGeometry args={[0.32, 0.32, 0.06, 18]} />
-          <meshStandardMaterial color="#c9a555" roughness={0.32} metalness={0.8} />
+          <PropMaterial surface="gold" color="#c9a555" roughness={0.32} sizeM={[0.5, 0.5]} />
         </mesh>
         <mesh position={[0, 0.84, 0]} rotation={[0.45, 0, 0]} castShadow>
           <boxGeometry args={[0.02, 0.18, 0.16]} />
-          <meshStandardMaterial color="#b38840" roughness={0.34} metalness={0.82} />
+          <PropMaterial surface="brass" color="#b38840" roughness={0.34} sizeM={[0.6, 0.6]} />
         </mesh>
         {/* Sockelstufe, Kapitellring und Stundenmarken */}
         <mesh position={[0, 0.04, 0]} castShadow receiveShadow>
           <cylinderGeometry args={[0.3, 0.36, 0.08, 14]} />
-          <meshStandardMaterial color="#b8b5aa" map={stoneTex.map} roughness={0.88} />
+          <PropMaterial surface="stone" color="#b8b5aa" roughness={0.88} sizeM={[1.6, 1.6]} />
         </mesh>
         <mesh position={[0, 0.68, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
           <torusGeometry args={[0.17, 0.028, 8, 20]} />
-          <meshStandardMaterial color="#cbcac0" map={stoneTex.map} roughness={0.85} />
+          <PropMaterial surface="stone" color="#cbcac0" roughness={0.85} sizeM={[1.6, 1.6]} />
         </mesh>
         {Array.from({ length: 12 }, (_, i) => {
           const a = (i / 12) * Math.PI * 2;
           return (
             <mesh key={`hour-${i}`} position={[Math.cos(a) * 0.26, 0.785, Math.sin(a) * 0.26]} rotation={[0, -a, 0]}>
               <boxGeometry args={[0.045, 0.012, 0.014]} />
-              <meshStandardMaterial color="#6e5a33" roughness={0.4} metalness={0.75} />
+              <PropMaterial surface="brass" color="#6e5a33" roughness={0.4} sizeM={[0.6, 0.6]} />
             </mesh>
           );
         })}
         <mesh position={[0.22, 0.03, 0.16]} scale={[1.3, 0.4, 1]}>
           <sphereGeometry args={[0.09, 10, 7]} />
-          <meshStandardMaterial color="#5d7d4a" roughness={0.96} />
+          <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
         </mesh>
       </group>
     );
@@ -2773,12 +2554,12 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
         {frontLegs.map((leg, i) => (
           <mesh key={`easel-front-${i}`} position={leg.position} quaternion={leg.quaternion} castShadow>
             <cylinderGeometry args={[0.024, 0.03, leg.length, 8]} />
-            <meshStandardMaterial color={legColor} map={woodTex.map} roughness={0.84} />
+            <PropMaterial surface="wood-oak" color={legColor} roughness={0.84} sizeM={[1.1, 1.1]} />
           </mesh>
         ))}
         <mesh position={rearLeg.position} quaternion={rearLeg.quaternion} castShadow>
           <cylinderGeometry args={[0.024, 0.03, rearLeg.length, 8]} />
-          <meshStandardMaterial color="#6e4d33" map={woodTex.map} roughness={0.84} />
+          <PropMaterial surface="wood-oak" color="#6e4d33" roughness={0.84} sizeM={[1.1, 1.1]} />
         </mesh>
         {/* Flache Fußplatten auf dem Gelände an jedem Bein */}
         {[...EASEL_FRONT_FEET, EASEL_REAR_FOOT].map((foot, i) => (
@@ -2789,27 +2570,27 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
             receiveShadow
           >
             <cylinderGeometry args={[0.055, 0.065, 0.025, 10]} />
-            <meshStandardMaterial color="#5d4128" map={woodTex.map} roughness={0.88} />
+            <PropMaterial surface="wood-oak" color="#5d4128" roughness={0.88} sizeM={[1.1, 1.1]} />
           </mesh>
         ))}
         {/* Gelenkbolzen am Kopf, an dem das Stuetzbein haengt */}
         <mesh position={[0, 1.27, -0.09]} rotation={[0, 0, Math.PI / 2]} castShadow>
           <cylinderGeometry args={[0.02, 0.02, 0.62, 8]} />
-          <meshStandardMaterial color="#4a3524" roughness={0.6} metalness={0.4} />
+          <PropMaterial surface="ceramic" color="#4a3524" roughness={0.6} sizeM={[0.4, 0.4]} />
         </mesh>
         <mesh position={crossBar.position} quaternion={crossBar.quaternion} castShadow>
           <cylinderGeometry args={[0.018, 0.018, crossBar.length, 8]} />
-          <meshStandardMaterial color={legColor} map={woodTex.map} roughness={0.84} />
+          <PropMaterial surface="wood-oak" color={legColor} roughness={0.84} sizeM={[1.1, 1.1]} />
         </mesh>
         <mesh position={spreader.position} quaternion={spreader.quaternion}>
           <cylinderGeometry args={[0.008, 0.008, spreader.length, 6]} />
-          <meshStandardMaterial color="#8a6f4d" roughness={0.9} />
+          <PropMaterial surface="wood-oak" color="#8a6f4d" roughness={0.9} sizeM={[1.1, 1.1]} />
         </mesh>
         {/* Bild mit Rahmen, in der Ebene der Vorderbeine geneigt */}
         <group position={[0, EASEL_CANVAS.centerY, canvasZ]} rotation={[-EASEL_CANVAS_TILT, 0, 0]}>
           <mesh castShadow>
             <boxGeometry args={[EASEL_CANVAS.width, EASEL_CANVAS.height, 0.03]} />
-            <meshStandardMaterial color="#f2ead6" roughness={0.88} />
+            <PropMaterial surface="parchment" color="#f2ead6" roughness={0.88} sizeM={[0.6, 0.6]} />
           </mesh>
           {[-1, 1].map((sd) => (
             <mesh
@@ -2824,7 +2605,7 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
                   EASEL_FRAME.depth,
                 ]}
               />
-              <meshStandardMaterial color="#6e4d33" map={woodTex.map} roughness={0.82} />
+              <PropMaterial surface="wood-oak" color="#6e4d33" roughness={0.82} sizeM={[1.1, 1.1]} />
             </mesh>
           ))}
           {[-1, 1].map((sd) => (
@@ -2840,7 +2621,7 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
                   EASEL_FRAME.depth,
                 ]}
               />
-              <meshStandardMaterial color="#6e4d33" map={woodTex.map} roughness={0.82} />
+              <PropMaterial surface="wood-oak" color="#6e4d33" roughness={0.82} sizeM={[1.1, 1.1]} />
             </mesh>
           ))}
           {/* Schmale helle Innenleiste (Passepartout-Kante) */}
@@ -2850,7 +2631,7 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
               position={[sd * (EASEL_CANVAS.width / 2 - 0.012), 0, 0.018]}
             >
               <boxGeometry args={[0.016, EASEL_CANVAS.height - 0.02, 0.012]} />
-              <meshStandardMaterial color="#c8a86a" roughness={0.55} metalness={0.35} />
+              <PropMaterial surface="wood-oak" color="#c8a86a" roughness={0.55} sizeM={[1.1, 1.1]} />
             </mesh>
           ))}
           {[-1, 1].map((sd) => (
@@ -2859,37 +2640,37 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
               position={[0, sd * (EASEL_CANVAS.height / 2 - 0.012), 0.018]}
             >
               <boxGeometry args={[EASEL_CANVAS.width - 0.02, 0.016, 0.012]} />
-              <meshStandardMaterial color="#c8a86a" roughness={0.55} metalness={0.35} />
+              <PropMaterial surface="wood-oak" color="#c8a86a" roughness={0.55} sizeM={[1.1, 1.1]} />
             </mesh>
           ))}
           {/* Keilrahmen-Streben auf der Bildrückseite */}
           <mesh position={[0, 0, -0.022]} castShadow>
             <boxGeometry args={[EASEL_CANVAS.width - 0.06, 0.035, 0.018]} />
-            <meshStandardMaterial color="#8a6a48" map={woodTex.map} roughness={0.86} />
+            <PropMaterial surface="wood-oak" color="#8a6a48" roughness={0.86} sizeM={[1.1, 1.1]} />
           </mesh>
           <mesh position={[0, 0, -0.022]} castShadow>
             <boxGeometry args={[0.035, EASEL_CANVAS.height - 0.06, 0.018]} />
-            <meshStandardMaterial color="#8a6a48" map={woodTex.map} roughness={0.86} />
+            <PropMaterial surface="wood-oak" color="#8a6a48" roughness={0.86} sizeM={[1.1, 1.1]} />
           </mesh>
           {/* Aquarell: Himmel, Wiese, Birkenstaemme, Kamille */}
           <mesh position={[0, 0.1, 0.017]}>
             <planeGeometry args={[0.56, 0.26]} />
-            <meshStandardMaterial color="#bcd9e8" roughness={0.9} />
+            <PropMaterial surface="parchment" color="#bcd9e8" roughness={0.9} sizeM={[0.6, 0.6]} />
           </mesh>
           <mesh position={[0, -0.13, 0.017]}>
             <planeGeometry args={[0.56, 0.2]} />
-            <meshStandardMaterial color="#8eb87c" roughness={0.9} />
+            <PropMaterial surface="moss" color="#8eb87c" roughness={0.9} sizeM={[0.8, 0.8]} />
           </mesh>
           {[-0.18, -0.05, 0.14].map((bx, i) => (
             <mesh key={`easel-birch-${i}`} position={[bx, 0.02, 0.019]} rotation={[0, 0, (i - 1) * 0.04]}>
               <planeGeometry args={[0.025, 0.4]} />
-              <meshStandardMaterial color="#f4f1e6" roughness={0.9} />
+              <PropMaterial surface="parchment" color="#f4f1e6" roughness={0.9} sizeM={[0.6, 0.6]} />
             </mesh>
           ))}
           {[-0.22, -0.1, 0.05, 0.2].map((fx, i) => (
             <mesh key={`easel-flower-${i}`} position={[fx, -0.16 - (i % 2) * 0.04, 0.019]}>
               <circleGeometry args={[0.018, 8]} />
-              <meshStandardMaterial color="#f2d06b" roughness={0.9} />
+              <PropMaterial surface="wood-oak" color="#f2d06b" roughness={0.9} sizeM={[1.1, 1.1]} />
             </mesh>
           ))}
         </group>
@@ -2898,7 +2679,7 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
             Vorderbeinen ab. */}
         <mesh position={[0, trayY, trayZ]} castShadow receiveShadow>
           <boxGeometry args={[EASEL_TRAY.width, EASEL_TRAY.thickness, EASEL_TRAY.depth]} />
-          <meshStandardMaterial color={legColor} map={woodTex.map} roughness={0.84} />
+          <PropMaterial surface="wood-oak" color={legColor} roughness={0.84} sizeM={[1.1, 1.1]} />
         </mesh>
         <mesh
           position={[
@@ -2909,7 +2690,7 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
           castShadow
         >
           <boxGeometry args={[EASEL_TRAY.width, EASEL_TRAY.lipHeight, EASEL_TRAY.lipThickness]} />
-          <meshStandardMaterial color="#6e4d33" map={woodTex.map} roughness={0.84} />
+          <PropMaterial surface="wood-oak" color="#6e4d33" roughness={0.84} sizeM={[1.1, 1.1]} />
         </mesh>
         {trayBrackets.map((bracket, i) => (
           <mesh
@@ -2919,13 +2700,13 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
             castShadow
           >
             <cylinderGeometry args={[0.014, 0.014, bracket.length, 7]} />
-            <meshStandardMaterial color="#6e4d33" map={woodTex.map} roughness={0.84} />
+            <PropMaterial surface="wood-oak" color="#6e4d33" roughness={0.84} sizeM={[1.1, 1.1]} />
           </mesh>
         ))}
         {/* Oberklemme vom Kopfbolzen auf die Rahmenoberkante */}
         <mesh position={clampArm.position} quaternion={clampArm.quaternion} castShadow>
           <cylinderGeometry args={[0.016, 0.016, clampArm.length, 7]} />
-          <meshStandardMaterial color="#6e4d33" map={woodTex.map} roughness={0.84} />
+          <PropMaterial surface="wood-oak" color="#6e4d33" roughness={0.84} sizeM={[1.1, 1.1]} />
         </mesh>
         <mesh
           position={[
@@ -2937,7 +2718,7 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
           castShadow
         >
           <boxGeometry args={[0.09, 0.05, 0.035]} />
-          <meshStandardMaterial color="#4a3524" roughness={0.6} metalness={0.4} />
+          <PropMaterial surface="ceramic" color="#4a3524" roughness={0.6} sizeM={[0.4, 0.4]} />
         </mesh>
         {/* Palette neben der Staffelei, flach auf dem Gelände */}
         <group
@@ -2954,7 +2735,7 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
             <cylinderGeometry
               args={[EASEL_PALETTE.radius, EASEL_PALETTE.radius, EASEL_PALETTE.thickness, 16]}
             />
-            <meshStandardMaterial color="#c8a878" map={woodTex.map} roughness={0.85} />
+            <PropMaterial surface="wood-oak" color="#c8a878" roughness={0.85} sizeM={[1.1, 1.1]} />
           </mesh>
           {[
             [-0.045, -0.03, '#bcd9e8'],
@@ -2969,7 +2750,7 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
               scale={[1, 0.35, 1]}
             >
               <sphereGeometry args={[0.02, 10, 7]} />
-              <meshStandardMaterial color={col as string} roughness={0.45} />
+              <PropMaterial surface="ceramic" color={col as string} roughness={0.45} sizeM={[0.4, 0.4]} />
             </mesh>
           ))}
         </group>
@@ -2982,43 +2763,32 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
       <group position={[def.x, y, def.z]} onClick={onInspect} {...POINTER_HANDLERS}>
         <mesh position={[0, 0.34, 0]} castShadow receiveShadow>
           <cylinderGeometry args={[0.26, 0.3, 0.68, 14]} />
-          <meshStandardMaterial color="#684a33" map={woodTex.map} roughness={0.8} />
+          <PropMaterial surface="wood-oak" color="#684a33" roughness={0.8} sizeM={[1.1, 1.1]} />
         </mesh>
         <mesh position={[0, 0.82, 0]}>
           <sphereGeometry args={[0.08, 10, 8]} />
-          <meshStandardMaterial
-            color="#e7b8ff"
-            emissive="#c980ff"
-            emissiveIntensity={1.25}
-          />
+          <PropMaterial surface="crystal" color="#e7b8ff" emissive="#c980ff" emissiveIntensity={1.25} glowKind="magic-rune" />
         </mesh>
         {/* Tablett, Erde, Stängel und Glasknopf der Cloche */}
         <mesh position={[0, 0.7, 0]} castShadow>
           <cylinderGeometry args={[0.27, 0.24, 0.045, 16]} />
-          <meshStandardMaterial color="#8a6f3f" roughness={0.34} metalness={0.8} />
+          <PropMaterial surface="brass" color="#8a6f3f" roughness={0.34} sizeM={[0.6, 0.6]} />
         </mesh>
         <mesh position={[0, 0.73, 0]}>
           <cylinderGeometry args={[0.17, 0.19, 0.04, 14]} />
-          <meshStandardMaterial color="#3d2c20" roughness={0.98} />
+          <PropMaterial surface="terracotta" color="#3d2c20" roughness={0.98} sizeM={[0.55, 0.55]} />
         </mesh>
         <mesh position={[0, 0.79, 0]} castShadow>
           <cylinderGeometry args={[0.012, 0.016, 0.12, 8]} />
-          <meshStandardMaterial color="#4c7a42" roughness={0.9} />
+          <PropMaterial surface="foliage" color="#4c7a42" roughness={0.9} sizeM={[0.9, 0.9]} />
         </mesh>
         <mesh position={[0, 0.88, 0]}>
           <cylinderGeometry args={[0.18, 0.22, 0.42, 16]} />
-          <meshPhysicalMaterial
-            color="#e6f7f5"
-            roughness={0.06}
-            clearcoat={1}
-            envMapIntensity={1.5}
-            transparent
-            opacity={0.34}
-          />
+          <PropMaterial surface="glass" color="#e6f7f5" roughness={0.06} opacity={0.34} transparent />
         </mesh>
         <mesh position={[0, 1.12, 0]} castShadow>
           <sphereGeometry args={[0.04, 12, 9]} />
-          <meshPhysicalMaterial color="#e6f7f5" roughness={0.08} clearcoat={1} envMapIntensity={1.4} transparent opacity={0.6} />
+          <PropMaterial surface="glass" color="#e6f7f5" roughness={0.08} opacity={0.6} transparent />
         </mesh>
       </group>
     );
@@ -3029,13 +2799,13 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
     return (
       <group position={[def.x, y, def.z]} onClick={onInspect} {...POINTER_HANDLERS}>
         <mesh geometry={rockGeo} scale={[1.35, 0.95, 1.15]} position={[0, 0.36, 0]} castShadow receiveShadow>
-          <meshStandardMaterial
+          <PropMaterial
+            surface={isWood ? 'bark' : 'granite'}
             vertexColors={!isWood}
             color={isWood ? '#5c4432' : '#8b969a'}
-            map={isWood ? barkTex.map : stoneTex.map}
-            normalMap={isWood ? barkTex.normalMap : stoneTex.normalMap}
-            normalScale={isWood ? BARK_N : STONE_N}
             roughness={0.92}
+            weathering={0.7}
+            sizeM={[1.6, 1.2]}
           />
         </mesh>
         {/* Schwellensteine, Moos und Bogensteine am Eingang */}
@@ -3048,21 +2818,15 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
             receiveShadow
             castShadow
           >
-            <meshStandardMaterial vertexColors color={isWood ? '#9a8a74' : '#9aa29a'} map={stoneTex.map} roughness={0.9} />
+            <PropMaterial surface="stone" color={isWood ? '#9a8a74' : '#9aa29a'} roughness={0.9} vertexColors sizeM={[1.6, 1.6]} />
           </mesh>
         ))}
         <mesh position={[-0.42, 0.62, 0.3]} scale={[1.2, 0.5, 0.8]}>
           <sphereGeometry args={[0.16, 10, 7]} />
-          <meshStandardMaterial color="#5d7d4a" roughness={0.96} />
+          <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
         </mesh>
         <mesh position={[0.18, 0.45, 0.14]} geometry={crystalGeo}>
-          <meshPhysicalMaterial
-            color={isWood ? '#ffdf94' : '#8ce3ff'}
-            emissive={isWood ? '#ffb95e' : '#56ccf2'}
-            emissiveIntensity={1.15}
-            roughness={0.14}
-            clearcoat={1}
-          />
+          <PropMaterial surface="crystal" color={isWood ? '#ffdf94' : '#8ce3ff'} roughness={0.14} emissive={isWood ? '#ffb95e' : '#56ccf2'} emissiveIntensity={1.15} glowKind="magic-rune" />
         </mesh>
       </group>
     );
@@ -3081,17 +2845,19 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
     const site = getArchaeologySite(def.id);
     const design = site?.design ?? 'rose-column';
     const weathering = getRuinWeathering(design, def.id);
+    // Echte Materialart je Ruinen-Entwurf (Sandstein/Schiefer/
+    // Terracotta/Birkenrinde … aus monumentRuins) statt Einheitsstein.
     const stoneMat = (
-      <meshStandardMaterial
+      <PropMaterial
+        surface={weathering.surface}
         color={weathering.tint}
-        map={stoneTex.map}
-        normalMap={stoneTex.normalMap}
-        normalScale={STONE_N}
         roughness={0.94}
+        weathering={weathering.moss}
+        sizeM={[1.4, 1.4]}
       />
     );
     const darkMat = (
-      <meshStandardMaterial color="#5d594f" map={stoneTex.map} roughness={0.96} />
+      <PropMaterial surface="slate" color="#5d594f" roughness={0.96} weathering={0.7} sizeM={[1.2, 1.2]} />
     );
     // Trümmer + Moos: standortfest gestreut, Menge nach Verwitterung
     const rubble: BoxTransform[] = Array.from({ length: weathering.rubbleCount }, (_, i) => {
@@ -3167,14 +2933,14 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
             [-0.27, 0.27].map((pz) => (
               <mesh key={`slab-${px}-${pz}`} position={[px, 0.04, pz]} receiveShadow castShadow>
                 <boxGeometry args={[0.52, 0.09, 0.52]} />
-                <meshStandardMaterial color="#7d8474" map={stoneTex.map} normalMap={stoneTex.normalMap} normalScale={STONE_N} roughness={0.96} />
+                <PropMaterial surface="stone" color="#7d8474" roughness={0.96} sizeM={[1.6, 1.6]} />
               </mesh>
             )),
           )}
         {baseKind === 'gravel-bed' && (
           <mesh position={[0, 0.025, 0]} receiveShadow>
             <cylinderGeometry args={[0.62, 0.68, 0.05, 18]} />
-            <meshStandardMaterial color="#9a8f7a" map={stoneTex.map} roughness={0.98} />
+            <PropMaterial surface="stone" color="#9a8f7a" roughness={0.98} sizeM={[1.6, 1.6]} />
           </mesh>
         )}
         {baseKind === 'stone-ring' &&
@@ -3189,21 +2955,21 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
                 receiveShadow
               >
                 <boxGeometry args={[0.2, 0.09, 0.14]} />
-                <meshStandardMaterial color={weathering.tint} map={stoneTex.map} roughness={0.95} />
+                <PropMaterial surface={weathering.surface} color={weathering.tint} roughness={0.95} weathering={weathering.moss} sizeM={[0.5, 0.5]} />
               </mesh>
             );
           })}
         {baseKind === 'earth-mound' && (
           <mesh position={[0, -0.04, 0]} scale={[1.25, 0.32, 1]} receiveShadow>
             <sphereGeometry args={[0.72, 14, 9]} />
-            <meshStandardMaterial color="#5d6e52" map={stoneTex.map} roughness={0.98} />
+            <PropMaterial surface="moss" color="#5d6e52" roughness={0.98} sizeM={[1.2, 0.8]} />
           </mesh>
         )}
         {baseKind === 'wood-deck' &&
           [-0.24, -0.08, 0.08, 0.24].map((px, i) => (
             <mesh key={`base-deck-${i}`} position={[px, 0.03, 0]} receiveShadow castShadow>
               <boxGeometry args={[0.14, 0.045, 0.72]} />
-              <meshStandardMaterial color={i % 2 === 0 ? '#7d5a3c' : '#6e4d33'} map={woodTex.map} roughness={0.88} />
+              <PropMaterial surface="wood-oak" color={i % 2 === 0 ? '#7d5a3c' : '#6e4d33'} roughness={0.88} sizeM={[1.1, 1.1]} />
             </mesh>
           ))}
         <InstancedBoxes items={rubble} surface="stone" tint="#a8a296" roughness={0.95} />
@@ -3252,13 +3018,13 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
             {[-0.3, 0.3].map((px, i) => (
               <mesh key={i} position={[px, 0.55, -0.24]} rotation={[0.18, 0, px * 0.4]} castShadow>
                 <cylinderGeometry args={[0.02, 0.025, 1.1, 7]} />
-                <meshStandardMaterial color="#6e4e34" map={woodTex.map} roughness={0.9} />
+                <PropMaterial surface="wood-oak" color="#6e4e34" roughness={0.9} sizeM={[1.1, 1.1]} />
               </mesh>
             ))}
             {[0.35, 0.65, 0.95].map((cy, i) => (
               <mesh key={i} position={[0, cy, -0.27 + cy * 0.1]} rotation={[0, 0, Math.PI / 2]} castShadow>
                 <cylinderGeometry args={[0.014, 0.014, 0.66, 6]} />
-                <meshStandardMaterial color="#7d5a3d" map={woodTex.map} roughness={0.9} />
+                <PropMaterial surface="wood-oak" color="#7d5a3d" roughness={0.9} sizeM={[1.1, 1.1]} />
               </mesh>
             ))}
             {[
@@ -3270,11 +3036,11 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
               <group key={i} position={[vx, vy, vz]}>
                 <mesh scale={[1, 0.75, 1]}>
                   <sphereGeometry args={[0.09, 8, 6]} />
-                  <meshStandardMaterial color="#5d7d4a" roughness={0.95} />
+                  <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.95} sizeM={[0.9, 0.9]} />
                 </mesh>
                 <mesh position={[0.05, 0.05, 0.05]}>
                   <sphereGeometry args={[0.032, 8, 6]} />
-                  <meshStandardMaterial color="#d98aa6" roughness={0.7} />
+                  <PropMaterial surface="ceramic" color="#d98aa6" roughness={0.7} sizeM={[0.4, 0.4]} />
                 </mesh>
               </group>
             ))}
@@ -3322,7 +3088,7 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
             </mesh>
             <mesh position={[0, 0.455, 0.18]} rotation={[-Math.PI / 2, 0, 0]}>
               <circleGeometry args={[0.115, 14]} />
-              <meshPhysicalMaterial color="#7fc4c9" roughness={0.12} clearcoat={0.9} />
+              <PropMaterial surface="glass" color="#7fc4c9" roughness={0.1} opacity={0.85} transparent />
             </mesh>
             {[0.22, 0.16].map((ly, i) => (
               <mesh key={i} position={[0, ly, 0.065]}>
@@ -3343,7 +3109,7 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
             </mesh>
             <mesh position={[0, 0.105, 0]} receiveShadow>
               <boxGeometry args={[0.5, 0.015, 0.5]} />
-              <meshStandardMaterial color="#b8b2a4" map={stoneTex.map} roughness={0.35} />
+              <PropMaterial surface="stone" color="#b8b2a4" roughness={0.35} sizeM={[1.6, 1.6]} />
             </mesh>
             {[-0.44, 0.44].map((px, side) => (
               <group key={side} position={[px, 0, 0]} rotation={[0, 0, side === 0 ? 0.05 : -0.08]}>
@@ -3397,7 +3163,7 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
             {[0.3, 0.62].map((by, i) => (
               <mesh key={i} position={[0.44, by, 0.155]}>
                 <boxGeometry args={[0.2, 0.07, 0.012]} />
-                <meshStandardMaterial color="#e6e0d2" roughness={0.85} />
+                <PropMaterial surface="parchment" color="#e6e0d2" roughness={0.85} sizeM={[0.6, 0.6]} />
               </mesh>
             ))}
           </group>
@@ -3409,7 +3175,7 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
             {[-0.2, 0.2].map((px, i) => (
               <mesh key={i} position={[px, 0.32, -0.14]} rotation={[0.35, 0, 0]} castShadow>
                 <cylinderGeometry args={[0.025, 0.03, 0.72, 7]} />
-                <meshStandardMaterial color="#6e4e34" map={woodTex.map} roughness={0.9} />
+                <PropMaterial surface="wood-oak" color="#6e4e34" roughness={0.9} sizeM={[1.1, 1.1]} />
               </mesh>
             ))}
             <mesh position={[0, 0.1, 0.02]} castShadow receiveShadow>
@@ -3418,13 +3184,7 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
             </mesh>
             <mesh position={[0, 0.52, 0]} castShadow receiveShadow>
               <boxGeometry args={[0.56, 0.76, 0.06]} />
-              <meshStandardMaterial
-                color="#4c545e"
-                map={stoneTex.map}
-                normalMap={stoneTex.normalMap}
-                normalScale={STONE_N}
-                roughness={0.72}
-              />
+              <PropMaterial surface="stone" color="#4c545e" roughness={0.72} sizeM={[1.6, 1.6]} />
             </mesh>
             {Array.from({ length: 12 }, (_, i) => {
               const col = i % 4;
@@ -3433,11 +3193,11 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
                 <group key={i} position={[-0.18 + col * 0.12, 0.72 - row * 0.2, 0.035]}>
                   <mesh rotation={[0, 0, 0.6]}>
                     <torusGeometry args={[0.032, 0.009, 6, 12, Math.PI * 1.25]} />
-                    <meshStandardMaterial color="#d8d2c4" roughness={0.8} />
+                    <PropMaterial surface="parchment" color="#d8d2c4" roughness={0.8} sizeM={[0.6, 0.6]} />
                   </mesh>
                   <mesh position={[0.045, -0.03, 0]}>
                     <sphereGeometry args={[0.012, 6, 5]} />
-                    <meshStandardMaterial color="#d2a45c" roughness={0.7} />
+                    <PropMaterial surface="wood-oak" color="#d2a45c" roughness={0.7} sizeM={[1.1, 1.1]} />
                   </mesh>
                 </group>
               );
@@ -3450,21 +3210,21 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
             {/* Tontafel der Orchideen-Züchterin auf schrägem Lesepult */}
             <mesh position={[0, 0.22, 0]} castShadow receiveShadow>
               <boxGeometry args={[0.4, 0.44, 0.3]} />
-              <meshStandardMaterial color="#7a5638" map={woodTex.map} roughness={0.85} />
+              <PropMaterial surface="wood-oak" color="#7a5638" roughness={0.85} sizeM={[1.1, 1.1]} />
             </mesh>
             <mesh position={[0, 0.47, 0.02]} rotation={[-0.5, 0, 0]} castShadow>
               <boxGeometry args={[0.46, 0.04, 0.34]} />
-              <meshStandardMaterial color="#8a6544" map={woodTex.map} roughness={0.82} />
+              <PropMaterial surface="wood-oak" color="#8a6544" roughness={0.82} sizeM={[1.1, 1.1]} />
             </mesh>
             <group position={[0, 0.52, 0.03]} rotation={[-0.5, 0, 0]}>
               <mesh castShadow receiveShadow>
                 <boxGeometry args={[0.4, 0.035, 0.3]} />
-                <meshStandardMaterial color="#b07a56" map={stoneTex.map} roughness={0.88} />
+                <PropMaterial surface="stone" color="#b07a56" roughness={0.88} sizeM={[1.6, 1.6]} />
               </mesh>
               {[0.09, 0.03, -0.03].map((lz, i) => (
                 <mesh key={i} position={[-0.02 + i * 0.015, 0.021, lz]}>
                   <boxGeometry args={[0.28 - i * 0.04, 0.006, 0.016]} />
-                  <meshStandardMaterial color="#6e4a34" roughness={0.95} />
+                  <PropMaterial surface="terracotta" color="#6e4a34" roughness={0.95} sizeM={[0.55, 0.55]} />
                 </mesh>
               ))}
               {/* Gepresster Blütenabdruck */}
@@ -3477,14 +3237,14 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
                     scale={[1, 0.4, 1]}
                   >
                     <sphereGeometry args={[0.02, 7, 5]} />
-                    <meshStandardMaterial color="#d98aa6" roughness={0.85} />
+                    <PropMaterial surface="ceramic" color="#d98aa6" roughness={0.85} sizeM={[0.4, 0.4]} />
                   </mesh>
                 );
               })}
             </group>
             <mesh position={[0, 0.4, 0.19]} castShadow>
               <boxGeometry args={[0.44, 0.035, 0.05]} />
-              <meshStandardMaterial color="#6e4f33" map={woodTex.map} roughness={0.85} />
+              <PropMaterial surface="wood-oak" color="#6e4f33" roughness={0.85} sizeM={[1.1, 1.1]} />
             </mesh>
           </group>
         )}
@@ -3514,7 +3274,7 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
             {/* Bachkiesel-Spirale, zum Wasser hin offen, ohne Sockelscheibe */}
             <mesh position={[0, 0.025, 0]} receiveShadow>
               <cylinderGeometry args={[0.52, 0.56, 0.05, 20]} />
-              <meshStandardMaterial color="#6d7a6e" map={stoneTex.map} roughness={0.97} />
+              <PropMaterial surface="stone" color="#6d7a6e" roughness={0.97} sizeM={[1.6, 1.6]} />
             </mesh>
             <InstancedBoxes
               items={mosaicItems}
@@ -3538,36 +3298,36 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
     <group position={[def.x, y, def.z]} onClick={onInspect} {...POINTER_HANDLERS}>
       <mesh position={[0, 0.58, 0]} castShadow>
         <cylinderGeometry args={[0.045, 0.06, 1.16, 10]} />
-        <meshStandardMaterial color="#6e4e34" map={woodTex.map} roughness={0.86} />
+        <PropMaterial surface="wood-oak" color="#6e4e34" roughness={0.86} sizeM={[1.1, 1.1]} />
       </mesh>
       <mesh position={[0.08, 0.96, 0]} rotation={[0, 0.25, 0]} castShadow>
         <boxGeometry args={[0.52, 0.14, 0.04]} />
-        <meshStandardMaterial color="#9e7852" map={woodTex.map} roughness={0.82} />
+        <PropMaterial surface="wood-oak" color="#9e7852" roughness={0.82} sizeM={[1.1, 1.1]} />
       </mesh>
       <mesh position={[-0.08, 0.76, 0]} rotation={[0, -0.35, 0]} castShadow>
         <boxGeometry args={[0.48, 0.13, 0.04]} />
-        <meshStandardMaterial color="#8c6744" map={woodTex.map} roughness={0.82} />
+        <PropMaterial surface="wood-oak" color="#8c6744" roughness={0.82} sizeM={[1.1, 1.1]} />
       </mesh>
       {/* Pfostenkappe, Schildnägel und Steinpackung am Fuß */}
       <mesh position={[0, 1.2, 0]} rotation={[0, Math.PI / 4, 0]} castShadow>
         <coneGeometry args={[0.09, 0.11, 4]} />
-        <meshStandardMaterial color="#5c412c" map={woodTex.map} roughness={0.84} />
+        <PropMaterial surface="wood-oak" color="#5c412c" roughness={0.84} sizeM={[1.1, 1.1]} />
       </mesh>
       {[0.96, 0.76].map((py, i) => (
         <mesh key={`sign-nail-${i}`} position={[0, py, 0.035]} rotation={[Math.PI / 2, 0, 0]}>
           <cylinderGeometry args={[0.013, 0.013, 0.02, 8]} />
-          <meshStandardMaterial color="#3a3d40" roughness={0.42} metalness={0.8} />
+          <PropMaterial surface="steel" color="#3a3d40" roughness={0.42} sizeM={[0.7, 0.7]} />
         </mesh>
       ))}
       {[0, 1.26, 2.51, 3.77, 5.03].map((a, i) => (
         <mesh key={`sign-stone-${i}`} position={[Math.cos(a) * 0.14, 0.035, Math.sin(a) * 0.14]} rotation={[0.2, a, 0.1]} castShadow>
           <boxGeometry args={[0.13, 0.08, 0.1]} />
-          <meshStandardMaterial color="#8d897e" map={stoneTex.map} roughness={0.92} />
+          <PropMaterial surface="stone" color="#8d897e" roughness={0.92} sizeM={[1.6, 1.6]} />
         </mesh>
       ))}
       <mesh position={[0.16, 0.03, 0.1]} scale={[1.3, 0.4, 1]}>
         <sphereGeometry args={[0.08, 10, 7]} />
-        <meshStandardMaterial color="#5d7d4a" roughness={0.96} />
+        <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
       </mesh>
     </group>
   );

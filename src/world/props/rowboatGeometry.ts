@@ -29,6 +29,17 @@ export const ROWBOAT_THWARTS = [
 /** Ruderlänge (Schaft + Blatt), paarweise an den Dollen. */
 export const ROWBOAT_OAR_LENGTH = 1.55;
 
+/**
+ * UV-Maßstab des Rumpfs (Paket D Texturen): Eine Holz-Texturkachel
+ * deckt 1,1 m ab (tileMeters 'wood-oak' in propMaterialSpecs).
+ * Vorher war u = t*3 (Kachel = 0,68 m längs) bei v = 0..1 über
+ * ~1,1 m Bogenlänge quer — die Maserung war längs um Faktor ~1,6
+ * gestreckt. Jetzt sind beide Achsen weltmaßstäblich.
+ */
+export const ROWBOAT_UV_TILE_METERS = 1.1;
+/** Bogenlänge des Rumpfquerschnitts (Dollbord→Kiel→Dollbord), m. */
+export const ROWBOAT_SECTION_ARC_METERS = 1.1;
+
 function smoothstep(a: number, b: number, x: number): number {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -100,7 +111,7 @@ export function createRowboatHullGeometry(): THREE.BufferGeometry {
       const s = (j / (SECTION_POINTS - 1)) * 2 - 1;
       const p = rowboatHullPoint(t, s);
       positions.push(p.x, p.y, p.z);
-      uvs.push(t * 3, (s + 1) / 2);
+      uvs.push((t * ROWBOAT_LENGTH) / ROWBOAT_UV_TILE_METERS, ((s + 1) / 2) * (ROWBOAT_SECTION_ARC_METERS / ROWBOAT_UV_TILE_METERS));
     }
   }
   for (let i = 0; i < STATIONS; i++) {
@@ -137,7 +148,7 @@ export function createRowboatStrakeGeometry(
     for (const sAbs of [sInner, sOuter]) {
       const p = rowboatHullPoint(t, side * sAbs);
       positions.push(p.x + side * 0.006, p.y + 0.002, p.z);
-      uvs.push(t * 3, sAbs);
+      uvs.push((t * ROWBOAT_LENGTH) / ROWBOAT_UV_TILE_METERS, sAbs * (ROWBOAT_SECTION_ARC_METERS / 2 / ROWBOAT_UV_TILE_METERS));
     }
   }
   for (let i = 0; i < STATIONS; i++) {
@@ -165,18 +176,18 @@ export function createRowboatTransomGeometry(): THREE.BufferGeometry {
   const center = rowboatHullPoint(0, 0);
   const centerY = (rowboatSheerYAt(0) + rowboatKeelYAt(0)) / 2;
   positions.push(0, centerY, center.z);
-  uvs.push(0.5, 0.5);
+  uvs.push((ROWBOAT_BEAM * 0.37) / ROWBOAT_UV_TILE_METERS, ROWBOAT_DEPTH / 2 / ROWBOAT_UV_TILE_METERS);
   for (let j = 0; j < SECTION_POINTS; j++) {
     const s = (j / (SECTION_POINTS - 1)) * 2 - 1;
     const p = rowboatHullPoint(0, s);
     positions.push(p.x, p.y, p.z);
-    uvs.push((s + 1) / 2, (p.y - rowboatKeelYAt(0)) / ROWBOAT_DEPTH);
+    uvs.push(((s + 1) / 2) * ((ROWBOAT_BEAM * 0.74) / ROWBOAT_UV_TILE_METERS), ((p.y - rowboatKeelYAt(0)) / ROWBOAT_UV_TILE_METERS));
   }
   // Oberkante des Spiegels schließen (Dollbord-Linie).
   const port = rowboatHullPoint(0, -1);
   const starboard = rowboatHullPoint(0, 1);
   positions.push(port.x, port.y, port.z, starboard.x, starboard.y, starboard.z);
-  uvs.push(0, 1, 1, 1);
+  uvs.push(0, ROWBOAT_DEPTH / ROWBOAT_UV_TILE_METERS, (ROWBOAT_BEAM * 0.74) / ROWBOAT_UV_TILE_METERS, ROWBOAT_DEPTH / ROWBOAT_UV_TILE_METERS);
   for (let j = 0; j < SECTION_POINTS - 1; j++) {
     indices.push(0, j + 2, j + 1);
   }

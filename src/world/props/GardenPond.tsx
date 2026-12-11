@@ -26,67 +26,7 @@ import {
   POND_RADIUS_Z,
   POND_WATER_Y,
 } from '../terrainMath';
-
-function createPondWaterGeometry(): THREE.BufferGeometry {
-  const rings = 18;
-  const segments = 64;
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-
-  // Center vertex
-  positions.push(0, 0, 0);
-  normals.push(0, 1, 0);
-  uvs.push(0.5, 0.5);
-
-  for (let r = 1; r <= rings; r++) {
-    const radialRatio = r / rings;
-    for (let s = 0; s < segments; s++) {
-      const angle = (s / segments) * Math.PI * 2;
-      const contour = getPondContourScale(angle);
-      // Extend slightly past nominal shore (1.02) so edges tuck cleanly into the rising earth bank
-      const x = Math.cos(angle) * POND_RADIUS_X * contour * radialRatio * 1.02;
-      const z = Math.sin(angle) * POND_RADIUS_Z * contour * radialRatio * 1.02;
-
-      positions.push(x, 0, z);
-      normals.push(0, 1, 0);
-      uvs.push(
-        0.5 + Math.cos(angle) * radialRatio * 0.5,
-        0.5 + Math.sin(angle) * radialRatio * 0.5,
-      );
-    }
-  }
-
-  // Center fan triangles
-  for (let s = 0; s < segments; s++) {
-    const next = (s + 1) % segments;
-    indices.push(0, 1 + next, 1 + s);
-  }
-
-  // Concentric ring quads
-  for (let r = 1; r < rings; r++) {
-    const ringStart = 1 + (r - 1) * segments;
-    const nextRingStart = 1 + r * segments;
-    for (let s = 0; s < segments; s++) {
-      const next = (s + 1) % segments;
-      const a = ringStart + s;
-      const b = ringStart + next;
-      const c = nextRingStart + s;
-      const d = nextRingStart + next;
-      indices.push(a, b, d);
-      indices.push(a, d, c);
-    }
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setIndex(indices);
-  geometry.computeBoundingSphere();
-  return geometry;
-}
+import { createPondWaterGeometry } from './pondWaterGeometry';
 
 function createLilyPadGeometry(): THREE.BufferGeometry {
   const shape = new THREE.Shape();
@@ -312,7 +252,7 @@ export function GardenPond() {
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   // Own clone: offset is animated below and must not scroll other waters sharing the cache.
   const waterTex = useMemo(
-    () => cloneProceduralTextureSet(getProceduralTextureSet('water-normal', 3, 3)),
+    () => cloneProceduralTextureSet(getProceduralTextureSet('water-normal', 1, 1)),
     [],
   );
   const foliageNormalScale = useMemo(() => new THREE.Vector2(0.48, 0.48), []);
@@ -333,8 +273,9 @@ export function GardenPond() {
       color: new THREE.Color('#5fa3a6'),
       normalMap: waterTex.normalMap,
       normalScale: waterNormalScale,
-      roughness: 0.06,
-      metalness: 0.04,
+      roughnessMap: waterTex.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.0,
       clearcoat: 1.0,
       clearcoatRoughness: 0.05,
       ior: 1.333,
@@ -354,7 +295,7 @@ export function GardenPond() {
       };
 
       shader.vertexShader =
-        'uniform float uTime;\nvarying vec2 vPondUv;\nvarying vec3 vWorldPos;\n' +
+        'uniform float uTime;\nattribute float aShore;\nvarying vec2 vPondUv;\nvarying float vShore;\nvarying vec3 vWorldPos;\n' +
         shader.vertexShader;
 
       shader.vertexShader = shader.vertexShader.replace(
@@ -362,8 +303,8 @@ export function GardenPond() {
         `
         #include <begin_vertex>
         vPondUv = uv;
-        float shoreDist = length(uv - vec2(0.5)) * 2.0;
-        float waveMask = smoothstep(0.96, 0.3, shoreDist);
+        vShore = aShore;
+        float waveMask = smoothstep(0.96, 0.3, aShore);
         float rippleA = sin(transformed.x * 2.5 + uTime * 1.15) * cos(transformed.z * 2.2 - uTime * 0.95);
         float rippleB = sin((transformed.x + transformed.z) * 3.8 - uTime * 1.45);
         transformed.y += (rippleA * 0.013 + rippleB * 0.0065) * waveMask;
@@ -373,22 +314,24 @@ export function GardenPond() {
       );
 
       shader.fragmentShader =
-        'uniform float uTime;\nvarying vec2 vPondUv;\nvarying vec3 vWorldPos;\n' +
+        'uniform float uTime;\nvarying vec2 vPondUv;\nvarying float vShore;\nvarying vec3 vWorldPos;\n' +
         shader.fragmentShader;
 
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <color_fragment>',
-        `
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          `
         #include <color_fragment>
-        float radial = clamp(length(vPondUv - vec2(0.5)) * 2.0, 0.0, 1.0);
+        float radial = clamp(vShore, 0.0, 1.0);
         vec3 deepTint = vec3(0.11, 0.32, 0.38);
         vec3 midTint = vec3(0.24, 0.51, 0.54);
         vec3 shallowTint = vec3(0.47, 0.71, 0.65);
         diffuseColor.rgb = mix(deepTint, midTint, smoothstep(0.08, 0.56, radial));
         diffuseColor.rgb = mix(diffuseColor.rgb, shallowTint, smoothstep(0.56, 0.96, radial));
 
-        float causticA = sin(vPondUv.x * 28.0 + uTime * 1.2) * cos(vPondUv.y * 26.0 - uTime * 1.0);
-        float causticB = sin((vPondUv.x - vPondUv.y) * 34.0 - uTime * 1.35);
+        // Kaustik-Schimmer in Weltmetern (vPondUv ist Meter/Kachel).
+        float causticA = sin(vPondUv.x * 14.0 + uTime * 1.2) * cos(vPondUv.y * 13.0 - uTime * 1.0);
+        float causticB = sin((vPondUv.x - vPondUv.y) * 17.0 - uTime * 1.35);
         float caustic = smoothstep(0.4, 0.95, causticA * 0.65 + causticB * 0.35);
         diffuseColor.rgb += vec3(0.065, 0.1, 0.09) * caustic * smoothstep(0.22, 0.85, radial);
 
@@ -396,11 +339,36 @@ export function GardenPond() {
         float fresnel = pow(1.0 - clamp(abs(viewDirW.y), 0.0, 1.0), 3.1);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.79, 0.9, 0.94), fresnel * 0.44);
 
-        float shoreFoam = smoothstep(0.89, 0.985, radial) * (0.55 + 0.45 * sin(vPondUv.x * 44.0 + uTime * 1.6));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.94, 0.92), shoreFoam * 0.24);
-        diffuseColor.a = mix(0.93, 0.7, smoothstep(0.88, 1.0, radial)) * opacity;
+        // Uferschaum: durch Noise aufgebrochen statt Sinus-Streifen.
+        float foamNoise = sin(vWorldPos.x * 9.0 + uTime * 0.7) * sin(vWorldPos.z * 11.0 - uTime * 0.6)
+          + sin((vWorldPos.x + vWorldPos.z) * 17.0 - uTime * 1.1) * 0.6;
+        float shoreFoam = smoothstep(0.9, 0.99, radial + foamNoise * 0.035)
+          * (0.45 + 0.55 * smoothstep(-0.4, 1.0, foamNoise));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.94, 0.92), shoreFoam * 0.3);
+        // Tiefen-Transparenz: Mitte fast opak, Ufer klar (Grund sichtbar).
+        diffuseColor.a = mix(0.94, 0.62, smoothstep(0.82, 1.0, radial)) * opacity;
         `,
-      );
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `
+        #ifdef USE_NORMALMAP_TANGENTSPACE
+          // Zwei gegenläufig scrollende Normal-Schichten (große
+          // Dünung + feine Kräuselung, zweite rotiert) statt einer
+          // einzigen scrollenden Textur: Strömung ohne sichtbares
+          // Wandern des Gesamtmusters.
+          vec2 flowUvA = vNormalMapUv + uTime * vec2(0.014, 0.009);
+          vec2 flowUvB = mat2(0.8, -0.6, 0.6, 0.8) * vNormalMapUv * 2.37
+            - uTime * vec2(0.011, 0.017);
+          vec3 mapNA = texture2D(normalMap, flowUvA).xyz * 2.0 - 1.0;
+          vec3 mapNB = texture2D(normalMap, flowUvB).xyz * 2.0 - 1.0;
+          vec3 mapN = normalize(vec3(
+            mapNA.xy * normalScale + mapNB.xy * normalScale * 0.62,
+            mapNA.z * mapNB.z));
+          normal = normalize(tbn * mapN);
+        #endif
+        `,
+        );
     };
 
     return mat;
@@ -557,7 +525,6 @@ export function GardenPond() {
     if (waterShaderRef.current) {
       waterShaderRef.current.uniforms.uTime.value = elapsed;
     }
-    waterTex.normalMap.offset.set(elapsed * 0.016, elapsed * 0.011);
 
     // Dynamischer Pegel: Wasserfläche, Seerosen, Koi, Frösche und
     // Ringe folgen derselben Höhe (Ufersteine/Schilf bleiben fest).
@@ -769,8 +736,8 @@ export function GardenPond() {
           roughnessMap={foliageTex.roughnessMap}
           aoMap={foliageTex.aoMap}
           aoMapIntensity={0.45}
-          roughness={0.76}
-          metalness={0.02}
+          roughness={1.0}
+          metalness={0.0}
         />
       </instancedMesh>
 
@@ -793,7 +760,7 @@ export function GardenPond() {
               roughnessMap={foliageTex.roughnessMap}
               aoMap={foliageTex.aoMap}
               aoMapIntensity={0.45}
-              roughness={0.54}
+              roughness={1.15}
               clearcoat={0.26}
               clearcoatRoughness={0.34}
               metalness={0.02}

@@ -7,7 +7,7 @@ import {
   type RefObject,
 } from 'react';
 import * as THREE from 'three';
-import { getProceduralTextureSet } from '../proceduralTextures';
+import { createPropMaterial, PropMaterial } from './PropMaterials';
 import {
   createLeafBladeGeometry,
   createLavenderClusterGeometry,
@@ -54,12 +54,6 @@ import {
  * bleiben klein), Oberflächen über das prozedurale PBR-Textursystem.
  */
 
-const WOOD_N = new THREE.Vector2(0.45, 0.45);
-const BARK_N = new THREE.Vector2(0.85, 0.85);
-const STONE_N = new THREE.Vector2(0.75, 0.75);
-const FOLIAGE_N = new THREE.Vector2(0.45, 0.45);
-const MOSS_N = new THREE.Vector2(0.6, 0.6);
-const METAL_N = new THREE.Vector2(0.35, 0.35);
 
 function useGeo<T extends THREE.BufferGeometry>(factory: () => T): T {
   // Factory läuft nur beim ersten Rendern (leere Deps), Geometrie wird
@@ -77,103 +71,44 @@ function lathe(profile: LatheProfile, segments = 24): THREE.LatheGeometry {
   );
 }
 
+// Paket D (Texturen): alle Helfer laufen über das zentrale
+// Materialsystem (propMaterialSpecs/PropMaterials) — volles
+// PBR-Set inkl. Roughness/AO und maßstäblicher Kachelung statt
+// dateieigener Einzelwerte. API der Helfer bleibt unverändert.
 function WoodMat({ color = '#8a6544', roughness = 0.85 }: { color?: string; roughness?: number }) {
-  const tex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  return (
-    <meshStandardMaterial
-      color={color}
-      map={tex.map}
-      normalMap={tex.normalMap}
-      normalScale={WOOD_N}
-      roughnessMap={tex.roughnessMap}
-      aoMap={tex.aoMap}
-      aoMapIntensity={0.45}
-      roughness={roughness}
-    />
-  );
+  return <PropMaterial surface="wood-oak" color={color} roughness={roughness} sizeM={[0.9, 0.9]} />;
 }
 
 function BarkMat({ color = '#7a5c42' }: { color?: string }) {
-  const tex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
   return (
-    <meshStandardMaterial
-      color={color}
-      map={tex.map}
-      normalMap={tex.normalMap}
-      normalScale={BARK_N}
-      roughnessMap={tex.roughnessMap}
-      aoMap={tex.aoMap}
-      aoMapIntensity={0.45}
-      roughness={0.92}
-      vertexColors
-    />
+    <PropMaterial surface="bark" color={color} vertexColors cylinderM={{ radius: 0.14, height: 1.1 }} />
   );
 }
 
 function StoneMat({ color = '#9a968c' }: { color?: string }) {
-  const tex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  return (
-    <meshStandardMaterial
-      color={color}
-      map={tex.map}
-      normalMap={tex.normalMap}
-      normalScale={STONE_N}
-      roughnessMap={tex.roughnessMap}
-      aoMap={tex.aoMap}
-      aoMapIntensity={0.45}
-      roughness={0.9}
-    />
-  );
+  return <PropMaterial surface="stone" color={color} sizeM={[1.2, 1.2]} weathering={0.5} />;
 }
 
 function TerracottaMat({ color = '#b46b4b' }: { color?: string }) {
-  const tex = useMemo(() => getProceduralTextureSet('plaster', 2, 2), []);
+  // Lathe-Körper (Topf/Amphore): ganzzahlige Umfang-Wiederholung,
+  // damit die Naht nicht springt; feine Keramik- statt Plaster-Textur.
   return (
-    <meshStandardMaterial
-      color={color}
-      map={tex.map}
-      normalMap={tex.normalMap}
-      normalScale={new THREE.Vector2(0.3, 0.3)}
-      roughnessMap={tex.roughnessMap}
-      aoMap={tex.aoMap}
-      aoMapIntensity={0.4}
-      roughness={0.82}
-    />
+    <PropMaterial surface="terracotta" color={color} cylinderM={{ radius: 0.17, height: 0.42 }} />
   );
 }
 
 function IronMat({ color = '#3d3a36' }: { color?: string }) {
-  const tex = useMemo(() => getProceduralTextureSet('metal', 1, 1), []);
-  return (
-    <meshStandardMaterial
-      color={color}
-      map={tex.map}
-      normalMap={tex.normalMap}
-      normalScale={METAL_N}
-      roughnessMap={tex.roughnessMap}
-      roughness={0.48}
-      metalness={0.78}
-      envMapIntensity={0.8}
-    />
-  );
+  return <PropMaterial surface="iron" color={color} sizeM={[0.5, 0.5]} />;
 }
 
 function FoliageMat({ color = '#5d8a4e' }: { color?: string }) {
-  const tex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   return (
-    <meshPhysicalMaterial
+    <PropMaterial
+      surface="foliage"
       color={color}
       vertexColors
-      map={tex.map}
-      normalMap={tex.normalMap}
-      normalScale={FOLIAGE_N}
-      roughnessMap={tex.roughnessMap}
-      aoMap={tex.aoMap}
-      aoMapIntensity={0.45}
-      roughness={0.82}
-      sheen={0.25}
-      sheenColor="#cbe8a0"
       side={THREE.DoubleSide}
+      sizeM={[0.7, 0.7]}
     />
   );
 }
@@ -283,7 +218,6 @@ export function WheelbarrowProp() {
   const soilGeo = useGeo(() => createOrganicPebbleGeometry(59, 0.34, 2, { mossAmount: 0 }));
   const fernGeo = useGeo(() => createOrganicFernGeometry(6, 21));
   const shrubGeo = useGeo(() => createOrganicShrubGeometry(23));
-  const earthTex = useMemo(() => getProceduralTextureSet('earth', 1, 1), []);
   const spokes = useMemo(
     () =>
       Array.from({ length: 6 }, (_, i) => {
@@ -347,12 +281,7 @@ export function WheelbarrowProp() {
       </group>
       {/* Erde mit Setzlingen statt grüner Kugel */}
       <mesh geometry={soilGeo} position={[0, 0.43, 0]} scale={[0.66, 0.3, 0.98]} receiveShadow>
-        <meshStandardMaterial
-          color="#5a4632"
-          map={earthTex.map}
-          normalMap={earthTex.normalMap}
-          roughness={0.96}
-        />
+<PropMaterial surface="earth" color="#5a4632" roughness={0.96} sizeM={[0.55, 0.55]} />
       </mesh>
       <mesh geometry={fernGeo} position={[-0.09, 0.47, 0.06]} scale={0.4} castShadow>
         <FoliageMat color="#6d9c58" />
@@ -372,7 +301,6 @@ export function TerracottaPotProp({ color = '#b36846' }: { color?: string }) {
   const potGeo = useGeo(() => lathe(TERRACOTTA_POT_PROFILE, 26));
   const saucerGeo = useGeo(() => lathe(POT_SAUCER_PROFILE, 26));
   const fernGeo = useGeo(() => createOrganicFernGeometry(5, 31));
-  const earthTex = useMemo(() => getProceduralTextureSet('earth', 1, 1), []);
   return (
     <group>
       <mesh geometry={saucerGeo} castShadow receiveShadow>
@@ -383,7 +311,7 @@ export function TerracottaPotProp({ color = '#b36846' }: { color?: string }) {
       </mesh>
       <mesh position={[0, 0.262, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <circleGeometry args={[0.115, 20]} />
-        <meshStandardMaterial color="#4e3b28" map={earthTex.map} roughness={0.97} />
+        <PropMaterial surface="earth" color="#4e3b28" roughness={0.97} sizeM={[0.3, 0.3]} />
       </mesh>
       <mesh geometry={fernGeo} position={[0, 0.26, 0]} scale={0.34} castShadow>
         <FoliageMat color="#639254" />
@@ -434,7 +362,6 @@ export function LavenderDryingRackProp() {
     ),
   );
   const lavenderGeo = useGeo(() => createLavenderClusterGeometry(7));
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const bundles = useMemo(() => buildDryingBundles(), []);
 
   const bundleItems = useMemo<InstanceSpec[]>(
@@ -448,15 +375,13 @@ export function LavenderDryingRackProp() {
   );
   const lavenderMat = useMemo(
     () =>
-      new THREE.MeshPhysicalMaterial({
+      createPropMaterial('foliage', {
         vertexColors: true,
-        normalMap: foliageTex.normalMap,
-        normalScale: FOLIAGE_N,
+        albedoMap: false,
         roughness: 0.8,
-        sheen: 0.3,
-        sheenColor: '#e4d8ff',
+        sizeM: [0.4, 0.4],
       }),
-    [foliageTex],
+    [],
   );
   useEffect(() => () => lavenderMat.dispose(), [lavenderMat]);
 
@@ -582,16 +507,16 @@ export function AmphoraProp({
       {/* Bemalte Bänder an Bauch und Hals */}
       <mesh position={[0, 0.3, 0]} rotation={[Math.PI / 2, 0, 0]}>
         <torusGeometry args={[0.166, 0.009, 6, 32]} />
-        <meshStandardMaterial color="#7d4a34" roughness={0.7} />
+        <PropMaterial surface="ceramic" color="#7d4a34" roughness={0.55} sizeM={[0.35, 0.1]} />
       </mesh>
       <mesh position={[0, 0.505, 0]} rotation={[Math.PI / 2, 0, 0]}>
         <torusGeometry args={[0.071, 0.007, 6, 24]} />
-        <meshStandardMaterial color="#7d4a34" roughness={0.7} />
+        <PropMaterial surface="ceramic" color="#7d4a34" roughness={0.55} sizeM={[0.35, 0.1]} />
       </mesh>
       {/* Dunkle Öffnung statt geschlossener Zylinderkappe */}
       <mesh position={[0, 0.552, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <circleGeometry args={[0.064, 20]} />
-        <meshStandardMaterial color="#33241a" roughness={0.97} />
+        <PropMaterial surface="earth" color="#33241a" roughness={0.97} sizeM={[0.15, 0.15]} />
       </mesh>
     </group>
   );
@@ -604,7 +529,6 @@ export function AmphoraProp({
 export function HangingPlanterProp() {
   const basketGeo = useGeo(() => lathe(HANGING_BASKET_PROFILE, 22));
   const fernGeo = useGeo(() => createOrganicFernGeometry(7, 41));
-  const earthTex = useMemo(() => getProceduralTextureSet('earth', 1, 1), []);
   const rimPoints = [0, 1, 2].map((i) => {
     const a = (i / 3) * Math.PI * 2 + 0.5;
     return [Math.cos(a) * 0.175, 0.08, Math.sin(a) * 0.175] as [number, number, number];
@@ -635,13 +559,13 @@ export function HangingPlanterProp() {
             to={[Math.cos(a) * 0.09, -0.095, Math.sin(a) * 0.09]}
             radius={0.008}
           >
-            <meshStandardMaterial color="#8a6a44" roughness={0.92} />
+            <PropMaterial surface="rope" color="#8a6a44" roughness={0.92} sizeM={[0.2, 0.2]} />
           </BeamBetween>
         );
       })}
       <mesh position={[0, 0.072, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <circleGeometry args={[0.152, 20]} />
-        <meshStandardMaterial color="#4e3b28" map={earthTex.map} roughness={0.97} />
+        <PropMaterial surface="earth" color="#4e3b28" roughness={0.97} sizeM={[0.3, 0.3]} />
       </mesh>
       {/* Echter Farn statt grüner Kugel, Wedel fallen über den Rand */}
       <mesh geometry={fernGeo} position={[0, 0.07, 0]} scale={0.66} castShadow>
@@ -650,7 +574,7 @@ export function HangingPlanterProp() {
       {/* Drei Aufhängeseile zum Haken (alt: ein einzelner Strang) */}
       {rimPoints.map((p, i) => (
         <BeamBetween key={i} from={p} to={[0, 0.42, 0]} radius={0.007}>
-          <meshStandardMaterial color="#b39a74" roughness={0.92} />
+          <PropMaterial surface="rope" color="#b39a74" roughness={0.92} sizeM={[0.2, 0.2]} />
         </BeamBetween>
       ))}
       <mesh position={[0, 0.445, 0]} castShadow>
@@ -693,7 +617,7 @@ export function OwlTotemProp() {
         </mesh>
       ))}
       <mesh geometry={mossGeo} position={[0.09, 0.005, 0.07]} scale={0.55} receiveShadow>
-        <meshStandardMaterial color="#5d894f" vertexColors roughness={0.95} />
+        <PropMaterial surface="moss" color="#5d894f" vertexColors roughness={0.95} sizeM={[0.4, 0.4]} />
       </mesh>
       {/* Geschnitzte Eule auf dem Pfosten (alt: nur der Pfosten) */}
       <group position={[0, 0.55, 0]}>
@@ -720,16 +644,18 @@ export function OwlTotemProp() {
             </mesh>
             <mesh position={[side * 0.052, 0.31, 0.102]} rotation={[Math.PI / 2, 0, 0]}>
               <cylinderGeometry args={[0.031, 0.031, 0.016, 14]} />
-              <meshStandardMaterial
+              <PropMaterial
+                surface="crystal"
                 color="#e8a33d"
                 emissive="#b06f1a"
                 emissiveIntensity={0.35}
-                roughness={0.35}
+                glowKind="crystal"
+                roughness={0.3}
               />
             </mesh>
             <mesh position={[side * 0.052, 0.31, 0.112]}>
               <sphereGeometry args={[0.013, 8, 8]} />
-              <meshStandardMaterial color="#2a1e12" roughness={0.3} />
+              <PropMaterial surface="glass" color="#2a1e12" roughness={0.15} opacity={0.95} />
             </mesh>
             <mesh
               position={[side * 0.132, 0.16, -0.01]}
@@ -783,8 +709,6 @@ export function CattailField({
   );
   const headGeo = useGeo(() => lathe(CATTAIL_HEAD_PROFILE, 12));
   const leafGeo = useGeo(() => createLeafBladeGeometry(0.95, 0.075));
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
-  const earthTex = useMemo(() => getProceduralTextureSet('earth', 1, 1), []);
   const instances = useMemo(() => buildCattailInstances(clusters), [clusters]);
 
   const stemItems = useMemo<InstanceSpec[]>(
@@ -817,36 +741,23 @@ export function CattailField({
   );
 
   const stemMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        normalMap: foliageTex.normalMap,
-        normalScale: FOLIAGE_N,
-        roughness: 0.85,
-      }),
-    [foliageTex],
+    () => createPropMaterial('foliage', { vertexColors: true, albedoMap: false, roughness: 0.85, sizeM: [0.4, 0.4] }),
+    [],
   );
   const headMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#6b4a2f',
-        map: earthTex.map,
-        normalMap: earthTex.normalMap,
-        roughness: 0.96,
-      }),
-    [earthTex],
+    () => createPropMaterial('earth', { color: '#6b4a2f', roughness: 0.96, sizeM: [0.25, 0.25] }),
+    [],
   );
   const leafMat = useMemo(
     () =>
-      new THREE.MeshPhysicalMaterial({
+      createPropMaterial('foliage', {
         vertexColors: true,
-        normalMap: foliageTex.normalMap,
-        normalScale: FOLIAGE_N,
+        albedoMap: false,
         roughness: 0.82,
-        sheen: 0.25,
         side: THREE.DoubleSide,
+        sizeM: [0.4, 0.4],
       }),
-    [foliageTex],
+    [],
   );
   useEffect(
     () => () => {
@@ -883,12 +794,12 @@ export function MushroomProp({ scale = 1 }: { scale?: number }) {
   return (
     <group scale={scale}>
       <mesh geometry={stemGeo} castShadow receiveShadow>
-        <meshStandardMaterial color="#e6dbc4" roughness={0.88} />
+        <PropMaterial surface="parchment" color="#e6dbc4" roughness={0.88} cylinderM={{ radius: 0.04, height: 0.16 }} />
       </mesh>
       {/* Stielring */}
       <mesh position={[0, 0.118, 0]} rotation={[Math.PI / 2, 0, 0]}>
         <torusGeometry args={[0.033, 0.007, 6, 16]} />
-        <meshStandardMaterial color="#d8c8a8" roughness={0.9} />
+        <PropMaterial surface="parchment" color="#d8c8a8" roughness={0.9} sizeM={[0.12, 0.12]} />
       </mesh>
       <mesh geometry={capGeo} castShadow>
         <TerracottaMat color="#a85f4a" />
@@ -896,7 +807,7 @@ export function MushroomProp({ scale = 1 }: { scale?: number }) {
       {spots.map(([x, y, z, r], i) => (
         <mesh key={i} position={[x, y, z]} scale={[1, 0.35, 1]}>
           <sphereGeometry args={[r, 8, 6]} />
-          <meshStandardMaterial color="#f2e8d2" roughness={0.85} />
+          <PropMaterial surface="parchment" color="#f2e8d2" roughness={0.85} sizeM={[0.08, 0.08]} />
         </mesh>
       ))}
     </group>
@@ -950,26 +861,30 @@ export function ForgedLanternProp({
       </mesh>
       {/* Bauchiges Glas mit Kerze und Flamme */}
       <mesh geometry={glassGeo} position={[0, -0.02, 0]}>
+        {/* Warmes Laternenglas im Emissive-Budget (≤0,85), kein Weiß */}
         <meshStandardMaterial
           ref={glassRef}
-          color="#fff3ce"
-          emissive="#ffca72"
+          color="#ffd9a0"
+          emissive="#ffb45e"
           emissiveIntensity={0.8}
-          roughness={0.25}
+          roughness={0.18}
+          metalness={0}
+          envMapIntensity={0.9}
           transparent
           opacity={0.92}
         />
       </mesh>
       <mesh position={[0, -0.072, 0]}>
         <cylinderGeometry args={[0.021, 0.024, 0.065, 10]} />
-        <meshStandardMaterial color="#f2e6cc" roughness={0.6} />
+        <PropMaterial surface="ceramic" color="#f2e6cc" roughness={0.55} cylinderM={{ radius: 0.024, height: 0.07 }} />
       </mesh>
       <mesh position={[0, -0.022, 0]} scale={[0.7, 1.5, 0.7]}>
         <sphereGeometry args={[0.014, 8, 8]} />
+        {/* Flamme im Budget (≤1,1 statt 2,0 = weißer Bloom-Klecks) */}
         <meshStandardMaterial
-          color="#fff2cb"
-          emissive="#ffb84d"
-          emissiveIntensity={2.0}
+          color="#ffdca8"
+          emissive="#ff9a3c"
+          emissiveIntensity={1.05}
           roughness={0.3}
         />
       </mesh>
@@ -1066,19 +981,9 @@ export function PavilionProp({ roofColor }: { roofColor: string }) {
   const postGeo = useGeo(() => lathe(PAVILION_POST_PROFILE, 14));
   const planks = useMemo(() => buildPavilionDeckPlanks(), []);
   const shingleGeo = useGeo(() => new THREE.BoxGeometry(1, 1, 1));
-  const shingleTex = useMemo(() => getProceduralTextureSet('shingle', 1, 1), []);
   const shingleMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        map: shingleTex.map,
-        normalMap: shingleTex.normalMap,
-        normalScale: new THREE.Vector2(0.65, 0.65),
-        roughnessMap: shingleTex.roughnessMap,
-        aoMap: shingleTex.aoMap,
-        aoMapIntensity: 0.45,
-        roughness: 0.82,
-      }),
-    [shingleTex],
+    () => createPropMaterial('shingle', { roughness: 0.82, sizeM: [1.2, 1.2] }),
+    [],
   );
   useEffect(() => () => shingleMat.dispose(), [shingleMat]);
 
@@ -1186,12 +1091,8 @@ export function PavilionProp({ roofColor }: { roofColor: string }) {
       {/* Schindeldach: Unterkegel + instanzierte Schindelreihen */}
       <mesh position={[0, 3.01, 0]} castShadow>
         <coneGeometry args={[2.58, 1.18, 24]} />
-        <meshStandardMaterial
-          color={roofColor}
-          map={shingleTex.map}
-          normalMap={shingleTex.normalMap}
-          roughness={0.85}
-        />
+        {/* Umfang ~16 m: maßstäbliche Schindel-Wiederholung statt 1×1-Streckung */}
+        <PropMaterial surface="shingle" color={roofColor} roughness={0.85} sizeM={[9.6, 1.3]} />
       </mesh>
       <Instanced geometry={shingleGeo} material={shingleMat} items={shingleItems} />
       <mesh position={[0, PAVILION_ROOF.eaveY, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
@@ -1270,51 +1171,35 @@ export function FallenLogsLayer({
       { tubularSegments: 6, radialSegments: 7, seed: 71 },
     ),
   );
-  const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
   const parts = useMemo(() => buildFallenLogParts(logs), [logs]);
 
   const logMat = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
+      createPropMaterial('bark', {
         vertexColors: true,
-        map: barkTex.map,
-        normalMap: barkTex.normalMap,
-        normalScale: BARK_N,
-        roughnessMap: barkTex.roughnessMap,
-        aoMap: barkTex.aoMap,
-        aoMapIntensity: 0.45,
         roughness: 0.92,
+        weathering: 0.6,
+        cylinderM: { radius: 0.22, height: 1.6 },
       }),
-    [barkTex],
+    [],
   );
   const capMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#c8a878',
-        map: woodTex.map,
-        normalMap: woodTex.normalMap,
-        normalScale: WOOD_N,
-        roughness: 0.88,
-      }),
-    [woodTex],
+    () => createPropMaterial('wood-oak', { color: '#c8a878', roughness: 0.88, sizeM: [0.45, 0.45] }),
+    [],
   );
   const ringMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#8a6a44', roughness: 0.9 }),
+    () => createPropMaterial('wood-dark', { color: '#8a6a44', roughness: 0.9, sizeM: [0.4, 0.4] }),
     [],
   );
   const mossMat = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
+      createPropMaterial('moss', {
         color: '#58844c',
         vertexColors: true,
-        map: mossTex.map,
-        normalMap: mossTex.normalMap,
-        normalScale: MOSS_N,
         roughness: 0.95,
+        sizeM: [0.7, 0.7],
       }),
-    [mossTex],
+    [],
   );
   useEffect(
     () => () => {

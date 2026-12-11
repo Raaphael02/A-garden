@@ -6,75 +6,14 @@ import {
   createPebbleVariantGeometries,
 } from '../rockGeometries';
 import { getFirstMeadowHeight, getFirstMeadowNormal } from '../terrainMath';
-
-function createPathRibbonGeometry(
-  curve: THREE.CatmullRomCurve3,
-  halfWidth: number,
-  segments: number,
-): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-
-  const centerColor = new THREE.Color('#c8baa0');
-  const midColor = new THREE.Color('#b6ac8f');
-  const outerColor = new THREE.Color('#98a67b');
-  const up = new THREE.Vector3(0, 1, 0);
-  const tangent = new THREE.Vector3();
-  const side = new THREE.Vector3();
-
-  // 5 columns across width with alpha fade for feathered organic grass transitions
-  const colFracs = [-1.0, -0.58, 0.0, 0.58, 1.0];
-  const colAlphas = [0.0, 0.72, 0.96, 0.72, 0.0];
-  const colHeights = [0.002, 0.011, 0.016, 0.011, 0.002];
-
-  for (let i = 0; i <= segments; i++) {
-    const t = i / segments;
-    const p = curve.getPointAt(t);
-    curve.getTangentAt(t, tangent);
-    side.crossVectors(tangent, up).normalize();
-    const edgeWobble =
-      1 + 0.14 * Math.sin(t * 26.0 + p.x) + 0.08 * Math.cos(t * 41.0 - p.z);
-
-    for (let k = 0; k < 5; k++) {
-      const lateral = colFracs[k] * halfWidth * (Math.abs(colFracs[k]) > 0.7 ? edgeWobble : 1.0);
-      const wx = p.x + side.x * lateral;
-      const wz = p.z + side.z * lateral;
-      const wy = getFirstMeadowHeight(wx, wz) + colHeights[k];
-      positions.push(wx, wy, wz);
-
-      const c = k === 2 ? centerColor : k === 1 || k === 3 ? midColor : outerColor;
-      colors.push(c.r, c.g, c.b, colAlphas[k]);
-      uvs.push(k * 0.25, t * (curve.getLength() * 0.62));
-    }
-  }
-
-  for (let i = 0; i < segments; i++) {
-    const row = i * 5;
-    const nextRow = (i + 1) * 5;
-    for (let k = 0; k < 4; k++) {
-      indices.push(row + k, nextRow + k, row + k + 1);
-      indices.push(row + k + 1, nextRow + k, nextRow + k + 1);
-    }
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  geometry.computeBoundingSphere();
-  return geometry;
-}
+import { createPathRibbonGeometry } from './gardenPathGeometry';
 
 export function GardenPath() {
   const stonesRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const pebblesRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   // Kies mit sandigen Fugen statt Erd-Textur: Steinchen-Relief +
   // AO in den Fugen, Vertex-Farben geben den Gras-Übergang.
-  const earthTex = useMemo(() => getProceduralTextureSet('gravel', 2, 2), []);
+  const earthTex = useMemo(() => getProceduralTextureSet('gravel', 1, 1), []);
   const stoneTex = useMemo(() => getProceduralTextureSet('sandstone', 1, 1), []);
   const earthNormalScale = useMemo(() => new THREE.Vector2(0.55, 0.55), []);
   const stoneNormalScale = useMemo(() => new THREE.Vector2(0.58, 0.58), []);
@@ -125,19 +64,19 @@ export function GardenPath() {
   );
 
   const mainRibbonGeometry = useMemo(
-    () => createPathRibbonGeometry(mainCurve, 0.78, 44),
+    () => createPathRibbonGeometry(mainCurve, 0.78, 44, getFirstMeadowHeight),
     [mainCurve],
   );
   const branchRibbonGeometry = useMemo(
-    () => createPathRibbonGeometry(pondBranchCurve, 0.66, 26),
+    () => createPathRibbonGeometry(pondBranchCurve, 0.66, 26, getFirstMeadowHeight),
     [pondBranchCurve],
   );
   const outerNorthRibbonGeometry = useMemo(
-    () => createPathRibbonGeometry(outerNorthCurve, 0.62, 32),
+    () => createPathRibbonGeometry(outerNorthCurve, 0.62, 32, getFirstMeadowHeight),
     [outerNorthCurve],
   );
   const outerGladeRibbonGeometry = useMemo(
-    () => createPathRibbonGeometry(outerGladeCurve, 0.6, 32),
+    () => createPathRibbonGeometry(outerGladeCurve, 0.6, 32, getFirstMeadowHeight),
     [outerGladeCurve],
   );
   // Paket B: vier unterschiedliche Sandstein-Platten (Kontur/Riss/
@@ -165,7 +104,7 @@ export function GardenPath() {
       roughnessMap: earthTex.roughnessMap,
       aoMap: earthTex.aoMap,
       aoMapIntensity: 0.5,
-      roughness: 0.96,
+      roughness: 1.0,
       metalness: 0.0,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -177,18 +116,22 @@ export function GardenPath() {
         .replace(
           '#include <common>',
           `#include <common>
-           varying vec3 vPathWorldPos;`,
+           attribute float aLateral;
+           varying vec3 vPathWorldPos;
+           varying float vPathLateral;`,
         )
         .replace(
           '#include <worldpos_vertex>',
           `#include <worldpos_vertex>
-           vPathWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+           vPathWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+           vPathLateral = aLateral;`,
         );
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
           `#include <common>
            varying vec3 vPathWorldPos;
+           varying float vPathLateral;
            float pNoise(vec2 p) {
              return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
            }
@@ -208,11 +151,23 @@ export function GardenPath() {
           `#include <color_fragment>
            float grit = pSmooth(vPathWorldPos.xz * 4.5);
            float edgeNoise = pSmooth(vPathWorldPos.xz * 2.2);
+           float wearMask = 1.0 - smoothstep(0.0, 0.62, abs(vPathLateral));
+           float mossEdge = smoothstep(0.55, 1.0, abs(vPathLateral))
+             * smoothstep(0.42, 0.78, pSmooth(vPathWorldPos.xz * 1.35 + vec2(7.1, -3.4)));
            diffuseColor.rgb *= mix(0.88, 1.1, grit);
+           // Ausgetretene Mitte: dunkler/verdichtet, Ränder bemoost.
+           diffuseColor.rgb *= 1.0 - wearMask * 0.13;
+           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.52, 0.68, 0.44) * 1.32, mossEdge * 0.55);
            diffuseColor.a *= smoothstep(0.08, 0.65, diffuseColor.a + (edgeNoise - 0.5) * 0.42);`,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+           // Verdichtete Wegmitte glänzt leicht mehr als loser Kies.
+           roughnessFactor = clamp(roughnessFactor - wearMask * 0.16 + mossEdge * 0.08, 0.1, 1.0);`,
         );
     };
-    mat.customProgramCacheKey = () => 'organic-path-ribbon-v1';
+    mat.customProgramCacheKey = () => 'organic-path-ribbon-v2';
     return mat;
   }, [earthTex, earthNormalScale]);
 
@@ -426,7 +381,10 @@ export function GardenPath() {
             map={stoneTex.map}
             normalMap={stoneTex.normalMap}
             normalScale={stoneNormalScale}
-            roughness={0.92}
+            roughnessMap={stoneTex.roughnessMap}
+            aoMap={stoneTex.aoMap}
+            aoMapIntensity={0.5}
+            roughness={1.0}
           />
         </instancedMesh>
       ))}
@@ -450,7 +408,7 @@ export function GardenPath() {
             roughnessMap={stoneTex.roughnessMap}
             aoMap={stoneTex.aoMap}
             aoMapIntensity={0.55}
-            roughness={0.9}
+            roughness={1.0}
             metalness={0.0}
           />
         </instancedMesh>

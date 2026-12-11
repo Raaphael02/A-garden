@@ -1,3 +1,4 @@
+import { PropMaterial } from './props/PropMaterials';
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -10,11 +11,7 @@ import { evaluateAreaUnlock, getGardenArea } from './areasCatalog';
 import { getAreaHeight } from './terrainMath';
 import { createOrganicShrubGeometry } from './organicGeometries';
 import { createFlatSlabGeometry, rockKindForArea } from './rockGeometries';
-import { getProceduralTextureSet } from './proceduralTextures';
 
-const PORTAL_STONE_N = new THREE.Vector2(0.7, 0.7);
-const PORTAL_FOLIAGE_N = new THREE.Vector2(0.45, 0.45);
-const PORTAL_WOOD_N = new THREE.Vector2(0.42, 0.42);
 
 function PortalArchMesh({
   portal,
@@ -39,9 +36,6 @@ function PortalArchMesh({
       ),
     [portal.fromArea],
   );
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
 
   useEffect(() => {
     return () => {
@@ -56,10 +50,10 @@ function PortalArchMesh({
     if (lanternMatRef.current) {
       const pulse = 0.65 + Math.sin(t * 2.2 + portal.position[0]) * 0.25;
       lanternMatRef.current.emissiveIntensity = isUnlocked
-        ? 1.15 * pulse
+        ? 0.85 * pulse
         : canUnlockNow
-          ? 1.4 * pulse
-          : 0.45 * pulse;
+          ? 0.85 * pulse
+          : 0.4 * pulse;
     }
     if (veilMatRef.current) {
       veilMatRef.current.opacity = isUnlocked
@@ -126,14 +120,7 @@ function PortalArchMesh({
         scale={[1.05, 1, 0.88]}
         receiveShadow
       >
-        <meshStandardMaterial
-          vertexColors
-          color="#b8b09c"
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          normalScale={PORTAL_STONE_N}
-          roughness={0.9}
-        />
+        <PropMaterial surface="limestone" color="#b8b09c" roughness={0.9} vertexColors sizeM={[0.7, 0.7]} weathering={0.5} />
       </mesh>
       <mesh
         geometry={thresholdGeos[1]}
@@ -142,47 +129,64 @@ function PortalArchMesh({
         scale={[0.92, 0.9, 0.78]}
         receiveShadow
       >
-        <meshStandardMaterial
-          vertexColors
-          color="#aca48e"
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          normalScale={PORTAL_STONE_N}
-          roughness={0.9}
-        />
+        <PropMaterial surface="limestone" color="#aca48e" roughness={0.9} vertexColors sizeM={[0.7, 0.7]} weathering={0.5} />
       </mesh>
 
       {/* Left & Right Arch Posts */}
       <mesh position={[-0.78, 0.95, 0]} castShadow receiveShadow>
         <boxGeometry args={[0.16, 1.9, 0.16]} />
-        <meshStandardMaterial
+        <PropMaterial
+          surface={
+            portal.style === 'star-arch'
+              ? 'granite'
+              : portal.style === 'glass-arch'
+                ? 'steel'
+                : portal.style === 'moss-secret'
+                  ? 'limestone'
+                  : 'wood-weathered'
+          }
           color={pillarColor}
-          map={portal.style === 'star-arch' ? stoneTex.map : woodTex.map}
-          normalMap={portal.style === 'star-arch' ? stoneTex.normalMap : woodTex.normalMap}
-          normalScale={portal.style === 'star-arch' ? PORTAL_STONE_N : PORTAL_WOOD_N}
           roughness={0.85}
+          weathering={portal.style === 'moss-secret' ? 0.8 : 0.4}
+          sizeM={[0.35, 1.9]}
         />
       </mesh>
       <mesh position={[0.78, 0.95, 0]} castShadow receiveShadow>
         <boxGeometry args={[0.16, 1.9, 0.16]} />
-        <meshStandardMaterial
+        <PropMaterial
+          surface={
+            portal.style === 'star-arch'
+              ? 'granite'
+              : portal.style === 'glass-arch'
+                ? 'steel'
+                : portal.style === 'moss-secret'
+                  ? 'limestone'
+                  : 'wood-weathered'
+          }
           color={pillarColor}
-          map={portal.style === 'star-arch' ? stoneTex.map : woodTex.map}
-          normalMap={portal.style === 'star-arch' ? stoneTex.normalMap : woodTex.normalMap}
-          normalScale={portal.style === 'star-arch' ? PORTAL_STONE_N : PORTAL_WOOD_N}
           roughness={0.85}
+          weathering={portal.style === 'moss-secret' ? 0.8 : 0.4}
+          sizeM={[0.35, 1.9]}
         />
       </mesh>
 
       {/* Top Crossbeam / Archway */}
       <mesh position={[0, 1.92, 0]} castShadow receiveShadow>
         <boxGeometry args={[1.92, 0.14, 0.22]} />
-        <meshStandardMaterial
+        <PropMaterial
+          surface={
+            portal.style === 'star-arch'
+              ? 'granite'
+              : portal.style === 'glass-arch'
+                ? 'steel'
+                : portal.style === 'moss-secret'
+                  ? 'limestone'
+                  : 'wood-weathered'
+          }
           color={pillarColor}
-          map={portal.style === 'star-arch' ? stoneTex.map : woodTex.map}
-          normalMap={portal.style === 'star-arch' ? stoneTex.normalMap : woodTex.normalMap}
-          normalScale={portal.style === 'star-arch' ? PORTAL_STONE_N : PORTAL_WOOD_N}
-          roughness={0.84}
+          roughness={0.85}
+          weathering={portal.style === 'moss-secret' ? 0.8 : 0.4}
+          sizeM={[0.35, 1.9]}
         />
       </mesh>
 
@@ -192,15 +196,7 @@ function PortalArchMesh({
         position={[-0.64, 1.78, 0.08]}
         scale={0.32}
       >
-        <meshPhysicalMaterial
-          color="#5e8d52"
-          vertexColors
-          map={foliageTex.map}
-          normalMap={foliageTex.normalMap}
-          normalScale={PORTAL_FOLIAGE_N}
-          roughness={0.82}
-          sheen={0.25}
-        />
+        <PropMaterial surface="foliage" color="#5e8d52" roughness={0.82} vertexColors sizeM={[0.3, 0.3]} />
       </mesh>
       <mesh
         geometry={vineGeo}
@@ -208,31 +204,24 @@ function PortalArchMesh({
         rotation={[0, 1.2, 0]}
         scale={0.3}
       >
-        <meshPhysicalMaterial
-          color={portal.style === 'moss-secret' ? '#f0b6c9' : '#659457'}
-          vertexColors
-          map={foliageTex.map}
-          normalMap={foliageTex.normalMap}
-          normalScale={PORTAL_FOLIAGE_N}
-          roughness={0.82}
-          sheen={0.28}
-        />
+        <PropMaterial surface="foliage" color={portal.style === 'moss-secret' ? '#f0b6c9' : '#659457'} roughness={0.82} vertexColors sizeM={[0.3, 0.3]} />
       </mesh>
 
       {/* Hanging Guide Lantern */}
       <group position={[0.56, 1.62, 0.14]}>
         <mesh position={[0, 0.14, 0]}>
           <cylinderGeometry args={[0.014, 0.014, 0.26, 6]} />
-          <meshStandardMaterial color="#3c3732" roughness={0.5} metalness={0.6} />
+          <PropMaterial surface="iron" color="#3c3732" roughness={0.5} sizeM={[0.3, 0.3]} />
         </mesh>
         <mesh position={[0, -0.02, 0]}>
           <cylinderGeometry args={[0.075, 0.06, 0.15, 10]} />
           <meshStandardMaterial
             ref={lanternMatRef}
-            color="#fff6d9"
+            color="#ffd9a0"
             emissive={lanternColor}
-            emissiveIntensity={1.2}
-            roughness={0.22}
+            emissiveIntensity={0.85}
+            roughness={0.18}
+            envMapIntensity={0.9}
           />
         </mesh>
       </group>
@@ -254,23 +243,11 @@ function PortalArchMesh({
       <group position={[-1.08, 0, 0.28]} rotation={[0, 0.24, 0]}>
         <mesh position={[0, 0.42, 0]} castShadow>
           <cylinderGeometry args={[0.04, 0.045, 0.84, 8]} />
-          <meshStandardMaterial
-            color="#6e4f36"
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            normalScale={PORTAL_WOOD_N}
-            roughness={0.86}
-          />
+          <PropMaterial surface="wood-weathered" color="#6e4f36" roughness={0.88} cylinderM={{ radius: 0.045, height: 0.84 }} />
         </mesh>
         <mesh position={[0.06, 0.72, 0]} castShadow>
           <boxGeometry args={[0.42, 0.16, 0.05]} />
-          <meshStandardMaterial
-            color="#a67c52"
-            map={woodTex.map}
-            normalMap={woodTex.normalMap}
-            normalScale={PORTAL_WOOD_N}
-            roughness={0.82}
-          />
+          <PropMaterial surface="wood-oak" color="#a67c52" roughness={0.82} sizeM={[0.45, 0.2]} />
         </mesh>
       </group>
     </group>

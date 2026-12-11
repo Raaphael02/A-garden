@@ -3,6 +3,8 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getGraphicsCapabilities, resolveGraphicsQualityProfile } from '../core/graphics';
 import { useGameStore } from '../state/useGameStore';
+import { creatureSurfaceProps } from './creatureTextures';
+import { applyArcLengthLatheUvs, orientTubeUvsAlongLength } from './creatureUvs';
 import {
   getAnimalDetailBudget,
   getBlinkFactor,
@@ -104,8 +106,10 @@ export function AnimalEyes({
           <mesh scale={[1, 1, 0.72]}>
             <sphereGeometry args={[radius, 18, 14]} />
             <meshPhysicalMaterial
+              {...creatureSurfaceProps('skin', 1, 1)}
               color="#efe6d4"
-              roughness={0.32}
+              normalScale={new THREE.Vector2(0.05, 0.05)}
+              roughness={0.55}
               clearcoat={0.65}
               clearcoatRoughness={0.18}
             />
@@ -120,9 +124,13 @@ export function AnimalEyes({
               <sphereGeometry args={[radius * 0.78, 16, 12]} />
               <meshPhysicalMaterial
                 color={irisColor}
+                emissive={irisColor}
+                emissiveIntensity={0.07}
                 roughness={0.2}
                 clearcoat={0.8}
                 clearcoatRoughness={0.12}
+                iridescence={0.22}
+                iridescenceIOR={1.3}
               />
             </mesh>
             {/* Dunkler Limbus-Ring um die Iris */}
@@ -160,7 +168,12 @@ export function AnimalEyes({
             scale={[1.05, 0.32, 0.6]}
           >
             <sphereGeometry args={[radius * 0.95, 14, 8]} />
-            <meshStandardMaterial color="#3a2a1e" roughness={0.8} />
+            <meshPhysicalMaterial
+              {...creatureSurfaceProps('hair', 2, 1)}
+              color="#3a2a1e"
+              sheen={0.3}
+              sheenColor="#6b4c38"
+            />
           </mesh>
         </group>
       ))}
@@ -202,6 +215,7 @@ function createFlakeGeometry(kind: 'fur' | 'feather' | 'quill'): THREE.BufferGeo
           new THREE.Vector2(0.0, 1.0),
         ];
   const g = new THREE.LatheGeometry(pts, kind === 'quill' ? 7 : 9);
+  applyArcLengthLatheUvs(g, pts);
   g.scale(1, 1, kind === 'feather' ? 0.28 : 0.55);
   // Leichte Biegung zur Spitze hin (liegt am Körper an).
   const pos = g.attributes.position as THREE.BufferAttribute;
@@ -245,10 +259,18 @@ export function AnimalCoatFlakes({
   const material = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
-        color: '#f3ecdd', // Off-White-Basis, Instanzfarbe trägt die Fellfarbe
-        roughness: kind === 'quill' ? 0.88 : 0.92,
+        // Fell-/Federflocken: Strähnen-Albedo mit Alpha-Ausfransung
+        // zur Spitze (Wurzel dunkler = AO), Stacheln mit Banding.
+        // Instanzfarbe trägt weiterhin die Fellfarbe des Individuums.
+        ...(kind === 'quill'
+          ? creatureSurfaceProps('quill', 1, 1)
+          : creatureSurfaceProps('coat-flake', 1, 1)),
+        color: '#fbf7ee',
+        alphaTest: kind === 'quill' ? 0 : 0.3,
+        side: THREE.DoubleSide,
         sheen: kind === 'quill' ? 0.1 : 0.5,
         sheenRoughness: 0.85,
+        sheenColor: new THREE.Color('#fff4e0'),
       }),
     [kind],
   );
@@ -287,8 +309,9 @@ export function AnimalCoatFlakes({
       _s.set(len, len, len);
       _m.compose(_p, _q, _s);
       mesh.setMatrixAt(placed, _m);
-      const shade = 0.9 + microHash(seed, i * 7 + 5) * 0.38;
+      const shade = 0.86 + microHash(seed, i * 7 + 5) * 0.26;
       _c.copy(base).multiplyScalar(shade);
+      _c.offsetHSL((microHash(seed, i * 11 + 3) - 0.5) * 0.02, 0, 0);
       mesh.setColorAt(placed, _c);
       placed++;
     }
@@ -322,7 +345,9 @@ export function AnimalWhiskers({
       new THREE.Vector3(length * 0.55, length * 0.1, length * 0.22),
       new THREE.Vector3(length, -length * 0.08, length * 0.3),
     );
-    return new THREE.TubeGeometry(curve, 8, 0.0011, 5, false);
+    const geo = new THREE.TubeGeometry(curve, 8, 0.0011, 5, false);
+    orientTubeUvsAlongLength(geo, 1, 1);
+    return geo;
   }, [length]);
   useEffect(() => () => geo.dispose(), [geo]);
   return (
@@ -335,7 +360,14 @@ export function AnimalWhiskers({
             scale={[side, 1, 1]}
             rotation={[0, side * -0.15, tilt * side]}
           >
-            <meshStandardMaterial color={color} roughness={0.6} transparent opacity={0.75} />
+            <meshPhysicalMaterial
+              {...creatureSurfaceProps('hair', 1, 1)}
+              color={color}
+              sheen={0.5}
+              sheenColor="#fff6e2"
+              transparent
+              opacity={0.75}
+            />
           </mesh>
         )),
       )}

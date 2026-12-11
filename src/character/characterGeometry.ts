@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  applyArcLengthLatheUvs,
+  normalizeShapeUvs,
+  orientTubeUvsAlongLength,
+} from '../world/creatureUvs';
 
 /**
  * Prozedurale Geometrien der Spielfigur. Alle Maße in Metern, Figur
@@ -110,6 +115,9 @@ export function createTorsoGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.0, 0.238),
   ];
   const geo = new THREE.LatheGeometry(pts, 36);
+  // v nach Bogenlänge: sonst wird das Strickmuster an den dicht
+  // gesetzten Schulter-/Taillenpunkten gestaucht (Paket E).
+  applyArcLengthLatheUvs(geo, pts);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -152,6 +160,7 @@ export function createSkirtGeometry(
     pts.push(new THREE.Vector2(r, y));
   }
   const geo = new THREE.LatheGeometry(pts, 64);
+  applyArcLengthLatheUvs(geo, pts);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -196,6 +205,7 @@ export function createTaperedLimbGeometry(
   ];
   const pts = profile.map(([r, y]) => new THREE.Vector2(r, y));
   const geo = new THREE.LatheGeometry(pts, 24);
+  applyArcLengthLatheUvs(geo, pts);
   geo.scale(1, 1, ellipseZ);
   geo.computeVertexNormals();
   return geo;
@@ -267,6 +277,9 @@ export function createRoundedBoxGeometry(
     curveSegments: 8,
   });
   geo.translate(0, 0, -d / 2 + r);
+  // Extrude-UVs sind Shape-Meter: ohne Normierung wurde nur eine
+  // winzige Texturecke abgetastet (Tasche/Sohle wirkten glatt).
+  normalizeShapeUvs(geo, 0.14);
   geo.computeVertexNormals();
   return geo;
 }
@@ -305,6 +318,7 @@ export function createBrowGeometry(side: 1 | -1): THREE.BufferGeometry {
   ]);
   const geo = new THREE.TubeGeometry(curve, 16, 0.0042, 7, false);
   taperTube(geo, curve, 0.45);
+  orientTubeUvsAlongLength(geo, 1, 1);
   return geo;
 }
 
@@ -323,6 +337,8 @@ export function createHairStrandGeometry(side: 1 | -1): THREE.BufferGeometry {
   ]);
   const geo = new THREE.TubeGeometry(curve, 28, 0.0165, 9, false);
   taperTube(geo, curve, 0.28);
+  // Haartextur-Strähnen laufen entlang v = Strähnenlänge (~0,32 m).
+  orientTubeUvsAlongLength(geo, 2, 1);
   return geo;
 }
 
@@ -361,6 +377,7 @@ export function createHatBrimGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.142, 0.005),
   ];
   const geo = new THREE.LatheGeometry(pts, 48);
+  applyArcLengthLatheUvs(geo, pts);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -391,6 +408,7 @@ export function createHatCrownGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.0, 0.139),
   ];
   const geo = new THREE.LatheGeometry(pts, 40);
+  applyArcLengthLatheUvs(geo, pts);
   geo.computeVertexNormals();
   return geo;
 }
@@ -416,6 +434,8 @@ export function createSatchelStrapGeometry(): THREE.BufferGeometry {
   }
   const curve = new THREE.CatmullRomCurve3(pts, true);
   const geo = new THREE.TubeGeometry(curve, 64, 0.0115, 8, true);
+  // Lederkachel ~0,14 m, Riemenlänge ~0,95 m -> 7 Kacheln längs.
+  orientTubeUvsAlongLength(geo, 7, 1);
   geo.computeVertexNormals();
   return geo;
 }

@@ -11,7 +11,6 @@ import {
   createOrigamiPaperBoatGeometry,
   getSoftGlowHaloTexture,
 } from '../organicGeometries';
-import { getProceduralTextureSet } from '../proceduralTextures';
 import {
   ensurePaperBoatRuntime,
   getPaperBoatRuntime,
@@ -19,6 +18,7 @@ import {
   stepPaperBoatSimulationFrame,
   type PaperBoatRuntime,
 } from './paperBoatState';
+import { PropMaterial } from './PropMaterials';
 
 export interface HiddenEasterEggSpec {
   id: string;
@@ -186,8 +186,6 @@ function EasterEggMesh({
     [egg.kind],
   );
   const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
 
   useEffect(() => {
     return () => {
@@ -235,23 +233,23 @@ function EasterEggMesh({
         <group>
           <mesh position={[0, 0.13, 0]} castShadow>
             <cylinderGeometry args={[0.085, 0.115, 0.22, 14]} />
-            <meshStandardMaterial color="#587b9c" roughness={0.8} />
+            <PropMaterial surface="fabric" color="#587b9c" roughness={0.8} sizeM={[0.3, 0.3]} />
           </mesh>
           <mesh position={[0, 0.27, 0]} castShadow>
             <sphereGeometry args={[0.075, 14, 10]} />
-            <meshStandardMaterial color="#efd2ba" roughness={0.74} />
+            <PropMaterial surface="ceramic" color="#efd2ba" roughness={0.74} sizeM={[0.3, 0.3]} />
           </mesh>
           <mesh position={[0, 0.21, 0.068]} scale={[0.9, 1.15, 0.7]}>
             <sphereGeometry args={[0.048, 10, 8]} />
-            <meshStandardMaterial color="#f5f1e8" roughness={0.88} />
+            <PropMaterial surface="fabric" color="#f5f1e8" roughness={0.88} sizeM={[0.3, 0.3]} />
           </mesh>
           <mesh position={[0, 0.34, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
             <torusGeometry args={[0.076, 0.016, 8, 16]} />
-            <meshStandardMaterial color="#b94f40" roughness={0.78} />
+            <PropMaterial surface="fabric" color="#b94f40" roughness={0.78} sizeM={[0.3, 0.3]} />
           </mesh>
           <mesh position={[0, 0.43, 0]} castShadow>
             <coneGeometry args={[0.086, 0.22, 14]} />
-            <meshStandardMaterial color="#c95b4b" roughness={0.76} />
+            <PropMaterial surface="fabric" color="#c95b4b" roughness={0.76} sizeM={[0.3, 0.3]} />
           </mesh>
         </group>
       )}
@@ -260,7 +258,7 @@ function EasterEggMesh({
         <group position={[0, 0.12, 0]}>
           <mesh position={[0, -0.04, 0]}>
             <cylinderGeometry args={[0.012, 0.015, 0.14, 8]} />
-            <meshStandardMaterial color="#5f8f4d" roughness={0.78} />
+            <PropMaterial surface="foliage" color="#5f8f4d" roughness={0.78} sizeM={[0.3, 0.3]} />
           </mesh>
           {[0, Math.PI * 0.5, Math.PI, Math.PI * 1.5].map((a, idx) => (
             <mesh
@@ -269,13 +267,7 @@ function EasterEggMesh({
               scale={[1, 0.35, 1]}
             >
               <sphereGeometry args={[0.05, 10, 8]} />
-              <meshPhysicalMaterial
-                color="#e5cb62"
-                emissive="#f5d96f"
-                emissiveIntensity={found ? 0.3 : 0.85}
-                roughness={0.32}
-                clearcoat={0.4}
-              />
+              <PropMaterial surface="crystal" color="#e5cb62" roughness={0.32} emissive="#f5d96f" emissiveIntensity={found ? 0.3 : 0.85} glowKind="magic-rune" />
             </mesh>
           ))}
         </group>
@@ -285,32 +277,27 @@ function EasterEggMesh({
         <group>
           <mesh position={[0, 0.16, 0]} castShadow>
             <capsuleGeometry args={[0.1, 0.14, 10, 14]} />
-            <meshStandardMaterial
-              color="#7d644c"
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              roughness={0.88}
-            />
+            <PropMaterial surface="wood-oak" color="#7d644c" roughness={0.88} sizeM={[0.35, 0.35]} />
           </mesh>
           <mesh position={[-0.055, 0.31, 0.01]} rotation={[0, 0, 0.25]} castShadow>
             <coneGeometry args={[0.025, 0.055, 8]} />
-            <meshStandardMaterial color="#6b533e" roughness={0.86} />
+            <PropMaterial surface="wood-oak" color="#6b533e" roughness={0.86} sizeM={[0.3, 0.3]} />
           </mesh>
           <mesh position={[0.055, 0.31, 0.01]} rotation={[0, 0, -0.25]} castShadow>
             <coneGeometry args={[0.025, 0.055, 8]} />
-            <meshStandardMaterial color="#6b533e" roughness={0.86} />
+            <PropMaterial surface="wood-oak" color="#6b533e" roughness={0.86} sizeM={[0.3, 0.3]} />
           </mesh>
           <mesh position={[0, 0.21, 0.105]} rotation={[Math.PI * 0.55, 0, 0]}>
             <coneGeometry args={[0.018, 0.035, 6]} />
-            <meshStandardMaterial color="#d8a24a" roughness={0.5} />
+            <PropMaterial surface="ceramic" color="#d8a24a" roughness={0.5} sizeM={[0.3, 0.3]} />
           </mesh>
           <mesh position={[-0.04, 0.24, 0.092]}>
             <sphereGeometry args={[0.026, 10, 8]} />
-            <meshStandardMaterial color="#f5d67a" emissive="#ffd966" emissiveIntensity={0.55} />
+            <PropMaterial surface="crystal" color="#f5d67a" emissive="#ffd966" emissiveIntensity={0.55} glowKind="magic-rune" />
           </mesh>
           <mesh position={[0.04, 0.24, 0.092]}>
             <sphereGeometry args={[0.026, 10, 8]} />
-            <meshStandardMaterial color="#f5d67a" emissive="#ffd966" emissiveIntensity={0.55} />
+            <PropMaterial surface="crystal" color="#f5d67a" emissive="#ffd966" emissiveIntensity={0.55} glowKind="magic-rune" />
           </mesh>
         </group>
       )}
@@ -319,22 +306,11 @@ function EasterEggMesh({
         <group>
           <mesh position={[0, 0.16, 0]} castShadow>
             <cylinderGeometry args={[0.09, 0.1, 0.24, 14]} />
-            <meshPhysicalMaterial
-              color={egg.kind === 'heart-lantern' ? '#ffd9d2' : '#dff5ff'}
-              emissive={egg.kind === 'heart-lantern' ? '#ff9b8f' : '#ffe18c'}
-              emissiveIntensity={1.15}
-              roughness={0.18}
-              clearcoat={0.75}
-            />
+            <PropMaterial surface="lantern-glass" color={egg.kind === 'heart-lantern' ? '#ffd9d2' : '#dff5ff'} roughness={0.18} emissive={egg.kind === 'heart-lantern' ? '#ff9b8f' : '#ffe18c'} emissiveIntensity={1.15} glowKind="magic-rune" />
           </mesh>
           <mesh position={[0, 0.3, 0]}>
             <cylinderGeometry args={[0.095, 0.095, 0.04, 14]} />
-            <meshStandardMaterial
-              color="#78563a"
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              roughness={0.75}
-            />
+            <PropMaterial surface="wood-dark" color="#78563a" roughness={0.75} cylinderM={{ radius: 0.095, height: 0.05 }} />
           </mesh>
         </group>
       )}
@@ -344,38 +320,23 @@ function EasterEggMesh({
           {/* Curled sleeping stone fox */}
           <mesh position={[0, 0.095, 0]} scale={[1.22, 0.72, 1.04]} castShadow>
             <sphereGeometry args={[0.155, 16, 12]} />
-            <meshStandardMaterial
-              color="#b98b73"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
-              roughness={0.86}
-            />
+            <PropMaterial surface="sandstone" color="#b98b73" roughness={0.86} sizeM={[0.4, 0.4]} weathering={0.5} />
           </mesh>
           <mesh position={[-0.08, 0.09, 0.1]} rotation={[Math.PI / 2, 0, -0.55]} castShadow>
             <capsuleGeometry args={[0.046, 0.13, 6, 10]} />
-            <meshStandardMaterial
-              color="#c89e88"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
-              roughness={0.84}
-            />
+            <PropMaterial surface="sandstone" color="#c89e88" roughness={0.86} sizeM={[0.4, 0.4]} weathering={0.5} />
           </mesh>
           <mesh position={[0.11, 0.17, 0.04]} castShadow>
             <sphereGeometry args={[0.078, 14, 10]} />
-            <meshStandardMaterial
-              color="#c4947a"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
-              roughness={0.84}
-            />
+            <PropMaterial surface="sandstone" color="#c4947a" roughness={0.86} sizeM={[0.4, 0.4]} weathering={0.5} />
           </mesh>
           <mesh position={[0.1, 0.25, 0.0]} rotation={[0, 0, 0.18]} castShadow>
             <coneGeometry args={[0.025, 0.06, 8]} />
-            <meshStandardMaterial color="#b07f66" roughness={0.84} />
+            <PropMaterial surface="sandstone" color="#b07f66" roughness={0.84} sizeM={[0.3, 0.3]} />
           </mesh>
           <mesh position={[0.14, 0.25, 0.07]} rotation={[0, 0, -0.18]} castShadow>
             <coneGeometry args={[0.025, 0.06, 8]} />
-            <meshStandardMaterial color="#b07f66" roughness={0.84} />
+            <PropMaterial surface="sandstone" color="#b07f66" roughness={0.84} sizeM={[0.3, 0.3]} />
           </mesh>
         </group>
       )}
@@ -383,22 +344,14 @@ function EasterEggMesh({
       {egg.kind === 'crystal' && crystalGeo && (
         <group position={[0, 0.24, 0]}>
           <mesh geometry={crystalGeo} rotation={[0.15, 0.3, 0.08]}>
-            <meshPhysicalMaterial
-              color="#fff2c4"
-              emissive="#ffe078"
-              emissiveIntensity={found ? 0.45 : 1.45}
-              roughness={0.08}
-              metalness={0.08}
-              clearcoat={1.0}
-              iridescence={0.75}
-            />
+            <PropMaterial surface="crystal" color="#fff2c4" roughness={0.08} emissive="#ffe078" emissiveIntensity={found ? 0.45 : 1.45} glowKind="magic-rune" />
           </mesh>
           <sprite scale={[0.9, 0.9, 1]}>
             <spriteMaterial
               map={haloTex}
               color="#ffe58c"
               transparent
-              opacity={found ? 0.2 : 0.48}
+              opacity={found ? 0.18 : 0.38}
               blending={THREE.AdditiveBlending}
               depthWrite={false}
             />
@@ -568,15 +521,7 @@ function PaperBoatsFleetLayer({
               }}
             >
               <mesh geometry={paperBoatGeo} castShadow receiveShadow>
-                <meshPhysicalMaterial
-                  color={spec.tintColor}
-                  vertexColors
-                  roughness={0.76}
-                  metalness={0.0}
-                  sheen={0.24}
-                  sheenColor="#fff9ef"
-                  side={THREE.DoubleSide}
-                />
+                <PropMaterial surface="parchment" color={spec.tintColor} roughness={0.76} side={THREE.DoubleSide} vertexColors sizeM={[0.3, 0.3]} />
               </mesh>
               <mesh
                 ref={(el) => {

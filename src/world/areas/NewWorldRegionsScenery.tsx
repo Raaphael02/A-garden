@@ -53,6 +53,7 @@ import {
   disposeProceduralTextureSet,
   getProceduralTextureSet,
 } from '../proceduralTextures';
+import { sharedBarkMaterial, sharedCanopyMaterial } from '../vegetationMaterials';
 import {
   createOrganicBoulderGeometry,
   createSculptedTreeCrownGeometry,
@@ -64,8 +65,8 @@ import {
   InstancedBoxes,
   type BoxTransform,
 } from '../architectureDetail';
+import { BuildingMaterial } from '../buildingMaterials.tsx';
 
-const SHARED_BARK_N = new THREE.Vector2(0.86, 0.86);
 const SHARED_FOLIAGE_N = new THREE.Vector2(0.48, 0.48);
 const SHARED_WOOD_N = new THREE.Vector2(0.45, 0.45);
 const SHARED_STONE_N = new THREE.Vector2(0.75, 0.75);
@@ -98,7 +99,6 @@ export function SunlitGladeScenery() {
     [],
   );
 
-  const barkTex = useMemo(() => getProceduralTextureSet('birch-bark', 1, 2), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 2, 2), []);
 
@@ -242,33 +242,8 @@ export function SunlitGladeScenery() {
             rotation={[0, tree.rotY, 0]}
             scale={tree.scale}
           >
-            <mesh geometry={birchTrunkGeo} castShadow receiveShadow>
-              <meshStandardMaterial
-                color="#e4dbc6"
-                map={barkTex.map}
-                normalMap={barkTex.normalMap}
-                normalScale={SHARED_BARK_N}
-                roughnessMap={barkTex.roughnessMap}
-                aoMap={barkTex.aoMap}
-                aoMapIntensity={0.45}
-                roughness={0.84}
-              />
-            </mesh>
-            <mesh geometry={birchCrownGeo} castShadow receiveShadow>
-              <meshPhysicalMaterial
-                color={tree.canopyColor}
-                vertexColors
-                map={foliageTex.map}
-                normalMap={foliageTex.normalMap}
-                normalScale={SHARED_FOLIAGE_N}
-                roughnessMap={foliageTex.roughnessMap}
-                aoMap={foliageTex.aoMap}
-                aoMapIntensity={0.45}
-                roughness={0.8}
-                sheen={0.32}
-                sheenColor="#d4efaa"
-              />
-            </mesh>
+            <mesh geometry={birchTrunkGeo} material={sharedBarkMaterial('sunlit-glade', 'birch', '#e4dbc6')} castShadow receiveShadow />
+            <mesh geometry={birchCrownGeo} material={sharedCanopyMaterial('sunlit-glade', tree.canopyColor)} castShadow receiveShadow />
           </group>
         );
 
@@ -486,10 +461,6 @@ export function WhisperingBrookScenery() {
     (state) => state.launchHeldPaperBoatAt,
   );
   const atmosphereState = useMemo(() => createAtmosphereFrameState(), []);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
   // Each water body scrolls its normal map at its own rate, so each needs an
   // independent clone — the cached set is shared with the waterwheel flume
@@ -1804,24 +1775,12 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               {/* Main Masonry Foundation Block */}
               <mesh position={[0, 0, 0]} castShadow receiveShadow>
                 <boxGeometry args={[0.78, 0.68, WHISPERING_BROOK_BRIDGE_HALF_W * 2 + 0.52]} />
-                <meshStandardMaterial
-                  color="#7a7872"
-                  map={stoneTex.map}
-                  normalMap={stoneTex.normalMap}
-                  normalScale={SHARED_STONE_N}
-                  roughness={0.88}
-                />
+                <BuildingMaterial surface="sandstone" color="#7a7872" size={[2.6, 0.68]} roughness={0.9} />
               </mesh>
               {/* Stone Approach Step */}
               <mesh position={[dir * 0.42, -0.12, 0]} castShadow receiveShadow>
                 <boxGeometry args={[0.42, 0.32, WHISPERING_BROOK_BRIDGE_HALF_W * 2 + 0.22]} />
-                <meshStandardMaterial
-                  color="#84827c"
-                  map={stoneTex.map}
-                  normalMap={stoneTex.normalMap}
-                  normalScale={SHARED_STONE_N}
-                  roughness={0.86}
-                />
+                <BuildingMaterial surface="stone-flags" color="#84827c" size={[2.3, 0.42]} roughness={0.88} />
               </mesh>
               {/* Retaining Wingwalls */}
               {[-1, 1].map((side) => (
@@ -1833,13 +1792,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
                   receiveShadow
                 >
                   <boxGeometry args={[0.54, 0.46, 0.28]} />
-                  <meshStandardMaterial
-                    color="#6f6d68"
-                    map={stoneTex.map}
-                    normalMap={stoneTex.normalMap}
-                    normalScale={SHARED_STONE_N}
-                    roughness={0.88}
-                  />
+                  <BuildingMaterial surface="sandstone" color="#6f6d68" size={[0.54, 0.46]} roughness={0.9} />
                 </mesh>
               ))}
             </group>
@@ -1860,26 +1813,14 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
                     castShadow
                   >
                     <cylinderGeometry args={[0.075, 0.085, pierTopY + 0.42, 8]} />
-                    <meshStandardMaterial
-                      color="#4e3825"
-                      map={woodTex.map}
-                      normalMap={woodTex.normalMap}
-                      normalScale={SHARED_WOOD_N}
-                      roughness={0.92}
-                    />
+                    <BuildingMaterial surface="timber-vertical" color="#4e3825" size={[0.47, pierTopY + 0.42]} roughness={0.92} />
                   </mesh>
                 ),
               )}
               {/* Horizontal Cross Cap Timber */}
               <mesh position={[0, pierTopY - 0.06, 0]} castShadow>
                 <boxGeometry args={[0.16, 0.14, WHISPERING_BROOK_BRIDGE_HALF_W * 2]} />
-                <meshStandardMaterial
-                  color="#5a422d"
-                  map={woodTex.map}
-                  normalMap={woodTex.normalMap}
-                  normalScale={SHARED_WOOD_N}
-                  roughness={0.88}
-                />
+                <BuildingMaterial surface="timber" color="#5a422d" size={[2.1, 0.14]} roughness={0.88} />
               </mesh>
               {/* Diagonal Knee-Braces */}
               {[-1, 1].map((side) => (
@@ -1890,13 +1831,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
                   castShadow
                 >
                   <boxGeometry args={[0.08, 0.48, 0.08]} />
-                  <meshStandardMaterial
-                    color="#523c28"
-                    map={woodTex.map}
-                    normalMap={woodTex.normalMap}
-                    normalScale={SHARED_WOOD_N}
-                    roughness={0.9}
-                  />
+                  <BuildingMaterial surface="timber-vertical" color="#523c28" size={[0.08, 0.48]} roughness={0.9} />
                 </mesh>
               ))}
             </group>
@@ -1934,13 +1869,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
                     castShadow
                   >
                     <boxGeometry args={[segLen, 0.12, 0.12]} />
-                    <meshStandardMaterial
-                      color="#6e4d32"
-                      map={woodTex.map}
-                      normalMap={woodTex.normalMap}
-                      normalScale={SHARED_WOOD_N}
-                      roughness={0.88}
-                    />
+                    <BuildingMaterial surface="timber" color="#6e4d32" size={[segLen, 0.12]} roughness={0.88} />
                   </mesh>
                 );
               })}
@@ -1958,19 +1887,13 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
             receiveShadow
           >
             <boxGeometry args={[0.34, 0.075, WHISPERING_BROOK_BRIDGE_HALF_W * 2]} />
-            <meshStandardMaterial
-              color={idx % 2 === 0 ? '#9b7049' : '#8c623d'}
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              normalScale={SHARED_WOOD_N}
-              roughness={0.84}
-            />
+            <BuildingMaterial surface="timber-vertical" color={idx % 2 === 0 ? '#9b7049' : '#8c623d'} size={[0.34, WHISPERING_BROOK_BRIDGE_HALF_W * 2]} roughness={0.84} />
           </mesh>
         ))}
 
-        <InstancedBoxes items={bridgeBalusters} surface="wood" tint="#6a462b" roughness={0.86} />
-        <InstancedBoxes items={abutmentFacing} surface="stone" tint="#8a877e" roughness={0.92} />
-        <InstancedBoxes items={abutmentMoss} surface="moss" tint="#7d9a66" roughness={0.96} castShadow={false} />
+        <InstancedBoxes items={bridgeBalusters} surface="timber-vertical" repeat={[0.125, 0.75]} tint="#6a462b" roughness={0.86} />
+        <InstancedBoxes items={abutmentFacing} surface="sandstone" repeat={[0.5, 0.25]} tint="#8a877e" roughness={0.92} />
+        <InstancedBoxes items={abutmentMoss} surface="moss" repeat={[0.5, 0.5]} tint="#7d9a66" roughness={0.96} castShadow={false} />
 
         {/* Balustrade Posts along Bridge Flanks */}
         {[-2.85, -1.75, -0.6, 0.6, 1.75, 2.85].map((px, pIdx) => {
@@ -1988,33 +1911,31 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
                     {/* Timber Post */}
                     <mesh castShadow>
                       <boxGeometry args={[isCorner ? 0.15 : 0.11, postH, isCorner ? 0.15 : 0.11]} />
-                      <meshStandardMaterial
-                        color={isCorner ? '#5a3d27' : '#734e32'}
-                        map={woodTex.map}
-                        normalMap={woodTex.normalMap}
-                        normalScale={SHARED_WOOD_N}
-                        roughness={0.86}
-                      />
+                      <BuildingMaterial surface="timber-vertical" color={isCorner ? '#5a3d27' : '#734e32'} size={[0.15, postH]} roughness={0.86} />
                     </mesh>
                     {/* Pyramid Cap */}
                     <mesh position={[0, postH / 2 + 0.045, 0]}>
                       <coneGeometry args={[isCorner ? 0.11 : 0.08, 0.09, 4]} />
-                      <meshStandardMaterial color="#422c1b" roughness={0.8} />
+                      <BuildingMaterial surface="shingle-wood" color="#5a4230" size={[0.5, 0.09]} roughness={0.86} />
                     </mesh>
                     {/* Iron Collar Band at Deck Level */}
                     <mesh position={[0, -postH / 2 + 0.05, 0]}>
                       <boxGeometry args={[isCorner ? 0.17 : 0.13, 0.04, isCorner ? 0.17 : 0.13]} />
-                      <meshStandardMaterial color="#323438" roughness={0.4} metalness={0.8} />
+                      <BuildingMaterial surface="metal" color="#323438" size={[0.17, 0.04]} roughness={0.42} metalness={0.8} />
                     </mesh>
                     {/* Forged Lantern Mount on 4 Corner Posts */}
                     {isCorner && (
                       <group position={[0, postH / 2 - 0.12, (sideIdx === 0 ? -1 : 1) * 0.16]}>
                         <mesh rotation={[0, 0, Math.PI / 2]}>
                           <cylinderGeometry args={[0.015, 0.015, 0.22, 6]} />
-                          <meshStandardMaterial color="#2c2e32" roughness={0.4} metalness={0.85} />
+                          <BuildingMaterial surface="metal" color="#2c2e32" size={[0.0942, 0.22]} roughness={0.4} metalness={0.85} />
                         </mesh>
                         <mesh position={[0, -0.15, 0]}>
                           <cylinderGeometry args={[0.065, 0.045, 0.15, 6]} />
+                          {/* Laternenglas: Basis-Material mit Ref, weil
+                              useFrame die Emissive-Intensität animiert
+                              (PropMaterial leitet keine Ref weiter und
+                              wood-weathered wäre hier falsch). */}
                           <meshStandardMaterial
                             ref={lanternMatRef}
                             color="#fff2ce"
@@ -2064,13 +1985,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
                       castShadow
                     >
                       <boxGeometry args={[segLen, 0.065, 0.095]} />
-                      <meshStandardMaterial
-                        color="#7d5334"
-                        map={woodTex.map}
-                        normalMap={woodTex.normalMap}
-                        normalScale={SHARED_WOOD_N}
-                        roughness={0.82}
-                      />
+                      <BuildingMaterial surface="timber" color="#7d5334" size={[segLen, 0.065]} roughness={0.78} />
                     </mesh>
                     {/* Knee Guardrail */}
                     <mesh
@@ -2079,13 +1994,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
                       castShadow
                     >
                       <boxGeometry args={[segLen, 0.045, 0.065]} />
-                      <meshStandardMaterial
-                        color="#6a462b"
-                        map={woodTex.map}
-                        normalMap={woodTex.normalMap}
-                        normalScale={SHARED_WOOD_N}
-                        roughness={0.86}
-                      />
+                      <BuildingMaterial surface="timber" color="#6a462b" size={[segLen, 0.045]} roughness={0.84} />
                     </mesh>
                   </group>
                 );
@@ -2140,7 +2049,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
                 roughnessMap={slateTex.roughnessMap}
                 aoMap={slateTex.aoMap}
                 aoMapIntensity={0.45}
-                roughness={0.9}
+                roughness={1.08}
               />
             </mesh>
           ))}
@@ -2260,7 +2169,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               roughnessMap={slateTex.roughnessMap}
               aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
-              roughness={0.92}
+              roughness={1.11}
             />
           </mesh>
           <mesh
@@ -2280,7 +2189,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               roughnessMap={slateTex.roughnessMap}
               aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
-              roughness={0.92}
+              roughness={1.11}
             />
           </mesh>
           <mesh
@@ -2300,7 +2209,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               roughnessMap={slateTex.roughnessMap}
               aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
-              roughness={0.92}
+              roughness={1.11}
             />
           </mesh>
           <mesh
@@ -2346,7 +2255,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
                 roughnessMap={slateTex.roughnessMap}
                 aoMap={slateTex.aoMap}
                 aoMapIntensity={0.45}
-                roughness={0.91}
+                roughness={1.1}
               />
             </mesh>
           ))}
@@ -2369,7 +2278,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               roughnessMap={slateTex.roughnessMap}
               aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
-              roughness={0.86}
+              roughness={1.04}
             />
           </mesh>
 
@@ -2391,7 +2300,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               roughnessMap={slateTex.roughnessMap}
               aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
-              roughness={0.86}
+              roughness={1.04}
             />
           </mesh>
 
@@ -2413,7 +2322,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               roughnessMap={slateTex.roughnessMap}
               aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
-              roughness={0.84}
+              roughness={1.01}
             />
           </mesh>
 
@@ -2435,7 +2344,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               roughnessMap={slateTex.roughnessMap}
               aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
-              roughness={0.92}
+              roughness={1.11}
             />
           </mesh>
           <mesh
@@ -2455,7 +2364,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               roughnessMap={slateTex.roughnessMap}
               aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
-              roughness={0.92}
+              roughness={1.11}
             />
           </mesh>
           <mesh
@@ -2506,7 +2415,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               roughnessMap={slateTex.roughnessMap}
               aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
-              roughness={0.92}
+              roughness={1.11}
             />
           </mesh>
           <mesh
@@ -2525,7 +2434,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               roughnessMap={slateTex.roughnessMap}
               aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
-              roughness={0.92}
+              roughness={1.11}
             />
           </mesh>
 
@@ -2600,33 +2509,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
             rotation={[0, tree.rotY, 0]}
             scale={tree.scale}
           >
-            <mesh geometry={valleyTrunkGeo} castShadow receiveShadow>
-              <meshStandardMaterial
-                color="#765a45"
-                map={barkTex.map}
-                normalMap={barkTex.normalMap}
-                normalScale={SHARED_BARK_N}
-                roughnessMap={barkTex.roughnessMap}
-                aoMap={barkTex.aoMap}
-                aoMapIntensity={0.45}
-                roughness={0.92}
-              />
-            </mesh>
-            <mesh geometry={valleyCrownGeo} castShadow receiveShadow>
-              <meshPhysicalMaterial
-                color={tree.canopy}
-                vertexColors
-                map={foliageTex.map}
-                normalMap={foliageTex.normalMap}
-                normalScale={SHARED_FOLIAGE_N}
-                roughnessMap={foliageTex.roughnessMap}
-                aoMap={foliageTex.aoMap}
-                aoMapIntensity={0.45}
-                roughness={0.82}
-                sheen={0.28}
-                sheenColor="#b4dc94"
-              />
-            </mesh>
+            <mesh geometry={valleyTrunkGeo} material={sharedBarkMaterial('whispering-brook', 'generic', '#765a45')} castShadow receiveShadow />
+            <mesh geometry={valleyCrownGeo} material={sharedCanopyMaterial('whispering-brook', tree.canopy)} castShadow receiveShadow />
           </group>
         );
         if (Math.hypot(tree.x, tree.z) > 21) {

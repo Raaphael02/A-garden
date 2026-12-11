@@ -1,4 +1,5 @@
 /* eslint-disable react-hooks/immutability -- R3F scene component: three.js objects/materials are created once (useMemo/refs) and mutated imperatively in useFrame. */
+import { CrystalMaterial, PropMaterial } from './props/PropMaterials';
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -10,6 +11,10 @@ import {
   getEffectiveAtmosphereModes,
 } from './atmosphereCatalog';
 import { getSoftGlowHaloTexture } from './organicGeometries';
+import {
+  creatureIndividualTint,
+  creatureSurfaceProps,
+} from './creatureTextures';
 import {
   applyImpulse,
   createPhysicsBody,
@@ -81,13 +86,21 @@ function NatureSpiritMesh({
   const bodyMaterial = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
+        // Weiche Fell-/Moosmottlung mit Lichtpunkten statt glatter
+        // Leuchtkugel; Emission bewusst dezent (Paket E).
+        ...creatureSurfaceProps('spirit', 3, 2),
         color: species.color,
         emissive: species.glowColor,
-        emissiveIntensity: 0.55,
-        roughness: 0.35,
+        emissiveIntensity: 0.38,
         transparent: true,
         opacity: 0,
-        clearcoat: 0.6,
+        clearcoat: 0.35,
+        clearcoatRoughness: 0.5,
+        sheen: 0.55,
+        sheenRoughness: 0.7,
+        sheenColor: new THREE.Color(species.glowColor),
+        iridescence: 0.28,
+        iridescenceIOR: 1.3,
         depthWrite: false,
       }),
     [species],
@@ -153,7 +166,7 @@ function NatureSpiritMesh({
     group.rotation.y = spirit.yaw;
     group.scale.setScalar(species.scale * (0.55 + fade * 0.45));
     bodyMaterial.opacity = fade * 0.82;
-    bodyMaterial.emissiveIntensity = 0.35 + fade * 0.5;
+    bodyMaterial.emissiveIntensity = 0.22 + fade * 0.34;
     eyeMaterial.opacity = fade;
     wingRefs.current.forEach((wing, i) => {
       if (wing) wing.rotation.z = (i === 0 ? 1 : -1) * (0.25 + Math.sin(t * 9) * 0.45);
@@ -364,9 +377,9 @@ function DreamGrove({ highQuality }: { highQuality: boolean }) {
     ringMaterial.opacity = strength * 0.32;
     ringMaterial.color.setHSL(0.55 + Math.sin(t * 0.17 + 1) * 0.1, 0.8, 0.75);
     orbMaterial.opacity = strength * 0.9;
-    orbMaterial.emissiveIntensity = strength * 1.6;
+    orbMaterial.emissiveIntensity = strength * 0.65;
     if (lightRef.current) {
-      lightRef.current.intensity = strength * 16;
+      lightRef.current.intensity = strength * 8;
       lightRef.current.color.setHSL(0.74 + Math.sin(t * 0.19) * 0.07, 0.7, 0.72);
     }
     ringRefs.current.forEach((ring, i) => {
@@ -602,11 +615,26 @@ function UnderwaterPond({ highQuality }: { highQuality: boolean }) {
         >
           <mesh scale={[0.55, 0.7, 1.5]}>
             <sphereGeometry args={[0.075, 14, 10]} />
-            <meshStandardMaterial color={fish.color} roughness={0.45} />
+            <meshPhysicalMaterial
+              {...creatureSurfaceProps('scale', 4, 3)}
+              color={creatureIndividualTint(fish.color, 300 + i)}
+              roughness={0.8}
+              metalness={0.15}
+              iridescence={0.35}
+              clearcoat={0.5}
+              clearcoatRoughness={0.25}
+            />
           </mesh>
           <mesh position={[0, 0, -0.14]} rotation={[Math.PI / 2, 0, 0]} scale={[0.35, 1, 1]}>
             <coneGeometry args={[0.07, 0.13, 8]} />
-            <meshStandardMaterial color={fish.color} roughness={0.5} />
+            <meshPhysicalMaterial
+              {...creatureSurfaceProps('membrane', 2, 1)}
+              color={creatureIndividualTint(fish.color, 300 + i)}
+              transparent
+              opacity={0.92}
+              iridescence={0.3}
+              side={THREE.DoubleSide}
+            />
           </mesh>
         </group>
       ))}
@@ -694,15 +722,7 @@ function TimeDistortion() {
           }}
         >
           <octahedronGeometry args={[0.09, 0]} />
-          <meshPhysicalMaterial
-            color="#d7e6ff"
-            emissive="#7fa8e8"
-            emissiveIntensity={0.7}
-            roughness={0.15}
-            clearcoat={0.9}
-            transparent
-            opacity={0.9}
-          />
+          <CrystalMaterial color="#d7e6ff" glow={0.5} />
         </mesh>
       ))}
     </group>
@@ -801,17 +821,17 @@ function RollingMossBall() {
     >
       <mesh castShadow receiveShadow>
         <sphereGeometry args={[ROLLING_BALL_RADIUS, 22, 16]} />
-        <meshStandardMaterial color="#6f9a58" roughness={0.92} />
+        <PropMaterial surface="moss" color="#6f9a58" roughness={0.95} sizeM={[0.65, 0.65]} />
       </mesh>
       {[0, Math.PI / 2].map((rot) => (
         <mesh key={rot} rotation={[rot, 0, 0]}>
           <torusGeometry args={[ROLLING_BALL_RADIUS * 0.99, 0.028, 8, 28]} />
-          <meshStandardMaterial color="#8a6a44" roughness={0.85} />
+          <PropMaterial surface="rope" color="#8a6a44" roughness={0.9} sizeM={[0.6, 0.15]} />
         </mesh>
       ))}
       <mesh position={[0, ROLLING_BALL_RADIUS * 0.92, 0]} scale={[1, 0.5, 1]}>
         <sphereGeometry args={[0.09, 12, 8]} />
-        <meshStandardMaterial color="#a8c686" roughness={0.9} />
+        <PropMaterial surface="moss" color="#a8c686" roughness={0.92} sizeM={[0.25, 0.25]} />
       </mesh>
     </group>
   );
@@ -872,11 +892,11 @@ function FloatingCork() {
     >
       <mesh castShadow scale={[1, 0.82, 1]}>
         <sphereGeometry args={[FLOATING_RADIUS, 18, 14]} />
-        <meshStandardMaterial color="#c8a06a" roughness={0.88} />
+        <PropMaterial surface="wood-weathered" color="#c8a06a" roughness={0.88} sizeM={[0.4, 0.4]} />
       </mesh>
       <mesh position={[0, 0.17, 0]} rotation={[0.25, 0.4, 0.15]} scale={[1, 0.28, 0.62]}>
         <sphereGeometry args={[0.13, 14, 10]} />
-        <meshStandardMaterial color="#7fae62" roughness={0.8} />
+        <PropMaterial surface="foliage" color="#7fae62" roughness={0.82} sizeM={[0.3, 0.3]} />
       </mesh>
     </group>
   );

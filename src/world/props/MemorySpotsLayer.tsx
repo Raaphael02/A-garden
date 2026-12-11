@@ -6,6 +6,7 @@ import {
   type GardenMemoryDefinition,
 } from '../../progression/memoriesCatalog';
 import { useGameStore } from '../../state/useGameStore';
+import { PropMaterial } from './PropMaterials';
 
 function createKeepsakeHeartGeometry(): THREE.BufferGeometry {
   const s = new THREE.Shape();
@@ -101,13 +102,7 @@ function MemoryOrb({
     >
       {/* Brass-gold Keepsake Heart */}
       <mesh geometry={heartGeometry} castShadow>
-        <meshStandardMaterial
-          color={unlocked ? '#f5d27b' : '#b7b9b2'}
-          emissive={unlocked ? '#ffcb66' : '#859088'}
-          emissiveIntensity={alreadyRead ? 0.35 : unlocked ? 0.72 : 0.12}
-          roughness={0.28}
-          metalness={0.62}
-        />
+        <PropMaterial surface="brass" color={unlocked ? '#f5d27b' : '#b7b9b2'} roughness={0.28} emissive={unlocked ? '#ffcb66' : '#859088'} emissiveIntensity={alreadyRead ? 0.35 : unlocked ? 0.72 : 0.12} glowKind="magic-rune" sizeM={[0.3, 0.3]} />
       </mesh>
 
       {/* Soft translucent warm halo sphere */}

@@ -93,3 +93,26 @@ describe('Ruderboot-Rumpf (Punkt 10)', () => {
     expect(rail[rail.length - 1].z).toBeCloseTo(ROWBOAT_LENGTH / 2, 2);
   });
 });
+
+describe('Rumpf-UV-Maßstab (Paket D Texturen)', () => {
+  it('u- und v-Achse sind weltmaßstäblich (keine gestreckte Maserung)', async () => {
+    const { createRowboatHullGeometry, ROWBOAT_LENGTH, ROWBOAT_UV_TILE_METERS } =
+      await import('./rowboatGeometry');
+    const geo = createRowboatHullGeometry();
+    const uv = geo.getAttribute('uv');
+    let maxU = 0;
+    let maxV = 0;
+    for (let i = 0; i < uv.count; i++) {
+      maxU = Math.max(maxU, uv.getX(i));
+      maxV = Math.max(maxV, uv.getY(i));
+    }
+    // Längs: Bootslänge / Kachelgröße; quer: Bogenlänge / Kachel.
+    expect(maxU).toBeCloseTo(ROWBOAT_LENGTH / ROWBOAT_UV_TILE_METERS, 5);
+    expect(maxV).toBeCloseTo(1, 5);
+    // Anisotropie der Texeldichte < 10 % (vorher ~60 %).
+    const densityU = maxU / ROWBOAT_LENGTH;
+    const densityV = maxV / 1.1;
+    expect(Math.abs(densityU - densityV) / densityV).toBeLessThan(0.1);
+    geo.dispose();
+  });
+});

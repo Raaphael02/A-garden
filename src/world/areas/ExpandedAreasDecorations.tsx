@@ -34,6 +34,8 @@ import {
   WHISPERING_BROOK_STEPPING_STONES,
   WHISPERING_BROOK_WATERFALL_POOL,
 } from '../terrainMath';
+import { createPropMaterial, PropMaterial } from '../props/PropMaterials';
+import { getWorldPropStyle } from '../props/propMaterialSpecs';
 import {
   EXPANDED_AREA_BENCHES,
   EXPANDED_AREA_BIRDHOUSES,
@@ -50,7 +52,13 @@ import {
   createRiverSteppingStoneGeometry,
   createWildflowerSprayGeometry,
 } from '../organicGeometries';
-import { getProceduralTextureSet } from '../proceduralTextures';
+import {
+  createMushroomCapMaterial,
+  resolveVegetationStyle,
+  sharedLeafBladeMaterial,
+  sharedMossMaterial,
+  sharedPetalMaterial,
+} from '../vegetationMaterials';
 import { rockKindForArea } from '../rockGeometries';
 import { RockInstances } from '../props/RockInstances';
 import {
@@ -65,10 +73,6 @@ import {
   localToWorldXZ,
 } from '../props/objectAuditSpecs';
 
-const DECOR_STONE_N = new THREE.Vector2(0.75, 0.75);
-const DECOR_WOOD_N = new THREE.Vector2(0.45, 0.45);
-const DECOR_FOLIAGE_N = new THREE.Vector2(0.42, 0.42);
-const DECOR_MOSS_N = new THREE.Vector2(0.6, 0.6);
 
 function seededRand(seedStart: number) {
   let seed = seedStart;
@@ -110,11 +114,6 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
   const mossRef = useRef<THREE.InstancedMesh>(null);
   const atmosphereState = useMemo(() => createAtmosphereFrameState(), []);
 
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
-  const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
-  const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
-  const plasterTex = useMemo(() => getProceduralTextureSet('plaster', 1, 1), []);
 
   const benches = useMemo(
     () => EXPANDED_AREA_BENCHES.filter((b) => b.areaId === areaId),
@@ -139,6 +138,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
 
   // Skip outdoor instanced meadow grass/rocks inside the conservatory glasshouse
   const outdoor = areaId !== 'greenhouse';
+  const worldStyle = getWorldPropStyle(areaId);
 
   const grassGeo = useMemo(() => createOrganicGrassClusterGeometry(), []);
   const mushroomGeo = useMemo(() => createOrganicMushroomGeometry(), []);
@@ -151,57 +151,19 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     [],
   );
 
-  const grassMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#f2efe8',
-        vertexColors: true,
-        normalMap: foliageTex.normalMap,
-        normalScale: DECOR_FOLIAGE_N,
-        roughnessMap: foliageTex.roughnessMap,
-        aoMap: foliageTex.aoMap,
-        aoMapIntensity: 0.45,
-        roughness: 0.8,
-        metalness: 0.0,
-        side: THREE.DoubleSide,
-      }),
-    [foliageTex],
-  );
+  const grassMat = sharedLeafBladeMaterial(areaId, '#f2efe8');
   const mushroomMat = useMemo(
     () =>
-      new THREE.MeshPhysicalMaterial({
+      createMushroomCapMaterial({
         color: '#f2efe8',
-        normalMap: plasterTex.normalMap,
-        roughness: 0.54,
-        metalness: 0.02,
-        sheen: 0.2,
+        areaId,
+        vertexColors: false,
+        glow: resolveVegetationStyle(areaId).magicGlow * 0.7,
       }),
-    [plasterTex],
+    [areaId],
   );
-  const flowerMat = useMemo(
-    () =>
-      new THREE.MeshPhysicalMaterial({
-        color: '#f2efe8',
-        roughness: 0.62,
-        sheen: 0.28,
-        sheenColor: '#fff6e8',
-      }),
-    [],
-  );
-  const mossMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#f2efe8',
-        map: mossTex.map,
-        normalMap: mossTex.normalMap,
-        normalScale: DECOR_MOSS_N,
-        roughnessMap: mossTex.roughnessMap,
-        aoMap: mossTex.aoMap,
-        aoMapIntensity: 0.45,
-        roughness: 0.94,
-      }),
-    [mossTex],
-  );
+  const flowerMat = sharedPetalMaterial(areaId, '#f2efe8');
+  const mossMat = sharedMossMaterial(areaId, '#f2efe8');
 
   const sharedPropResources = useMemo(() => {
     const lanternPedestalGeo = new THREE.CylinderGeometry(0.13, 0.17, 0.14, 12);
@@ -209,75 +171,67 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     const lanternCollarGeo = new THREE.TorusGeometry(0.078, 0.015, 6, 12);
     const lanternGlassGeo = new THREE.CylinderGeometry(0.095, 0.075, 0.23, 10);
     const lanternCapGeo = new THREE.ConeGeometry(0.145, 0.12, 10);
-    const lanternStoneMat = new THREE.MeshStandardMaterial({
-      color: '#918e84',
-      map: stoneTex.map,
-      normalMap: stoneTex.normalMap,
-      normalScale: DECOR_STONE_N,
+    const lanternStoneMat = createPropMaterial(worldStyle.stoneSurface, {
+      color: worldStyle.stoneColor,
       roughness: 0.9,
+      weathering: worldStyle.weathering,
+      cylinderM: { radius: 0.15, height: 0.16 },
     });
-    const lanternWoodMat = new THREE.MeshStandardMaterial({
-      color: '#6b4d35',
-      map: woodTex.map,
-      normalMap: woodTex.normalMap,
-      normalScale: DECOR_WOOD_N,
+    const lanternWoodMat = createPropMaterial(worldStyle.woodSurface, {
+      color: worldStyle.woodColor,
       roughness: 0.84,
+      weathering: worldStyle.weathering,
+      cylinderM: { radius: 0.055, height: 1.04 },
     });
-    const lanternIronMat = new THREE.MeshStandardMaterial({
-      color: '#3c433d',
-      roughness: 0.36,
-      metalness: 0.74,
+    const lanternIronMat = createPropMaterial(worldStyle.metalSurface, {
+      color: worldStyle.metalColor,
+      roughness: 0.42,
+      sizeM: [0.3, 0.3],
     });
-    const lanternGlassMat = new THREE.MeshStandardMaterial({
-      color: '#fff3d4',
-      emissive: '#ffca6b',
-      emissiveIntensity: 1.1,
-      roughness: 0.2,
+    const lanternGlassMat = createPropMaterial('lantern-glass', {
+      color: '#ffd9a0',
+      emissive: worldStyle.lanternEmissive,
+      emissiveIntensity: 0.85,
+      glowKind: 'lantern-glass',
+      roughness: 0.18,
     });
 
     const bhPostGeo = new THREE.CylinderGeometry(0.042, 0.054, 1.3, 10);
     const bhBodyGeo = new THREE.BoxGeometry(0.26, 0.24, 0.24);
     const bhRoofGeo = new THREE.ConeGeometry(0.24, 0.17, 4);
     const bhHoleGeo = new THREE.CylinderGeometry(0.032, 0.032, 0.02, 12);
-    const bhPostMat = new THREE.MeshStandardMaterial({
+    const bhPostMat = createPropMaterial('wood-weathered', {
       color: '#6e4e38',
-      map: woodTex.map,
-      normalMap: woodTex.normalMap,
-      normalScale: DECOR_WOOD_N,
-      roughness: 0.86,
+      roughness: 0.88,
+      cylinderM: { radius: 0.05, height: 1.3 },
     });
-    const bhRoofMat = new THREE.MeshStandardMaterial({
+    const bhRoofMat = createPropMaterial('shingle', {
       color: '#65432e',
-      map: woodTex.map,
-      normalMap: woodTex.normalMap,
-      normalScale: DECOR_WOOD_N,
-      roughness: 0.78,
+      roughness: 0.85,
+      sizeM: [0.5, 0.4],
     });
-    const bhHoleMat = new THREE.MeshStandardMaterial({ color: '#211914', roughness: 0.95 });
+    const bhHoleMat = createPropMaterial('earth', { color: '#211914', roughness: 0.97, sizeM: [0.12, 0.12] });
 
     const fencePostGeo = new THREE.CylinderGeometry(0.055, 0.068, 0.74, 10);
     const fenceTopRailGeo = new THREE.BoxGeometry(1.68, 0.06, 0.055);
     const fenceLowRailGeo = new THREE.BoxGeometry(1.68, 0.055, 0.05);
-    const fencePostMat = new THREE.MeshStandardMaterial({
+    const fencePostMat = createPropMaterial('wood-weathered', {
       color: '#6c4f39',
-      map: woodTex.map,
-      normalMap: woodTex.normalMap,
-      normalScale: DECOR_WOOD_N,
       roughness: 0.88,
+      weathering: worldStyle.weathering,
+      sizeM: [1.68, 0.12],
     });
-    const fenceTopRailMat = new THREE.MeshStandardMaterial({
+    const fenceTopRailMat = createPropMaterial('wood-weathered', {
       color: '#7d5d43',
-      map: woodTex.map,
-      normalMap: woodTex.normalMap,
-      normalScale: DECOR_WOOD_N,
-      roughness: 0.84,
+      roughness: 0.88,
+      weathering: worldStyle.weathering,
+      sizeM: [1.68, 0.12],
     });
-    const fenceLowRailMat = new THREE.MeshStandardMaterial({
+    const fenceLowRailMat = createPropMaterial('wood-weathered', {
       color: '#75563e',
-      map: woodTex.map,
-      normalMap: woodTex.normalMap,
-      normalScale: DECOR_WOOD_N,
-      roughness: 0.86,
+      roughness: 0.88,
+      weathering: worldStyle.weathering,
+      sizeM: [1.68, 0.12],
     });
 
     return {
@@ -304,7 +258,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       fenceTopRailMat,
       fenceLowRailMat,
     };
-  }, [stoneTex, woodTex]);
+  }, [worldStyle]);
 
   const grassSpots = useMemo(() => {
     if (!outdoor) return [];
@@ -652,10 +606,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       mossGeo.dispose();
       shrubGeo.dispose();
       brookStepGeos.forEach((geo) => geo.dispose());
-      grassMat.dispose();
       mushroomMat.dispose();
-      flowerMat.dispose();
-      mossMat.dispose();
       Object.values(sharedPropResources).forEach((res) => res.dispose());
     };
   }, [
@@ -755,16 +706,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
             scale={sh.scale}
           >
             <mesh geometry={shrubGeo} castShadow receiveShadow>
-              <meshPhysicalMaterial
-                color={sh.tint}
-                vertexColors
-                map={foliageTex.map}
-                normalMap={foliageTex.normalMap}
-                normalScale={DECOR_FOLIAGE_N}
-                roughness={0.82}
-                sheen={0.26}
-                sheenColor="#c6e5a3"
-              />
+              <PropMaterial surface="foliage" color={sh.tint} roughness={0.82} vertexColors sizeM={[0.9, 0.9]} />
             </mesh>
             {[
               [0.08, 0.56, 0.14, '#f5cfe0'],
@@ -773,7 +715,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
             ].map(([fx, fy, fz, col], bIdx) => (
               <mesh key={`sh-fl-${bIdx}`} position={[fx as number, fy as number, fz as number]}>
                 <sphereGeometry args={[0.062, 10, 8]} />
-                <meshPhysicalMaterial color={col as string} roughness={0.55} sheen={0.25} />
+                <PropMaterial surface="ceramic" color={col as string} roughness={0.55} sizeM={[0.4, 0.4]} />
               </mesh>
             ))}
           </group>
@@ -808,13 +750,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
                 receiveShadow
               >
                 <cylinderGeometry args={[0.17, 0.2, plinth.height, 12]} />
-                <meshStandardMaterial
-                  color="#7d8478"
-                  map={stoneTex.map}
-                  normalMap={stoneTex.normalMap}
-                  normalScale={DECOR_STONE_N}
-                  roughness={0.94}
-                />
+                <PropMaterial surface="stone" color="#7d8478" roughness={0.94} sizeM={[1.6, 1.6]} />
               </mesh>
             )}
             <mesh
@@ -870,7 +806,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
               castShadow
               receiveShadow
             >
-              <meshStandardMaterial color={bh.tint} roughness={0.76} />
+              <PropMaterial surface="ceramic" color={bh.tint} roughness={0.76} sizeM={[0.4, 0.4]} />
             </mesh>
             <mesh
               position={[0, 1.56, 0]}
@@ -952,23 +888,11 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
               <group position={[sideTableX, tableY, sideTableZ]}>
                 <mesh position={[0, 0.28, 0]} castShadow receiveShadow>
                   <cylinderGeometry args={[0.09, 0.15, 0.56, 12]} />
-                  <meshStandardMaterial
-                    color="#674931"
-                    map={woodTex.map}
-                    normalMap={woodTex.normalMap}
-                    normalScale={DECOR_WOOD_N}
-                    roughness={0.86}
-                  />
+                  <PropMaterial surface="wood-oak" color="#674931" roughness={0.86} sizeM={[1.1, 1.1]} />
                 </mesh>
                 <mesh position={[0, 0.57, 0]} castShadow receiveShadow>
                   <cylinderGeometry args={[0.38, 0.36, 0.055, 18]} />
-                  <meshStandardMaterial
-                    color={b.woodColor}
-                    map={woodTex.map}
-                    normalMap={woodTex.normalMap}
-                    normalScale={DECOR_WOOD_N}
-                    roughness={0.8}
-                  />
+                  <PropMaterial surface="wood-oak" color={b.woodColor} roughness={0.8} sizeM={[1.1, 1.1]} />
                 </mesh>
                 <group position={[0.06, 0.598, -0.02]} rotation={[0, -0.6, 0]}>
                   <TeapotModel color="#f5efe3" scale={0.92} />
@@ -1153,23 +1077,13 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
                 receiveShadow
                 castShadow
               >
-                <meshStandardMaterial
-                  color={
+                <PropMaterial surface="stone" color={
                     idx % 3 === 0
                       ? '#969d94'
                       : idx % 3 === 1
                         ? '#8b9289'
                         : '#9aa097'
-                  }
-                  vertexColors
-                  map={stoneTex.map}
-                  normalMap={stoneTex.normalMap}
-                  normalScale={DECOR_STONE_N}
-                  roughnessMap={stoneTex.roughnessMap}
-                  aoMap={stoneTex.aoMap}
-                  aoMapIntensity={0.45}
-                  roughness={0.86}
-                />
+                  } roughness={0.86} vertexColors sizeM={[1.6, 1.6]} />
               </mesh>
               {(idx === 0 || idx === WHISPERING_BROOK_STEPPING_STONES.length - 1) && (
                 <mesh
@@ -1183,16 +1097,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
                   scale={[0.92, 0.42, 0.78]}
                   receiveShadow
                 >
-                  <meshStandardMaterial
-                    color="#628a53"
-                    map={mossTex.map}
-                    normalMap={mossTex.normalMap}
-                    normalScale={DECOR_MOSS_N}
-                    roughnessMap={mossTex.roughnessMap}
-                    aoMap={mossTex.aoMap}
-                    aoMapIntensity={0.45}
-                    roughness={0.93}
-                  />
+                  <PropMaterial surface="moss" color="#628a53" roughness={0.93} sizeM={[0.8, 0.8]} />
                 </mesh>
               )}
             </group>
@@ -1205,24 +1110,13 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
         <group position={[0, 0, -5.8]}>
           <mesh position={[0, 0.42, 0]} castShadow receiveShadow>
             <boxGeometry args={[1.6, 0.84, 0.64]} />
-            <meshStandardMaterial
-              color="#7d593c"
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              normalScale={DECOR_WOOD_N}
-              roughness={0.84}
-            />
+            <PropMaterial surface="wood-oak" color="#7d593c" roughness={0.84} sizeM={[1.1, 1.1]} />
           </mesh>
           {[-0.45, 0, 0.45].map((px, idx) => (
             <group key={`gh-herb-${idx}`} position={[px, 0.84, 0]}>
               <mesh position={[0, 0.1, 0]} castShadow>
                 <cylinderGeometry args={[0.12, 0.09, 0.2, 12]} />
-                <meshStandardMaterial
-                  color="#bc7352"
-                  map={plasterTex.map}
-                  normalMap={plasterTex.normalMap}
-                  roughness={0.8}
-                />
+                <PropMaterial surface="terracotta" color="#bc7352" roughness={0.8} sizeM={[0.55, 0.55]} />
               </mesh>
               <mesh
                 position={[0, 0.18, 0]}
@@ -1230,15 +1124,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
                 scale={0.28}
                 castShadow
               >
-                <meshPhysicalMaterial
-                  color={idx === 1 ? '#87b86f' : '#5e9656'}
-                  vertexColors
-                  map={foliageTex.map}
-                  normalMap={foliageTex.normalMap}
-                  normalScale={DECOR_FOLIAGE_N}
-                  roughness={0.82}
-                  sheen={0.25}
-                />
+                <PropMaterial surface="foliage" color={idx === 1 ? '#87b86f' : '#5e9656'} roughness={0.82} vertexColors sizeM={[0.9, 0.9]} />
               </mesh>
             </group>
           ))}

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { currentArchitectureDetailTier } from '../architectureDetail';
-import { getProceduralTextureSet } from '../proceduralTextures';
+import { createPropMaterial } from './PropMaterials';
 import {
   TELESCOPE_SPECS,
   telescopeTripodLegs,
@@ -61,81 +61,38 @@ function useTelescopeResources(): {
   geometries: TelescopeGeometries;
 } {
   const resources = useMemo(() => {
-    const woodTex = getProceduralTextureSet('wood', 1, 1);
-    const metalTex = getProceduralTextureSet('metal', 1, 1);
-    const stoneTex = getProceduralTextureSet('stone', 1, 1);
-    const metalNormalScale = new THREE.Vector2(0.18, 0.18);
+    // Paket D (Texturen): vollständige PBR-Sets (Albedo/Normal/
+    // Roughness/AO) mit maßstäblicher Kachelung statt nur Albedo
+    // (Holz/Stein) bzw. gar keiner Textur (Stahl/Griff). Messing-
+    // und Linsen-Optik bleiben erhalten bzw. werden verfeinert:
+    // gleiche Farben/Roughness wie vorher, zusätzlich Roughness-/
+    // AO-Maps für Gebrauchsspuren und IOR/Absorption an der Linse.
     const materials: TelescopeMaterials = {
-      // Warmes Messing mit feiner Metall-Struktur als Gebrauchsspur.
-      brass: new THREE.MeshStandardMaterial({
-        color: '#c79a4b',
-        metalness: 0.92,
-        roughness: 0.3,
-        normalMap: metalTex.normalMap,
-        normalScale: metalNormalScale,
-        envMapIntensity: 1.15,
-      }),
-      brassAged: new THREE.MeshStandardMaterial({
-        color: '#8f6c34',
-        metalness: 0.88,
-        roughness: 0.48,
-        normalMap: metalTex.normalMap,
-        normalScale: metalNormalScale,
-        envMapIntensity: 0.9,
-      }),
-      brassDouble: new THREE.MeshStandardMaterial({
-        color: '#a37c3c',
-        metalness: 0.88,
-        roughness: 0.42,
-        side: THREE.DoubleSide,
-        envMapIntensity: 0.9,
-      }),
-      darkSteel: new THREE.MeshStandardMaterial({
-        color: '#3c4043',
-        metalness: 0.85,
-        roughness: 0.42,
-        envMapIntensity: 0.8,
-      }),
-      wood: new THREE.MeshStandardMaterial({
-        color: '#8a6844',
-        map: woodTex.map,
-        roughness: 0.8,
-      }),
-      woodDark: new THREE.MeshStandardMaterial({
-        color: '#5d4128',
-        map: woodTex.map,
-        roughness: 0.84,
-      }),
-      grip: new THREE.MeshStandardMaterial({
-        color: '#2e2a26',
-        metalness: 0.1,
-        roughness: 0.9,
-      }),
-      gripDouble: new THREE.MeshStandardMaterial({
-        color: '#2e2a26',
-        metalness: 0.1,
-        roughness: 0.9,
-        side: THREE.DoubleSide,
-      }),
+      brass: createPropMaterial('brass', { color: '#c79a4b', roughness: 0.3, cylinderM: { radius: 0.09, height: 0.9 } }),
+      brassAged: createPropMaterial('brass', { color: '#8f6c34', roughness: 0.48, weathering: 0.55, cylinderM: { radius: 0.09, height: 0.9 } }),
+      brassDouble: createPropMaterial('brass', { color: '#a37c3c', roughness: 0.42, side: THREE.DoubleSide, cylinderM: { radius: 0.09, height: 0.5 } }),
+      darkSteel: createPropMaterial('steel', { color: '#3c4043', roughness: 0.42, sizeM: [0.4, 0.4] }),
+      wood: createPropMaterial('wood-oak', { color: '#8a6844', roughness: 0.8, sizeM: [0.35, 1.1] }),
+      woodDark: createPropMaterial('wood-dark', { color: '#5d4128', roughness: 0.84, sizeM: [0.35, 1.1] }),
+      grip: createPropMaterial('leather', { color: '#2e2a26', roughness: 0.9, sizeM: [0.25, 0.25] }),
+      gripDouble: createPropMaterial('leather', { color: '#2e2a26', roughness: 0.9, side: THREE.DoubleSide, sizeM: [0.25, 0.25] }),
       innerDark: new THREE.MeshStandardMaterial({
         color: '#10151c',
         metalness: 0.2,
         roughness: 0.95,
       }),
-      stone: new THREE.MeshStandardMaterial({
-        color: '#a8a499',
-        map: stoneTex.map,
-        roughness: 0.9,
-      }),
-      starGold: new THREE.MeshStandardMaterial({
+      stone: createPropMaterial('stone', { color: '#a8a499', roughness: 0.9, sizeM: [0.8, 0.8] }),
+      starGold: createPropMaterial('gold', {
         color: '#d9a84e',
         emissive: '#ffca6a',
         emissiveIntensity: 0.45,
-        metalness: 0.7,
+        glowKind: 'star-ornament',
         roughness: 0.35,
+        sizeM: [0.2, 0.2],
       }),
       // Objektivglas: transparent mit Clearcoat und Irideszenz, damit
-      // Reflexe blickwinkelabhaengig (Fresnel-artig) wirken.
+      // Reflexe blickwinkelabhaengig (Fresnel-artig) wirken. IOR und
+      // Absorption geben der Linse Tiefe, ohne sie abzudunkeln.
       lens: new THREE.MeshPhysicalMaterial({
         color: '#8fc7e8',
         emissive: '#2d5a78',
@@ -148,6 +105,10 @@ function useTelescopeResources(): {
         clearcoatRoughness: 0.08,
         iridescence: 0.55,
         iridescenceIOR: 1.3,
+        ior: 1.52,
+        specularIntensity: 1.1,
+        attenuationColor: new THREE.Color('#bfe0f2'),
+        attenuationDistance: 0.35,
         envMapIntensity: 2.2,
       }),
     };

@@ -68,10 +68,18 @@ import {
   type FeedingPose,
 } from './petBehavior';
 import { getProceduralTextureSet } from './proceduralTextures';
+import {
+  FUR_TILE_METERS,
+  creatureSurfaceProps,
+  furSurfaceProps,
+} from './creatureTextures';
+import {
+  applyArcLengthLatheUvs,
+  normalizeShapeUvs,
+  orientTubeUvsAlongLength,
+} from './creatureUvs';
 import { resolvePetWorldCollision } from './worldCollision';
 
-const PET_FUR_NORMAL_SCALE = new THREE.Vector2(0.36, 0.36);
-const PET_SPIKE_NORMAL_SCALE = new THREE.Vector2(0.7, 0.7);
 
 export type { CompanionPetType };
 
@@ -1245,6 +1253,7 @@ function createRabbitBodyGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.0, 0.165),
   ];
   const g = new THREE.LatheGeometry(pts, radialSegs());
+  applyArcLengthLatheUvs(g, pts);
   g.scale(0.95, 1.0, 0.88);
   g.rotateX(Math.PI * 0.42);
   g.computeVertexNormals();
@@ -1262,6 +1271,7 @@ function createRabbitEarGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.0, 0.218),
   ];
   const g = new THREE.LatheGeometry(pts, Math.max(14, radialSegs() - 6));
+  applyArcLengthLatheUvs(g, pts);
   g.scale(1.0, 1.0, 0.48);
   g.computeVertexNormals();
   return g;
@@ -1292,6 +1302,7 @@ function createCatBodyGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.0, 0.185),
   ];
   const g = new THREE.LatheGeometry(pts, radialSegs());
+  applyArcLengthLatheUvs(g, pts);
   g.scale(0.92, 1.0, 0.96);
   g.rotateX(Math.PI / 2);
   g.computeVertexNormals();
@@ -1312,6 +1323,7 @@ function createCatEarGeometry(): THREE.BufferGeometry {
     bevelSegments: 2,
   });
   g.translate(0, 0, -0.009);
+  normalizeShapeUvs(g, FUR_TILE_METERS);
   g.computeVertexNormals();
   return g;
 }
@@ -1341,6 +1353,7 @@ function createCatTailGeometry(): THREE.BufferGeometry {
       );
     }
   }
+  orientTubeUvsAlongLength(g, 2, 1);
   g.computeVertexNormals();
   return g;
 }
@@ -1356,6 +1369,7 @@ function createDogBodyGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.0, 0.215),
   ];
   const g = new THREE.LatheGeometry(pts, radialSegs());
+  applyArcLengthLatheUvs(g, pts);
   g.scale(0.94, 1.0, 0.98);
   g.rotateX(Math.PI / 2);
   g.computeVertexNormals();
@@ -1378,6 +1392,7 @@ function createDogEarGeometry(): THREE.BufferGeometry {
   });
   g.rotateY(Math.PI / 2);
   g.translate(-0.009, 0, 0);
+  normalizeShapeUvs(g, FUR_TILE_METERS);
   g.computeVertexNormals();
   return g;
 }
@@ -1405,6 +1420,7 @@ function createDogTailGeometry(): THREE.BufferGeometry {
       );
     }
   }
+  orientTubeUvsAlongLength(g, 2, 1);
   g.computeVertexNormals();
   return g;
 }
@@ -1439,6 +1455,7 @@ function createHedgehogHeadGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.0, 0.11),
   ];
   const g = new THREE.LatheGeometry(pts, radialSegs());
+  applyArcLengthLatheUvs(g, pts);
   g.scale(0.95, 1.0, 0.88);
   g.rotateX(Math.PI / 2 + 0.08);
   g.computeVertexNormals();
@@ -1458,6 +1475,7 @@ function createDuckBodyGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.0, 0.178),
   ];
   const g = new THREE.LatheGeometry(pts, radialSegs());
+  applyArcLengthLatheUvs(g, pts);
   g.scale(0.92, 1.0, 0.82);
   g.rotateX(Math.PI / 2 - 0.12);
   g.computeVertexNormals();
@@ -1479,6 +1497,8 @@ function createDuckWingGeometry(): THREE.BufferGeometry {
   });
   g.rotateY(Math.PI / 2);
   g.translate(-0.011, 0, 0);
+  // Federkachel 0,10 m; Flügelmaterial nutzt Repeat 1 (furTexSmall).
+  normalizeShapeUvs(g, 0.1);
   g.computeVertexNormals();
   return g;
 }
@@ -1492,6 +1512,7 @@ function createDuckBillGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.0, 0.086),
   ];
   const g = new THREE.LatheGeometry(pts, Math.max(14, radialSegs() - 6));
+  applyArcLengthLatheUvs(g, pts);
   g.scale(1.08, 1.0, 0.42);
   g.rotateX(Math.PI / 2);
   g.computeVertexNormals();
@@ -1580,7 +1601,10 @@ function RabbitMesh({
   coatColor?: string;
   seed?: number;
 }) {
-  const furTex = useMemo(() => getProceduralTextureSet('fur', 2, 2), []);
+  // Fellmaßstab aus Körpermaßen (Paket E) statt pauschal 2×2.
+  const furTex = furSurfaceProps(0.92, 0.34);
+  const furTexSmall = furSurfaceProps(0.3, 0.2);
+  const innerEarTex = creatureSurfaceProps('skin', 2, 2);
   const bank = useMemo(() => getPetGeometryBank(), []);
 
   return (
@@ -1588,13 +1612,8 @@ function RabbitMesh({
       {/* Sculpted hare-to-shoulder rabbit body */}
       <mesh geometry={bank.rabbitBody} position={[0, 0.155, -0.01]} castShadow>
         <meshPhysicalMaterial
+          {...furTex}
           color={coatColor}
-          normalMap={furTex.normalMap}
-          normalScale={PET_FUR_NORMAL_SCALE}
-          roughnessMap={furTex.roughnessMap}
-          aoMap={furTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.86}
           sheen={0.42}
           sheenRoughness={0.78}
         />
@@ -1604,7 +1623,7 @@ function RabbitMesh({
       {/* Soft cream belly patch */}
       <mesh position={[0, 0.11, 0.04]} scale={[0.75, 0.82, 0.85]}>
         <sphereGeometry args={[0.11, 12, 10]} />
-        <meshPhysicalMaterial color="#fcf8f0" roughness={0.9} sheen={0.4} />
+        <meshPhysicalMaterial {...furTexSmall} color="#fcf8f0" sheen={0.4} />
       </mesh>
 
       {/* Folded muscular hind thighs & long hind feet */}
@@ -1613,21 +1632,19 @@ function RabbitMesh({
           <mesh position={[side * 0.095, 0.095, -0.065]} scale={[0.62, 0.88, 1.1]} castShadow>
             <sphereGeometry args={[0.075, 12, 10]} />
             <meshPhysicalMaterial
+              {...furTex}
               color={coatColor}
-              normalMap={furTex.normalMap}
-              normalScale={PET_FUR_NORMAL_SCALE}
-              roughness={0.86}
               sheen={0.36}
             />
           </mesh>
           <mesh position={[side * 0.09, 0.024, -0.015]} scale={[0.55, 0.36, 1.35]} castShadow>
             <sphereGeometry args={[0.056, 10, 8]} />
-            <meshPhysicalMaterial color="#f8f3e8" roughness={0.88} sheen={0.35} />
+            <meshPhysicalMaterial {...furTexSmall} color="#f8f3e8" sheen={0.35} />
           </mesh>
           {/* Petite front paws */}
           <mesh position={[side * 0.056, 0.038, 0.13]} scale={[0.72, 0.52, 1.05]} castShadow>
             <sphereGeometry args={[0.036, 10, 8]} />
-            <meshPhysicalMaterial color="#faf6ee" roughness={0.86} sheen={0.35} />
+            <meshPhysicalMaterial {...furTexSmall} color="#faf6ee" sheen={0.35} />
           </mesh>
         </group>
       ))}
@@ -1637,29 +1654,24 @@ function RabbitMesh({
         <mesh scale={[1.02, 0.94, 1.1]} castShadow>
           <sphereGeometry args={[0.114, 26, 20]} />
           <meshPhysicalMaterial
+            {...furTex}
             color={coatColor}
-            normalMap={furTex.normalMap}
-            normalScale={PET_FUR_NORMAL_SCALE}
-            roughnessMap={furTex.roughnessMap}
-            aoMap={furTex.aoMap}
-            aoMapIntensity={0.45}
-            roughness={0.86}
             sheen={0.42}
             sheenRoughness={0.78}
           />
         </mesh>
         <mesh position={[-0.044, -0.025, 0.068]} scale={[1.05, 0.85, 0.9]}>
           <sphereGeometry args={[0.048, 10, 8]} />
-          <meshPhysicalMaterial color="#faf6ee" roughness={0.88} sheen={0.35} />
+          <meshPhysicalMaterial {...furTexSmall} color="#faf6ee" sheen={0.35} />
         </mesh>
         <mesh position={[0.044, -0.025, 0.068]} scale={[1.05, 0.85, 0.9]}>
           <sphereGeometry args={[0.048, 10, 8]} />
-          <meshPhysicalMaterial color="#faf6ee" roughness={0.88} sheen={0.35} />
+          <meshPhysicalMaterial {...furTexSmall} color="#faf6ee" sheen={0.35} />
         </mesh>
         <PetEyes y={0.022} z={0.098} spacing={0.052} irisColor="#4d3228" seed={seed} pupilShape="horizontal" />
         <mesh position={[0, -0.006, 0.122]} scale={[1.15, 0.82, 0.8]}>
           <sphereGeometry args={[0.015, 10, 8]} />
-          <meshPhysicalMaterial color="#e69da6" roughness={0.35} clearcoat={0.35} />
+          <meshPhysicalMaterial {...innerEarTex} color="#e69da6" roughness={0.7} clearcoat={0.35} />
         </mesh>
 
         <AnimalWhiskers position={[0, -0.012, 0.105]} length={0.085} />
@@ -1672,10 +1684,8 @@ function RabbitMesh({
           castShadow
         >
           <meshPhysicalMaterial
+            {...furTexSmall}
             color={coatColor}
-            normalMap={furTex.normalMap}
-            normalScale={PET_FUR_NORMAL_SCALE}
-            roughness={0.85}
             sheen={0.36}
           />
         </mesh>
@@ -1685,7 +1695,7 @@ function RabbitMesh({
           rotation={[-0.1, 0.12, 0.12]}
           scale={[0.58, 0.82, 0.3]}
         >
-          <meshStandardMaterial color="#f0bcc2" roughness={0.78} />
+          <meshPhysicalMaterial {...innerEarTex} color="#f0bcc2" sheen={0.25} sheenColor="#ffd9de" />
         </mesh>
         <mesh
           ref={earRightRef}
@@ -1695,10 +1705,8 @@ function RabbitMesh({
           castShadow
         >
           <meshPhysicalMaterial
+            {...furTexSmall}
             color={coatColor}
-            normalMap={furTex.normalMap}
-            normalScale={PET_FUR_NORMAL_SCALE}
-            roughness={0.85}
             sheen={0.36}
           />
         </mesh>
@@ -1708,17 +1716,15 @@ function RabbitMesh({
           rotation={[-0.1, -0.12, -0.12]}
           scale={[0.58, 0.82, 0.3]}
         >
-          <meshStandardMaterial color="#f0bcc2" roughness={0.78} />
+          <meshPhysicalMaterial {...innerEarTex} color="#f0bcc2" sheen={0.25} sheenColor="#ffd9de" />
         </mesh>
       </group>
 
       {/* Fluffy pom-pom tail */}
       <mesh geometry={bank.rabbitTail} position={[0, 0.145, -0.185]} castShadow>
         <meshPhysicalMaterial
+          {...furTexSmall}
           color="#f1e8d8"
-          normalMap={furTex.normalMap}
-          normalScale={PET_FUR_NORMAL_SCALE}
-          roughness={0.92}
           sheen={0.45}
         />
       </mesh>
@@ -1739,7 +1745,11 @@ function CatMesh({
   seed?: number;
   legRefs?: React.RefObject<Array<THREE.Group | null>>;
 }) {
-  const furTex = useMemo(() => getProceduralTextureSet('fur', 2, 2), []);
+  const furTex = furSurfaceProps(0.72, 0.38);
+  const furTexSmall = furSurfaceProps(0.3, 0.2);
+  const innerEarTex = creatureSurfaceProps('skin', 2, 2);
+  const collarTex = creatureSurfaceProps('leather', 3, 1);
+  const metalTex = getProceduralTextureSet('metal', 1, 1);
   const bank = useMemo(() => getPetGeometryBank(), []);
 
   return (
@@ -1747,14 +1757,8 @@ function CatMesh({
       {/* Sinuous sculpted feline torso */}
       <mesh geometry={bank.catBody} position={[0, 0.165, 0]} castShadow>
         <meshPhysicalMaterial
+          {...furTex}
           color={coatColor}
-          map={furTex.map}
-          normalMap={furTex.normalMap}
-          normalScale={PET_FUR_NORMAL_SCALE}
-          roughnessMap={furTex.roughnessMap}
-          aoMap={furTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.76}
           sheen={0.4}
           sheenRoughness={0.72}
         />
@@ -1764,7 +1768,7 @@ function CatMesh({
       {/* Cream bib chest */}
       <mesh position={[0, 0.155, 0.125]} scale={[0.78, 0.85, 0.72]}>
         <sphereGeometry args={[0.09, 12, 10]} />
-        <meshPhysicalMaterial color="#f9ebd2" roughness={0.82} sheen={0.38} />
+        <meshPhysicalMaterial {...furTexSmall} color="#f9ebd2" sheen={0.38} />
       </mesh>
 
       {/* Four slender feline legs & rounded paws */}
@@ -1784,16 +1788,14 @@ function CatMesh({
           <mesh castShadow>
             <capsuleGeometry args={[0.029, 0.082, 8, 10]} />
             <meshPhysicalMaterial
+              {...furTexSmall}
               color={coatColor}
-              normalMap={furTex.normalMap}
-              normalScale={PET_FUR_NORMAL_SCALE}
-              roughness={0.78}
               sheen={0.34}
             />
           </mesh>
           <mesh position={[0, -0.056, 0.014]} scale={[0.92, 0.58, 1.25]} castShadow>
             <sphereGeometry args={[0.032, 10, 8]} />
-            <meshPhysicalMaterial color="#f9ebd2" roughness={0.82} sheen={0.35} />
+            <meshPhysicalMaterial {...furTexSmall} color="#f9ebd2" sheen={0.35} />
           </mesh>
         </group>
       ))}
@@ -1801,46 +1803,40 @@ function CatMesh({
       {/* Collar & tiny brass bell */}
       <mesh position={[0, 0.21, 0.128]} rotation={[Math.PI / 2.2, 0, 0]}>
         <torusGeometry args={[0.102, 0.015, 8, 18]} />
-        <meshStandardMaterial color="#b94d3b" roughness={0.46} />
+        <meshPhysicalMaterial {...collarTex} color="#b94d3b" clearcoat={0.18} />
       </mesh>
       <mesh position={[0, 0.175, 0.228]}>
         <sphereGeometry args={[0.018, 10, 8]} />
-        <meshStandardMaterial color="#e6ba55" roughness={0.24} metalness={0.82} />
+        <meshStandardMaterial color="#e6ba55" normalMap={metalTex.normalMap} normalScale={new THREE.Vector2(0.1, 0.1)} roughness={0.24} metalness={0.82} />
       </mesh>
 
       <group ref={headRef} position={[0, 0.295, 0.155]}>
         <mesh scale={[1.06, 0.94, 0.98]} castShadow>
           <sphereGeometry args={[0.108, 26, 20]} />
           <meshPhysicalMaterial
+            {...furTex}
             color={coatColor}
-            map={furTex.map}
-            normalMap={furTex.normalMap}
-            normalScale={PET_FUR_NORMAL_SCALE}
-            roughnessMap={furTex.roughnessMap}
-            aoMap={furTex.aoMap}
-            aoMapIntensity={0.45}
-            roughness={0.76}
             sheen={0.4}
           />
         </mesh>
         {/* Cream whisker pads */}
         <mesh position={[-0.028, -0.025, 0.088]} scale={[1.05, 0.85, 0.85]}>
           <sphereGeometry args={[0.034, 10, 8]} />
-          <meshPhysicalMaterial color="#faeed7" roughness={0.82} sheen={0.35} />
+          <meshPhysicalMaterial {...furTexSmall} color="#faeed7" sheen={0.35} />
         </mesh>
         <mesh position={[0.028, -0.025, 0.088]} scale={[1.05, 0.85, 0.85]}>
           <sphereGeometry args={[0.034, 10, 8]} />
-          <meshPhysicalMaterial color="#faeed7" roughness={0.82} sheen={0.35} />
+          <meshPhysicalMaterial {...furTexSmall} color="#faeed7" sheen={0.35} />
         </mesh>
         <PetEyes y={0.018} z={0.088} spacing={0.044} irisColor="#5c8a47" seed={seed} pupilShape="slit" radius={0.021} />
         <mesh position={[0, -0.01, 0.11]} scale={[1.1, 0.8, 0.7]}>
           <sphereGeometry args={[0.014, 10, 8]} />
-          <meshPhysicalMaterial color="#e09498" roughness={0.36} clearcoat={0.4} />
+          <meshPhysicalMaterial {...innerEarTex} color="#e09498" roughness={0.7} clearcoat={0.4} />
         </mesh>
         {[-0.03, 0, 0.03].map((x) => (
           <mesh key={x} position={[x, 0.082, 0.07]} rotation={[0.5, 0, x * 4]} scale={[0.35, 1, 0.3]}>
             <capsuleGeometry args={[0.008, 0.03, 4, 8]} />
-            <meshStandardMaterial color="#4a3826" roughness={0.85} transparent opacity={0.38} />
+            <meshPhysicalMaterial {...furTexSmall} color="#4a3826" transparent opacity={0.38} />
           </mesh>
         ))}
         <AnimalWhiskers position={[0, -0.018, 0.1]} length={0.11} />
@@ -1852,10 +1848,8 @@ function CatMesh({
           castShadow
         >
           <meshPhysicalMaterial
+            {...furTexSmall}
             color={coatColor}
-            normalMap={furTex.normalMap}
-            normalScale={PET_FUR_NORMAL_SCALE}
-            roughness={0.78}
             sheen={0.32}
           />
         </mesh>
@@ -1865,7 +1859,7 @@ function CatMesh({
           rotation={[0.08, -0.22, 0.26]}
           scale={[0.56, 0.65, 0.45]}
         >
-          <meshStandardMaterial color="#f2b6ba" roughness={0.75} />
+          <meshPhysicalMaterial {...innerEarTex} color="#f2b6ba" sheen={0.25} sheenColor="#ffd9de" />
         </mesh>
         <mesh
           geometry={bank.catEar}
@@ -1874,10 +1868,8 @@ function CatMesh({
           castShadow
         >
           <meshPhysicalMaterial
+            {...furTexSmall}
             color={coatColor}
-            normalMap={furTex.normalMap}
-            normalScale={PET_FUR_NORMAL_SCALE}
-            roughness={0.78}
             sheen={0.32}
           />
         </mesh>
@@ -1887,17 +1879,15 @@ function CatMesh({
           rotation={[0.08, 0.22, -0.26]}
           scale={[0.56, 0.65, 0.45]}
         >
-          <meshStandardMaterial color="#f2b6ba" roughness={0.75} />
+          <meshPhysicalMaterial {...innerEarTex} color="#f2b6ba" sheen={0.25} sheenColor="#ffd9de" />
         </mesh>
       </group>
 
       {/* Graceful sinuous S-curve tail */}
       <mesh ref={tailRef} geometry={bank.catTail} position={[0, 0.175, -0.175]} castShadow>
         <meshPhysicalMaterial
+          {...furTexSmall}
           color={coatColor}
-          normalMap={furTex.normalMap}
-          normalScale={PET_FUR_NORMAL_SCALE}
-          roughness={0.78}
           sheen={0.34}
         />
       </mesh>
@@ -1918,7 +1908,11 @@ function DogMesh({
   seed?: number;
   legRefs?: React.RefObject<Array<THREE.Group | null>>;
 }) {
-  const furTex = useMemo(() => getProceduralTextureSet('fur', 2, 2), []);
+  const furTex = furSurfaceProps(0.88, 0.44);
+  const furTexSmall = furSurfaceProps(0.3, 0.2);
+  const noseTex = creatureSurfaceProps('leather', 2, 1);
+  const collarTex = creatureSurfaceProps('leather', 3, 1);
+  const metalTex = getProceduralTextureSet('metal', 1, 1);
   const bank = useMemo(() => getPetGeometryBank(), []);
 
   return (
@@ -1926,14 +1920,8 @@ function DogMesh({
       {/* Contoured retriever body */}
       <mesh geometry={bank.dogBody} position={[0, 0.19, 0]} castShadow>
         <meshPhysicalMaterial
+          {...furTex}
           color={coatColor}
-          map={furTex.map}
-          normalMap={furTex.normalMap}
-          normalScale={PET_FUR_NORMAL_SCALE}
-          roughnessMap={furTex.roughnessMap}
-          aoMap={furTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.82}
           sheen={0.38}
           sheenRoughness={0.76}
         />
@@ -1956,16 +1944,14 @@ function DogMesh({
           <mesh castShadow>
             <capsuleGeometry args={[0.036, 0.09, 8, 10]} />
             <meshPhysicalMaterial
+              {...furTexSmall}
               color={coatColor}
-              normalMap={furTex.normalMap}
-              normalScale={PET_FUR_NORMAL_SCALE}
-              roughness={0.84}
               sheen={0.34}
             />
           </mesh>
           <mesh position={[0, -0.062, 0.016]} scale={[0.95, 0.6, 1.3]} castShadow>
             <sphereGeometry args={[0.038, 10, 8]} />
-            <meshPhysicalMaterial color="#f1d4ad" roughness={0.86} sheen={0.32} />
+            <meshPhysicalMaterial {...furTexSmall} color="#f1d4ad" sheen={0.32} />
           </mesh>
         </group>
       ))}
@@ -1974,25 +1960,19 @@ function DogMesh({
       {/* Green collar & gold tag */}
       <mesh position={[0, 0.245, 0.145]} rotation={[Math.PI / 2.2, 0, 0]}>
         <torusGeometry args={[0.128, 0.017, 8, 18]} />
-        <meshStandardMaterial color="#3c6d4d" roughness={0.48} />
+        <meshPhysicalMaterial {...collarTex} color="#3c6d4d" clearcoat={0.18} />
       </mesh>
       <mesh position={[0, 0.195, 0.262]}>
         <cylinderGeometry args={[0.017, 0.017, 0.008, 12]} />
-        <meshStandardMaterial color="#e4b756" roughness={0.26} metalness={0.84} />
+        <meshStandardMaterial color="#e4b756" normalMap={metalTex.normalMap} normalScale={new THREE.Vector2(0.1, 0.1)} roughness={0.26} metalness={0.84} />
       </mesh>
 
       <group ref={headRef} position={[0, 0.335, 0.17]}>
         <mesh scale={[1.02, 0.96, 1.04]} castShadow>
           <sphereGeometry args={[0.126, 26, 20]} />
           <meshPhysicalMaterial
+            {...furTex}
             color={coatColor}
-            map={furTex.map}
-            normalMap={furTex.normalMap}
-            normalScale={PET_FUR_NORMAL_SCALE}
-            roughnessMap={furTex.roughnessMap}
-            aoMap={furTex.aoMap}
-            aoMapIntensity={0.45}
-            roughness={0.82}
             sheen={0.38}
           />
         </mesh>
@@ -2000,10 +1980,8 @@ function DogMesh({
         <mesh position={[0, -0.032, 0.105]} scale={[1.02, 0.82, 1.15]} castShadow>
           <sphereGeometry args={[0.062, 12, 10]} />
           <meshPhysicalMaterial
+            {...furTex}
             color="#f5e2c4"
-            normalMap={furTex.normalMap}
-            normalScale={PET_FUR_NORMAL_SCALE}
-            roughness={0.85}
             sheen={0.32}
           />
         </mesh>
@@ -2011,7 +1989,7 @@ function DogMesh({
         {/* Moist black nose */}
         <mesh position={[0, -0.008, 0.165]} scale={[1.22, 0.86, 0.9]}>
           <sphereGeometry args={[0.021, 10, 8]} />
-          <meshPhysicalMaterial color="#231c18" roughness={0.18} clearcoat={0.75} />
+          <meshPhysicalMaterial {...noseTex} color="#231c18" roughness={0.45} clearcoat={0.75} />
         </mesh>
         <AnimalWhiskers position={[0, -0.03, 0.14]} length={0.07} color="#d8c9ae" />
         {/* Sculpted rounded drooping retriever ears */}
@@ -2022,10 +2000,8 @@ function DogMesh({
           castShadow
         >
           <meshPhysicalMaterial
+            {...furTexSmall}
             color={coatColor}
-            normalMap={furTex.normalMap}
-            normalScale={PET_FUR_NORMAL_SCALE}
-            roughness={0.85}
             sheen={0.34}
           />
         </mesh>
@@ -2036,10 +2012,8 @@ function DogMesh({
           castShadow
         >
           <meshPhysicalMaterial
+            {...furTexSmall}
             color={coatColor}
-            normalMap={furTex.normalMap}
-            normalScale={PET_FUR_NORMAL_SCALE}
-            roughness={0.85}
             sheen={0.34}
           />
         </mesh>
@@ -2048,10 +2022,8 @@ function DogMesh({
       {/* Curved wagging tail */}
       <mesh ref={tailRef} geometry={bank.dogTail} position={[0, 0.22, -0.21]} castShadow>
         <meshPhysicalMaterial
+          {...furTexSmall}
           color={coatColor}
-          normalMap={furTex.normalMap}
-          normalScale={PET_FUR_NORMAL_SCALE}
-          roughness={0.82}
           sheen={0.34}
         />
       </mesh>
@@ -2068,7 +2040,10 @@ function HedgehogMesh({
   coatColor?: string;
   seed?: number;
 }) {
-  const furTex = useMemo(() => getProceduralTextureSet('fur', 2, 2), []);
+  // Mantel: gebänderte Stacheltextur statt generischem Fell.
+  const furTex = creatureSurfaceProps('quill', 5, 4);
+  const furTexSmall = furSurfaceProps(0.42, 0.26);
+  const noseTex = creatureSurfaceProps('leather', 2, 1);
   const bank = useMemo(() => getPetGeometryBank(), []);
 
   return (
@@ -2076,21 +2051,15 @@ function HedgehogMesh({
       {/* Bristled organic quill mantle */}
       <mesh geometry={bank.hedgehogMantle} position={[0, 0.12, -0.025]} castShadow>
         <meshStandardMaterial
+          {...furTex}
           color={coatColor}
-          map={furTex.map}
-          normalMap={furTex.normalMap}
-          normalScale={PET_SPIKE_NORMAL_SCALE}
-          roughnessMap={furTex.roughnessMap}
-          aoMap={furTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.94}
         />
       </mesh>
       <AnimalCoatFlakes radii={[0.15, 0.13, 0.175]} position={[0, 0.125, -0.025]} color={coatColor} seed={seed} flakeLength={0.045} kind="quill" topOnly={-0.05} />
       {/* Cream underbelly & 4 tiny paws */}
       <mesh position={[0, 0.055, -0.01]} scale={[0.92, 0.45, 1.08]}>
         <sphereGeometry args={[0.115, 12, 10]} />
-        <meshPhysicalMaterial color="#e5cfaf" roughness={0.86} sheen={0.32} />
+        <meshPhysicalMaterial {...furTexSmall} color="#e5cfaf" sheen={0.32} />
       </mesh>
       {[
         [-0.068, 0.022, 0.07],
@@ -2100,32 +2069,30 @@ function HedgehogMesh({
       ].map(([x, y, z], idx) => (
         <mesh key={idx} position={[x, y, z]} scale={[0.85, 0.6, 1.2]} castShadow>
           <sphereGeometry args={[0.026, 8, 8]} />
-          <meshStandardMaterial color="#cbb08d" roughness={0.88} />
+          <meshPhysicalMaterial {...furTexSmall} color="#cbb08d" sheen={0.3} />
         </mesh>
       ))}
       <group ref={headRef} position={[0, 0.105, 0.105]}>
         <mesh geometry={bank.hedgehogHead} castShadow>
           <meshPhysicalMaterial
+            {...furTex}
             color="#dbc09c"
-            normalMap={furTex.normalMap}
-            normalScale={PET_FUR_NORMAL_SCALE}
-            roughness={0.82}
             sheen={0.32}
           />
         </mesh>
         {/* Tiny rounded ears */}
         <mesh position={[-0.068, 0.052, -0.018]} scale={[0.75, 1.0, 0.45]}>
           <sphereGeometry args={[0.024, 8, 8]} />
-          <meshStandardMaterial color="#c9a882" roughness={0.84} />
+          <meshPhysicalMaterial {...furTexSmall} color="#c9a882" sheen={0.3} />
         </mesh>
         <mesh position={[0.068, 0.052, -0.018]} scale={[0.75, 1.0, 0.45]}>
           <sphereGeometry args={[0.024, 8, 8]} />
-          <meshStandardMaterial color="#c9a882" roughness={0.84} />
+          <meshPhysicalMaterial {...furTexSmall} color="#c9a882" sheen={0.3} />
         </mesh>
         <PetEyes y={0.026} z={0.058} spacing={0.04} irisColor="#231814" seed={seed} radius={0.016} />
         <mesh position={[0, -0.008, 0.108]}>
           <sphereGeometry args={[0.017, 10, 8]} />
-          <meshPhysicalMaterial color="#231b17" roughness={0.2} clearcoat={0.65} />
+          <meshPhysicalMaterial {...noseTex} color="#231b17" roughness={0.5} clearcoat={0.65} />
         </mesh>
       </group>
     </group>
@@ -2149,7 +2116,10 @@ function DuckMesh({
   seed?: number;
   legRefs?: React.RefObject<Array<THREE.Group | null>>;
 }) {
-  const furTex = useMemo(() => getProceduralTextureSet('fur', 2, 2), []);
+  // Ente: überlappende Deckfedern statt Felltextur (Paket E).
+  const furTex = creatureSurfaceProps('feather', 8, 4);
+  const furTexSmall = creatureSurfaceProps('feather', 1, 1);
+  const keratinTex = creatureSurfaceProps('keratin', 2, 1);
   const bank = useMemo(() => getPetGeometryBank(), []);
 
   return (
@@ -2157,13 +2127,8 @@ function DuckMesh({
       {/* Sculpted teardrop waterfowl body */}
       <mesh geometry={bank.duckBody} position={[0, 0.145, 0]} castShadow>
         <meshPhysicalMaterial
+          {...furTex}
           color={bodyColor}
-          normalMap={furTex.normalMap}
-          normalScale={PET_FUR_NORMAL_SCALE}
-          roughnessMap={furTex.roughnessMap}
-          aoMap={furTex.aoMap}
-          aoMapIntensity={0.45}
-          roughness={0.72}
           sheen={0.36}
         />
       </mesh>
@@ -2179,11 +2144,11 @@ function DuckMesh({
         >
           <mesh position={[0, 0.036, 0]}>
             <cylinderGeometry args={[0.012, 0.01, 0.065, 8]} />
-            <meshStandardMaterial color="#e07d2b" roughness={0.55} />
+            <meshPhysicalMaterial {...keratinTex} color="#e07d2b" clearcoat={0.15} />
           </mesh>
           <mesh position={[0, 0.006, 0.024]} scale={[1.1, 0.25, 1.35]}>
             <cylinderGeometry args={[0.022, 0.032, 0.025, 6]} />
-            <meshStandardMaterial color="#e07d2b" roughness={0.55} />
+            <meshPhysicalMaterial {...keratinTex} color="#e07d2b" clearcoat={0.15} />
           </mesh>
         </group>
       ))}
@@ -2196,10 +2161,8 @@ function DuckMesh({
         castShadow
       >
         <meshPhysicalMaterial
+          {...furTexSmall}
           color={bodyColor}
-          normalMap={furTex.normalMap}
-          normalScale={PET_FUR_NORMAL_SCALE}
-          roughness={0.74}
           sheen={0.32}
         />
       </mesh>
@@ -2211,10 +2174,8 @@ function DuckMesh({
         castShadow
       >
         <meshPhysicalMaterial
+          {...furTexSmall}
           color={bodyColor}
-          normalMap={furTex.normalMap}
-          normalScale={PET_FUR_NORMAL_SCALE}
-          roughness={0.74}
           sheen={0.32}
         />
       </mesh>
@@ -2222,16 +2183,14 @@ function DuckMesh({
         {/* White neck collar ring */}
         <mesh position={[0, -0.065, -0.015]} rotation={[0.15, 0, 0]}>
           <torusGeometry args={[0.058, 0.014, 8, 16]} />
-          <meshPhysicalMaterial color="#faf6eb" roughness={0.75} sheen={0.35} />
+          <meshPhysicalMaterial {...furTexSmall} color="#faf6eb" sheen={0.35} />
         </mesh>
         {/* Neck column */}
         <mesh position={[0, -0.038, -0.012]}>
           <capsuleGeometry args={[0.048, 0.055, 8, 12]} />
           <meshPhysicalMaterial
+            {...creatureSurfaceProps('feather', 3, 2)}
             color={headColor}
-            normalMap={furTex.normalMap}
-            normalScale={PET_FUR_NORMAL_SCALE}
-            roughness={0.58}
             sheen={0.35}
             iridescence={0.32}
           />
@@ -2240,10 +2199,8 @@ function DuckMesh({
         <mesh scale={[0.96, 0.94, 1.06]} castShadow>
           <sphereGeometry args={[0.086, 24, 18]} />
           <meshPhysicalMaterial
+            {...creatureSurfaceProps('feather', 5, 3)}
             color={headColor}
-            normalMap={furTex.normalMap}
-            normalScale={PET_FUR_NORMAL_SCALE}
-            roughness={0.56}
             sheen={0.36}
             iridescence={0.36}
           />
@@ -2251,12 +2208,12 @@ function DuckMesh({
         <PetEyes y={0.02} z={0.068} spacing={0.04} irisColor="#3d2c1c" seed={seed} radius={0.017} />
         {/* Sculpted smooth curved duck bill */}
         <mesh geometry={bank.duckBill} position={[0, -0.014, 0.068]} castShadow>
-          <meshPhysicalMaterial color="#e89432" roughness={0.38} clearcoat={0.32} />
+          <meshPhysicalMaterial {...keratinTex} color="#e89432" roughness={0.8} clearcoat={0.32} />
         </mesh>
         {[-0.014, 0.014].map((x) => (
           <mesh key={x} position={[x, 0.002, 0.1]} scale={[1, 0.6, 1.4]}>
             <sphereGeometry args={[0.004, 8, 6]} />
-            <meshStandardMaterial color="#8a5518" roughness={0.6} />
+            <meshPhysicalMaterial {...keratinTex} color="#8a5518" />
           </mesh>
         ))}
       </group>
