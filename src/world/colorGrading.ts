@@ -15,28 +15,39 @@ import type {
  * - `warmth`: -1 (kühl) bis +1 (warm); der Shader skaliert das auf
  *   wenige Prozent Kanalverstärkung herunter.
  * - `contrast`: 1 = unverändert.
+ * - `contrastPivot`: Drehpunkt der Kontrastkurve im Display-Raum.
+ *   Nachts unter 0,5, damit der Kontrast die Schatten nicht
+ *   zerdrückt und Materialdetails im Dunkeln lesbar bleiben
+ *   (Paket B: Nacht stimmungsvoll statt grauer Matsch).
+ *
+ * Paket B hat außerdem die Entsättigung durch Wetter und Nacht
+ * zurückgenommen: Sie lag zusätzlich auf dem hellgrauen Fog und
+ * hat den Schleier verstärkt, statt nur die Stimmung zu kühlen.
  */
 export interface ColorGradeParams {
   vignetteStrength: number;
   saturation: number;
   warmth: number;
   contrast: number;
+  contrastPivot: number;
 }
 
 const TIME_OF_DAY_BASE: Record<EffectiveTimeOfDay, ColorGradeParams> = {
   // Frisches Morgenlicht: leicht warm, offene Ränder.
   morning: {
     vignetteStrength: 0.16,
-    saturation: 1.03,
+    saturation: 1.05,
     warmth: 0.35,
-    contrast: 1.01,
+    contrast: 1.02,
+    contrastPivot: 0.48,
   },
   // Tag bleibt fast neutral – Referenz, an der sich alles misst.
   day: {
     vignetteStrength: 0.12,
-    saturation: 1.02,
+    saturation: 1.05,
     warmth: 0.08,
-    contrast: 1.0,
+    contrast: 1.02,
+    contrastPivot: 0.5,
   },
   // Abendlicht darf am wärmsten und sattesten sein, aber nicht kippen.
   golden: {
@@ -44,17 +55,21 @@ const TIME_OF_DAY_BASE: Record<EffectiveTimeOfDay, ColorGradeParams> = {
     // Sättigung/Kontrast bewusst unter den früheren 1,06/1,02:
     // Das Grading läuft nach dem Tonemapping, höhere Werte drücken
     // helle Flächen (weiße Wände/Federn im Abendlicht) ins Clipping.
-    saturation: 1.04,
+    saturation: 1.05,
     warmth: 0.65,
-    contrast: 1.01,
+    contrast: 1.02,
+    contrastPivot: 0.48,
   },
-  // Nacht: kühl, etwas entsättigt, stärkere Vignette für den Fokus
-  // auf Laternen/Glühwürmchen in der Bildmitte.
+  // Nacht: kühl, aber fast unentsättigt (vorher 0,94 – zusammen
+  // mit dem hellen Fog wurde daraus grauer Matsch), mehr Kontrast
+  // bei tiefem Pivot, stärkere Vignette für den Fokus auf
+  // Laternen/Glühwürmchen in der Bildmitte.
   night: {
     vignetteStrength: 0.26,
-    saturation: 0.94,
+    saturation: 0.98,
     warmth: -0.3,
-    contrast: 1.02,
+    contrast: 1.04,
+    contrastPivot: 0.34,
   },
 };
 
@@ -63,48 +78,55 @@ const TIME_OF_DAY_BASE: Record<EffectiveTimeOfDay, ColorGradeParams> = {
  * kühlen und entsättigen zunehmend, Nebel nimmt zusätzlich Kontrast.
  */
 const WEATHER_DELTA: Record<EffectiveWeatherMode, ColorGradeParams> = {
-  clear: { vignetteStrength: 0, saturation: 0, warmth: 0, contrast: 0 },
+  clear: { vignetteStrength: 0, saturation: 0, warmth: 0, contrast: 0, contrastPivot: 0 },
   cloudy: {
     vignetteStrength: 0.02,
-    saturation: -0.05,
+    saturation: -0.03,
     warmth: -0.12,
     contrast: -0.01,
+    contrastPivot: 0,
   },
   foggy: {
     vignetteStrength: 0.05,
-    saturation: -0.09,
+    saturation: -0.05,
     warmth: -0.18,
-    contrast: -0.03,
+    contrast: -0.015,
+    contrastPivot: 0,
   },
   snow: {
     vignetteStrength: 0.04,
-    saturation: -0.07,
+    saturation: -0.04,
     warmth: -0.22,
     contrast: -0.02,
+    contrastPivot: 0,
   },
   'light-rain': {
     vignetteStrength: 0.03,
-    saturation: -0.06,
+    saturation: -0.04,
     warmth: -0.15,
     contrast: -0.01,
+    contrastPivot: 0,
   },
   rain: {
     vignetteStrength: 0.04,
-    saturation: -0.09,
+    saturation: -0.06,
     warmth: -0.22,
     contrast: 0,
+    contrastPivot: 0,
   },
   'heavy-rain': {
     vignetteStrength: 0.06,
-    saturation: -0.12,
+    saturation: -0.08,
     warmth: -0.28,
     contrast: 0.01,
+    contrastPivot: 0,
   },
   thunderstorm: {
     vignetteStrength: 0.09,
-    saturation: -0.14,
+    saturation: -0.09,
     warmth: -0.35,
     contrast: 0.03,
+    contrastPivot: 0,
   },
 };
 
@@ -117,15 +139,15 @@ const WEATHER_DELTA: Record<EffectiveWeatherMode, ColorGradeParams> = {
  * die Klemmen unten Weißflächen weiterhin schützen.
  */
 const AREA_DELTA: Record<AreaId, ColorGradeParams> = {
-  'first-meadow': { vignetteStrength: 0, saturation: 0, warmth: 0, contrast: 0 },
-  'memory-forest': { vignetteStrength: 0.05, saturation: 0.01, warmth: -0.12, contrast: 0.01 },
-  'evening-field': { vignetteStrength: 0.01, saturation: 0.02, warmth: 0.18, contrast: 0 },
-  treehouse: { vignetteStrength: 0.03, saturation: 0.02, warmth: 0.08, contrast: 0 },
-  'star-garden': { vignetteStrength: 0.06, saturation: 0.01, warmth: -0.2, contrast: 0.01 },
-  greenhouse: { vignetteStrength: 0.04, saturation: 0.03, warmth: 0.06, contrast: -0.01 },
-  'secret-grove': { vignetteStrength: 0.04, saturation: 0.02, warmth: -0.08, contrast: 0 },
-  'sunlit-glade': { vignetteStrength: -0.02, saturation: 0.02, warmth: 0.1, contrast: 0 },
-  'whispering-brook': { vignetteStrength: 0.04, saturation: 0.01, warmth: -0.14, contrast: 0.01 },
+  'first-meadow': { vignetteStrength: 0, saturation: 0, warmth: 0, contrast: 0, contrastPivot: 0 },
+  'memory-forest': { vignetteStrength: 0.05, saturation: 0.01, warmth: -0.12, contrast: 0.01, contrastPivot: 0 },
+  'evening-field': { vignetteStrength: 0.01, saturation: 0.02, warmth: 0.18, contrast: 0, contrastPivot: 0 },
+  treehouse: { vignetteStrength: 0.03, saturation: 0.02, warmth: 0.08, contrast: 0, contrastPivot: 0 },
+  'star-garden': { vignetteStrength: 0.06, saturation: 0.01, warmth: -0.2, contrast: 0.01, contrastPivot: 0 },
+  greenhouse: { vignetteStrength: 0.04, saturation: 0.03, warmth: 0.06, contrast: -0.01, contrastPivot: 0 },
+  'secret-grove': { vignetteStrength: 0.04, saturation: 0.02, warmth: -0.08, contrast: 0, contrastPivot: 0 },
+  'sunlit-glade': { vignetteStrength: -0.02, saturation: 0.02, warmth: 0.1, contrast: 0, contrastPivot: 0 },
+  'whispering-brook': { vignetteStrength: 0.04, saturation: 0.01, warmth: -0.14, contrast: 0.01, contrastPivot: 0 },
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -152,6 +174,7 @@ export function getColorGradeParams(
       saturation: 1,
       warmth: 0,
       contrast: 1,
+      contrastPivot: 0.5,
     },
     areaId,
   );
@@ -181,7 +204,12 @@ export function getColorGradeParamsInto(
   out.contrast = clamp(
     base.contrast + delta.contrast + (area?.contrast ?? 0),
     0.95,
-    1.04,
+    1.05,
+  );
+  out.contrastPivot = clamp(
+    base.contrastPivot + delta.contrastPivot + (area?.contrastPivot ?? 0),
+    0.3,
+    0.55,
   );
   return out;
 }
@@ -202,6 +230,7 @@ export function lerpColorGradeParams(
     saturation: 1,
     warmth: 0,
     contrast: 1,
+    contrastPivot: 0.5,
   });
 }
 
@@ -222,5 +251,7 @@ export function lerpColorGradeParamsInto(
   out.saturation = from.saturation + (to.saturation - from.saturation) * k;
   out.warmth = from.warmth + (to.warmth - from.warmth) * k;
   out.contrast = from.contrast + (to.contrast - from.contrast) * k;
+  out.contrastPivot =
+    from.contrastPivot + (to.contrastPivot - from.contrastPivot) * k;
   return out;
 }

@@ -42,7 +42,12 @@ export function getGraphicsCapabilities(): GraphicsCapabilities {
   cachedCapabilities = {
     isSoftwareGl,
     isMobile,
-    maxDpr: isSoftwareGl ? 1 : isMobile ? 1.35 : 1.75,
+    // Mobil 1,5 statt 1,35: Der Composer skaliert die Render-
+    // Auflösung zusätzlich mit postResolutionScale (0,85), die
+    // effektive Auflösung bleibt damit wie bisher (~1,28), aber
+    // die adaptive DPR-Leiter hat mehr Spielraum nach oben, wenn
+    // das Gerät die Frames hält. Abgesenkt wird weiterhin adaptiv.
+    maxDpr: isSoftwareGl ? 1 : isMobile ? 1.5 : 1.75,
     shadowMapSize: isSoftwareGl ? 512 : isMobile ? 1024 : 2048,
     shadowsEnabled: !isSoftwareGl,
     antialias: !isSoftwareGl,
@@ -63,6 +68,18 @@ export type GraphicsQualityTier = 'low' | 'medium' | 'high';
  * `high` echte Mehrqualität bekommt (weichere Schattenkanten über
  * größeren Radius bei gleicher Map-Größe, mehr Vegetation, MSAA im
  * Composer, volles Sky-Detail).
+ *
+ * Antialiasing (Paket B): Vorher hatte nur `high` MSAA (4 Samples);
+ * `medium` (Android, hohe Qualität) renderte mit `samples: 0` und
+ * ohne SMAA/FXAA in das Composer-Target – Canvas-AA wirkt dort
+ * nicht, also gab es auf dem Handy gar keine Kantenglättung
+ * (Treppchen an Hut/Rock/Haaren). Jetzt: `high` MSAA 4 + SMAA
+ * (SMAA fängt Alpha-/Shader-Kanten, die MSAA nicht sieht),
+ * `medium` MSAA 2 (auf Tile-GPUs günstiger als drei SMAA-Pässe),
+ * `low` MSAA 2 für den AA-only-Composer beim Umschalten auf
+ * „Sparsam" in derselben Sitzung. Wo die GPU weniger Samples
+ * kann als das Profil verlangt, springt SMAA als Fallback ein
+ * (siehe {@link resolvePostAntialias}).
  */
 export interface GraphicsQualityProfile {
   tier: GraphicsQualityTier;
@@ -86,9 +103,23 @@ export interface GraphicsQualityProfile {
   vegetationDensityScale: number;
   /** Halme pro instanziertem Grasbüschel (Geometrie-Detail). */
   grassBladesPerCluster: number;
+  /**
+   * Anisotropie der prozeduralen Texturen (Paket C: 16/8/4).
+   * Muss mit resolveProceduralTextureAnisotropy übereinstimmen;
+   * die Textur-Module lesen derzeit nur die Capabilities, nicht
+   * die Nutzereinstellung `highQuality` — wer das Profil zentral
+   * verdrahtet (Pipeline-Paket), sollte diesen Wert durchreichen,
+   * statt ihn an den Texturen vorbei zu ändern (sonst entstehen
+   * durch abweichende Sampling-Parameter doppelte GPU-Uploads).
+   */
   textureAnisotropy: number;
   /** MSAA-Samples des Post-Processing-Render-Targets. */
   postSamples: number;
+  /**
+   * SMAA-Pass zusätzlich zum MSAA (nur `high`). Als Fallback bei
+   * zu wenigen GPU-Samples wird SMAA unabhängig davon aktiviert.
+   */
+  postSmaa: boolean;
   /** Auflösungsskalierung des Composers (1 = volle Auflösung). */
   postResolutionScale: number;
   /** 0 = reduzierte Wolken-/Sternendetails im Sky-Shader, 1 = voll. */
@@ -113,8 +144,12 @@ export function resolveGraphicsQualityProfile(
       vegetationDensityScale: 0.5,
       grassBladesPerCluster: 5,
       textureAnisotropy: 4,
-      postSamples: 0,
-      postResolutionScale: 0.72,
+      // Nur für den AA-only-Composer (Umschalten auf „Sparsam"
+      // nach Start mit Bloom, GardenCanvas): MSAA 2 bei voller
+      // Auflösung (DPR ist dort ohnehin 1), kein Bloom/Grading.
+      postSamples: 2,
+      postSmaa: false,
+      postResolutionScale: 1,
       skyDetail: 0,
     };
   }
@@ -130,9 +165,17 @@ export function resolveGraphicsQualityProfile(
       contactShadowOpacity: 0.34,
       vegetationDensityScale: 0.55,
       grassBladesPerCluster: 5,
-      textureAnisotropy: 4,
-      postSamples: 0,
-      postResolutionScale: 0.72,
+      textureAnisotropy: 8,
+      // MSAA 2 statt gar kein AA. Die Skalierung 0,85 wird jetzt
+      // wirklich angewendet (vorher wurde sie vom Composer durch
+      // setSize/setPixelRatio überschrieben, s. PostProcessing-
+      // Effects) und ist mit der angehobenen DPR-Obergrenze 1,5
+      // verrechnet: effektive Renderauflösung ~1,28 wie bisher,
+      // Kantenglättung kommt obendrauf, die adaptive Leiter
+      // senkt bei Bedarf weiter ab.
+      postSamples: 2,
+      postSmaa: false,
+      postResolutionScale: 0.85,
       skyDetail: 0,
     };
   }
@@ -148,9 +191,71 @@ export function resolveGraphicsQualityProfile(
     contactShadowOpacity: 0.27,
     vegetationDensityScale: 1,
     grassBladesPerCluster: 7,
-    textureAnisotropy: 8,
+    textureAnisotropy: 16,
     postSamples: 4,
+    postSmaa: true,
     postResolutionScale: 1,
     skyDetail: 1,
   };
+}
+
+export interface PostAntialiasPlan {
+  /** Tatsächlich zu nutzende MSAA-Samples des Composer-Targets. */
+  msaaSamples: number;
+  /** SMAA-Pass aktiv (Profilwunsch oder Fallback). */
+  smaa: boolean;
+}
+
+/**
+ * Antialiasing-Plan aus Qualitätsprofil und GPU-Fähigkeit
+ * (`MAX_SAMPLES` des WebGL2-Kontexts). Reine Funktion für Tests.
+ *
+ * - MSAA wird auf das GPU-Maximum geklemmt (nie darüber – ein
+ *   Renderbuffer mit zu vielen Samples wäre unvollständig und
+ *   würde gar nichts rendern).
+ * - Reicht das Maximum nicht für mindestens 2 Samples, übernimmt
+ *   SMAA die Kantenglättung, statt aliasiert zu rendern.
+ * - `high` bekommt SMAA zusätzlich zum MSAA (Alpha-Kanten von
+ *   Haar/Stroh/Foliage und Specular-Aliasing sieht MSAA nicht).
+ * - Ungültige `maxSamples` (NaN, negativ) gelten als 0 → SMAA.
+ */
+export function resolvePostAntialias(
+  profile: Pick<GraphicsQualityProfile, 'postSamples' | 'postSmaa'>,
+  maxSamples: number,
+): PostAntialiasPlan {
+  const cap =
+    Number.isFinite(maxSamples) && maxSamples > 0
+      ? Math.floor(maxSamples)
+      : 0;
+  const wanted =
+    Number.isFinite(profile.postSamples) && profile.postSamples > 0
+      ? Math.floor(profile.postSamples)
+      : 0;
+  const msaaSamples = Math.min(wanted, cap);
+  return {
+    msaaSamples,
+    smaa: profile.postSmaa || (wanted >= 2 && msaaSamples < 2),
+  };
+}
+
+/**
+ * Effektive PixelRatio des EffectComposers: adaptive DPR, gedeckelt
+ * je Plattform (Mobil 1,5 / Desktop 1,75), mal der
+ * Auflösungsskalierung des Qualitätsprofils. Vorher wurde
+ * `postResolutionScale` nur in die Startgröße des Render-Targets
+ * gerechnet und danach von `composer.setSize()` überschrieben –
+ * die Skalierung war wirkungslos. Reine Funktion für Tests.
+ */
+export function resolveComposerPixelRatio(
+  viewportDpr: number,
+  isMobile: boolean,
+  resolutionScale: number,
+): number {
+  const dpr =
+    Number.isFinite(viewportDpr) && viewportDpr > 0 ? viewportDpr : 1;
+  const scale =
+    Number.isFinite(resolutionScale) && resolutionScale > 0
+      ? resolutionScale
+      : 1;
+  return Math.min(dpr, isMobile ? 1.5 : 1.75) * scale;
 }

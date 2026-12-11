@@ -35,6 +35,7 @@ import {
 import { FallenLogsLayer, PavilionProp } from './props/QualityProps';
 import { CrystalMaterial, PropMaterial } from './props/PropMaterials';
 import { rockKindForArea } from './rockGeometries';
+import { groundHash2 } from './groundScatter';
 import { RockInstances } from './props/RockInstances';
 import {
   getMonumentColliders,
@@ -341,8 +342,8 @@ function getOuterWorldPlacements(areaId: AreaId): OuterWorldPlacements {
       z,
       scale: 0.95 + rand() * 0.72,
       rotY: rand() * Math.PI * 2,
-      color: palette.canopyColors[trees.length % palette.canopyColors.length],
-      secondaryColor: trees.length % 3 === 0 ? palette.trunkB : palette.trunkA,
+      color: palette.canopyColors[Math.floor(groundHash2(x, z, 0x11b7) * palette.canopyColors.length)],
+      secondaryColor: groundHash2(x, z, 0x23c9) < 0.34 ? palette.trunkB : palette.trunkA,
     });
   }
 
@@ -368,7 +369,7 @@ function getOuterWorldPlacements(areaId: AreaId): OuterWorldPlacements {
       z,
       scale: 0.88 + rand() * 0.65,
       rotY: rand() * Math.PI * 2,
-      color: palette.shrubColors[shrubs.length % palette.shrubColors.length],
+      color: palette.shrubColors[Math.floor(groundHash2(x, z, 0x35d1) * palette.shrubColors.length)],
     });
   }
 
@@ -379,10 +380,11 @@ function getOuterWorldPlacements(areaId: AreaId): OuterWorldPlacements {
     const r = (areaId === 'greenhouse' ? 11.5 : 22.0) + rand() * 24.0;
     const cx = Math.cos(ang) * r;
     const cz = Math.sin(ang) * r;
-    const col = palette.flowerColors[c % palette.flowerColors.length];
-    for (let k = 0; k < 4 && flowers.length < palette.flowerCount; k++) {
-      const x = cx + (rand() - 0.5) * 1.4;
-      const z = cz + (rand() - 0.5) * 1.4;
+    const col = palette.flowerColors[Math.floor(groundHash2(cx, cz, 0x47e3) * palette.flowerColors.length)];
+    const clusterSize = 2 + Math.floor(rand() * 5);
+    for (let k = 0; k < clusterSize && flowers.length < palette.flowerCount; k++) {
+      const x = cx + (rand() + rand() - 1) * 0.85;
+      const z = cz + (rand() + rand() - 1) * 0.85;
       if (isNearStream(areaId, x, z) || isNearGreenhouseDoorPath(areaId, x, z)) continue;
       flowers.push({
         x,
@@ -414,7 +416,7 @@ function getOuterWorldPlacements(areaId: AreaId): OuterWorldPlacements {
       z,
       scale: 0.85 + rand() * 1.25,
       rotY: rand() * Math.PI * 2,
-      color: palette.stoneColors[i % palette.stoneColors.length],
+      color: palette.stoneColors[Math.floor(groundHash2(x, z, 0x59f5) * palette.stoneColors.length)],
     });
   }
 
@@ -431,7 +433,7 @@ function getOuterWorldPlacements(areaId: AreaId): OuterWorldPlacements {
       z,
       scale: 0.85 + rand() * 0.72,
       rotY: rand() * Math.PI * 2,
-      color: palette.shrubColors[i % palette.shrubColors.length],
+      color: palette.shrubColors[Math.floor(groundHash2(x, z, 0x6b07) * palette.shrubColors.length)],
     });
   }
 
@@ -443,19 +445,24 @@ function getOuterWorldPlacements(areaId: AreaId): OuterWorldPlacements {
       : [0.65, 2.3, 4.1, 5.4];
   for (const dir of trailDirs) {
     const startR = areaId === 'greenhouse' ? 8.8 : 22.0;
+    let dist = startR;
     for (let s = 0; s < 10; s++) {
-      const dist = startR + s * 1.75;
-      const curve = Math.sin(s * 0.55 + dir) * 0.14;
-      const x = Math.cos(dir + curve) * dist;
-      const z = Math.sin(dir + curve) * dist;
+      dist += 1.25 + rand() * 1.05;
+      const curve = Math.sin(s * 0.55 + dir) * 0.14 + (rand() - 0.5) * 0.05;
+      const lateral = (rand() - 0.5) * 0.55;
+      const x = Math.cos(dir + curve) * dist - Math.sin(dir) * lateral;
+      const z = Math.sin(dir + curve) * dist + Math.cos(dir) * lateral;
       if (isNearStream(areaId, x, z)) continue;
       trailStones.push({
         x,
         y: getAreaHeight(areaId, x, z) + 0.015,
         z,
-        scale: 0.85 + (s % 2) * 0.2,
-        rotY: dir + s * 0.5,
-        color: palette.stoneColors[s % palette.stoneColors.length],
+        scale: 0.78 + rand() * 0.42,
+        rotY: dir + rand() * Math.PI,
+        color:
+          palette.stoneColors[
+            Math.floor(groundHash2(x, z, 0x7d19) * palette.stoneColors.length)
+          ],
       });
     }
   }

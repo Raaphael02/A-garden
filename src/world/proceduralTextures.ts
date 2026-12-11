@@ -34,6 +34,31 @@ import { getGraphicsCapabilities } from '../core/graphics';
  *    mit Desktop-/Mobil-Auflösung je Einsatzzweck und empfohlener
  *    Kachelgröße in Weltmetern (tileMeters) für korrekte Maßstäbe.
  *
+ * Schärfe-Pass (Renderfix Paket C): Raphael meldete trotz PR #12
+ * verwaschene/flache Texturen. Gemessene Ursachen und Korrekturen:
+ * 7. Texeldichte zu niedrig: Boden-Kinds 512 px auf 4–5,5 m Kachel
+ *    = 93–128 px/m (Mobil 47–64), Putz 256 px/2 m, Gebäude- und
+ *    Kreaturen-Texturen noch kleiner (siehe dort). Jetzt Boden
+ *    1024/512, Nahbereich 768/384, Rest 512/256, kleinere
+ *    Boden-Kacheln (3,2–3,8 m) und Anisotropie 16/8/4 statt 8/4/4
+ *    (Boden/Pfad/Dach werden im flachen Winkel gesehen; Three klemmt
+ *    auf die Geräte-Capability). Filterung war NICHT die Ursache:
+ *    Three-Defaults sind LinearMipmapLinear/Linear mit Mipmaps –
+ *    sie werden jetzt explizit gesetzt (applyTextureSampling),
+ *    damit Klone mit identischen Sampling-Parametern weiterhin
+ *    denselben GPU-Upload teilen (Three dedupliziert über
+ *    Source + Sampling-Parameter; Repeat zählt nicht dazu).
+ * 8. Albedo/AO zu flach: Boden-Albedo-Streuung (Std) nur 0,03–0,05,
+ *    AO-Mittel 0,88–0,96, danach noch aoMapIntensity 0,3–0,65 im
+ *    Material. Jetzt breitere Shade-Formeln, stärkere Makro-/
+ *    Detail-/Korn-Amplituden und kräftigere Cavity-AO.
+ * 9. Relief war auflösungsabhängig: Normal-Stärke und AO-Radius
+ *    waren in Texeln fixiert, also war das Relief mobil (256 px)
+ *    doppelt so steil wie auf dem Desktop (512 px) und wäre bei
+ *    1024 px halb so steil geworden. normalStrength ist jetzt auf
+ *    die Desktop-Auflösung des Katalogs normiert und wird beim
+ *    Bauen mit size/desktopSize skaliert; der AO-Radius ebenso.
+ *
  * Albedo-Konvention (unverändert, andere Pakete verlassen sich darauf):
  * Die Albedo ist ein neutraler Multiplikator nahe 1; Material- und
  * Vertex-Farben bestimmen die Grundfarbe. Alle Muster sind exakt
@@ -99,39 +124,52 @@ export interface ProceduralSurfaceSpec {
   description: string;
 }
 
-const GROUND_512 = { desktopSize: 512, mobileSize: 256 } as const;
-const MID_384 = { desktopSize: 384, mobileSize: 256 } as const;
+/**
+ * Auflösungsstufen (Paket C): Boden wird großflächig und im flachen
+ * Winkel gesehen -> 1024/512. Nahbereich (Holz/Stein/Rinde/Laub/
+ * Kies) 768/384. Kleine/nahe Muster 512/256, Glas bleibt 256
+ * (fast strukturlos). Mobil ist damit nirgends schlechter als der
+ * alte Desktop-Stand der Boden-Kinds (512) und sonst gleich oder
+ * besser als vorher (256).
+ */
+const GROUND_1024 = { desktopSize: 1024, mobileSize: 512 } as const;
+const HERO_768 = { desktopSize: 768, mobileSize: 384 } as const;
+const MID_512 = { desktopSize: 512, mobileSize: 256 } as const;
 const SMALL_256 = { desktopSize: 256, mobileSize: 256 } as const;
 
 export const PROCEDURAL_SURFACE_CATALOG: Record<
   ProceduralSurfaceKind,
   ProceduralSurfaceSpec
 > = {
-  wood: { ...GROUND_512, tileMeters: 0.9, description: 'Planken mit Maserung, Astknorren, Stoßfugen' },
-  shingle: { ...MID_384, tileMeters: 1.2, description: 'Dachschindeln mit Granulat und Schattenfuge' },
-  stone: { ...GROUND_512, tileMeters: 2.4, description: 'Gebrochener Fels mit Rissen und Flechten' },
-  granite: { ...GROUND_512, tileMeters: 2.0, description: 'Granit mit Quarz-/Glimmer-Kristallen' },
-  sandstone: { ...GROUND_512, tileMeters: 2.4, description: 'Sandstein mit Schichtbändern' },
-  slate: { ...GROUND_512, tileMeters: 1.8, description: 'Schiefer mit feiner Lamination' },
-  limestone: { ...GROUND_512, tileMeters: 2.4, description: 'Kalkstein mit Lösungsporen' },
-  bark: { ...GROUND_512, tileMeters: 1.2, description: 'Längsfurchen-Rinde mit Plattenbrüchen' },
-  'birch-bark': { ...MID_384, tileMeters: 1.2, description: 'Birkenrinde mit Lentizellen' },
-  plaster: { ...SMALL_256, tileMeters: 2.0, description: 'Kalkputz mit Kellenstrich und Poren' },
-  fabric: { ...MID_384, tileMeters: 0.6, description: 'Leinenbindung Kette/Schuss mit Faserstruktur' },
+  wood: { ...HERO_768, tileMeters: 0.9, description: 'Planken mit Maserung, Astknorren, Stoßfugen' },
+  shingle: { ...MID_512, tileMeters: 1.2, description: 'Dachschindeln mit Granulat und Schattenfuge' },
+  stone: { ...HERO_768, tileMeters: 2.4, description: 'Gebrochener Fels mit Rissen und Flechten' },
+  granite: { ...HERO_768, tileMeters: 2.0, description: 'Granit mit Quarz-/Glimmer-Kristallen' },
+  sandstone: { ...HERO_768, tileMeters: 2.4, description: 'Sandstein mit Schichtbändern' },
+  slate: { ...HERO_768, tileMeters: 1.8, description: 'Schiefer mit feiner Lamination' },
+  limestone: { ...HERO_768, tileMeters: 2.4, description: 'Kalkstein mit Lösungsporen' },
+  bark: { ...HERO_768, tileMeters: 1.2, description: 'Längsfurchen-Rinde mit Plattenbrüchen' },
+  'birch-bark': { ...MID_512, tileMeters: 1.2, description: 'Birkenrinde mit Lentizellen' },
+  plaster: { ...MID_512, tileMeters: 1.4, description: 'Kalkputz mit Kellenstrich und Poren' },
+  fabric: { ...MID_512, tileMeters: 0.6, description: 'Leinenbindung Kette/Schuss mit Faserstruktur' },
   glass: { ...SMALL_256, tileMeters: 1.5, description: 'Glas mit Wischspuren und Kondens-Schleier' },
-  foliage: { ...GROUND_512, tileMeters: 1.6, description: 'Blattwerk mit Adern und Tiefenstaffelung' },
-  fur: { ...MID_384, tileMeters: 0.5, description: 'Fell mit Strähnen und Deckhaaren' },
-  meadow: { ...GROUND_512, tileMeters: 5.0, description: 'Wiese mit Halmen, Klee und Erdstellen' },
-  moss: { ...GROUND_512, tileMeters: 4.5, description: 'Moospolster mit Sporenkapseln' },
-  earth: { ...GROUND_512, tileMeters: 5.0, description: 'Gartenerde mit Klumpen und Humus' },
-  'wet-earth': { ...GROUND_512, tileMeters: 4.0, description: 'Feuchte Erde mit glänzenden Nassstellen' },
-  'leaf-litter': { ...GROUND_512, tileMeters: 4.5, description: 'Laubstreu mit Blättern und Zweigen' },
-  'dry-grass': { ...GROUND_512, tileMeters: 5.5, description: 'Trockenes Gras mit Strohhalmen' },
-  sand: { ...GROUND_512, tileMeters: 3.0, description: 'Sand mit Windrippeln und Korn' },
-  'brook-bank': { ...GROUND_512, tileMeters: 3.5, description: 'Bachufer: Sand, Kies und Moosflecken' },
-  gravel: { ...GROUND_512, tileMeters: 0.85, description: 'Kies mit Steinchen und Sandfugen' },
-  metal: { ...MID_384, tileMeters: 0.8, description: 'Geschmiedetes Metall mit Patina und Kratzern' },
-  'water-normal': { ...SMALL_256, tileMeters: 2.3, description: 'Wasser-Wellenfeld (Normal/Roughness)' },
+  foliage: { ...HERO_768, tileMeters: 1.6, description: 'Blattwerk mit Adern und Tiefenstaffelung' },
+  fur: { ...MID_512, tileMeters: 0.5, description: 'Fell mit Strähnen und Deckhaaren' },
+  // Boden-Kacheln kleiner als früher (5,0/4,5/5,5 m): Die Muster
+  // (Halmbüschel, Erdklumpen, Mooskissen, Blätter) waren dadurch
+  // übergroß UND die Texeldichte niedrig (102 px/m). Jetzt
+  // 1024 px auf ~3,5 m ≈ 290 px/m Desktop, 145 px/m Mobil.
+  meadow: { ...GROUND_1024, tileMeters: 3.6, description: 'Wiese mit Halmen, Klee und Erdstellen' },
+  moss: { ...GROUND_1024, tileMeters: 3.4, description: 'Moospolster mit Sporenkapseln' },
+  earth: { ...GROUND_1024, tileMeters: 3.6, description: 'Gartenerde mit Klumpen und Humus' },
+  'wet-earth': { ...GROUND_1024, tileMeters: 3.2, description: 'Feuchte Erde mit glänzenden Nassstellen' },
+  'leaf-litter': { ...GROUND_1024, tileMeters: 3.4, description: 'Laubstreu mit Blättern und Zweigen' },
+  'dry-grass': { ...GROUND_1024, tileMeters: 3.8, description: 'Trockenes Gras mit Strohhalmen' },
+  sand: { ...GROUND_1024, tileMeters: 2.4, description: 'Sand mit Windrippeln und Korn' },
+  'brook-bank': { ...GROUND_1024, tileMeters: 2.8, description: 'Bachufer: Sand, Kies und Moosflecken' },
+  gravel: { ...HERO_768, tileMeters: 0.85, description: 'Kies mit Steinchen und Sandfugen' },
+  metal: { ...MID_512, tileMeters: 0.8, description: 'Geschmiedetes Metall mit Patina und Kratzern' },
+  'water-normal': { ...MID_512, tileMeters: 2.3, description: 'Wasser-Wellenfeld (Normal/Roughness)' },
 };
 
 export const ALL_PROCEDURAL_SURFACE_KINDS = Object.keys(
@@ -151,9 +189,13 @@ export function resolveProceduralTextureSize(
 
 /**
  * Geschätzter GPU-Speicher eines Sets in Bytes (RGBA + Mip-Kette,
- * ORM einmal, Height halbe Kante). Repeat-Klone teilen das Canvas,
- * laden aber je eine eigene GPU-Textur hoch — deshalb zählt jedes
- * gecachte Set einzeln (siehe Cache-Statistik).
+ * ORM einmal, Height halbe Kante). Repeat-Klone teilen sich in
+ * Three (0.187) denselben GPU-Upload, solange Sampling-Parameter
+ * (Filter/Anisotropie/Wrap/Farbraum) identisch sind — Repeat/Offset
+ * gehören nicht zum GPU-Cache-Key. Wer die Anisotropie eines Klons
+ * nachträglich ändert, erzeugt dagegen einen zweiten Upload.
+ * Height zählt nur, wenn ein Material sie bindet (derzeit nie);
+ * die Schätzung ist damit eine Obergrenze.
  */
 export function estimateProceduralTextureSetBytes(size: number): number {
   const full = size * size * 4 * (4 / 3);
@@ -178,9 +220,15 @@ export interface ProceduralTextureCacheStats {
 export function getProceduralTextureCacheStats(): ProceduralTextureCacheStats {
   let estimatedGpuBytes = 0;
   const kinds = new Set<ProceduralSurfaceKind>();
+  // Nur je (Kind, Größe) ein GPU-Set: Repeat-Varianten teilen den
+  // Upload (siehe estimateProceduralTextureSetBytes).
+  const counted = new Set<string>();
   for (const entry of TEXTURE_CACHE.values()) {
-    estimatedGpuBytes += estimateProceduralTextureSetBytes(entry.size);
     kinds.add(entry.kind);
+    const sourceKey = `${entry.kind}:${entry.size}`;
+    if (counted.has(sourceKey)) continue;
+    counted.add(sourceKey);
+    estimatedGpuBytes += estimateProceduralTextureSetBytes(entry.size);
   }
   return {
     cachedSets: TEXTURE_CACHE.size,
@@ -190,18 +238,42 @@ export function getProceduralTextureCacheStats(): ProceduralTextureCacheStats {
 }
 
 /**
- * Anisotropie pro Qualitätsstufe: Desktop 8 (schärfere Texturen in
- * flachem Blickwinkel, z. B. Pfad/Wiese), Mobile und Software-GL
- * bleiben beim bisherigen Wert 4. Three klemmt beim Upload selbst auf
+ * Anisotropie pro Qualitätsstufe (Paket C): Boden, Pfade und Dächer
+ * werden fast immer im flachen Winkel gesehen; dort entscheidet die
+ * Anisotropie, ob die Textur in Blickrichtung scharf bleibt oder zu
+ * Matsch wird. Desktop 16, Mobil 8 (praktisch alle Android-GPUs
+ * können 8–16), Software-GL 4. Three klemmt beim Upload selbst auf
  * `gl.capabilities.getMaxAnisotropy()`, ein zu hoher Wert ist also
- * ungefährlich.
+ * ungefährlich. Kosten entstehen nur an stark verkürzten Flächen.
  */
 export function resolveProceduralTextureAnisotropy(capabilities: {
   isMobile: boolean;
   isSoftwareGl: boolean;
 }): number {
-  if (capabilities.isSoftwareGl || capabilities.isMobile) return 4;
-  return 8;
+  if (capabilities.isSoftwareGl) return 4;
+  if (capabilities.isMobile) return 8;
+  return 16;
+}
+
+/**
+ * Explizite Sampling-Parameter für alle prozeduralen Texturen:
+ * trilinear (LinearMipmapLinear) für Verkleinerung, linear für
+ * Vergrößerung, Mipmaps an, Anisotropie nach Qualitätsstufe.
+ * Das sind auch die Three-Defaults — explizit gesetzt, damit (a)
+ * kein Konsument versehentlich mit Linear-Filter ohne Mipmaps
+ * (Flimmern) oder Nearest (Treppen) endet und (b) alle Klone
+ * identische Sampling-Parameter haben und sich dadurch einen
+ * GPU-Upload teilen.
+ */
+export function applyTextureSampling<T extends THREE.Texture>(
+  tex: T,
+  anisotropy: number = proceduralTextureAnisotropy(),
+): T {
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = anisotropy;
+  return tex;
 }
 
 function proceduralTextureAnisotropy(): number {
@@ -488,21 +560,23 @@ export function computeNormalField(
   strength: number,
 ): Float32Array {
   const normals = new Float32Array(size * size * 3);
-  const sample = (x: number, y: number) => {
-    const wx = ((x % size) + size) % size;
-    const wy = ((y % size) + size) % size;
-    return height[wy * size + wx];
-  };
+  // Zeilen-Offsets mit Wrap einmal pro Zeile statt Modulo pro Tap
+  // (8 Taps × 1M Pixel bei 1024er-Böden); Ergebnis identisch.
   for (let y = 0; y < size; y++) {
+    const rowUp = ((y - 1 + size) % size) * size;
+    const rowMid = y * size;
+    const rowDown = ((y + 1) % size) * size;
     for (let x = 0; x < size; x++) {
-      const tl = sample(x - 1, y - 1);
-      const t = sample(x, y - 1);
-      const tr = sample(x + 1, y - 1);
-      const l = sample(x - 1, y);
-      const r = sample(x + 1, y);
-      const bl = sample(x - 1, y + 1);
-      const b = sample(x, y + 1);
-      const br = sample(x + 1, y + 1);
+      const xl = x === 0 ? size - 1 : x - 1;
+      const xr = x === size - 1 ? 0 : x + 1;
+      const tl = height[rowUp + xl];
+      const t = height[rowUp + x];
+      const tr = height[rowUp + xr];
+      const l = height[rowMid + xl];
+      const r = height[rowMid + xr];
+      const bl = height[rowDown + xl];
+      const b = height[rowDown + x];
+      const br = height[rowDown + xr];
       const dX = tr + 2 * r + br - (tl + 2 * l + bl);
       const dY = bl + 2 * b + br - (tl + 2 * t + tr);
       let nx = -dX * strength;
@@ -539,7 +613,7 @@ function makeCanvasTexture(
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = proceduralTextureAnisotropy();
+  applyTextureSampling(tex);
   tex.needsUpdate = true;
   return tex;
 }
@@ -570,6 +644,10 @@ export interface ProceduralSurfaceBuffers {
   r: Float32Array;
   g: Float32Array;
   b: Float32Array;
+  /**
+   * Normal-Stärke, normiert auf die Desktop-Auflösung des Katalogs
+   * (wird beim Texturbau mit size/desktopSize skaliert).
+   */
   normalStrength: number;
   roughMin: number;
   roughMax: number;
@@ -686,7 +764,7 @@ function generateSurfaceBuffersBase(
           1,
         );
         const tone =
-          plankTint * (0.84 + h * 0.24 - latewood * 0.13) *
+          plankTint * (0.8 + h * 0.3 - latewood * 0.17) *
           (1 - seamDip * 0.5) * (1 - jointDip * 0.45) * knotShade[i];
         height[i] = h;
         rough[i] = 1 - h * 0.45 + latewood * 0.1;
@@ -695,7 +773,7 @@ function generateSurfaceBuffersBase(
         b[i] = tone * 0.91;
       }
     }
-    return finish(acc, 2.0, 0.62, 0.96);
+    return finish(acc, 3.0, 0.62, 0.96);
   }
 
   if (kind === 'shingle') {
@@ -732,7 +810,7 @@ function generateSurfaceBuffersBase(
         // Moos/Algen in der feuchten Schattenfuge.
         const algae = rowShadow > 0.2 && noise[i] > 0.55 ? (noise[i] - 0.55) * 0.5 : 0;
         const shade =
-          (0.8 + h * 0.26 + shingleHash + (granule - 0.5) * 0.07) *
+          (0.74 + h * 0.32 + shingleHash + (granule - 0.5) * 0.1) *
           (1 - rowShadow * 0.45);
         height[i] = h;
         rough[i] = 0.85 - h * 0.25 + algae * 0.2;
@@ -741,7 +819,7 @@ function generateSurfaceBuffersBase(
         b[i] = shade * (0.94 - algae * 0.16);
       }
     }
-    return finish(acc, 2.35, 0.66, 0.97);
+    return finish(acc, 3.45, 0.66, 0.97);
   }
 
   if (
@@ -816,8 +894,8 @@ function generateSurfaceBuffersBase(
         // Dunkle Laufspuren unter Kanten (streak-Feld, v-abhängig).
         const runnel = Math.max(0, streak[i] - 0.68) * 0.55 * (0.4 + v * 0.6);
         const shade =
-          THREE.MathUtils.lerp(0.7, bestTint, fracture) *
-          (0.82 + mineral * 0.22) *
+          THREE.MathUtils.lerp(0.65, bestTint, fracture) *
+          (0.78 + mineral * 0.3) *
           kindShade *
           (1 - crack * 0.34) *
           (1 - runnel * 0.3);
@@ -828,7 +906,7 @@ function generateSurfaceBuffersBase(
         b[i] = Math.min(1, shade * (0.95 - mossPatch * 0.18 + coolShift));
       }
     }
-    return finish(acc, 2.35, 0.68, 0.98);
+    return finish(acc, 4.05, 0.68, 0.98);
   }
 
   if (kind === 'bark') {
@@ -865,12 +943,12 @@ function generateSurfaceBuffersBase(
         const furrowShade = 1 - furrow * 0.9 - plateBreak * 0.8;
         height[i] = h;
         rough[i] = 1 - h * 0.24;
-        r[i] = (0.72 + h * 0.32) * furrowShade * (1 - mossSpot * 0.25);
-        g[i] = (0.7 + h * 0.32) * furrowShade * (1 + mossSpot * 0.14);
-        b[i] = (0.66 + h * 0.3) * furrowShade * (1 - mossSpot * 0.28);
+        r[i] = (0.66 + h * 0.4) * furrowShade * (1 - mossSpot * 0.25);
+        g[i] = (0.64 + h * 0.4) * furrowShade * (1 + mossSpot * 0.14);
+        b[i] = (0.6 + h * 0.38) * furrowShade * (1 - mossSpot * 0.28);
       }
     }
-    return finish(acc, 2.8, 0.78, 0.98);
+    return finish(acc, 4.2, 0.78, 0.98);
   }
 
   if (kind === 'birch-bark') {
@@ -902,7 +980,7 @@ function generateSurfaceBuffersBase(
           0,
           1,
         );
-        const shade = (0.9 + h * 0.12) * (1 - dash * 0.72);
+        const shade = (0.86 + h * 0.16) * (1 - dash * 0.78);
         height[i] = h;
         rough[i] = 0.62 + (1 - h) * 0.3 + dash * 0.12;
         r[i] = shade;
@@ -910,7 +988,7 @@ function generateSurfaceBuffersBase(
         b[i] = shade * (0.95 - dash * 0.02);
       }
     }
-    return finish(acc, 1.35, 0.55, 0.94);
+    return finish(acc, 1.8, 0.55, 0.94);
   }
 
   if (kind === 'plaster') {
@@ -937,7 +1015,7 @@ function generateSurfaceBuffersBase(
           1,
         );
         const damp = Math.max(0, stain[i] - 0.72) * 0.8;
-        const shade = (0.9 + h * 0.14) * (1 - damp * 0.16 - pinhole * 0.1);
+        const shade = (0.83 + h * 0.22) * (1 - damp * 0.2 - pinhole * 0.16);
         height[i] = h;
         rough[i] = 0.8 + (1 - h) * 0.2 - damp * 0.18;
         r[i] = shade;
@@ -945,7 +1023,7 @@ function generateSurfaceBuffersBase(
         b[i] = shade * (0.97 - damp * 0.05);
       }
     }
-    return finish(acc, 1.0, 0.72, 0.96);
+    return finish(acc, 2.5, 0.72, 0.96);
   }
 
   if (kind === 'fabric') {
@@ -954,7 +1032,7 @@ function generateSurfaceBuffersBase(
     // in Fadenrichtung. tileMeters 0,6 => Faden ~1,9 mm.
     const warp = createTileableField(size, 5101, 5, 3);
     const fine = createTileableField(size, 5209, 24, 4);
-    const threads = 160;
+    const threads = 128;
     for (let y = 0; y < size; y++) {
       const v = y / size;
       const rowF = v * threads;
@@ -980,7 +1058,7 @@ function generateSurfaceBuffersBase(
           0,
           1,
         );
-        const shade = (0.82 + h * 0.22) * threadTone;
+        const shade = (0.75 + h * 0.3) * threadTone;
         height[i] = h;
         rough[i] = 0.78 + (1 - dome) * 0.18;
         r[i] = shade;
@@ -988,7 +1066,7 @@ function generateSurfaceBuffersBase(
         b[i] = shade * 0.97;
       }
     }
-    return finish(acc, 1.5, 0.78, 0.98);
+    return finish(acc, 1.9, 0.78, 0.98);
   }
 
   if (kind === 'glass') {
@@ -1046,7 +1124,7 @@ function generateSurfaceBuffersBase(
         x: rand(),
         y: rand(),
         r: upper ? 0.04 + rand() * 0.04 : 0.06 + rand() * 0.055,
-        tone: (upper ? 0.92 : 0.78) + rand() * 0.24,
+        tone: (upper ? 1.0 : 0.84) + rand() * 0.24,
         cosA: Math.cos(angle),
         sinA: Math.sin(angle),
       });
@@ -1075,10 +1153,10 @@ function generateSurfaceBuffersBase(
         1,
       );
       // Blattzwischenräume deutlich dunkler (Schatten im Inneren).
-      const gapShade = 0.62 + leafRelief[i] * 0.38;
+      const gapShade = 0.58 + leafRelief[i] * 0.42;
       const shade =
         THREE.MathUtils.lerp(0.8, leafTone[i], 0.65) *
-        (0.88 + h * 0.2) *
+        (0.82 + h * 0.28) *
         (1 - leafVein[i] * 0.16) *
         gapShade;
       height[i] = h;
@@ -1088,7 +1166,7 @@ function generateSurfaceBuffersBase(
       g[i] = shade;
       b[i] = shade * 0.93;
     }
-    return finish(acc, 1.75, 0.52, 0.9);
+    return finish(acc, 3.28, 0.52, 0.9);
   }
 
   if (kind === 'fur') {
@@ -1117,7 +1195,7 @@ function generateSurfaceBuffersBase(
           0,
           1,
         );
-        const shade = 0.87 + h * 0.17;
+        const shade = 0.79 + h * 0.26;
         height[i] = h;
         rough[i] = 0.66 + (1 - h) * 0.26;
         r[i] = shade;
@@ -1125,7 +1203,7 @@ function generateSurfaceBuffersBase(
         b[i] = shade;
       }
     }
-    return finish(acc, 1.25, 0.6, 0.92);
+    return finish(acc, 1.67, 0.6, 0.92);
   }
 
   if (kind === 'moss') {
@@ -1171,7 +1249,7 @@ function generateSurfaceBuffersBase(
         // Feuchte Senken glänzen leicht (nasses Moos).
         const wet = Math.max(0, 0.34 - h) * 1.4;
         const shade =
-          (0.76 + h * 0.3) *
+          (0.7 + h * 0.42) *
           THREE.MathUtils.lerp(1, cushionTone[i], cushionRelief[i] * 0.6) +
           spore;
         height[i] = h;
@@ -1181,7 +1259,7 @@ function generateSurfaceBuffersBase(
         b[i] = shade * 0.82;
       }
     }
-    return finish(acc, 2.1, 0.58, 0.99);
+    return finish(acc, 5.25, 0.58, 0.99);
   }
 
   if (kind === 'water-normal') {
@@ -1212,7 +1290,7 @@ function generateSurfaceBuffersBase(
         b[i] = 1.0;
       }
     }
-    return finish(acc, 1.15, 0.04, 0.16);
+    return finish(acc, 2.53, 0.04, 0.16);
   }
 
   if (kind === 'earth' || kind === 'wet-earth') {
@@ -1267,9 +1345,9 @@ function generateSurfaceBuffersBase(
           ? Math.max(0, 0.36 - h) * Math.max(0, humus[i] - 0.45) * 2.6
           : 0;
         const shade =
-          (0.7 + h * 0.34) *
+          (0.64 + h * 0.46) *
           THREE.MathUtils.lerp(1, clodTone[i], clodRelief[i] * 0.7) *
-          (1 - humusSpot * 0.22) *
+          (1 - humusSpot * 0.28) *
           (wet ? 0.82 : 1) *
           (1 - puddle * 0.24) +
           fiber * 0.05;
@@ -1280,7 +1358,7 @@ function generateSurfaceBuffersBase(
         b[i] = shade * (wet ? 0.86 : 0.82);
       }
     }
-    return wet ? finish(acc, 1.9, 0.28, 0.92) : finish(acc, 2.2, 0.84, 0.99);
+    return wet ? finish(acc, 4.56, 0.28, 0.92) : finish(acc, 5.2, 0.84, 0.99);
   }
 
   if (kind === 'leaf-litter') {
@@ -1296,12 +1374,12 @@ function generateSurfaceBuffersBase(
       sinA: number;
     }
     const leaves: LitterLeaf[] = [];
-    for (let k = 0; k < 150; k++) {
+    for (let k = 0; k < 210; k++) {
       const angle = rand() * Math.PI;
       leaves.push({
         x: rand(),
         y: rand(),
-        r: 0.035 + rand() * 0.05,
+        r: 0.026 + rand() * 0.04,
         tone: 0.72 + rand() * 0.42,
         warm: rand(),
         cosA: Math.cos(angle),
@@ -1343,9 +1421,9 @@ function generateSurfaceBuffersBase(
           0,
           1,
         );
-        const gapShade = 0.58 + leafRelief[i] * 0.42;
+        const gapShade = 0.54 + leafRelief[i] * 0.46;
         const shade =
-          leafTone[i] * (0.82 + h * 0.26) * gapShade *
+          leafTone[i] * (0.79 + h * 0.32) * gapShade *
           (1 - leafVein[i] * 0.14) * (1 - twig * 0.3);
         height[i] = h;
         rough[i] = 0.84 + (1 - h) * 0.14;
@@ -1355,7 +1433,7 @@ function generateSurfaceBuffersBase(
         b[i] = shade * (0.74 - leafWarm[i] * 0.1);
       }
     }
-    return finish(acc, 2.3, 0.8, 0.99);
+    return finish(acc, 5.06, 0.8, 0.99);
   }
 
   if (kind === 'dry-grass') {
@@ -1382,7 +1460,7 @@ function generateSurfaceBuffersBase(
           0,
           1,
         );
-        const shade = (0.84 + h * 0.22) * (1 - drySoil * 0.1) + seedHead * 0.4;
+        const shade = (0.78 + h * 0.32) * (1 - drySoil * 0.14) + seedHead * 0.4;
         height[i] = h;
         rough[i] = 0.88 + (1 - h) * 0.1;
         r[i] = Math.min(1, shade * (1.04 - drySoil * 0.04));
@@ -1390,7 +1468,7 @@ function generateSurfaceBuffersBase(
         b[i] = shade * (0.8 - drySoil * 0.1);
       }
     }
-    return finish(acc, 1.8, 0.84, 0.99);
+    return finish(acc, 3.6, 0.84, 0.99);
   }
 
   if (kind === 'sand' || kind === 'brook-bank') {
@@ -1426,7 +1504,7 @@ function generateSurfaceBuffersBase(
           0,
           1,
         );
-        let shade = 0.82 + h * 0.24 + (grain - 0.5) * 0.06;
+        let shade = 0.76 + h * 0.34 + (grain - 0.5) * 0.09;
         let mossPatch = 0;
         if (bank && pebbleField && mossField) {
           const edgeDist = pebbleField.d2[i] - pebbleField.d1[i];
@@ -1436,7 +1514,7 @@ function generateSurfaceBuffersBase(
           h = THREE.MathUtils.clamp(Math.max(h * 0.72, pebbleH), 0, 1);
           shade = THREE.MathUtils.lerp(
             shade,
-            pebbleTints[pebbleField.index[i]] * (0.86 + h * 0.2),
+            pebbleTints[pebbleField.index[i]] * (0.8 + h * 0.26),
             pebble * 0.85,
           );
           mossPatch =
@@ -1451,7 +1529,7 @@ function generateSurfaceBuffersBase(
         b[i] = shade * (0.84 - mossPatch * 0.18);
       }
     }
-    return bank ? finish(acc, 2.2, 0.6, 0.98) : finish(acc, 1.6, 0.82, 0.99);
+    return bank ? finish(acc, 4.84, 0.6, 0.98) : finish(acc, 3.84, 0.82, 0.99);
   }
 
   if (kind === 'metal') {
@@ -1498,7 +1576,7 @@ function generateSurfaceBuffersBase(
           0,
           1,
         );
-        const shade = (0.84 + h * 0.2) * (1 - patina * 0.16) + scratch * 0.06;
+        const shade = (0.79 + h * 0.26) * (1 - patina * 0.2) + scratch * 0.06;
         height[i] = h;
         rough[i] = THREE.MathUtils.clamp(
           0.16 + patina * 0.66 + fine[i] * 0.2 - scratch * 0.12 +
@@ -1516,7 +1594,7 @@ function generateSurfaceBuffersBase(
         b[i] = Math.min(1, shade * (1.03 - patina * 0.1));
       }
     }
-    return finish(acc, 0.9, 0.18, 0.68);
+    return finish(acc, 1.2, 0.18, 0.68);
   }
 
   if (kind === 'gravel') {
@@ -1554,8 +1632,8 @@ function generateSurfaceBuffersBase(
           1,
         );
         const pebbleShade =
-          best.tint * (0.84 + h * 0.24) * (0.94 + speckle * 0.1);
-        const gapShade = 0.64 + fine[i] * 0.16 + speckle * 0.08;
+          best.tint * (0.78 + h * 0.3) * (0.92 + speckle * 0.14);
+        const gapShade = 0.56 + fine[i] * 0.2 + speckle * 0.1;
         const shade = THREE.MathUtils.lerp(gapShade, pebbleShade, pebble);
         height[i] = h;
         rough[i] = THREE.MathUtils.lerp(0.98, 0.7, pebble * (0.5 + fine[i] * 0.5));
@@ -1564,7 +1642,7 @@ function generateSurfaceBuffersBase(
         b[i] = shade * THREE.MathUtils.lerp(0.82, 0.9 - best.warm * 0.06, pebble);
       }
     }
-    return finish(acc, 2.4, 0.66, 0.99);
+    return finish(acc, 3.6, 0.66, 0.99);
   }
 
   // 'meadow': üppige Wiese mit Halmrelief, Klee, Erdstellen und
@@ -1591,15 +1669,15 @@ function generateSurfaceBuffersBase(
       // Blütenpunkte nur in Klee-Flecken, sehr sparsam.
       const blossom =
         cloverSpot > 0.08 && pixelGrain(x, y, 1693) > 0.992 ? 0.3 : 0;
-      const shade = 0.86 + h * 0.18;
+      const shade = 0.79 + h * 0.3;
       height[i] = h;
       rough[i] = 0.82 + (1 - h) * 0.16;
-      r[i] = shade * (0.97 + soilSpot * 0.1 - cloverSpot * 0.08) + blossom;
-      g[i] = shade * (1.01 - soilSpot * 0.1 + cloverSpot * 0.06) + blossom * 0.92;
+      r[i] = shade * (0.97 + soilSpot * 0.14 - cloverSpot * 0.1) + blossom;
+      g[i] = shade * (1.01 - soilSpot * 0.14 + cloverSpot * 0.09) + blossom * 0.92;
       b[i] = shade * (0.93 - soilSpot * 0.08 - cloverSpot * 0.04) + blossom * 0.78;
     }
   }
-  return finish(acc, 1.7, 0.78, 0.98);
+  return finish(acc, 3.4, 0.78, 0.98);
 }
 
 const MACRO_SEED: Record<ProceduralSurfaceKind, number> = {
@@ -1613,22 +1691,22 @@ const MACRO_SEED: Record<ProceduralSurfaceKind, number> = {
 
 /** AO-Stärke je Oberfläche: tiefe Strukturen (Rinde/Stein) mehr, Glas/Metall/Wasser fast keine. */
 const AO_STRENGTH: Record<ProceduralSurfaceKind, number> = {
-  wood: 0.55, shingle: 0.7, stone: 0.85, granite: 0.8, sandstone: 0.85,
-  slate: 0.9, limestone: 0.85, bark: 1, plaster: 0.35, fabric: 0.5,
-  glass: 0.05, foliage: 0.75, fur: 0.4, meadow: 0.5, moss: 0.8,
-  earth: 0.85, 'wet-earth': 0.7, 'leaf-litter': 0.9, 'dry-grass': 0.55,
-  sand: 0.45, 'brook-bank': 0.85, metal: 0.3, 'water-normal': 0,
-  gravel: 0.9, 'birch-bark': 0.55,
+  wood: 0.65, shingle: 0.8, stone: 0.95, granite: 0.9, sandstone: 0.95,
+  slate: 1, limestone: 0.95, bark: 1, plaster: 0.45, fabric: 0.6,
+  glass: 0.05, foliage: 0.85, fur: 0.5, meadow: 0.65, moss: 0.9,
+  earth: 0.95, 'wet-earth': 0.8, 'leaf-litter': 1, 'dry-grass': 0.7,
+  sand: 0.6, 'brook-bank': 0.95, metal: 0.4, 'water-normal': 0,
+  gravel: 1, 'birch-bark': 0.65,
 };
 
 /** Mikro-Korn-Amplitude (Albedo) je Oberfläche; Wasser/Glas fast keins. */
 const GRAIN_AMPLITUDE: Record<ProceduralSurfaceKind, number> = {
-  wood: 0.025, shingle: 0.02, stone: 0.045, granite: 0.05,
-  sandstone: 0.05, slate: 0.035, limestone: 0.04, bark: 0.04,
-  plaster: 0.03, fabric: 0.035, glass: 0.006, foliage: 0.03, fur: 0.03,
-  meadow: 0.035, moss: 0.04, earth: 0.05, 'wet-earth': 0.04,
-  'leaf-litter': 0.04, 'dry-grass': 0.04, sand: 0.055, 'brook-bank': 0.05,
-  metal: 0.025, 'water-normal': 0, gravel: 0.04, 'birch-bark': 0.025,
+  wood: 0.035, shingle: 0.03, stone: 0.06, granite: 0.065,
+  sandstone: 0.065, slate: 0.05, limestone: 0.055, bark: 0.055,
+  plaster: 0.045, fabric: 0.05, glass: 0.008, foliage: 0.04, fur: 0.04,
+  meadow: 0.05, moss: 0.055, earth: 0.07, 'wet-earth': 0.055,
+  'leaf-litter': 0.055, 'dry-grass': 0.055, sand: 0.075, 'brook-bank': 0.065,
+  metal: 0.035, 'water-normal': 0, gravel: 0.055, 'birch-bark': 0.035,
 };
 
 /**
@@ -1639,10 +1717,14 @@ function computeAoField(
   height: Float32Array,
   size: number,
   strength: number,
+  referenceSize: number,
 ): Float32Array {
   const ao = new Float32Array(size * size).fill(1);
   if (strength <= 0) return ao;
-  const radius = 3;
+  // Radius in UV-Einheiten konstant halten (3 Texel bei
+  // Referenzauflösung), sonst schrumpft die Kavitätsskala mit
+  // wachsender Texturgröße und das Relief wirkt flacher.
+  const radius = Math.max(1, Math.round((3 * size) / referenceSize));
   const windowSize = 2 * radius + 1;
   const tmp = new Float32Array(size * size);
   const blur = new Float32Array(size * size);
@@ -1682,8 +1764,8 @@ function computeAoField(
     const cavity = Math.max(0, blur[i] - height[i]);
     const depth = 1 - (height[i] - minH) / span;
     ao[i] = THREE.MathUtils.clamp(
-      1 - strength * (cavity * 2.6 + depth * depth * 0.3),
-      0.42,
+      1 - strength * (cavity * 3.4 + depth * depth * 0.38),
+      0.38,
       1,
     );
   }
@@ -1706,26 +1788,69 @@ export function generateSurfaceBuffers(
   const size = sizeOverride ?? PROCEDURAL_SURFACE_CATALOG[kind].desktopSize;
   const base = generateSurfaceBuffersBase(kind, size);
   if (kind !== 'water-normal') {
-    const macro = createTileableField(size, MACRO_SEED[kind], 2, 3);
-    const detail = createTileableField(size, MACRO_SEED[kind] + 17, 7, 3);
+    // Makro (max. ~8 Zyklen/Kachel) und Detail (max. ~28) sind
+    // glatte Sinus-Felder: in 1/8- bzw. 1/4-Auflösung erzeugen und
+    // bilinear hochskalieren statt 18 Modus-Pässe in voller
+    // Auflösung zu rechnen (bei 1024er-Böden der größte
+    // Einzelposten). Das Ergebnis ist praktisch identisch, die
+    // Generierung deutlich schneller.
+    const macroSize = Math.max(64, Math.floor(size / 8));
+    const detailSize = Math.max(128, Math.floor(size / 4));
+    const macro = createTileableField(macroSize, MACRO_SEED[kind], 2, 3);
+    const detail = createTileableField(detailSize, MACRO_SEED[kind] + 17, 7, 3);
     const grainAmp = GRAIN_AMPLITUDE[kind];
     const grainSeed = MACRO_SEED[kind] + 101;
+    // Spalten-Mapping (Index + Fraktion) einmalig statt pro Pixel.
+    const mapAxis = (fieldSize: number) => {
+      const idx = new Int32Array(size);
+      const frac = new Float32Array(size);
+      const scale = fieldSize / size;
+      for (let i = 0; i < size; i++) {
+        const f = i * scale;
+        const i0 = Math.floor(f);
+        idx[i] = i0 % fieldSize;
+        frac[i] = f - i0;
+      }
+      return { idx, frac };
+    };
+    const macroAxis = mapAxis(macroSize);
+    const detailAxis = mapAxis(detailSize);
+    const sampleField = (
+      field: Float32Array,
+      fieldSize: number,
+      axis: { idx: Int32Array; frac: Float32Array },
+      x: number,
+      y: number,
+    ): number => {
+      const x0 = axis.idx[x];
+      const y0 = axis.idx[y];
+      const x1 = x0 + 1 === fieldSize ? 0 : x0 + 1;
+      const y1 = y0 + 1 === fieldSize ? 0 : y0 + 1;
+      const fx = axis.frac[x];
+      const fy = axis.frac[y];
+      const top = field[y0 * fieldSize + x0] * (1 - fx) + field[y0 * fieldSize + x1] * fx;
+      const bottom =
+        field[y1 * fieldSize + x0] * (1 - fx) + field[y1 * fieldSize + x1] * fx;
+      return top * (1 - fy) + bottom * fy;
+    };
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         const i = y * size + x;
+        const macroV = sampleField(macro, macroSize, macroAxis, x, y);
+        const detailV = sampleField(detail, detailSize, detailAxis, x, y);
         const grain = (pixelGrain(x, y, grainSeed) - 0.5) * 2 * grainAmp;
         const factor =
-          (0.93 + macro[i] * 0.14) * (0.982 + detail[i] * 0.036) + grain;
+          (0.9 + macroV * 0.2) * (0.965 + detailV * 0.07) + grain;
         base.r[i] = THREE.MathUtils.clamp(base.r[i] * factor, 0, 1);
         base.g[i] = THREE.MathUtils.clamp(base.g[i] * factor, 0, 1);
         base.b[i] = THREE.MathUtils.clamp(base.b[i] * factor, 0, 1);
         base.rough[i] = THREE.MathUtils.clamp(
-          base.rough[i] + (macro[i] - 0.5) * 0.09 + grain * 0.6,
+          base.rough[i] + (macroV - 0.5) * 0.09 + grain * 0.6,
           0,
           1,
         );
         base.height[i] = THREE.MathUtils.clamp(
-          base.height[i] + (detail[i] - 0.5) * 0.035,
+          base.height[i] + (detailV - 0.5) * 0.05,
           0,
           1,
         );
@@ -1748,7 +1873,12 @@ export function generateSurfaceBuffers(
     ...base,
     kind,
     tileMeters: PROCEDURAL_SURFACE_CATALOG[kind].tileMeters,
-    ao: computeAoField(base.height, size, AO_STRENGTH[kind]),
+    ao: computeAoField(
+      base.height,
+      size,
+      AO_STRENGTH[kind],
+      PROCEDURAL_SURFACE_CATALOG[kind].desktopSize,
+    ),
   };
 }
 
@@ -1769,7 +1899,16 @@ function buildTextureSetFromBuffers(
     },
     true,
   );
-  const normals = computeNormalField(buf.height, size, buf.normalStrength);
+// normalStrength ist auf die Desktop-Auflösung normiert; der
+  // Höhen-Gradient pro Texel skaliert mit 1/size, also muss die
+  // Stärke mit size/desktopSize wachsen, damit das Relief auf
+  // Mobil (halbe Größe) und Desktop gleich steil wirkt.
+  const normals = computeNormalField(
+    buf.height,
+    buf.size,
+    buf.normalStrength *
+      (size / PROCEDURAL_SURFACE_CATALOG[buf.kind].desktopSize),
+  );
   const normalMap = makeCanvasTexture(
     size,
     (d) => {
@@ -1885,7 +2024,7 @@ export function getProceduralTextureSet(
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeatX, repeatY);
-    tex.anisotropy = proceduralTextureAnisotropy();
+    applyTextureSampling(tex);
     tex.needsUpdate = true;
     return tex;
   };
@@ -1921,6 +2060,9 @@ export function cloneProceduralTextureSet(
   const cloneOne = (src: THREE.CanvasTexture): THREE.CanvasTexture => {
     const tex = src.clone();
     tex.image = src.image;
+    // Sampling des Originals übernehmen (identische Parameter =
+    // geteilter GPU-Upload, siehe applyTextureSampling).
+    applyTextureSampling(tex, src.anisotropy);
     tex.needsUpdate = true;
     return tex;
   };

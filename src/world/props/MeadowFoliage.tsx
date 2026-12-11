@@ -14,8 +14,16 @@ import {
   createMossCushionGeometry,
   createOrganicFernGeometry,
   createOrganicGrassClusterGeometry,
+  createOrganicPebbleGeometry,
   createTaperedBranchGeometry,
 } from '../organicGeometries';
+import {
+  groundHash2,
+  groundScatterDrawCount,
+  MEADOW_GROUND_SCATTER_BUDGET,
+  scatterGroundPoints,
+} from '../groundScatter';
+import { createRockMaterial } from '../rockGeometries';
 import { refreshSharedFoliageUniforms } from '../foliageMaterial';
 import {
   createLeafBladeMaterial,
@@ -190,6 +198,56 @@ function createCattailHeadGeometry(): THREE.BufferGeometry {
   });
 }
 
+/**
+ * Kiesel-Gruppe aus drei unterschiedlich großen Steinen (Paket D):
+ * eine Instanz liest sich als natürliche Steinansammlung statt als
+ * einzelner, überall gleicher Kiesel. Vertexfarben der Pebble-
+ * Geometrie tragen die Gesteinsfarbe, Instanzfarbe nuanciert.
+ */
+function createPebbleClusterGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const stones: Array<[number, number, number, number]> = [
+    // seed, radius, offsetX, offsetZ
+    [17.3, 0.085, 0, 0],
+    [23.9, 0.058, 0.11, 0.05],
+    [31.7, 0.042, -0.08, 0.09],
+  ];
+  for (const [seed, radius, ox, oz] of stones) {
+    const stone = createOrganicPebbleGeometry(seed, radius, 1, {
+      kind: 'granite',
+    });
+    stone.translate(ox, radius * 0.18, oz);
+    parts.push(stone);
+  }
+  return mergeParts(parts);
+}
+
+/**
+ * Klee-/Niederpflanzen-Rosette (Paket D): flache Blattrosette mit
+ * drei hellen Kleeblatt-Tupfen als Boden-Detail zwischen den
+ * Grasbüscheln, damit kahle Stellen nicht als glatte Texturfläche
+ * stehen bleiben. Vertexfarben = echte Farben, Instanzfarbe nuanciert.
+ */
+function createCloverRosetteGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 9; i++) {
+    const ang = i * 2.39996 + 0.35;
+    const leaf = createLeafBladeGeometry(0.1 + (i % 3) * 0.018, 0.058);
+    leaf.rotateX(-1.12 - (i % 4) * 0.09);
+    leaf.rotateY(ang);
+    leaf.translate(Math.cos(ang) * 0.03, 0.012, Math.sin(ang) * 0.03);
+    parts.push(tintGeometry(leaf, 0.52, 0.78, 0.44));
+  }
+  for (let i = 0; i < 3; i++) {
+    const ang = i * 2.1 + 0.8;
+    const bud = new THREE.SphereGeometry(0.02, 8, 6);
+    bud.scale(1, 0.62, 1);
+    bud.translate(Math.cos(ang) * 0.055, 0.035, Math.sin(ang) * 0.055);
+    parts.push(tintGeometry(bud, 0.72, 0.9, 0.55));
+  }
+  return mergeParts(parts);
+}
+
 function isBlockedPlacement(x: number, z: number): boolean {
   if (getNormalizedPondDistance(x, z) < 1.15) {
     return true;
@@ -275,6 +333,11 @@ interface Placement {
   scale: number;
   rotY: number;
   color: THREE.Color;
+  /** Nicht-uniforme Skalierung/Neigung gegen Silhouetten-Wiederholung. */
+  squash?: number;
+  tiltX?: number;
+  tiltZ?: number;
+  variant?: number;
 }
 
 export function MeadowFoliage() {
@@ -292,6 +355,8 @@ export function MeadowFoliage() {
   const mossRef = useRef<THREE.InstancedMesh>(null);
   const leavesRef = useRef<THREE.InstancedMesh>(null);
   const fernRef = useRef<THREE.InstancedMesh>(null);
+  const pebbleRef = useRef<THREE.InstancedMesh>(null);
+  const cloverRef = useRef<THREE.InstancedMesh>(null);
 
   // Zwei Gras-Formvarianten gegen sichtbare Wiederholung
   const grassGeos = useMemo(
@@ -305,6 +370,8 @@ export function MeadowFoliage() {
   const blossomGeo = useMemo(() => createWildflowerBlossomGeometry(), []);
   const reedGeo = useMemo(() => createPondReedGeometry(), []);
   const mossGeo = useMemo(() => createMossCushionGeometry(6.1), []);
+  const pebbleGeo = useMemo(() => createPebbleClusterGeometry(), []);
+  const cloverGeo = useMemo(() => createCloverRosetteGeometry(), []);
   const leafGeo = useMemo(() => createFallenLeafGeometry(8.3), []);
   const fernGeo = useMemo(
     () =>
@@ -413,146 +480,223 @@ export function MeadowFoliage() {
     [],
   );
 
-  const grassPlacements = useMemo(() => {
-    const items: Placement[] = [];
-    let seed = 9187;
-    const rand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
+  const pebbleMaterial = useMemo(
+    () => createRockMaterial('granite', { color: '#e8e2d4' }),
+    [],
+  );
 
-    // Off-White-Nuancen statt Reinweiß (kein Ausbrennen im Sonnenlicht)
+  const cloverMaterial = useMemo(
+    () =>
+      createLeafBladeMaterial({
+        areaId: 'first-meadow',
+        roughness: 0.82,
+        shader: {
+          windAmplitude: 0.012,
+          windHeightMin: 0.01,
+          windHeightMax: 0.09,
+          flutterAmplitude: 0.003,
+          translucency: 0.4,
+        },
+      }),
+    [],
+  );
+
+  // Paket D: Dichtefeld-Scatter statt Taschen-Zyklus. Vorher wählte
+  // `attempts % pockets.length` die Tasche und `items.length % 5` die
+  // Farbe – alle Taschen exakt gleich voll, Farben in fester Folge,
+  // Varianten per Index-Parität. Jetzt: Horste/kahle Stellen aus
+  // einem aperiodischen Dichtefeld, Variante/Farbe per Positions-
+  // Hash, Skalierung dichte-korreliert, Hash-Sortierung für faire
+  // Qualitäts-Kürzung (siehe groundScatter.ts).
+  const grassPlacements = useMemo<Placement[]>(() => {
+    // Off-White-Nuancen statt Reinweiß (kein Ausbrennen im Sonnenlicht);
+    // die Spanne ist weiter als vorher (trocken-warm bis kühl-saftig),
+    // damit die Wiese nicht als einheitlich getönter Teppich liest.
     const tints = [
       new THREE.Color('#f3f7e2'),
-      new THREE.Color('#eef7de'),
-      new THREE.Color('#e3f0d3'),
-      new THREE.Color('#f7f3d8'),
-      new THREE.Color('#d7ebc7'),
+      new THREE.Color('#e6f2cf'),
+      new THREE.Color('#d9ecc2'),
+      new THREE.Color('#f7efc8'),
+      new THREE.Color('#cfe6b4'),
+      new THREE.Color('#eef3da'),
     ];
-
-    // Natural lush grass pockets near fences, trees, pond edges, and clearings
-    const pockets: Array<[number, number, number]> = [
-      [-5.2, -9.2, 2.8],
-      [9.4, -7.8, 3.2],
-      [12.8, -10.8, 3.4],
-      [-12.8, 6.4, 3.2],
-      [11.4, 7.2, 3.2],
-      [-2.8, 15.2, 3.8],
-      [4.2, -16.2, 3.6],
-      [2.2, -5.2, 2.1],
-      [7.8, -3.5, 2.2],
-    ];
-
-    let attempts = 0;
-    while (items.length < 2000 && attempts < 8400) {
-      attempts++;
-      let x: number;
-      let z: number;
-      if (attempts % 3 === 0) {
-        const p = pockets[attempts % pockets.length];
-        const a = rand() * Math.PI * 2;
-        const d = rand() * p[2];
-        x = p[0] + Math.cos(a) * d;
-        z = p[1] + Math.sin(a) * d;
-      } else {
-        const angle = rand() * Math.PI * 2;
-        const radius = 1.2 + Math.pow(rand(), 0.74) * 26.8;
-        x = Math.cos(angle) * radius;
-        z = Math.sin(angle) * radius;
-      }
-
-      if (isBlockedPlacement(x, z)) continue;
-
-      const tint = tints[items.length % tints.length].clone();
-      tint.offsetHSL((rand() * 2 - 1) * 0.012, 0, (rand() * 2 - 1) * 0.03);
-      items.push({
-        x,
-        y: getFirstMeadowHeight(x, z) - 0.02,
-        z,
-        scale: 0.68 + Math.pow(rand(), 1.4) * 0.85,
-        rotY: rand() * Math.PI * 2,
+    const points = scatterGroundPoints({
+      seed: 9187,
+      count: MEADOW_GROUND_SCATTER_BUDGET.grass,
+      minRadius: 1.0,
+      maxRadius: 28.5,
+      densityScaleMeters: 6.3,
+      densityFloor: 0.14,
+      densityPower: 1.7,
+      variantCount: 2,
+      paletteSize: tints.length,
+      scaleMin: 0.62,
+      scaleMax: 1.55,
+      accept: (x, z) => {
+        if (isBlockedPlacement(x, z)) return false;
+        // Zentrale Lichtung bleibt lichter (Hash-Ausdünnung statt
+        // harter Radiuskante).
+        const r = Math.hypot(x, z);
+        const keep = 0.32 + 0.68 * Math.min(1, Math.max(0, (r - 2) / 7));
+        return groundHash2(x, z, 0x51f7) < keep;
+      },
+    });
+    return points.map((pt) => {
+      const tint = tints[pt.colorIndex].clone();
+      // Trockenere, wärmere Tönung in kahlen Stellen, saftiges Grün
+      // in dichten Horsten – Farbvariation folgt dem Dichtefeld.
+      tint.offsetHSL(
+        (0.5 - pt.density) * 0.028,
+        (pt.density - 0.5) * 0.06,
+        (groundHash2(pt.x, pt.z, 0x77d1) - 0.5) * 0.055,
+      );
+      return {
+        x: pt.x,
+        y: getFirstMeadowHeight(pt.x, pt.z) - 0.02,
+        z: pt.z,
+        scale: pt.scale,
+        squash: pt.squash,
+        tiltX: pt.tiltX,
+        tiltZ: pt.tiltZ,
+        rotY: pt.rotY,
+        variant: pt.variant,
         color: tint,
-      });
-    }
-    return items;
+      };
+    });
   }, []);
 
   const grassBuckets = useMemo(
     () => [
-      grassPlacements.filter((_, idx) => idx % 2 === 0),
-      grassPlacements.filter((_, idx) => idx % 2 === 1),
+      grassPlacements.filter((g) => (g.variant ?? 0) === 0),
+      grassPlacements.filter((g) => (g.variant ?? 0) === 1),
     ],
     [grassPlacements],
   );
 
-  const wildflowerPlacements = useMemo(() => {
-    const items: Placement[] = [];
-    let seed = 5519;
-    const rand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
-
+  const wildflowerPlacements = useMemo<Placement[]>(() => {
     const blossomColors = [
       new THREE.Color('#fbf3df'),
       new THREE.Color('#f2cf63'),
       new THREE.Color('#cdb2ec'),
       new THREE.Color('#f4bccb'),
     ];
-
-    // Natural meadow flower colonies instead of uniform spacing
-    const flowerClusters: Array<[number, number]> = [
-      [-6.8, 3.6],
-      [7.8, 4.2],
-      [11.2, -12.4],
-      [-12.2, -10.8],
-      [-4.2, -15.4],
-      [3.6, 15.8],
-      [-15.4, 3.2],
-      [16.2, -3.5],
-      [1.8, -5.6],
-      [-8.5, 9.2],
-    ];
-
-    let attempts = 0;
-    while (items.length < 420 && attempts < 4700) {
-      attempts++;
-      let x: number;
-      let z: number;
-      let clusterIdx: number;
-      if (attempts % 4 !== 0) {
-        clusterIdx = attempts % flowerClusters.length;
-        const cl = flowerClusters[clusterIdx];
-        const a = rand() * Math.PI * 2;
-        const d = 0.25 + Math.pow(rand(), 0.65) * 2.6;
-        x = cl[0] + Math.cos(a) * d;
-        z = cl[1] + Math.sin(a) * d;
-      } else {
-        const angle = rand() * Math.PI * 2;
-        const radius = 1.6 + Math.pow(rand(), 0.78) * 24.5;
-        x = Math.cos(angle) * radius;
-        z = Math.sin(angle) * radius;
-        clusterIdx = items.length;
-      }
-
-      if (isBlockedPlacement(x, z)) continue;
-
-      const color = blossomColors[clusterIdx % blossomColors.length].clone();
-      color.offsetHSL((rand() * 2 - 1) * 0.01, 0, (rand() * 2 - 1) * 0.035);
-      items.push({
-        x,
-        y: getFirstMeadowHeight(x, z) - 0.015,
-        z,
-        scale: 0.78 + rand() * 0.52,
-        rotY: rand() * Math.PI * 2,
+    // Kolonien aus einem kleinskaligen Dichtefeld (hohe Potenz =
+    // scharfe Horste, dazwischen blütenfrei) statt 10 fester Cluster,
+    // die per Versuchszähler reihum gleichmäßig gefüllt wurden.
+    const points = scatterGroundPoints({
+      seed: 5519,
+      count: MEADOW_GROUND_SCATTER_BUDGET.wildflowers,
+      minRadius: 1.6,
+      maxRadius: 26.5,
+      densityScaleMeters: 3.4,
+      densityFloor: 0.04,
+      densityPower: 2.3,
+      paletteSize: blossomColors.length,
+      scaleMin: 0.72,
+      scaleMax: 1.34,
+      accept: (x, z) => !isBlockedPlacement(x, z),
+    });
+    return points.map((pt) => {
+      // Blütenfarbe je Kolonie-Zelle (~2,7 m), nicht je Pflanze:
+      // eine Kolonie blüht überwiegend in einer Farbe, aber welche,
+      // entscheidet der Positions-Hash statt der Cluster-Nummer.
+      const cellColor = Math.min(
+        blossomColors.length - 1,
+        Math.floor(
+          groundHash2(Math.floor(pt.x / 2.7), Math.floor(pt.z / 2.7), 0x3b9d) *
+            blossomColors.length,
+        ),
+      );
+      const color = blossomColors[cellColor].clone();
+      color.offsetHSL(
+        (groundHash2(pt.x, pt.z, 0x6e21) - 0.5) * 0.02,
+        0,
+        (groundHash2(pt.x, pt.z, 0x19c5) - 0.5) * 0.07,
+      );
+      return {
+        x: pt.x,
+        y: getFirstMeadowHeight(pt.x, pt.z) - 0.015,
+        z: pt.z,
+        scale: pt.scale,
+        squash: pt.squash,
+        tiltX: pt.tiltX * 0.7,
+        tiltZ: pt.tiltZ * 0.7,
+        rotY: pt.rotY,
         color,
-      });
-    }
-    return items;
+      };
+    });
   }, []);
 
+  // Kleine Steine in der Wiese (Paket D): Mindestabstand, damit sie
+  // als einzelne Findlinge lesen statt als Kiesbett.
+  const pebblePlacements = useMemo<Placement[]>(() => {
+    const palette = [
+      new THREE.Color('#cfc8b8'),
+      new THREE.Color('#b7b2a4'),
+      new THREE.Color('#a9b09b'),
+      new THREE.Color('#d8cdb4'),
+    ];
+    return scatterGroundPoints({
+      seed: 27183,
+      count: MEADOW_GROUND_SCATTER_BUDGET.pebbles,
+      minRadius: 1.4,
+      maxRadius: 27.5,
+      densityScaleMeters: 8.9,
+      densityFloor: 0.3,
+      densityPower: 1.2,
+      paletteSize: palette.length,
+      scaleMin: 0.55,
+      scaleMax: 1.6,
+      minDistance: 0.55,
+      accept: (x, z) => !isBlockedPlacement(x, z),
+    }).map((pt) => ({
+      x: pt.x,
+      y: getFirstMeadowHeight(pt.x, pt.z) - 0.015,
+      z: pt.z,
+      scale: pt.scale,
+      squash: pt.squash,
+      tiltX: pt.tiltX * 1.6,
+      tiltZ: pt.tiltZ * 1.6,
+      rotY: pt.rotY,
+      color: palette[pt.colorIndex].clone(),
+    }));
+  }, []);
+
+  // Klee-Rosetten bevorzugt in den lichteren Stellen zwischen den
+  // Gras-Horsten (eigenes, versetztes Dichtefeld).
+  const cloverPlacements = useMemo<Placement[]>(() => {
+    const tints = [
+      new THREE.Color('#eef6dc'),
+      new THREE.Color('#e2f0c8'),
+      new THREE.Color('#f4f2d2'),
+    ];
+    return scatterGroundPoints({
+      seed: 31415,
+      count: MEADOW_GROUND_SCATTER_BUDGET.cloverRosettes,
+      minRadius: 1.2,
+      maxRadius: 26.5,
+      densityScaleMeters: 4.1,
+      densityFloor: 0.1,
+      densityPower: 1.9,
+      paletteSize: tints.length,
+      scaleMin: 0.8,
+      scaleMax: 1.7,
+      minDistance: 0.65,
+      accept: (x, z) => !isBlockedPlacement(x, z),
+    }).map((pt) => ({
+      x: pt.x,
+      y: getFirstMeadowHeight(pt.x, pt.z) - 0.005,
+      z: pt.z,
+      scale: pt.scale,
+      squash: pt.squash,
+      rotY: pt.rotY,
+      color: tints[pt.colorIndex].clone(),
+    }));
+  }, []);
+
+
   const mossPlacements = useMemo(() => {
-    const items: Array<Placement & { scaleZ: number }> = [];
+    const items: Array<Placement & { scaleZ: number; scaleY: number }> = [];
     let seed = 4421;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
@@ -572,13 +716,18 @@ export function MeadowFoliage() {
       ),
     ];
     for (const [ax, az, rad] of treeAnchors) {
-      for (let k = 0; k < 3; k++) {
+      // Variable Anzahl je Stamm (1–4) statt exakt 3 an jedem Baum.
+      const perTree = 1 + Math.floor(rand() * 4);
+      for (let k = 0; k < perTree; k++) {
         const ang = -Math.PI / 2 + (rand() * 2 - 1) * 1.15;
         const d = 0.48 + rand() * rad;
         const x = ax + Math.cos(ang) * d;
         const z = az + Math.sin(ang) * d;
         if (getNormalizedPondDistance(x, z) < 1.06) continue;
-        const color = mossPalette[items.length % mossPalette.length].clone();
+        const color =
+          mossPalette[
+            Math.floor(groundHash2(x, z, 0x2f6b) * mossPalette.length)
+          ].clone();
         color.offsetHSL(0, 0, (rand() * 2 - 1) * 0.03);
         items.push({
           x,
@@ -586,6 +735,7 @@ export function MeadowFoliage() {
           z,
           scale: 0.75 + rand() * 0.85,
           scaleZ: 0.7 + rand() * 0.6,
+          scaleY: 0.85 + rand() * 0.4,
           rotY: rand() * Math.PI * 2,
           color,
         });
@@ -603,10 +753,53 @@ export function MeadowFoliage() {
         z,
         scale: 0.7 + rand() * 0.7,
         scaleZ: 0.7 + rand() * 0.6,
+        scaleY: 0.85 + rand() * 0.4,
         rotY: rand() * Math.PI * 2,
-        color: mossPalette[items.length % mossPalette.length].clone(),
+        color:
+          mossPalette[
+            Math.floor(groundHash2(x, z, 0x2f6b) * mossPalette.length)
+          ].clone(),
       });
     }
+    // Erdflächen (Paket D) teilen sich Geometrie/Material/Mesh mit
+    // den Moos-Kissen: flach skaliert und erdig getönt lesen sie als
+    // ausgetretene, offene Bodenstellen – kein zusätzlicher Draw Call.
+    const earthPalette = [
+      new THREE.Color('#8a7355'),
+      new THREE.Color('#7a6549'),
+      new THREE.Color('#97805e'),
+      new THREE.Color('#6f5c44'),
+    ];
+    for (const pt of scatterGroundPoints({
+      seed: 16180,
+      count: MEADOW_GROUND_SCATTER_BUDGET.earthPatches,
+      minRadius: 1.5,
+      maxRadius: 27.5,
+      densityScaleMeters: 7.9,
+      densityFloor: 0.12,
+      densityPower: 1.8,
+      paletteSize: earthPalette.length,
+      scaleMin: 0.9,
+      scaleMax: 2.1,
+      minDistance: 1.15,
+      accept: (x, z) => !isBlockedPlacement(x, z),
+    })) {
+      items.push({
+        x: pt.x,
+        y: getFirstMeadowHeight(pt.x, pt.z) - 0.035,
+        z: pt.z,
+        scale: pt.scale,
+        scaleZ: pt.squash,
+        scaleY: 0.3,
+        rotY: pt.rotY,
+        color: earthPalette[pt.colorIndex].clone(),
+      });
+    }
+    // Hash-Sortierung: Qualitäts-Kürzung trifft Moos und Erdflächen
+    // gleichmäßig statt zuerst die zuletzt angehängten Erdflächen.
+    items.sort(
+      (a, b) => groundHash2(a.x, a.z, 0x9e37) - groundHash2(b.x, b.z, 0x9e37),
+    );
     return items;
   }, []);
 
@@ -651,6 +844,9 @@ export function MeadowFoliage() {
         });
       }
     }
+    items.sort(
+      (a, b) => groundHash2(a.x, a.z, 0x9e37) - groundHash2(b.x, b.z, 0x9e37),
+    );
     return items;
   }, []);
 
@@ -683,7 +879,8 @@ export function MeadowFoliage() {
         const x = ax + (rand() * 2 - 1) * 0.85;
         const z = az + (rand() * 2 - 1) * 0.85;
         if (getNormalizedPondDistance(x, z) < 1.04) continue;
-        const color = fernTints[items.length % fernTints.length].clone();
+        const color =
+          fernTints[Math.floor(groundHash2(x, z, 0x41a9) * fernTints.length)].clone();
         color.offsetHSL(0, 0, (rand() * 2 - 1) * 0.03);
         items.push({
           x,
@@ -695,6 +892,9 @@ export function MeadowFoliage() {
         });
       }
     }
+    items.sort(
+      (a, b) => groundHash2(a.x, a.z, 0x9e37) - groundHash2(b.x, b.z, 0x9e37),
+    );
     return items;
   }, []);
 
@@ -709,13 +909,17 @@ export function MeadowFoliage() {
       [6.65, -4.45, 1.04],
       [2.1, -1.15, 0.88],
     ];
-    return spots.map(([x, z, scale], idx) => ({
+    return spots.map(([x, z, scale]) => ({
       x,
       z,
       y: getFirstMeadowHeight(x, z) - 0.04,
       scale,
-      rotY: idx * 0.95,
-      color: new THREE.Color('#f2ecdf').offsetHSL(0, 0, (idx % 3) * -0.03),
+      rotY: groundHash2(x, z, 0x63d7) * Math.PI * 2,
+      color: new THREE.Color('#f2ecdf').offsetHSL(
+        0,
+        0,
+        (groundHash2(x, z, 0x28b3) - 0.5) * 0.06,
+      ),
     }));
   }, []);
 
@@ -726,8 +930,8 @@ export function MeadowFoliage() {
       if (!mesh) return;
       bucket.forEach((g, idx) => {
         dummy.position.set(g.x, g.y, g.z);
-        dummy.rotation.set(0, g.rotY, 0);
-        dummy.scale.setScalar(g.scale);
+        dummy.rotation.set(g.tiltX ?? 0, g.rotY, g.tiltZ ?? 0);
+        dummy.scale.set(g.scale, g.scale, g.scale * (g.squash ?? 1));
         dummy.updateMatrix();
         mesh.setMatrixAt(idx, dummy.matrix);
         mesh.setColorAt(idx, g.color);
@@ -735,10 +939,11 @@ export function MeadowFoliage() {
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
-      // Nur die hohe Stufe zeichnet die volle Dichte;
-      // medium/low bleiben bei ca. der bisherigen Instanzzahl.
-      mesh.count = Math.floor(
-        bucket.length * qualityProfile.vegetationDensityScale,
+      // Nur die hohe Stufe zeichnet die volle Dichte; die
+      // Hash-Sortierung macht das Präfix räumlich gleichmäßig.
+      mesh.count = groundScatterDrawCount(
+        bucket.length,
+        qualityProfile.vegetationDensityScale,
       );
     });
   }, [grassBuckets, grassGeos, qualityProfile.vegetationDensityScale]);
@@ -752,8 +957,8 @@ export function MeadowFoliage() {
 
     wildflowerPlacements.forEach((f, idx) => {
       dummy.position.set(f.x, f.y, f.z);
-      dummy.rotation.set(0, f.rotY, 0);
-      dummy.scale.setScalar(f.scale);
+      dummy.rotation.set(f.tiltX ?? 0, f.rotY, f.tiltZ ?? 0);
+      dummy.scale.set(f.scale, f.scale, f.scale * (f.squash ?? 1));
       dummy.updateMatrix();
 
       stems.setMatrixAt(idx, dummy.matrix);
@@ -762,8 +967,9 @@ export function MeadowFoliage() {
       blossoms.setColorAt(idx, f.color);
     });
 
-    const count = Math.floor(
-      wildflowerPlacements.length * qualityProfile.vegetationDensityScale,
+    const count = groundScatterDrawCount(
+      wildflowerPlacements.length,
+      qualityProfile.vegetationDensityScale,
     );
     stems.count = count;
     blossoms.count = count;
@@ -799,15 +1005,19 @@ export function MeadowFoliage() {
     mossPlacements.forEach((m, idx) => {
       dummy.position.set(m.x, m.y, m.z);
       dummy.rotation.set(0, m.rotY, 0);
-      dummy.scale.set(m.scale, m.scale, m.scale * m.scaleZ);
+      dummy.scale.set(m.scale, m.scale * m.scaleY, m.scale * m.scaleZ);
       dummy.updateMatrix();
       moss.setMatrixAt(idx, dummy.matrix);
       moss.setColorAt(idx, m.color);
     });
+    moss.count = groundScatterDrawCount(
+      mossPlacements.length,
+      qualityProfile.vegetationDensityScale,
+    );
     moss.instanceMatrix.needsUpdate = true;
     if (moss.instanceColor) moss.instanceColor.needsUpdate = true;
     moss.computeBoundingSphere();
-  }, [mossPlacements]);
+  }, [mossPlacements, qualityProfile.vegetationDensityScale]);
 
   useEffect(() => {
     const leaves = leavesRef.current;
@@ -821,10 +1031,14 @@ export function MeadowFoliage() {
       leaves.setMatrixAt(idx, dummy.matrix);
       leaves.setColorAt(idx, l.color);
     });
+    leaves.count = groundScatterDrawCount(
+      leafPlacements.length,
+      qualityProfile.vegetationDensityScale,
+    );
     leaves.instanceMatrix.needsUpdate = true;
     if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
     leaves.computeBoundingSphere();
-  }, [leafPlacements]);
+  }, [leafPlacements, qualityProfile.vegetationDensityScale]);
 
   useEffect(() => {
     const ferns = fernRef.current;
@@ -838,14 +1052,56 @@ export function MeadowFoliage() {
       ferns.setMatrixAt(idx, dummy.matrix);
       ferns.setColorAt(idx, f.color);
     });
-    ferns.count = Math.max(
-      1,
-      Math.floor(fernPlacements.length * qualityProfile.vegetationDensityScale),
+    ferns.count = groundScatterDrawCount(
+      fernPlacements.length,
+      qualityProfile.vegetationDensityScale,
     );
     ferns.instanceMatrix.needsUpdate = true;
     if (ferns.instanceColor) ferns.instanceColor.needsUpdate = true;
     ferns.computeBoundingSphere();
   }, [fernPlacements, fernGeo, qualityProfile.vegetationDensityScale]);
+
+  useEffect(() => {
+    const pebbles = pebbleRef.current;
+    if (!pebbles || pebblePlacements.length === 0) return;
+    const dummy = new THREE.Object3D();
+    pebblePlacements.forEach((pt, idx) => {
+      dummy.position.set(pt.x, pt.y, pt.z);
+      dummy.rotation.set(pt.tiltX ?? 0, pt.rotY, pt.tiltZ ?? 0);
+      dummy.scale.set(pt.scale, pt.scale * 0.82, pt.scale * (pt.squash ?? 1));
+      dummy.updateMatrix();
+      pebbles.setMatrixAt(idx, dummy.matrix);
+      pebbles.setColorAt(idx, pt.color);
+    });
+    pebbles.count = groundScatterDrawCount(
+      pebblePlacements.length,
+      qualityProfile.vegetationDensityScale,
+    );
+    pebbles.instanceMatrix.needsUpdate = true;
+    if (pebbles.instanceColor) pebbles.instanceColor.needsUpdate = true;
+    pebbles.computeBoundingSphere();
+  }, [pebblePlacements, qualityProfile.vegetationDensityScale]);
+
+  useEffect(() => {
+    const clover = cloverRef.current;
+    if (!clover || cloverPlacements.length === 0) return;
+    const dummy = new THREE.Object3D();
+    cloverPlacements.forEach((pt, idx) => {
+      dummy.position.set(pt.x, pt.y, pt.z);
+      dummy.rotation.set(0, pt.rotY, 0);
+      dummy.scale.set(pt.scale, pt.scale, pt.scale * (pt.squash ?? 1));
+      dummy.updateMatrix();
+      clover.setMatrixAt(idx, dummy.matrix);
+      clover.setColorAt(idx, pt.color);
+    });
+    clover.count = groundScatterDrawCount(
+      cloverPlacements.length,
+      qualityProfile.vegetationDensityScale,
+    );
+    clover.instanceMatrix.needsUpdate = true;
+    if (clover.instanceColor) clover.instanceColor.needsUpdate = true;
+    clover.computeBoundingSphere();
+  }, [cloverPlacements, qualityProfile.vegetationDensityScale]);
 
   useEffect(() => {
     return () => {
@@ -861,6 +1117,8 @@ export function MeadowFoliage() {
       reedGeo.dispose();
       mossGeo.dispose();
       leafGeo.dispose();
+      pebbleGeo.dispose();
+      cloverGeo.dispose();
       grassMaterial.dispose();
       stemMaterial.dispose();
       blossomMaterial.dispose();
@@ -868,6 +1126,8 @@ export function MeadowFoliage() {
       fernMaterial.dispose();
       mossMaterial.dispose();
       leafMaterial.dispose();
+      pebbleMaterial.dispose();
+      cloverMaterial.dispose();
     };
   }, [
     stemGeo,
@@ -875,6 +1135,8 @@ export function MeadowFoliage() {
     reedGeo,
     mossGeo,
     leafGeo,
+    pebbleGeo,
+    cloverGeo,
     grassMaterial,
     stemMaterial,
     blossomMaterial,
@@ -882,6 +1144,8 @@ export function MeadowFoliage() {
     fernMaterial,
     mossMaterial,
     leafMaterial,
+    pebbleMaterial,
+    cloverMaterial,
   ]);
 
   useFrame(({ clock }) => {
@@ -928,11 +1192,29 @@ export function MeadowFoliage() {
         />
       )}
 
-      {/* Moos-Kissen an Nordseiten und Zäunen */}
+      {/* Moos-Kissen an Nordseiten/Zäunen + flache Erdflächen (gleiches Mesh) */}
       {mossPlacements.length > 0 && (
         <instancedMesh
           ref={mossRef}
           args={[mossGeo, mossMaterial, mossPlacements.length]}
+          receiveShadow
+        />
+      )}
+
+      {/* Kleine Steine in der Wiese */}
+      {pebblePlacements.length > 0 && (
+        <instancedMesh
+          ref={pebbleRef}
+          args={[pebbleGeo, pebbleMaterial, pebblePlacements.length]}
+          receiveShadow
+        />
+      )}
+
+      {/* Klee-/Niederpflanzen-Rosetten zwischen den Gras-Horsten */}
+      {cloverPlacements.length > 0 && (
+        <instancedMesh
+          ref={cloverRef}
+          args={[cloverGeo, cloverMaterial, cloverPlacements.length]}
           receiveShadow
         />
       )}

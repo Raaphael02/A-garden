@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getGraphicsCapabilities } from '../core/graphics';
 import {
+  applyTextureSampling,
   getProceduralTextureSet,
   resolveProceduralTextureAnisotropy,
 } from './proceduralTextures';
@@ -33,9 +34,17 @@ import {
  *   nahtlos schließen. Alle Muster sind exakt kachelbar (ganzzahlige
  *   Frequenzen / periodisches Rauschen), außer 'butterfly-wing'
  *   (Einzelmuster über die ganze Flügelfläche, Clamp-Wrapping).
- * - Speicher: je Art 3 Texturen (Albedo, Normal, ORM) à 128–192 px,
- *   global gecacht, Repeats teilen sich das Canvas-Bild (nur ein
- *   zusätzlicher GPU-Upload je Repeat-Variante wie in Paket A).
+ * - Speicher: je Art 3 Texturen (Albedo, Normal, ORM), global
+ *   gecacht; Repeat-Klone teilen sich in Three denselben
+ *   GPU-Upload (Sampling-Parameter identisch halten).
+ * - Schärfe (Renderfix Paket C): 192 px für alle Geräte war für
+ *   die Musterfrequenzen zu wenig (Haarsträhnen 72 Zyklen =
+ *   2,7 px/Zyklus, Baumwolle 68 Fäden, Strohfasern 160 Zyklen =
+ *   1,2 px/Zyklus -> Moiré/Matsch in den Mips), dazu Albedo-
+ *   Streuung teils nur 0,01–0,02 (Haut, Ei, Keratin, Geist).
+ *   Jetzt Desktop 256 px (coat-flake 192), Mobil wie bisher
+ *   192/128, breitere Shade-Formeln, kräftigere AO und
+ *   größen-normierte Normal-Stärke.
  */
 
 export type CreatureSurfaceKind =
@@ -59,8 +68,10 @@ export type CreatureSurfaceKind =
   | 'spirit';
 
 export interface CreatureSurfaceSpec {
-  /** Kantenlänge der Textur in px. */
+  /** Kantenlänge der Textur Desktop in px. */
   size: number;
+  /** Kantenlänge Mobil/Software-GL in px. */
+  mobileSize: number;
   /** Weltgröße (m), die eine Kachel abdeckt – Maßstabs-Anker. */
   tileMeters: number;
   /** Stärke der Normal-Map im Material (normalScale). */
@@ -77,25 +88,36 @@ export const CREATURE_SURFACE_SPECS: Record<
   CreatureSurfaceKind,
   CreatureSurfaceSpec
 > = {
-  skin: { size: 192, tileMeters: 0.09, normalScale: 0.16, roughnessRange: [0.48, 0.7], aoIntensity: 0.35, tileable: true },
-  hair: { size: 192, tileMeters: 0.14, normalScale: 0.42, roughnessRange: [0.4, 0.72], aoIntensity: 0.55, tileable: true },
-  knit: { size: 192, tileMeters: 0.19, normalScale: 0.85, roughnessRange: [0.8, 0.96], aoIntensity: 0.8, tileable: true },
-  linen: { size: 192, tileMeters: 0.16, normalScale: 0.5, roughnessRange: [0.76, 0.93], aoIntensity: 0.6, tileable: true },
-  cotton: { size: 192, tileMeters: 0.12, normalScale: 0.36, roughnessRange: [0.68, 0.88], aoIntensity: 0.5, tileable: true },
-  leather: { size: 192, tileMeters: 0.14, normalScale: 0.55, roughnessRange: [0.44, 0.74], aoIntensity: 0.65, tileable: true },
-  straw: { size: 192, tileMeters: 0.16, normalScale: 0.65, roughnessRange: [0.68, 0.9], aoIntensity: 0.7, tileable: true },
-  feather: { size: 192, tileMeters: 0.1, normalScale: 0.6, roughnessRange: [0.6, 0.87], aoIntensity: 0.7, tileable: true },
-  quill: { size: 192, tileMeters: 0.1, normalScale: 0.7, roughnessRange: [0.62, 0.9], aoIntensity: 0.7, tileable: true },
-  scale: { size: 192, tileMeters: 0.07, normalScale: 0.7, roughnessRange: [0.28, 0.58], aoIntensity: 0.65, tileable: true },
-  chitin: { size: 192, tileMeters: 0.05, normalScale: 0.5, roughnessRange: [0.3, 0.62], aoIntensity: 0.55, tileable: true },
-  membrane: { size: 192, tileMeters: 0.09, normalScale: 0.3, roughnessRange: [0.18, 0.45], aoIntensity: 0.4, tileable: true },
-  'butterfly-wing': { size: 192, tileMeters: 0.1, normalScale: 0.18, roughnessRange: [0.35, 0.6], aoIntensity: 0.35, tileable: false },
-  shell: { size: 192, tileMeters: 0.06, normalScale: 0.45, roughnessRange: [0.32, 0.6], aoIntensity: 0.55, tileable: true },
-  keratin: { size: 192, tileMeters: 0.05, normalScale: 0.35, roughnessRange: [0.34, 0.62], aoIntensity: 0.45, tileable: true },
-  egg: { size: 192, tileMeters: 0.09, normalScale: 0.22, roughnessRange: [0.42, 0.68], aoIntensity: 0.4, tileable: true },
-  'coat-flake': { size: 128, tileMeters: 0.04, normalScale: 0.4, roughnessRange: [0.7, 0.95], aoIntensity: 0.6, tileable: true },
-  spirit: { size: 192, tileMeters: 0.22, normalScale: 0.3, roughnessRange: [0.5, 0.8], aoIntensity: 0.45, tileable: true },
+  skin: { size: 256, mobileSize: 192, tileMeters: 0.09, normalScale: 0.16, roughnessRange: [0.48, 0.7], aoIntensity: 0.35, tileable: true },
+  hair: { size: 256, mobileSize: 192, tileMeters: 0.14, normalScale: 0.42, roughnessRange: [0.4, 0.72], aoIntensity: 0.55, tileable: true },
+  knit: { size: 256, mobileSize: 192, tileMeters: 0.19, normalScale: 0.85, roughnessRange: [0.8, 0.96], aoIntensity: 0.8, tileable: true },
+  linen: { size: 256, mobileSize: 192, tileMeters: 0.16, normalScale: 0.5, roughnessRange: [0.76, 0.93], aoIntensity: 0.6, tileable: true },
+  cotton: { size: 256, mobileSize: 192, tileMeters: 0.12, normalScale: 0.36, roughnessRange: [0.68, 0.88], aoIntensity: 0.5, tileable: true },
+  leather: { size: 256, mobileSize: 192, tileMeters: 0.14, normalScale: 0.55, roughnessRange: [0.44, 0.74], aoIntensity: 0.65, tileable: true },
+  straw: { size: 256, mobileSize: 192, tileMeters: 0.16, normalScale: 0.65, roughnessRange: [0.68, 0.9], aoIntensity: 0.7, tileable: true },
+  feather: { size: 256, mobileSize: 192, tileMeters: 0.1, normalScale: 0.6, roughnessRange: [0.6, 0.87], aoIntensity: 0.7, tileable: true },
+  quill: { size: 256, mobileSize: 192, tileMeters: 0.1, normalScale: 0.7, roughnessRange: [0.62, 0.9], aoIntensity: 0.7, tileable: true },
+  scale: { size: 256, mobileSize: 192, tileMeters: 0.07, normalScale: 0.7, roughnessRange: [0.28, 0.58], aoIntensity: 0.65, tileable: true },
+  chitin: { size: 256, mobileSize: 192, tileMeters: 0.05, normalScale: 0.5, roughnessRange: [0.3, 0.62], aoIntensity: 0.55, tileable: true },
+  membrane: { size: 256, mobileSize: 192, tileMeters: 0.09, normalScale: 0.3, roughnessRange: [0.18, 0.45], aoIntensity: 0.4, tileable: true },
+  'butterfly-wing': { size: 256, mobileSize: 192, tileMeters: 0.1, normalScale: 0.18, roughnessRange: [0.35, 0.6], aoIntensity: 0.35, tileable: false },
+  shell: { size: 256, mobileSize: 192, tileMeters: 0.06, normalScale: 0.45, roughnessRange: [0.32, 0.6], aoIntensity: 0.55, tileable: true },
+  keratin: { size: 256, mobileSize: 192, tileMeters: 0.05, normalScale: 0.35, roughnessRange: [0.34, 0.62], aoIntensity: 0.45, tileable: true },
+  egg: { size: 256, mobileSize: 192, tileMeters: 0.09, normalScale: 0.22, roughnessRange: [0.42, 0.68], aoIntensity: 0.4, tileable: true },
+  'coat-flake': { size: 192, mobileSize: 128, tileMeters: 0.04, normalScale: 0.4, roughnessRange: [0.7, 0.95], aoIntensity: 0.6, tileable: true },
+  spirit: { size: 256, mobileSize: 192, tileMeters: 0.22, normalScale: 0.3, roughnessRange: [0.5, 0.8], aoIntensity: 0.45, tileable: true },
 };
+
+/** Auflösung je Gerät (Mobil/Software-GL = kleinere Stufe). */
+export function resolveCreatureTextureSize(
+  kind: CreatureSurfaceKind,
+  capabilities: { isMobile: boolean; isSoftwareGl: boolean },
+): number {
+  const spec = CREATURE_SURFACE_SPECS[kind];
+  return capabilities.isMobile || capabilities.isSoftwareGl
+    ? spec.mobileSize
+    : spec.size;
+}
 
 export interface CreatureTextureSet {
   map: THREE.CanvasTexture;
@@ -313,7 +335,7 @@ function samplePattern(
       const pore = cellular(u, v, 44, 44, 37);
       const poreDip = smoothstep(0.16, 0.02, pore.f1);
       s.height = 0.55 + (fine - 0.5) * 0.22 - poreDip * 0.3;
-      s.shade = 0.9 + (blotch - 0.5) * 0.09 + (fine - 0.5) * 0.05 - poreDip * 0.05;
+      s.shade = 0.93 + (blotch - 0.5) * 0.14 + (fine - 0.5) * 0.09 - poreDip * 0.08;
       // Wärmere (rötlichere) Flecken, kühlere Schattenpartien.
       s.tintR = 1 + (blotch - 0.5) * 0.07;
       s.tintB = 1 - (blotch - 0.5) * 0.06;
@@ -389,7 +411,7 @@ function samplePattern(
       s.height =
         0.62 - border * 0.34 - poreDip * 0.22 - crease * 0.2 +
         (grain.id - 0.5) * 0.12;
-      s.shade = 0.86 - border * 0.13 - crease * 0.08 + (grain.id - 0.5) * 0.09;
+      s.shade = 0.88 - border * 0.18 - crease * 0.12 + (grain.id - 0.5) * 0.13;
       s.tintR = 1.02;
       s.tintB = 0.95;
       // Polierte Kornkuppen glänzen, Falten bleiben matt.
@@ -406,10 +428,10 @@ function samplePattern(
       const seg = Math.floor(along);
       const over = (band + seg) % 2 === 0;
       const crown = Math.sin(across * Math.PI);
-      const fiber = tri((u - v) * 160 + hash2(band, seg, 101) * 0.4);
+      const fiber = tri((u - v) * 96 + hash2(band, seg, 101) * 0.4);
       const tone = 0.9 + hash2(band, seg, 103) * 0.14;
       s.height = (over ? 0.42 : 0.2) + crown * 0.42 + fiber * 0.06;
-      s.shade = (0.76 + crown * 0.2 + fiber * 0.05) * tone;
+      s.shade = (0.72 + crown * 0.26 + fiber * 0.07) * tone;
       s.tintR = 1.03;
       s.tintG = 1.0;
       s.tintB = 0.9;
@@ -438,7 +460,7 @@ function samplePattern(
         0.25 + edge * (0.3 + ry * 0.25) + rachis * 0.22 + barbs * 0.07 -
         overlapShadow * 0.25;
       s.shade =
-        (0.8 + edge * 0.13 + barbs * 0.05 - overlapShadow * 0.16 +
+        (0.76 + edge * 0.19 + barbs * 0.07 - overlapShadow * 0.22 +
           rachis * 0.05) * tone;
       s.roughT = clamp01(0.72 - rachis * 0.3 - edge * 0.12);
       break;
@@ -475,7 +497,7 @@ function samplePattern(
       const rings = tri(arc * 9);
       const id = hash2(col, row, 127);
       s.height = 0.3 + rim * (0.34 + ry * 0.2) + rings * 0.05;
-      s.shade = 0.78 + rim * 0.18 + rings * 0.04 + (id - 0.5) * 0.08;
+      s.shade = 0.76 + rim * 0.24 + rings * 0.06 + (id - 0.5) * 0.11;
       // Dezenter Farbwechsel Silber↔Grün↔Blau je Schuppe.
       s.tintR = 0.96 + id * 0.07;
       s.tintG = 1.0;
@@ -490,7 +512,7 @@ function samplePattern(
       const seg = tri(v * 6);
       const groove = smoothstep(0.1, 0.0, seg);
       s.height = 0.58 - border * 0.26 - groove * 0.3 + (cell.id - 0.5) * 0.1;
-      s.shade = 0.84 - border * 0.1 - groove * 0.14 + (cell.id - 0.5) * 0.08;
+      s.shade = 0.86 - border * 0.14 - groove * 0.18 + (cell.id - 0.5) * 0.12;
       s.roughT = clamp01(0.4 + border * 0.35 + groove * 0.3);
       break;
     }
@@ -500,7 +522,7 @@ function samplePattern(
       const vein = smoothstep(0.07, 0.012, cell.f2 - cell.f1);
       const sheen = fbm(u, v, 6, 6, 139, 2);
       s.height = 0.42 + vein * 0.4;
-      s.shade = 0.94 - vein * 0.22 + (sheen - 0.5) * 0.06;
+      s.shade = 0.95 - vein * 0.3 + (sheen - 0.5) * 0.09;
       s.tintR = 0.97 + sheen * 0.06;
       s.tintB = 1.04 - sheen * 0.05;
       s.alpha = 0.72 + vein * 0.28;
@@ -550,7 +572,7 @@ function samplePattern(
       const streak = fbm(u, v, 30, 3, 163, 2);
       const ribs = tri(u * 64 + streak * 1.6);
       s.height = 0.45 + ribs * 0.2 + (streak - 0.5) * 0.16;
-      s.shade = 0.8 + streak * 0.18 + ribs * 0.04;
+      s.shade = 0.76 + streak * 0.26 + ribs * 0.07;
       s.tintR = 1.02;
       s.tintB = 0.95;
       s.roughT = clamp01(0.9 - streak * 0.85);
@@ -566,7 +588,7 @@ function samplePattern(
         smoothstep(0.35, 0.7, speckleCell.id);
       const mottle = fbm(u, v, 7, 7, 179, 2);
       s.height = 0.56 - poreDip * 0.24 + speckle * 0.06;
-      s.shade = 0.93 + (mottle - 0.5) * 0.05 - speckle * 0.36 - poreDip * 0.04;
+      s.shade = 0.95 + (mottle - 0.5) * 0.09 - speckle * 0.36 - poreDip * 0.06;
       s.tintR = 1 + speckle * 0.05;
       s.tintB = 1 - speckle * 0.09;
       s.roughT = clamp01(0.5 + poreDip * 0.3 - speckle * 0.1);
@@ -598,7 +620,7 @@ function samplePattern(
         smoothstep(0.07, 0.01, sparkleCell.f1) *
         smoothstep(0.82, 0.97, sparkleCell.id);
       s.height = 0.4 + strands * 0.25 + (cloud - 0.5) * 0.2;
-      s.shade = 0.82 + cloud * 0.16 + strands * 0.05 + sparkle * 0.35;
+      s.shade = 0.78 + cloud * 0.24 + strands * 0.08 + sparkle * 0.35;
       s.tintG = 1 + sparkle * 0.06;
       s.tintB = 1 + sparkle * 0.1;
       s.roughT = clamp01(0.98 - cloud * 0.8 - sparkle * 0.4);
@@ -608,8 +630,8 @@ function samplePattern(
   // Makro-Variation gegen sichtbares Kacheln (zwei Skalen, periodisch;
   // Felder werden je Größe einmal vorberechnet und geteilt).
   if (CREATURE_SURFACE_SPECS[kind].tileable) {
-    s.shade *= 0.965 + macro * 0.07;
-    s.shade *= 0.99 + detail * 0.02;
+    s.shade *= 0.94 + macro * 0.12;
+    s.shade *= 0.98 + detail * 0.04;
     s.height = clamp01(s.height + (detail - 0.5) * 0.04);
   }
   s.shade = clamp01(s.shade);
@@ -666,9 +688,10 @@ function macroFields(size: number): {
 
 export function generateCreatureSurfaceBuffers(
   kind: CreatureSurfaceKind,
+  sizeOverride?: number,
 ): CreatureSurfaceBuffers {
   const spec = CREATURE_SURFACE_SPECS[kind];
-  const size = spec.size;
+  const size = sizeOverride ?? spec.size;
   const len = size * size;
   const height = new Float32Array(len);
   const rough = new Float32Array(len);
@@ -702,12 +725,17 @@ export function generateCreatureSurfaceBuffers(
     }
   }
   // Kavitäts-AO: Vertiefungen gegenüber der Umgebung abdunkeln.
-  const blurred = blurField(height, size, 3);
+  // Radius in UV-Einheiten konstant (3 Texel bei 192 px Referenz).
+  const blurred = blurField(
+    height,
+    size,
+    Math.max(1, Math.round((3 * size) / 192)),
+  );
   const ao = new Float32Array(len);
   for (let i = 0; i < len; i++) {
     const cavity = Math.max(0, blurred[i] - height[i]);
-    ao[i] = clamp01(1 - cavity * 2.4 - (1 - height[i]) * 0.12);
-    if (ao[i] < 0.46) ao[i] = 0.46;
+    ao[i] = clamp01(1 - cavity * 3.0 - (1 - height[i]) * 0.16);
+    if (ao[i] < 0.42) ao[i] = 0.42;
   }
   return { size, height, rough, ao, r, g, b, alpha };
 }
@@ -735,7 +763,7 @@ function buildCanvasTexture(
   const wrap = options.tileable ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
   tex.wrapS = wrap;
   tex.wrapT = wrap;
-  tex.anisotropy = creatureAnisotropy();
+  applyTextureSampling(tex, creatureAnisotropy());
   tex.needsUpdate = true;
   return tex;
 }
@@ -745,7 +773,8 @@ function buildNormalTexture(
   tileable: boolean,
 ): THREE.CanvasTexture {
   const { size, height } = buf;
-  const strength = 2.2;
+  // Stärke auf 192 px normiert (Gradient pro Texel ~ 1/size).
+  const strength = 2.4 * (size / 192);
   const sample = (x: number, y: number) => {
     if (tileable) {
       const wx = ((x % size) + size) % size;
@@ -794,15 +823,16 @@ export function getCreatureTextureSet(
 ): CreatureTextureSet {
   const rx = Math.max(1, Math.round(repeatX));
   const ry = Math.max(1, Math.round(repeatY));
-  const key = `${kind}:${rx}x${ry}`;
+  const size = resolveCreatureTextureSize(kind, getGraphicsCapabilities());
+  const key = `${kind}:${size}:${rx}x${ry}`;
   const existing = TEXTURE_CACHE.get(key);
   if (existing) return existing;
 
-  const baseKey = `${kind}:1x1`;
+  const baseKey = `${kind}:${size}:1x1`;
   let baseSet = TEXTURE_CACHE.get(baseKey);
   if (!baseSet) {
     const spec = CREATURE_SURFACE_SPECS[kind];
-    const buf = generateCreatureSurfaceBuffers(kind);
+    const buf = generateCreatureSurfaceBuffers(kind, size);
     baseSet = {
       map: buildCanvasTexture(
         buf.size,
@@ -836,7 +866,7 @@ export function getCreatureTextureSet(
     const tex = src.clone();
     tex.image = src.image;
     tex.repeat.set(rx, ry);
-    tex.anisotropy = creatureAnisotropy();
+    applyTextureSampling(tex, creatureAnisotropy());
     tex.needsUpdate = true;
     return tex;
   };
@@ -962,11 +992,15 @@ export function creatureTextureMemoryMb(): number {
   const seen = new Set<unknown>();
   let bytes = 0;
   for (const [key, set] of TEXTURE_CACHE) {
-    const kind = key.split(':')[0] as CreatureSurfaceKind;
-    const size = CREATURE_SURFACE_SPECS[kind].size;
+    // Key: kind:size:repeat — Repeat-Klone teilen den GPU-Upload,
+    // deshalb je Textur-Objekt nur einmal zählen (Basis-Set).
+    const size = Number(key.split(':')[1]) || 192;
     for (const tex of [set.map, set.normalMap, set.ormMap]) {
       if (seen.has(tex)) continue;
       seen.add(tex);
+      // Nur das Basis-Set (1x1) repräsentiert den Upload; Klone
+      // zeigen auf dieselbe Source mit gleichen Sampling-Parametern.
+      if (!key.endsWith(':1x1')) continue;
       bytes += size * size * 4 * (4 / 3);
     }
   }

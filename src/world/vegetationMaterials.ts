@@ -89,55 +89,55 @@ export const WORLD_VEGETATION_STYLES: Record<
     barkTint: '#7d6249', birchTint: '#e8e2d2', foliageTint: '#6da352',
     sheenTint: '#b4dc8e', mossTint: '#5d8a49', translucency: 0.38,
     hueVariation: 0.5, magicGlow: 0.04, barkNormalScale: 1.05,
-    foliageNormalScale: 0.55, barkRoughness: 0.94, foliageRoughness: 0.8,
+    foliageNormalScale: 0.67, barkRoughness: 0.94, foliageRoughness: 0.8,
   },
   'memory-forest': {
     barkTint: '#5f4a38', birchTint: '#d9d4c4', foliageTint: '#4d7a4a',
     sheenTint: '#8fc48a', mossTint: '#4a7a44', translucency: 0.3,
     hueVariation: 0.65, magicGlow: 0.1, barkNormalScale: 1.15,
-    foliageNormalScale: 0.6, barkRoughness: 0.88, foliageRoughness: 0.76,
+    foliageNormalScale: 0.72, barkRoughness: 0.88, foliageRoughness: 0.76,
   },
   'evening-field': {
     barkTint: '#86644a', birchTint: '#eee0c8', foliageTint: '#7fa653',
     sheenTint: '#e3d492', mossTint: '#6d8a4e', translucency: 0.48,
     hueVariation: 0.55, magicGlow: 0.03, barkNormalScale: 0.95,
-    foliageNormalScale: 0.5, barkRoughness: 0.95, foliageRoughness: 0.84,
+    foliageNormalScale: 0.62, barkRoughness: 0.95, foliageRoughness: 0.84,
   },
   treehouse: {
     barkTint: '#75563e', birchTint: '#e6ddca', foliageTint: '#5f9450',
     sheenTint: '#a8d488', mossTint: '#557f46', translucency: 0.36,
     hueVariation: 0.6, magicGlow: 0.05, barkNormalScale: 1.1,
-    foliageNormalScale: 0.58, barkRoughness: 0.92, foliageRoughness: 0.79,
+    foliageNormalScale: 0.7, barkRoughness: 0.92, foliageRoughness: 0.79,
   },
   'star-garden': {
     barkTint: '#5c5148', birchTint: '#dde2e4', foliageTint: '#527a63',
     sheenTint: '#9fd0c0', mossTint: '#4e7d68', translucency: 0.34,
     hueVariation: 0.45, magicGlow: 0.22, barkNormalScale: 0.9,
-    foliageNormalScale: 0.52, barkRoughness: 0.9, foliageRoughness: 0.74,
+    foliageNormalScale: 0.64, barkRoughness: 0.9, foliageRoughness: 0.74,
   },
   greenhouse: {
     barkTint: '#6e5138', birchTint: '#eae4d0', foliageTint: '#4f9a52',
     sheenTint: '#aee6a0', mossTint: '#4c8a4c', translucency: 0.52,
     hueVariation: 0.5, magicGlow: 0.06, barkNormalScale: 0.85,
-    foliageNormalScale: 0.48, barkRoughness: 0.86, foliageRoughness: 0.7,
+    foliageNormalScale: 0.6, barkRoughness: 0.86, foliageRoughness: 0.7,
   },
   'secret-grove': {
     barkTint: '#63503c', birchTint: '#dcd8c6', foliageTint: '#55854e',
     sheenTint: '#9ccc8e', mossTint: '#4f8448', translucency: 0.33,
     hueVariation: 0.7, magicGlow: 0.16, barkNormalScale: 1.12,
-    foliageNormalScale: 0.6, barkRoughness: 0.87, foliageRoughness: 0.75,
+    foliageNormalScale: 0.72, barkRoughness: 0.87, foliageRoughness: 0.75,
   },
   'sunlit-glade': {
     barkTint: '#8a6c4e', birchTint: '#f0e8d4', foliageTint: '#7cb45c',
     sheenTint: '#d4ec9e', mossTint: '#6a9a50', translucency: 0.55,
     hueVariation: 0.5, magicGlow: 0.02, barkNormalScale: 0.92,
-    foliageNormalScale: 0.5, barkRoughness: 0.95, foliageRoughness: 0.82,
+    foliageNormalScale: 0.62, barkRoughness: 0.95, foliageRoughness: 0.82,
   },
   'whispering-brook': {
     barkTint: '#5e4c3a', birchTint: '#d8dcc8', foliageTint: '#56855a',
     sheenTint: '#a4d8a8', mossTint: '#4c8450', translucency: 0.4,
     hueVariation: 0.68, magicGlow: 0.12, barkNormalScale: 1.08,
-    foliageNormalScale: 0.58, barkRoughness: 0.85, foliageRoughness: 0.73,
+    foliageNormalScale: 0.7, barkRoughness: 0.85, foliageRoughness: 0.73,
   },
 };
 
@@ -322,7 +322,7 @@ export function createBarkMaterial(
     normalScale: isBirch
       ? style.barkNormalScale * 0.45
       : style.barkNormalScale,
-    aoIntensity: isBirch ? 0.4 : 0.6,
+    aoIntensity: isBirch ? 0.5 : 0.7,
   });
   return material;
 }
@@ -357,7 +357,7 @@ export function createCanopyMaterial(
   });
   applyTextureSet(material, 'foliage', {
     normalScale: style.foliageNormalScale,
-    aoIntensity: 0.55,
+    aoIntensity: 0.7,
   });
   applyFoliageShader(material, {
     windAmplitude: 0.04,
@@ -398,7 +398,7 @@ export function createLeafBladeMaterial(
   applyTextureSet(material, 'foliage', {
     map: false,
     normalScale: style.foliageNormalScale * 0.7,
-    aoIntensity: 0.35,
+    aoIntensity: 0.45,
   });
   applyFoliageShader(material, {
     windAmplitude: 0.05,
@@ -424,7 +424,7 @@ export function createMossMaterial(
     metalness: 0,
     envMapIntensity: 0.25,
   });
-  applyTextureSet(material, 'moss', { normalScale: 0.75, aoIntensity: 0.65 });
+  applyTextureSet(material, 'moss', { normalScale: 0.9, aoIntensity: 0.78 });
   return material;
 }
 

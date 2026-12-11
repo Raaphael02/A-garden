@@ -104,7 +104,7 @@ describe('area fog distances', () => {
   });
 
   it('keeps the star-garden caps and weather ordering', () => {
-    expect(getAreaFogDistances('clear', 'star-garden')).toEqual({ near: 11, far: 50 });
+    expect(getAreaFogDistances('clear', 'star-garden')).toEqual({ near: 16, far: 64 });
     expect(getAreaFogDistances('foggy', 'memory-forest').far).toBeLessThan(
       getAreaFogDistances('clear', 'memory-forest').far,
     );
@@ -138,7 +138,7 @@ describe('area color grading delta', () => {
       const p = getColorGradeParams('golden', 'thunderstorm', areaId);
       expect(p.saturation).toBeLessThanOrEqual(1.06);
       expect(p.vignetteStrength).toBeLessThanOrEqual(0.35);
-      expect(p.contrast).toBeLessThanOrEqual(1.04);
+      expect(p.contrast).toBeLessThanOrEqual(1.05);
     }
   });
 });

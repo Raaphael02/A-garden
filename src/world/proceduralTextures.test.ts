@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   ALL_PROCEDURAL_SURFACE_KINDS,
+  applyTextureSampling,
   cloneProceduralTextureSet,
   computeNormalField,
   createPeriodicNearestField,
@@ -184,13 +185,13 @@ describe('earth/metal surface character', () => {
 });
 
 describe('resolveProceduralTextureAnisotropy', () => {
-  it('raises anisotropy on desktop, keeps the previous value elsewhere', () => {
+  it('16 desktop / 8 mobile / 4 software-GL (grazing-angle sharpness)', () => {
     expect(
       resolveProceduralTextureAnisotropy({ isMobile: false, isSoftwareGl: false }),
-    ).toBe(8);
+    ).toBe(16);
     expect(
       resolveProceduralTextureAnisotropy({ isMobile: true, isSoftwareGl: false }),
-    ).toBe(4);
+    ).toBe(8);
     expect(
       resolveProceduralTextureAnisotropy({ isMobile: false, isSoftwareGl: true }),
     ).toBe(4);
@@ -199,17 +200,33 @@ describe('resolveProceduralTextureAnisotropy', () => {
     ).toBe(4);
   });
 
+  it('applyTextureSampling sets trilinear filtering, mipmaps, anisotropy', () => {
+    const tex = new THREE.CanvasTexture(
+      undefined as unknown as HTMLCanvasElement,
+    );
+    tex.minFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+    applyTextureSampling(tex, 16);
+    expect(tex.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+    expect(tex.magFilter).toBe(THREE.LinearFilter);
+    expect(tex.generateMipmaps).toBe(true);
+    expect(tex.anisotropy).toBe(16);
+  });
+
   it('clones keep the anisotropy of their source set', () => {
     const shared = makeSet();
-    shared.map.anisotropy = 8;
-    shared.normalMap.anisotropy = 8;
-    shared.roughnessMap.anisotropy = 8;
-    shared.aoMap.anisotropy = 8;
+    shared.map.anisotropy = 16;
+    shared.normalMap.anisotropy = 16;
+    shared.roughnessMap.anisotropy = 16;
+    shared.aoMap.anisotropy = 16;
     const clone = cloneProceduralTextureSet(shared);
-    expect(clone.map.anisotropy).toBe(8);
-    expect(clone.normalMap.anisotropy).toBe(8);
-    expect(clone.roughnessMap.anisotropy).toBe(8);
-    expect(clone.aoMap.anisotropy).toBe(8);
+    expect(clone.map.anisotropy).toBe(16);
+    expect(clone.normalMap.anisotropy).toBe(16);
+    expect(clone.roughnessMap.anisotropy).toBe(16);
+    expect(clone.aoMap.anisotropy).toBe(16);
+    // Identische Sampling-Parameter => geteilter GPU-Upload in Three.
+    expect(clone.map.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+    expect(clone.map.generateMipmaps).toBe(true);
     expect(clone.aoMap).not.toBe(shared.aoMap);
   });
 });
@@ -222,7 +239,7 @@ describe('cavity AO + macro variation', () => {
       expect(buf.ao.length).toBe(buf.size * buf.size);
       let min = Infinity;
       for (const v of buf.ao) min = Math.min(min, v);
-      expect(min).toBeGreaterThanOrEqual(0.419);
+      expect(min).toBeGreaterThanOrEqual(0.379);
       expect(min).toBeLessThan(0.9);
       expect(mean(buf.ao)).toBeGreaterThan(0.68);
       expect(stdDev(buf.ao)).toBeGreaterThan(0.01);
@@ -270,22 +287,30 @@ describe('texture catalog + sizes (Paket A)', () => {
     for (const kind of ALL_PROCEDURAL_SURFACE_KINDS) {
       const spec = PROCEDURAL_SURFACE_CATALOG[kind];
       expect(spec.desktopSize).toBeGreaterThanOrEqual(256);
-      expect(spec.desktopSize).toBeLessThanOrEqual(512);
+      expect(spec.desktopSize).toBeLessThanOrEqual(1024);
       expect(spec.mobileSize).toBeLessThanOrEqual(spec.desktopSize);
       expect(spec.mobileSize).toBeGreaterThanOrEqual(256);
       expect(spec.tileMeters).toBeGreaterThan(0.3);
       expect(spec.tileMeters).toBeLessThanOrEqual(6);
       expect(spec.description.length).toBeGreaterThan(0);
+      // Texeldichte über der Matsch-Schwelle (Paket C: vorher
+      // Boden nur 93–128 px/m Desktop, 47–64 px/m Mobil).
+      expect(spec.desktopSize / spec.tileMeters, kind).toBeGreaterThanOrEqual(160);
+      expect(spec.mobileSize / spec.tileMeters, kind).toBeGreaterThanOrEqual(100);
     }
-    // Boden-/Nahbereichsflächen groß, Glas/Wasser klein.
-    expect(PROCEDURAL_SURFACE_CATALOG.meadow.desktopSize).toBe(512);
+    // Boden groß (1024/512), Nahbereich 768/384, Glas klein.
+    expect(PROCEDURAL_SURFACE_CATALOG.meadow.desktopSize).toBe(1024);
+    expect(PROCEDURAL_SURFACE_CATALOG.wood.desktopSize).toBe(768);
     expect(PROCEDURAL_SURFACE_CATALOG.glass.desktopSize).toBe(256);
     expect(
       resolveProceduralTextureSize('meadow', { isMobile: true, isSoftwareGl: false }),
-    ).toBe(256);
+    ).toBe(512);
     expect(
       resolveProceduralTextureSize('meadow', { isMobile: false, isSoftwareGl: false }),
-    ).toBe(512);
+    ).toBe(1024);
+    expect(
+      resolveProceduralTextureSize('wood', { isMobile: true, isSoftwareGl: false }),
+    ).toBe(384);
   });
 
   it('estimates GPU bytes with ORM packing (3 full + half height)', () => {
@@ -482,5 +507,42 @@ describe('ORM sharing in clones', () => {
     expect(clone.roughnessMap).not.toBe(shared.roughnessMap);
     expect(clone.heightMap).not.toBe(shared.heightMap);
     expect(() => disposeProceduralTextureSet(clone)).not.toThrow();
+  });
+});
+
+describe('sharpness pass (Paket C): contrast, AO, relief consistency', () => {
+  it.each(['meadow', 'earth', 'moss', 'dry-grass', 'sand'] as ProceduralSurfaceKind[])(
+    '%s albedo has real contrast and AO actually darkens cavities',
+    (kind) => {
+      const buf = generateSurfaceBuffers(kind, 256);
+      // Vorher: Albedo-Std 0,03–0,05, AO-Mittel 0,88–0,96.
+      expect(stdDev(buf.r), kind).toBeGreaterThan(0.04);
+      expect(mean(buf.ao), kind).toBeLessThan(0.93);
+      let aoMin = Infinity;
+      for (const v of buf.ao) aoMin = Math.min(aoMin, v);
+      expect(aoMin, kind).toBeLessThan(0.75);
+    },
+  );
+
+  it('normal relief tilt is consistent across texture sizes', () => {
+    // normalStrength ist auf Desktop-Größe normiert und wird beim
+    // Bauen mit size/desktopSize skaliert; die mittlere Normal-
+    // Neigung muss bei 256 und 512 px annähernd gleich sein
+    // (vorher: mobil doppelt so steil wie Desktop).
+    const tilt = (size: number) => {
+      const buf = generateSurfaceBuffers('earth', size);
+      const strength =
+        buf.normalStrength *
+        (size / PROCEDURAL_SURFACE_CATALOG.earth.desktopSize);
+      const normals = computeNormalField(buf.height, size, strength);
+      let sum = 0;
+      for (let i = 0; i < size * size; i++) {
+        sum += Math.hypot(normals[i * 3], normals[i * 3 + 1]);
+      }
+      return sum / (size * size);
+    };
+    const ratio = tilt(512) / tilt(256);
+    expect(ratio).toBeGreaterThan(0.75);
+    expect(ratio).toBeLessThan(1.33);
   });
 });

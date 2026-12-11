@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { groundHash2 } from '../groundScatter';
 import {
   createPebbleVariantGeometries,
   createRockClusterGeometry,
@@ -87,14 +88,21 @@ export function RockInstances({
 
   const buckets = useMemo(() => {
     const result: RockPlacement[][] = geometries.map(() => []);
-    placements.forEach((placement, idx) => {
-      // Deterministisch streuen, Nachbarn bekommen andere Modelle.
-      result[(idx * 7 + Math.floor(idx / 3)) % geometries.length].push(
-        placement,
+    placements.forEach((placement) => {
+      // Variante per Positions-Hash statt Index-Formel: Nachbarn
+      // bekommen andere Modelle, ohne dass die Reihenfolge der
+      // Platzierungsliste ein Muster erzeugt (Paket D).
+      const variant = Math.min(
+        geometries.length - 1,
+        Math.floor(
+          groundHash2(placement.x, placement.z, 0x4a6d + seedBase) *
+            geometries.length,
+        ),
       );
+      result[variant].push(placement);
     });
     return result;
-  }, [placements, geometries]);
+  }, [placements, geometries, seedBase]);
 
   const meshRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
 

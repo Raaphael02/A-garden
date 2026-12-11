@@ -219,7 +219,7 @@ export function WeatherAtmosphere() {
   const groundFogMaterial = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
-        color: '#dfe9ea',
+        color: '#c2d2d4',
         transparent: true,
         opacity: 0,
         depthWrite: false,

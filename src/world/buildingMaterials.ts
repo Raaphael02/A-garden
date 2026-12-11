@@ -22,9 +22,20 @@
  *   bestimmen (Themenfarben der Hausgestaltung bleiben wirksam).
  * - Speicher: Roughness und AO teilen sich eine ORM-Textur
  *   (R = AO, G = Roughness; Three liest genau diese Kanäle), also
- *   3 statt 4 Uploads pro Oberfläche. Größen 128–256 px, lazy
- *   generiert und gecacht; Wiederholungen werden quantisiert, damit
- *   nicht jede Bauteilgröße einen eigenen GPU-Upload erzeugt.
+ *   3 statt 4 Uploads pro Oberfläche. Lazy generiert und gecacht;
+ *   Wiederholungs-Klone teilen sich in Three denselben GPU-Upload
+ *   (Sampling-Parameter identisch halten, siehe
+ *   applyTextureSampling in proceduralTextures.ts).
+ * - Schärfe (Renderfix Paket C): Die Größen waren 128–256 px für
+ *   alle Geräte — Dielen 256 px/1,44 m = 178 px/m, Steinplatten
+ *   160 px/m, Teppich 116 px/m, Kalkputz 192 px/1,4 m = 137 px/m.
+ *   Dazu Albedo-Streuung teils nur 0,01–0,05 (Kalkputz, Papier,
+ *   Terrakotta, Samt) und AO-Mittel 0,95–0,99. Jetzt Desktop
+ *   256–512 px je nach Flächengröße/Nähe, Mobil 128–256 px (nie
+ *   schlechter als vorher), breitere Shade-Formeln, Mikrokorn und
+ *   kräftigere Cavity-AO. Normal-Stärken sind auf die Desktop-
+ *   Auflösung normiert und werden größenabhängig skaliert, damit
+ *   das Relief mobil/desktop gleich steil wirkt.
  * - Maßstab: Jede Oberfläche deklariert `tileMeters` (reale Kanten-
  *   länge einer Kachel). `repeatForSize` rechnet Bauteilmaße in
  *   Wiederholungen um; `applyWorldUv` gibt extrudierten Geometrien
@@ -39,6 +50,7 @@
 import * as THREE from 'three';
 import { getGraphicsCapabilities } from '../core/graphics';
 import {
+  applyTextureSampling,
   getProceduralTextureSet,
   resolveProceduralTextureAnisotropy,
   type ProceduralSurfaceKind,
@@ -77,8 +89,10 @@ export type AnySurfaceKind = BuildingSurfaceKind | ProceduralSurfaceKind;
 export interface SurfaceSpec {
   /** Reale Kantenlänge einer Texturkachel in Metern. */
   tileMeters: number;
-  /** Texturkantenlänge in Pixeln (nur eigene Oberflächen). */
+  /** Texturkantenlänge Desktop in Pixeln (nur eigene Oberflächen). */
   textureSize: number;
+  /** Texturkantenlänge Mobil/Software-GL in Pixeln. */
+  mobileTextureSize: number;
   normalScale: number;
   /** Mittlere Roughness der Map; Material-Roughness wird darauf normiert. */
   roughAvg: number;
@@ -96,12 +110,13 @@ export interface SurfaceSpec {
 
 function spec(partial: Partial<SurfaceSpec> & { tileMeters: number }): SurfaceSpec {
   return {
-    textureSize: 256,
-    normalScale: 0.5,
+    textureSize: 512,
+    mobileTextureSize: 256,
+    normalScale: 0.6,
     roughAvg: 0.85,
     roughMin: 0.7,
     roughMax: 0.95,
-    aoIntensity: 0.5,
+    aoIntensity: 0.65,
     envMapIntensity: 0.35,
     sheen: 0,
     sheenRoughness: 0.6,
@@ -122,64 +137,64 @@ function spec(partial: Partial<SurfaceSpec> & { tileMeters: number }): SurfaceSp
  */
 export const SURFACE_SPECS: Record<AnySurfaceKind, SurfaceSpec> = {
   // Eigene Oberflächen (Paket C)
-  timber: spec({ tileMeters: 0.9, normalScale: 0.5, roughAvg: 0.75, roughMin: 0.6, roughMax: 0.9 }),
-  'timber-vertical': spec({ textureSize: 192, tileMeters: 0.9, normalScale: 0.5, roughAvg: 0.75, roughMin: 0.6, roughMax: 0.9 }),
-  floorboards: spec({ tileMeters: 1.44, normalScale: 0.55, roughAvg: 0.64, roughMin: 0.46, roughMax: 0.82, envMapIntensity: 0.45 }),
-  siding: spec({ tileMeters: 1.2, normalScale: 0.7, roughAvg: 0.81, roughMin: 0.68, roughMax: 0.94 }),
-  'board-batten': spec({ tileMeters: 1.0, normalScale: 0.7, roughAvg: 0.82, roughMin: 0.68, roughMax: 0.95 }),
-  'roof-tile': spec({ tileMeters: 0.96, normalScale: 0.8, roughAvg: 0.82, roughMin: 0.66, roughMax: 0.96, aoIntensity: 0.65 }),
-  'shingle-wood': spec({ tileMeters: 0.9, normalScale: 0.75, roughAvg: 0.86, roughMin: 0.72, roughMax: 0.97, aoIntensity: 0.65 }),
-  brick: spec({ tileMeters: 1.05, normalScale: 0.8, roughAvg: 0.9, roughMin: 0.8, roughMax: 0.98, aoIntensity: 0.7 }),
-  'stone-flags': spec({ tileMeters: 1.6, normalScale: 0.75, roughAvg: 0.84, roughMin: 0.66, roughMax: 0.96, aoIntensity: 0.65 }),
-  limewash: spec({ textureSize: 192, tileMeters: 1.4, normalScale: 0.25, roughAvg: 0.9, roughMin: 0.82, roughMax: 0.97, aoIntensity: 0.3 }),
-  wallpaper: spec({ textureSize: 192, tileMeters: 0.9, normalScale: 0.2, roughAvg: 0.9, roughMin: 0.83, roughMax: 0.97, aoIntensity: 0.25 }),
-  linen: spec({ tileMeters: 0.28, textureSize: 192, normalScale: 0.45, roughAvg: 0.93, roughMin: 0.86, roughMax: 0.99, aoIntensity: 0.35, sheen: 0.35, fabric: true }),
-  twill: spec({ tileMeters: 0.3, textureSize: 192, normalScale: 0.5, roughAvg: 0.92, roughMin: 0.85, roughMax: 0.99, aoIntensity: 0.35, sheen: 0.4, fabric: true }),
-  velvet: spec({ tileMeters: 0.35, textureSize: 192, normalScale: 0.3, roughAvg: 0.96, roughMin: 0.9, roughMax: 1, aoIntensity: 0.3, sheen: 0.9, sheenRoughness: 0.55, fabric: true }),
-  boucle: spec({ tileMeters: 0.32, textureSize: 192, normalScale: 0.65, roughAvg: 0.94, roughMin: 0.87, roughMax: 1, aoIntensity: 0.45, sheen: 0.5, fabric: true }),
-  carpet: spec({ tileMeters: 0.5, textureSize: 192, normalScale: 0.6, roughAvg: 0.95, roughMin: 0.88, roughMax: 1, aoIntensity: 0.5, sheen: 0.3, fabric: true }),
-  'rug-pattern': spec({ tileMeters: 2.2, normalScale: 0.55, roughAvg: 0.95, roughMin: 0.88, roughMax: 1, aoIntensity: 0.45, sheen: 0.3, fabric: true }),
-  quilt: spec({ tileMeters: 0.72, normalScale: 0.55, roughAvg: 0.93, roughMin: 0.86, roughMax: 0.99, aoIntensity: 0.45, sheen: 0.35, fabric: true }),
-  'curtain-sheer': spec({ tileMeters: 0.3, textureSize: 192, normalScale: 0.4, roughAvg: 0.92, roughMin: 0.85, roughMax: 0.99, aoIntensity: 0.3, sheen: 0.6, sheenRoughness: 0.5, fabric: true }),
-  ceramic: spec({ textureSize: 192, tileMeters: 0.6, normalScale: 0.35, roughAvg: 0.24, roughMin: 0.12, roughMax: 0.42, aoIntensity: 0.4, envMapIntensity: 0.7, clearcoat: 0.6, clearcoatRoughness: 0.18 }),
-  terracotta: spec({ textureSize: 192, tileMeters: 0.5, normalScale: 0.45, roughAvg: 0.87, roughMin: 0.76, roughMax: 0.96, aoIntensity: 0.4 }),
-  leather: spec({ tileMeters: 0.4, textureSize: 192, normalScale: 0.5, roughAvg: 0.56, roughMin: 0.42, roughMax: 0.7, aoIntensity: 0.4, envMapIntensity: 0.5, clearcoat: 0.25, clearcoatRoughness: 0.4 }),
-  'book-cloth': spec({ tileMeters: 0.18, textureSize: 192, normalScale: 0.4, roughAvg: 0.9, roughMin: 0.83, roughMax: 0.97, aoIntensity: 0.3, sheen: 0.3, fabric: true }),
-  rope: spec({ tileMeters: 0.12, textureSize: 192, normalScale: 0.7, roughAvg: 0.92, roughMin: 0.84, roughMax: 0.99, aoIntensity: 0.5, sheen: 0.25, fabric: true }),
-  paper: spec({ tileMeters: 0.35, textureSize: 192, normalScale: 0.18, roughAvg: 0.9, roughMin: 0.84, roughMax: 0.97, aoIntensity: 0.2 }),
-  condensation: spec({ tileMeters: 0.8, textureSize: 128, normalScale: 0.35, roughAvg: 0.28, roughMin: 0.06, roughMax: 0.55, aoIntensity: 0, envMapIntensity: 1.25 }),
+  timber: spec({ tileMeters: 0.9, normalScale: 0.6, roughAvg: 0.75, roughMin: 0.6, roughMax: 0.9 }),
+  'timber-vertical': spec({ textureSize: 384, mobileTextureSize: 192, tileMeters: 0.9, normalScale: 0.6, roughAvg: 0.75, roughMin: 0.6, roughMax: 0.9 }),
+  floorboards: spec({ tileMeters: 1.44, normalScale: 0.65, roughAvg: 0.64, roughMin: 0.46, roughMax: 0.82, envMapIntensity: 0.45 }),
+  siding: spec({ tileMeters: 1.2, normalScale: 0.8, roughAvg: 0.81, roughMin: 0.68, roughMax: 0.94 }),
+  'board-batten': spec({ tileMeters: 1.0, normalScale: 0.8, roughAvg: 0.82, roughMin: 0.68, roughMax: 0.95 }),
+  'roof-tile': spec({ tileMeters: 0.96, normalScale: 0.9, roughAvg: 0.82, roughMin: 0.66, roughMax: 0.96, aoIntensity: 0.8 }),
+  'shingle-wood': spec({ tileMeters: 0.9, normalScale: 0.85, roughAvg: 0.86, roughMin: 0.72, roughMax: 0.97, aoIntensity: 0.8 }),
+  brick: spec({ tileMeters: 1.05, normalScale: 0.9, roughAvg: 0.9, roughMin: 0.8, roughMax: 0.98, aoIntensity: 0.85 }),
+  'stone-flags': spec({ tileMeters: 1.6, normalScale: 0.85, roughAvg: 0.84, roughMin: 0.66, roughMax: 0.96, aoIntensity: 0.8 }),
+  limewash: spec({ textureSize: 384, mobileTextureSize: 192, tileMeters: 1.4, normalScale: 0.35, roughAvg: 0.9, roughMin: 0.82, roughMax: 0.97, aoIntensity: 0.45 }),
+  wallpaper: spec({ textureSize: 384, mobileTextureSize: 192, tileMeters: 0.9, normalScale: 0.3, roughAvg: 0.9, roughMin: 0.83, roughMax: 0.97, aoIntensity: 0.4 }),
+  linen: spec({ tileMeters: 0.28, textureSize: 256, mobileTextureSize: 192, normalScale: 0.55, roughAvg: 0.93, roughMin: 0.86, roughMax: 0.99, aoIntensity: 0.5, sheen: 0.35, fabric: true }),
+  twill: spec({ tileMeters: 0.3, textureSize: 256, mobileTextureSize: 192, normalScale: 0.6, roughAvg: 0.92, roughMin: 0.85, roughMax: 0.99, aoIntensity: 0.5, sheen: 0.4, fabric: true }),
+  velvet: spec({ tileMeters: 0.35, textureSize: 256, mobileTextureSize: 192, normalScale: 0.3, roughAvg: 0.96, roughMin: 0.9, roughMax: 1, aoIntensity: 0.45, sheen: 0.9, sheenRoughness: 0.55, fabric: true }),
+  boucle: spec({ tileMeters: 0.32, textureSize: 256, mobileTextureSize: 192, normalScale: 0.75, roughAvg: 0.94, roughMin: 0.87, roughMax: 1, aoIntensity: 0.6, sheen: 0.5, fabric: true }),
+  carpet: spec({ tileMeters: 0.5, textureSize: 256, mobileTextureSize: 192, normalScale: 0.7, roughAvg: 0.95, roughMin: 0.88, roughMax: 1, aoIntensity: 0.65, sheen: 0.3, fabric: true }),
+  'rug-pattern': spec({ tileMeters: 2.2, normalScale: 0.65, roughAvg: 0.95, roughMin: 0.88, roughMax: 1, aoIntensity: 0.6, sheen: 0.3, fabric: true }),
+  quilt: spec({ tileMeters: 0.72, normalScale: 0.65, roughAvg: 0.93, roughMin: 0.86, roughMax: 0.99, aoIntensity: 0.6, sheen: 0.35, fabric: true }),
+  'curtain-sheer': spec({ tileMeters: 0.3, textureSize: 256, mobileTextureSize: 192, normalScale: 0.5, roughAvg: 0.92, roughMin: 0.85, roughMax: 0.99, aoIntensity: 0.45, sheen: 0.6, sheenRoughness: 0.5, fabric: true }),
+  ceramic: spec({ textureSize: 256, mobileTextureSize: 192, tileMeters: 0.6, normalScale: 0.45, roughAvg: 0.24, roughMin: 0.12, roughMax: 0.42, aoIntensity: 0.55, envMapIntensity: 0.7, clearcoat: 0.6, clearcoatRoughness: 0.18 }),
+  terracotta: spec({ textureSize: 256, mobileTextureSize: 192, tileMeters: 0.5, normalScale: 0.55, roughAvg: 0.87, roughMin: 0.76, roughMax: 0.96, aoIntensity: 0.55 }),
+  leather: spec({ tileMeters: 0.4, textureSize: 256, mobileTextureSize: 192, normalScale: 0.6, roughAvg: 0.56, roughMin: 0.42, roughMax: 0.7, aoIntensity: 0.55, envMapIntensity: 0.5, clearcoat: 0.25, clearcoatRoughness: 0.4 }),
+  'book-cloth': spec({ tileMeters: 0.18, textureSize: 256, mobileTextureSize: 192, normalScale: 0.5, roughAvg: 0.9, roughMin: 0.83, roughMax: 0.97, aoIntensity: 0.45, sheen: 0.3, fabric: true }),
+  rope: spec({ tileMeters: 0.12, textureSize: 256, mobileTextureSize: 192, normalScale: 0.8, roughAvg: 0.92, roughMin: 0.84, roughMax: 0.99, aoIntensity: 0.65, sheen: 0.25, fabric: true }),
+  paper: spec({ tileMeters: 0.35, textureSize: 256, mobileTextureSize: 192, normalScale: 0.28, roughAvg: 0.9, roughMin: 0.84, roughMax: 0.97, aoIntensity: 0.35 }),
+  condensation: spec({ tileMeters: 0.8, textureSize: 256, mobileTextureSize: 128, normalScale: 0.45, roughAvg: 0.28, roughMin: 0.06, roughMax: 0.55, aoIntensity: 0, envMapIntensity: 1.25 }),
   // Vorhandene Oberflächen (Paket A) mit Maßstab für Paket-C-Bauteile:
   // 'wood' = 5 Planken/Kachel => 1 m Kachel = 20 cm Plankenbreite.
   // Integration: roughMin/roughMax/roughAvg sind die echten Bereiche
   // der Paket-A-Generatoren (Map deckt den vollen Bereich ab, der
   // Material-Skalar wird in materialRoughnessFor darauf normiert).
-  wood: spec({ tileMeters: 1.0, normalScale: 0.5, roughAvg: 0.79, roughMin: 0.62, roughMax: 0.96 }),
-  shingle: spec({ tileMeters: 1.0, normalScale: 0.65, roughAvg: 0.82, roughMin: 0.66, roughMax: 0.97, aoIntensity: 0.6 }),
-  stone: spec({ tileMeters: 1.2, normalScale: 0.7, roughAvg: 0.83, roughMin: 0.68, roughMax: 0.98, aoIntensity: 0.6 }),
-  granite: spec({ tileMeters: 1.2, normalScale: 0.7, roughAvg: 0.83, roughMin: 0.68, roughMax: 0.98, aoIntensity: 0.6 }),
-  sandstone: spec({ tileMeters: 1.2, normalScale: 0.7, roughAvg: 0.83, roughMin: 0.68, roughMax: 0.98, aoIntensity: 0.6 }),
-  slate: spec({ tileMeters: 1.2, normalScale: 0.7, roughAvg: 0.83, roughMin: 0.68, roughMax: 0.98, aoIntensity: 0.6 }),
-  limestone: spec({ tileMeters: 1.2, normalScale: 0.7, roughAvg: 0.83, roughMin: 0.68, roughMax: 0.98, aoIntensity: 0.6 }),
-  bark: spec({ tileMeters: 1.0, normalScale: 0.7, roughAvg: 0.88, roughMin: 0.78, roughMax: 0.98 }),
-  'birch-bark': spec({ tileMeters: 1.0, normalScale: 0.45, roughAvg: 0.75, roughMin: 0.55, roughMax: 0.94 }),
+  wood: spec({ tileMeters: 1.0, normalScale: 0.6, roughAvg: 0.79, roughMin: 0.62, roughMax: 0.96 }),
+  shingle: spec({ tileMeters: 1.0, normalScale: 0.75, roughAvg: 0.82, roughMin: 0.66, roughMax: 0.97, aoIntensity: 0.75 }),
+  stone: spec({ tileMeters: 1.2, normalScale: 0.8, roughAvg: 0.83, roughMin: 0.68, roughMax: 0.98, aoIntensity: 0.75 }),
+  granite: spec({ tileMeters: 1.2, normalScale: 0.8, roughAvg: 0.83, roughMin: 0.68, roughMax: 0.98, aoIntensity: 0.75 }),
+  sandstone: spec({ tileMeters: 1.2, normalScale: 0.8, roughAvg: 0.83, roughMin: 0.68, roughMax: 0.98, aoIntensity: 0.75 }),
+  slate: spec({ tileMeters: 1.2, normalScale: 0.8, roughAvg: 0.83, roughMin: 0.68, roughMax: 0.98, aoIntensity: 0.75 }),
+  limestone: spec({ tileMeters: 1.2, normalScale: 0.8, roughAvg: 0.83, roughMin: 0.68, roughMax: 0.98, aoIntensity: 0.75 }),
+  bark: spec({ tileMeters: 1.0, normalScale: 0.8, roughAvg: 0.88, roughMin: 0.78, roughMax: 0.98 }),
+  'birch-bark': spec({ tileMeters: 1.0, normalScale: 0.55, roughAvg: 0.75, roughMin: 0.55, roughMax: 0.94 }),
   // Paket A: plaster ist jetzt echter Kalkputz (kein Webmuster mehr).
-  plaster: spec({ tileMeters: 1.0, normalScale: 0.3, roughAvg: 0.84, roughMin: 0.72, roughMax: 0.96, aoIntensity: 0.35 }),
+  plaster: spec({ tileMeters: 1.4, normalScale: 0.4, roughAvg: 0.84, roughMin: 0.72, roughMax: 0.96, aoIntensity: 0.5 }),
   // Neue Paket-A-Kinds (Integration): Kachelmaße aus dem A-Katalog.
-  fabric: spec({ tileMeters: 0.6, normalScale: 0.45, roughAvg: 0.88, roughMin: 0.78, roughMax: 0.98, aoIntensity: 0.4, sheen: 0.35, fabric: true }),
+  fabric: spec({ tileMeters: 0.6, normalScale: 0.55, roughAvg: 0.88, roughMin: 0.78, roughMax: 0.98, aoIntensity: 0.55, sheen: 0.35, fabric: true }),
   glass: spec({ tileMeters: 1.5, normalScale: 0.2, roughAvg: 0.23, roughMin: 0.04, roughMax: 0.42, aoIntensity: 0, envMapIntensity: 1.1, clearcoat: 0.6, clearcoatRoughness: 0.15 }),
-  foliage: spec({ tileMeters: 1.0, normalScale: 0.55, roughAvg: 0.71, roughMin: 0.52, roughMax: 0.9 }),
-  fur: spec({ tileMeters: 0.6, normalScale: 0.4, roughAvg: 0.76, roughMin: 0.6, roughMax: 0.92 }),
-  meadow: spec({ tileMeters: 2.0, normalScale: 0.55, roughAvg: 0.88, roughMin: 0.78, roughMax: 0.98 }),
-  moss: spec({ tileMeters: 0.8, normalScale: 0.55, roughAvg: 0.79, roughMin: 0.58, roughMax: 0.99 }),
-  earth: spec({ tileMeters: 1.2, normalScale: 0.65, roughAvg: 0.92, roughMin: 0.84, roughMax: 0.99 }),
-  'wet-earth': spec({ tileMeters: 4.0, normalScale: 0.6, roughAvg: 0.6, roughMin: 0.28, roughMax: 0.92, envMapIntensity: 0.55 }),
-  'leaf-litter': spec({ tileMeters: 4.5, normalScale: 0.65, roughAvg: 0.9, roughMin: 0.8, roughMax: 0.99 }),
-  'dry-grass': spec({ tileMeters: 5.5, normalScale: 0.55, roughAvg: 0.92, roughMin: 0.84, roughMax: 0.99 }),
-  sand: spec({ tileMeters: 3.0, normalScale: 0.45, roughAvg: 0.9, roughMin: 0.82, roughMax: 0.99 }),
-  'brook-bank': spec({ tileMeters: 3.5, normalScale: 0.6, roughAvg: 0.79, roughMin: 0.6, roughMax: 0.98 }),
-  gravel: spec({ tileMeters: 1.2, normalScale: 0.7, roughAvg: 0.83, roughMin: 0.66, roughMax: 0.99 }),
-  metal: spec({ tileMeters: 0.6, normalScale: 0.35, roughAvg: 0.43, roughMin: 0.18, roughMax: 0.68, aoIntensity: 0.35, envMapIntensity: 0.9 }),
-  'water-normal': spec({ tileMeters: 1.0, normalScale: 0.5, roughAvg: 0.1, roughMin: 0.04, roughMax: 0.16, aoIntensity: 0 }),
+  foliage: spec({ tileMeters: 1.0, normalScale: 0.65, roughAvg: 0.71, roughMin: 0.52, roughMax: 0.9 }),
+  fur: spec({ tileMeters: 0.6, normalScale: 0.5, roughAvg: 0.76, roughMin: 0.6, roughMax: 0.92 }),
+  meadow: spec({ tileMeters: 2.0, normalScale: 0.65, roughAvg: 0.88, roughMin: 0.78, roughMax: 0.98 }),
+  moss: spec({ tileMeters: 0.8, normalScale: 0.65, roughAvg: 0.79, roughMin: 0.58, roughMax: 0.99 }),
+  earth: spec({ tileMeters: 1.2, normalScale: 0.75, roughAvg: 0.92, roughMin: 0.84, roughMax: 0.99 }),
+  'wet-earth': spec({ tileMeters: 3.2, normalScale: 0.7, roughAvg: 0.6, roughMin: 0.28, roughMax: 0.92, envMapIntensity: 0.55 }),
+  'leaf-litter': spec({ tileMeters: 3.4, normalScale: 0.75, roughAvg: 0.9, roughMin: 0.8, roughMax: 0.99 }),
+  'dry-grass': spec({ tileMeters: 3.8, normalScale: 0.65, roughAvg: 0.92, roughMin: 0.84, roughMax: 0.99 }),
+  sand: spec({ tileMeters: 2.4, normalScale: 0.55, roughAvg: 0.9, roughMin: 0.82, roughMax: 0.99 }),
+  'brook-bank': spec({ tileMeters: 2.8, normalScale: 0.7, roughAvg: 0.79, roughMin: 0.6, roughMax: 0.98 }),
+  gravel: spec({ tileMeters: 1.2, normalScale: 0.8, roughAvg: 0.83, roughMin: 0.66, roughMax: 0.99 }),
+  metal: spec({ tileMeters: 0.6, normalScale: 0.42, roughAvg: 0.43, roughMin: 0.18, roughMax: 0.68, aoIntensity: 0.45, envMapIntensity: 0.9 }),
+  'water-normal': spec({ tileMeters: 1.0, normalScale: 0.6, roughAvg: 0.1, roughMin: 0.04, roughMax: 0.16, aoIntensity: 0 }),
 };
 
 const BUILDING_KINDS = new Set<string>([
@@ -192,6 +207,17 @@ const BUILDING_KINDS = new Set<string>([
 
 export function isBuildingSurface(kind: AnySurfaceKind): kind is BuildingSurfaceKind {
   return BUILDING_KINDS.has(kind);
+}
+
+/** Auflösung je Gerät (Mobil/Software-GL = kleinere Stufe). */
+export function resolveBuildingTextureSize(
+  kind: BuildingSurfaceKind,
+  capabilities: { isMobile: boolean; isSoftwareGl: boolean },
+): number {
+  const specForKind = SURFACE_SPECS[kind];
+  return capabilities.isMobile || capabilities.isSoftwareGl
+    ? specForKind.mobileTextureSize
+    : specForKind.textureSize;
 }
 
 /* ------------------------------------------------------------------ */
@@ -503,11 +529,20 @@ function makeBuilder(size: number): BufferBuilder {
   };
 }
 
-/** Cavity-AO aus der Height-Map (wrap-around, also kachelbar). */
-function computeAo(height: Float32Array, size: number, strength: number): Float32Array {
+/**
+ * Cavity-AO aus der Height-Map (wrap-around, also kachelbar).
+ * Radius in UV-Einheiten konstant (3 Texel bei Referenzgröße),
+ * damit die Kavitätsskala nicht mit der Auflösung schrumpft.
+ */
+function computeAo(
+  height: Float32Array,
+  size: number,
+  strength: number,
+  referenceSize: number,
+): Float32Array {
   const ao = new Float32Array(size * size).fill(1);
   if (strength <= 0) return ao;
-  const radius = 3;
+  const radius = Math.max(1, Math.round((3 * size) / referenceSize));
   const tmp = new Float32Array(size * size);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -526,7 +561,12 @@ function computeAo(height: Float32Array, size: number, strength: number): Float3
       }
       const i = y * size + x;
       const cavity = Math.max(0, sum / (2 * radius + 1) - height[i]);
-      ao[i] = THREE.MathUtils.clamp(1 - strength * cavity * 2.4, 0.45, 1);
+      const depth = 1 - height[i];
+      ao[i] = THREE.MathUtils.clamp(
+        1 - strength * (cavity * 3.2 + depth * depth * 0.3),
+        0.42,
+        1,
+      );
     }
   }
   return ao;
@@ -554,9 +594,9 @@ function woodGrain(
   const rayFleck = ray > 0.86 ? (ray - 0.86) * 1.1 : 0;
   const fibre = valueNoise(along, across, 8, 160, seed + 19);
   const shade =
-    0.95 - latewood * 0.1 + earlywood * 0.04 - poreLine * 0.1 + rayFleck * 0.05 +
-    (fibre - 0.5) * 0.05;
-  const height = 0.58 - latewood * 0.22 - poreLine * 0.18 + (fibre - 0.5) * 0.12;
+    0.93 - latewood * 0.16 + earlywood * 0.06 - poreLine * 0.14 + rayFleck * 0.07 +
+    (fibre - 0.5) * 0.09;
+  const height = 0.58 - latewood * 0.26 - poreLine * 0.22 + (fibre - 0.5) * 0.14;
   const rough = 0.55 + latewood * 0.3 + poreLine * 0.2;
   return { shade, height, rough };
 }
@@ -663,7 +703,7 @@ function generateSiding(size: number): BufferBuilder {
       const peel = peelField > 0.78 ? Math.min(1, (peelField - 0.78) * 4) : 0;
       const streak = valueNoise(u, v, 64, 3, 7411);
       const shade =
-        (0.97 + (grain.shade - 0.95) * 0.3) * boardTint *
+        (0.96 + (grain.shade - 0.93) * 0.45) * boardTint *
         (1 - shadowGap * 0.55) * (1 + edgeWear * 0.05) *
         (1 - peel * 0.1) * (0.97 + streak * 0.05);
       const height = profile + (grain.height - 0.58) * 0.25 - shadowGap * 0.35 - peel * 0.06;
@@ -693,7 +733,7 @@ function generateBoardBatten(size: number): BufferBuilder {
       const grain = woodGrain(v, u, 8209, 34);
       const weather = fbm(u, v, 5, 8303, 3);
       const shade =
-        (0.96 + (grain.shade - 0.95) * 0.72) * boardTint * (batten ? 1.03 : 1) *
+        (0.95 + (grain.shade - 0.93) * 0.85) * boardTint * (batten ? 1.03 : 1) *
         (1 - battenEdge * 0.3) * (0.94 + weather * 0.1);
       const height = (batten ? 0.82 : 0.52) + (grain.height - 0.58) * 0.5 - battenEdge * 0.25;
       out.set(i, shade, height, grain.rough + battenEdge * 0.2, 0.02, weather > 0.72 ? 0.04 : 0);
@@ -730,7 +770,7 @@ function generateRoofTile(size: number): BufferBuilder {
       const mossField = fbm(u, v, 7, 9311, 3);
       const moss = mossField > 0.74 ? Math.min(1, (mossField - 0.74) * 3.2) : 0;
       const shade =
-        tileTint * (0.88 + rib * 0.1 + crown * 0.07) *
+        tileTint * (0.84 + rib * 0.14 + crown * 0.1) *
         (1 - sideShadow * 0.2) * (1 - overlapShadow * 0.52) *
         (1 + lip * 0.09) * (0.95 + granule * 0.09) * (1 - moss * 0.16);
       const height =
@@ -770,7 +810,7 @@ function generateShingleWood(size: number): BufferBuilder {
       const mossField = fbm(u, v, 8, 10427, 3);
       const moss = mossField > 0.76 ? Math.min(1, (mossField - 0.76) * 3) : 0;
       const shade =
-        (0.95 + (grain.shade - 0.95) * 0.65) * tint * (1 - sideShadow * 0.3) *
+        (0.94 + (grain.shade - 0.93) * 0.8) * tint * (1 - sideShadow * 0.3) *
         (1 - overlapShadow * 0.52) * (1 - splitLine * 0.25) * (1 - moss * 0.15);
       const height =
         0.4 + rowLocal * 0.18 + (grain.height - 0.58) * 0.6 -
@@ -802,14 +842,14 @@ function generateBrick(size: number): BufferBuilder {
       const pits = valueNoise(u, v, 48, 48, 11213);
       if (mortarX || mortarY) {
         // Kalkmörtel: hell, sandig, zurückliegend.
-        const shade = 1.02 * (0.9 + grain * 0.14);
+        const shade = 1.02 * (0.86 + grain * 0.2);
         out.set(i, shade, 0.3 + grain * 0.08, 0.95, 0.01, 0);
       } else {
         const burnt = hash01(col % cols, row, 11317);
         const tint = burnt > 0.9 ? 0.8 : 0.9 + burnt * 0.18;
         const efflorescence = fbm(u, v, 6, 11423, 3);
         const salt = efflorescence > 0.8 ? (efflorescence - 0.8) * 1.6 : 0;
-        const shade = tint * (0.92 + grain * 0.13 - (pits > 0.85 ? 0.08 : 0)) * (1 + salt * 0.12);
+        const shade = tint * (0.88 + grain * 0.2 - (pits > 0.85 ? 0.12 : 0)) * (1 + salt * 0.12);
         out.set(i, shade, 0.62 + grain * 0.16 - (pits > 0.85 ? 0.14 : 0), 0.82 + grain * 0.15, 0.06 - salt * 0.05, salt * 0.02);
       }
     }
@@ -850,7 +890,7 @@ function generateStoneFlags(size: number): BufferBuilder {
       const joint = smooth(THREE.MathUtils.clamp((d2 - d1 - 0.012) / 0.03, 0, 1));
       const grain = fbm(u, v, 18, 12421, 4);
       const worn = Math.max(0, 1 - d1 * 3.2);
-      const shade = lerp(0.68, tint * (0.9 + grain * 0.16), joint) * (0.97 + worn * 0.04);
+      const shade = lerp(0.58, tint * (0.85 + grain * 0.24), joint) * (0.96 + worn * 0.06);
       const height = lerp(0.28, 0.6 + grain * 0.2, joint);
       const rough = lerp(0.97, 0.72 - worn * 0.18 + grain * 0.2, joint);
       out.set(i, shade, height, rough, 0.015, 0.01);
@@ -871,7 +911,7 @@ function generateLimewash(size: number, wallpaper: boolean): BufferBuilder {
       const trowel = Math.sin((u * 3 + v * 5 + warp * 2.2) * Math.PI * 2) * 0.5 + 0.5;
       const grain = valueNoise(u, v, 160, 160, 13211);
       const cloud = fbm(u, v, 3, 13313, 3);
-      let shade = (0.97 + trowel * 0.018 + (grain - 0.5) * 0.03) * (0.98 + cloud * 0.035);
+      let shade = (0.94 + trowel * 0.05 + (grain - 0.5) * 0.07) * (0.96 + cloud * 0.08);
       let height = 0.52 + trowel * 0.1 + (grain - 0.5) * 0.14;
       if (wallpaper) {
         // Dezentes Rauten-Trellis mit Punktmotiv, Kontrast bewusst
@@ -883,7 +923,7 @@ function generateLimewash(size: number, wallpaper: boolean): BufferBuilder {
         const dotU = Math.abs(((u * 6) % 1) - 0.5);
         const dotV = Math.abs(((v * 6) % 1) - 0.5);
         const dot = Math.hypot(dotU, dotV) < 0.09 ? 1 : 0;
-        shade *= 1 - trellis * 0.13 - dot * 0.09;
+        shade *= 1 - trellis * 0.2 - dot * 0.14;
         height += trellis * 0.05 + dot * 0.04;
       }
       out.set(i, shade, height, 0.55 + grain * 0.3, cloud > 0.6 ? 0.015 : 0, cloud < 0.4 ? 0.012 : 0);
@@ -922,8 +962,8 @@ function weaveField(
   const slubBoost = slub > 0.9 ? (slub - 0.9) * 1.4 : 0;
   const fibre = valueNoise(u, v, threads * 2, threads * 2, seed + 3);
   const shade =
-    0.9 + crown * 0.11 - (1 - valley) * 0.05 + slubBoost * 0.06 +
-    (fibre - 0.5) * 0.045;
+    0.85 + crown * 0.17 - (1 - valley) * 0.08 + slubBoost * 0.06 +
+    (fibre - 0.5) * 0.07;
   const height = 0.34 + crown * 0.5 + slubBoost * 0.12 + (fibre - 0.5) * 0.1;
   const rough = 0.72 + (1 - crown) * 0.22;
   return { shade, height, rough };
@@ -963,7 +1003,7 @@ function generateFabric(
         // Flor: Strichrichtung in Wolken, kein sichtbares Gewebe.
         const nap = fbm(u, v, 5, 15101, 4);
         const fibre = valueNoise(u, v, 180, 60, 15211);
-        const shade = 0.92 + nap * 0.1 + (fibre - 0.5) * 0.04;
+        const shade = 0.88 + nap * 0.16 + (fibre - 0.5) * 0.07;
         out.set(i, shade, 0.5 + nap * 0.22 + (fibre - 0.5) * 0.1, 0.85 + (1 - nap) * 0.15, 0.01, 0);
       } else if (kind === 'boucle') {
         // Garnschlingen: Ringe um versetzte Rasterpunkte.
@@ -985,7 +1025,7 @@ function generateFabric(
         }
         const loop = Math.exp(-Math.pow((best - 0.3) / 0.16, 2));
         const fibre = valueNoise(u, v, 140, 140, 16313);
-        const shade = 0.88 + loop * 0.13 + (fibre - 0.5) * 0.05;
+        const shade = 0.83 + loop * 0.19 + (fibre - 0.5) * 0.08;
         out.set(i, shade, 0.3 + loop * 0.55, 0.8 + (1 - loop) * 0.18, 0.015, 0);
       } else if (kind === 'carpet') {
         // Schlingenflor: versetzte Büschel mit Richtungsglanz.
@@ -997,7 +1037,7 @@ function generateFabric(
         const tuft = Math.max(0, 1 - Math.hypot(fu, fv * 1.25) * 2.1);
         const tuftTint = 0.9 + hash01(Math.floor(cu) % cells, Math.floor(cv) % cells, 17101) * 0.16;
         const fibre = valueNoise(u, v, 160, 160, 17211);
-        const shade = (0.8 + tuft * 0.2) * tuftTint + (fibre - 0.5) * 0.05;
+        const shade = (0.74 + tuft * 0.28) * tuftTint + (fibre - 0.5) * 0.08;
         out.set(i, shade, 0.28 + tuft * 0.6, 0.82 + (1 - tuft) * 0.16, 0.02, 0);
       } else if (kind === 'rug-pattern') {
         // Gewebter Teppich: Bordüre, Rautenfeld, Mittelmedaillon.
@@ -1065,14 +1105,14 @@ function generateCeramic(size: number): BufferBuilder {
       const groutDist = Math.min(fu, 1 - fu, fv, 1 - fv);
       const grain = valueNoise(u, v, 128, 128, 20101);
       if (groutDist < 0.035) {
-        out.set(i, 0.88 + grain * 0.1, 0.34, 0.95, 0.01, 0);
+        out.set(i, 0.82 + grain * 0.16, 0.34, 0.95, 0.01, 0);
       } else {
         const tileTint = 0.97 + hash01(iu, iv, 20211) * 0.05;
         // Glasur: Orangenhaut + feine Krakelee-Linien, Kantenfase hell.
         const crackle = valueNoise(u, v, 22, 22, 20313);
         const crack = Math.abs(crackle - 0.5) < 0.012 ? 1 : 0;
         const bevel = groutDist < 0.09 ? (0.09 - groutDist) / 0.09 : 0;
-        const shade = tileTint * (0.985 + (grain - 0.5) * 0.03) * (1 - crack * 0.07) * (1 + bevel * 0.03);
+        const shade = tileTint * (0.97 + (grain - 0.5) * 0.06) * (1 - crack * 0.12) * (1 + bevel * 0.04);
         out.set(i, shade, 0.66 + bevel * 0.1 + (grain - 0.5) * 0.06, 0.16 + grain * 0.22 + crack * 0.3, 0, 0.012);
       }
     }
@@ -1092,7 +1132,7 @@ function generateTerracotta(size: number): BufferBuilder {
       const grain = valueNoise(u, v, 140, 140, 21211);
       const cloud = fbm(u, v, 4, 21313, 3);
       const salt = cloud > 0.78 ? (cloud - 0.78) * 1.8 : 0;
-      const shade = (0.94 + ring * 0.035 + (grain - 0.5) * 0.07) * (0.94 + cloud * 0.1) * (1 + salt * 0.1);
+      const shade = (0.9 + ring * 0.06 + (grain - 0.5) * 0.11) * (0.9 + cloud * 0.16) * (1 + salt * 0.1);
       out.set(i, shade, 0.52 + ring * 0.14 + (grain - 0.5) * 0.12, 0.62 + grain * 0.3, 0.05 - salt * 0.04, salt * 0.02);
     }
   }
@@ -1110,7 +1150,7 @@ function generateLeather(size: number): BufferBuilder {
       const creaseNoise = fbm(u, v, 7, 22211, 4);
       const crease = Math.pow(1 - Math.abs(creaseNoise * 2 - 1), 8);
       const pores = valueNoise(u, v, 160, 160, 22313);
-      const shade = 0.93 + cells * 0.09 - crease * 0.1 + (pores - 0.5) * 0.05;
+      const shade = 0.89 + cells * 0.14 - crease * 0.15 + (pores - 0.5) * 0.08;
       const height = 0.5 + cells * 0.2 - crease * 0.22;
       const rough = 0.42 + cells * 0.3 + crease * 0.2;
       out.set(i, shade, height, rough, 0.03, 0);
@@ -1148,7 +1188,7 @@ function generatePaper(size: number): BufferBuilder {
       const fibreA = valueNoise(u, v, 90, 18, 24101);
       const fibreB = valueNoise(u, v, 18, 90, 24211);
       const cloud = fbm(u, v, 4, 24313, 3);
-      const shade = 0.975 + (fibreA - 0.5) * 0.03 + (fibreB - 0.5) * 0.03 + (cloud - 0.5) * 0.03;
+      const shade = 0.96 + (fibreA - 0.5) * 0.06 + (fibreB - 0.5) * 0.06 + (cloud - 0.5) * 0.05;
       out.set(i, shade, 0.52 + (fibreA - 0.5) * 0.18 + (fibreB - 0.5) * 0.1, 0.6 + fibreB * 0.25, 0.015, 0);
     }
   }
@@ -1205,22 +1245,29 @@ function generateCondensation(size: number): BufferBuilder {
   return out;
 }
 
+/**
+ * Normal-Stärken, normiert auf die Desktop-Auflösung der Spec
+ * (Paket C: gegenüber den alten 128–256-px-Werten mit dem
+ * Größenfaktor skaliert, weil der Höhen-Gradient pro Texel mit
+ * 1/size fällt; beim Texturbau wird mit size/textureSize
+ * zurückskaliert, damit Mobil und Desktop gleich steil wirken).
+ */
 const NORMAL_STRENGTH: Record<BuildingSurfaceKind, number> = {
-  timber: 1.7, 'timber-vertical': 1.7, floorboards: 1.9, siding: 2.3,
-  'board-batten': 2.3, 'roof-tile': 2.6, 'shingle-wood': 2.5, brick: 2.6,
-  'stone-flags': 2.4, limewash: 0.85, wallpaper: 0.7, linen: 1.5,
-  twill: 1.6, velvet: 0.9, boucle: 2.1, carpet: 2.0, 'rug-pattern': 1.8,
-  quilt: 1.9, 'curtain-sheer': 1.3, ceramic: 1.1, terracotta: 1.5,
-  leather: 1.7, 'book-cloth': 1.3, rope: 2.4, paper: 0.6, condensation: 1.2,
+  timber: 3.74, 'timber-vertical': 3.74, floorboards: 3.8, siding: 4.6,
+  'board-batten': 4.6, 'roof-tile': 5.2, 'shingle-wood': 5.0, brick: 5.2,
+  'stone-flags': 5.28, limewash: 2.04, wallpaper: 1.68, linen: 2.0,
+  twill: 2.13, velvet: 1.2, boucle: 2.8, carpet: 2.67, 'rug-pattern': 3.6,
+  quilt: 3.8, 'curtain-sheer': 1.73, ceramic: 1.47, terracotta: 2.0,
+  leather: 2.27, 'book-cloth': 1.73, rope: 3.2, paper: 0.96, condensation: 2.4,
 };
 
 const AO_STRENGTH: Record<BuildingSurfaceKind, number> = {
-  timber: 0.45, 'timber-vertical': 0.45, floorboards: 0.6, siding: 0.75,
-  'board-batten': 0.75, 'roof-tile': 0.8, 'shingle-wood': 0.8, brick: 0.85,
-  'stone-flags': 0.8, limewash: 0.3, wallpaper: 0.25, linen: 0.4,
-  twill: 0.4, velvet: 0.35, boucle: 0.55, carpet: 0.6, 'rug-pattern': 0.55,
-  quilt: 0.55, 'curtain-sheer': 0.35, ceramic: 0.5, terracotta: 0.45,
-  leather: 0.45, 'book-cloth': 0.35, rope: 0.6, paper: 0.2, condensation: 0,
+  timber: 0.8, 'timber-vertical': 0.8, floorboards: 0.85, siding: 0.9,
+  'board-batten': 0.9, 'roof-tile': 1, 'shingle-wood': 0.95, brick: 1,
+  'stone-flags': 1, limewash: 0.55, wallpaper: 0.5, linen: 0.6,
+  twill: 0.6, velvet: 0.6, boucle: 0.75, carpet: 0.8, 'rug-pattern': 0.8,
+  quilt: 0.8, 'curtain-sheer': 0.55, ceramic: 0.75, terracotta: 0.7,
+  leather: 0.7, 'book-cloth': 0.55, rope: 0.85, paper: 0.45, condensation: 0,
 };
 
 const MACRO_FIELD_CACHE = new Map<number, Float32Array>();
@@ -1239,11 +1286,16 @@ function macroFieldFor(size: number): Float32Array {
   return field;
 }
 
-/** Roh-Puffer einer eigenen Oberfläche (Tests prüfen Maßstab/Struktur). */
+/**
+ * Roh-Puffer einer eigenen Oberfläche (Tests prüfen Maßstab/
+ * Struktur). `sizeOverride` für die Mobil-Stufe/Tests; Standard ist
+ * die Desktop-Auflösung der Spec.
+ */
 export function generateBuildingSurfaceBuffers(
   kind: BuildingSurfaceKind,
+  sizeOverride?: number,
 ): BuildingSurfaceBuffers {
-  const size = SURFACE_SPECS[kind].textureSize;
+  const size = sizeOverride ?? SURFACE_SPECS[kind].textureSize;
   let built: BufferBuilder;
   switch (kind) {
     case 'timber': built = generateTimber(size, false); break;
@@ -1265,17 +1317,26 @@ export function generateBuildingSurfaceBuffers(
     case 'condensation': built = generateCondensation(size); break;
     default: built = generateFabric(size, kind); break;
   }
-  // Makro-Variation gegen sichtbare Kachelung (periodisch, bleibt nahtlos).
-  if (kind !== 'condensation' && kind !== 'rug-pattern') {
+  // Makro-Variation gegen sichtbare Kachelung (periodisch, bleibt
+  // nahtlos) + Mikrokorn gegen die weiche Value-Noise-Matschigkeit
+  // (Paket C: Korn-Amplitude je nach Oberfläche, Kondenswasser und
+  // Teppichmuster bleiben kornfrei bzw. fast kornfrei).
+  if (kind !== 'condensation') {
     const macroField = macroFieldFor(size);
-    for (let i = 0; i < size * size; i++) {
-      {
+    const grainAmp = kind === 'rug-pattern' ? 0.015 : 0.028;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const i = y * size + x;
         const macro = macroField[i];
-        const factor = 0.96 + macro * 0.075;
+        const grain = (hash01(x, y, 31337) - 0.5) * 2 * grainAmp;
+        const factor =
+          (kind === 'rug-pattern' ? 1 : 0.93 + macro * 0.14) + grain;
         built.r[i] = clamp01(built.r[i] * factor);
         built.g[i] = clamp01(built.g[i] * factor);
         built.b[i] = clamp01(built.b[i] * factor);
-        built.rough[i] = clamp01(built.rough[i] + (macro - 0.5) * 0.07);
+        built.rough[i] = clamp01(
+          built.rough[i] + (macro - 0.5) * 0.07 + grain * 0.5,
+        );
       }
     }
   }
@@ -1283,7 +1344,12 @@ export function generateBuildingSurfaceBuffers(
     size,
     height: built.height,
     rough: built.rough,
-    ao: computeAo(built.height, size, AO_STRENGTH[kind]),
+    ao: computeAo(
+      built.height,
+      size,
+      AO_STRENGTH[kind],
+      SURFACE_SPECS[kind].textureSize,
+    ),
     r: built.r,
     g: built.g,
     b: built.b,
@@ -1293,13 +1359,19 @@ export function generateBuildingSurfaceBuffers(
 
 /**
  * Geschätzter GPU-Speicher aller eigenen Oberflächen, falls alle
- * geladen wären (3 Maps je Oberfläche inkl. Mipmaps). Lazy Loading
- * pro Area hält den realen Wert deutlich darunter.
+ * geladen wären (3 Maps je Oberfläche inkl. Mipmaps; Repeat-Klone
+ * teilen den Upload). Lazy Loading pro Area hält den realen Wert
+ * deutlich darunter. Standard ist die Desktop-Stufe.
  */
-export function buildingTextureBudgetBytes(): number {
+export function buildingTextureBudgetBytes(capabilities?: {
+  isMobile: boolean;
+  isSoftwareGl: boolean;
+}): number {
   let total = 0;
   for (const kind of BUILDING_KINDS) {
-    const size = SURFACE_SPECS[kind as BuildingSurfaceKind].textureSize;
+    const size = capabilities
+      ? resolveBuildingTextureSize(kind as BuildingSurfaceKind, capabilities)
+      : SURFACE_SPECS[kind as BuildingSurfaceKind].textureSize;
     total += size * size * 4 * (4 / 3) * 3;
   }
   return Math.round(total);
@@ -1356,15 +1428,17 @@ function canvasTexture(
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  tex.anisotropy = anisotropy();
+  applyTextureSampling(tex, anisotropy());
   tex.needsUpdate = true;
   return tex;
 }
 
-function buildBaseSet(kind: BuildingSurfaceKind): BuildingTextureSet {
-  const buf = generateBuildingSurfaceBuffers(kind);
+function buildBaseSet(
+  kind: BuildingSurfaceKind,
+  size: number,
+): BuildingTextureSet {
+  const buf = generateBuildingSurfaceBuffers(kind, size);
   const specForKind = SURFACE_SPECS[kind];
-  const size = buf.size;
   const map = canvasTexture(size, 1, 1, (d) => {
     for (let i = 0; i < size * size; i++) {
       d[i * 4] = Math.round(clamp01(buf.r[i]) * 255);
@@ -1374,20 +1448,26 @@ function buildBaseSet(kind: BuildingSurfaceKind): BuildingTextureSet {
     }
   }, true);
   const normalMap = canvasTexture(size, 1, 1, (d) => {
-    const sample = (x: number, y: number) =>
-      buf.height[(((y % size) + size) % size) * size + (((x % size) + size) % size)];
+    // normalStrength ist auf die Desktop-Auflösung normiert.
+    const strength =
+      buf.normalStrength * (size / specForKind.textureSize);
     for (let y = 0; y < size; y++) {
+      const rowUp = ((y - 1 + size) % size) * size;
+      const rowMid = y * size;
+      const rowDown = ((y + 1) % size) * size;
       for (let x = 0; x < size; x++) {
+        const xl = x === 0 ? size - 1 : x - 1;
+        const xr = x === size - 1 ? 0 : x + 1;
         const dX =
-          sample(x + 1, y - 1) + 2 * sample(x + 1, y) + sample(x + 1, y + 1) -
-          (sample(x - 1, y - 1) + 2 * sample(x - 1, y) + sample(x - 1, y + 1));
+          buf.height[rowUp + xr] + 2 * buf.height[rowMid + xr] + buf.height[rowDown + xr] -
+          (buf.height[rowUp + xl] + 2 * buf.height[rowMid + xl] + buf.height[rowDown + xl]);
         const dY =
-          sample(x - 1, y + 1) + 2 * sample(x, y + 1) + sample(x + 1, y + 1) -
-          (sample(x - 1, y - 1) + 2 * sample(x, y - 1) + sample(x + 1, y - 1));
-        let nx = -dX * buf.normalStrength;
+          buf.height[rowDown + xl] + 2 * buf.height[rowDown + x] + buf.height[rowDown + xr] -
+          (buf.height[rowUp + xl] + 2 * buf.height[rowUp + x] + buf.height[rowUp + xr]);
+        let nx = -dX * strength;
         // Integration (Paket A): Grünkanal-Vorzeichen wie in
         // proceduralTextures.computeNormalField (OpenGL-Konvention).
-        let ny = dY * buf.normalStrength;
+        let ny = dY * strength;
         let nz = 1;
         const len = Math.hypot(nx, ny, nz) || 1;
         nx /= len; ny /= len; nz /= len;
@@ -1424,13 +1504,14 @@ export function getBuildingTextureSet(
 ): BuildingTextureSet {
   const qx = quantizeRepeat(repeatX);
   const qy = quantizeRepeat(repeatY);
-  const key = `${kind}:${qx}x${qy}`;
+  const size = resolveBuildingTextureSize(kind, getGraphicsCapabilities());
+  const key = `${kind}:${size}:${qx}x${qy}`;
   const existing = TEXTURE_CACHE.get(key);
   if (existing) return existing;
-  let base = TEXTURE_CACHE.get(`${kind}:1x1`);
+  let base = TEXTURE_CACHE.get(`${kind}:${size}:1x1`);
   if (!base) {
-    base = buildBaseSet(kind);
-    TEXTURE_CACHE.set(`${kind}:1x1`, base);
+    base = buildBaseSet(kind, size);
+    TEXTURE_CACHE.set(`${kind}:${size}:1x1`, base);
   }
   if (qx === 1 && qy === 1) return base;
   const clone = (src: THREE.CanvasTexture, srgb: boolean) => {
@@ -1440,7 +1521,7 @@ export function getBuildingTextureSet(
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(qx, qy);
-    tex.anisotropy = anisotropy();
+    applyTextureSampling(tex, anisotropy());
     tex.needsUpdate = true;
     return tex;
   };

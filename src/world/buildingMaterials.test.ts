@@ -9,6 +9,7 @@ import {
   materialRoughnessFor,
   quantizeRepeat,
   relativeLuminance,
+  resolveBuildingTextureSize,
   repeatForSize,
   SUNLIT_ALBEDO_MAX_LUMINANCE,
   SURFACE_SPECS,
@@ -26,9 +27,15 @@ const BUILDING_KINDS: BuildingSurfaceKind[] = [
 describe('buildingMaterials: Oberflächen-Puffer', () => {
   it('alle eigenen Oberflächen sind vollständig, endlich und im Wertebereich', () => {
     for (const kind of BUILDING_KINDS) {
-      const buf = generateBuildingSurfaceBuffers(kind);
-      expect(buf.size).toBe(SURFACE_SPECS[kind].textureSize);
-      expect(buf.size).toBeLessThanOrEqual(256);
+      // Mobil-Größe für alle Arten (Desktop ist 2-4x Pixel und wird
+      // unten stichprobenartig + im Naht-Test geprüft); die Muster
+      // sind größenparametrisch.
+      const buf = generateBuildingSurfaceBuffers(
+        kind,
+        SURFACE_SPECS[kind].mobileTextureSize,
+      );
+      expect(buf.size).toBe(SURFACE_SPECS[kind].mobileTextureSize);
+      expect(SURFACE_SPECS[kind].textureSize).toBeLessThanOrEqual(512);
       for (const field of [buf.height, buf.rough, buf.ao, buf.r, buf.g, buf.b]) {
         expect(field.length).toBe(buf.size * buf.size);
         for (let i = 0; i < field.length; i += 97) {
@@ -52,8 +59,10 @@ describe('buildingMaterials: Oberflächen-Puffer', () => {
         expect(span(buf.r)).toBeGreaterThan(0.05);
       }
     }
-    // 26 prozedurale Oberflächen zu generieren dauert länger als das
-    // Standard-Test-Timeout; im Spiel geschieht das lazy pro Area.
+    // Desktop-Stichprobe in voller Auflösung.
+    const desktop = generateBuildingSurfaceBuffers('floorboards');
+    expect(desktop.size).toBe(512);
+    expect(desktop.height.length).toBe(512 * 512);
   }, 30000);
 
   it('Texturen sind nahtlos kachelbar (Randspalten/-zeilen schließen an)', () => {
@@ -98,10 +107,64 @@ describe('buildingMaterials: Oberflächen-Puffer', () => {
     expect(SURFACE_SPECS.brick.tileMeters / 4).toBeLessThan(0.3);
   });
 
-  it('GPU-Budget aller eigenen Oberflächen bleibt Android-tauglich', () => {
-    // 3 Maps (Albedo/Normal/ORM) je Oberfläche inkl. Mipmaps.
-    expect(buildingTextureBudgetBytes()).toBeLessThan(20 * 1024 * 1024);
-    expect(buildingTextureBudgetBytes()).toBeGreaterThan(4 * 1024 * 1024);
+  it('GPU-Budget: Desktop großzügig, Mobil Android-tauglich', () => {
+    // 3 Maps (Albedo/Normal/ORM) je Oberfläche inkl. Mipmaps, falls
+    // ALLE geladen wären (lazy pro Area ist der reale Wert kleiner;
+    // Repeat-Klone teilen den GPU-Upload).
+    const desktop = buildingTextureBudgetBytes();
+    const mobile = buildingTextureBudgetBytes({
+      isMobile: true,
+      isSoftwareGl: false,
+    });
+    expect(desktop).toBeGreaterThan(20 * 1024 * 1024);
+    expect(desktop).toBeLessThan(70 * 1024 * 1024);
+    expect(mobile).toBeLessThan(25 * 1024 * 1024);
+    expect(mobile).toBeLessThan(desktop / 2);
+  });
+
+  it('Auflösungen je Stufe und Texeldichte über der Matsch-Schwelle', () => {
+    // Vorher: alles 128–256 px (Dielen 178, Steinplatten 160,
+    // Teppich 116, Kalkputz 137 px/m).
+    for (const kind of BUILDING_KINDS) {
+      const spec = SURFACE_SPECS[kind];
+      expect(spec.textureSize / spec.tileMeters, kind).toBeGreaterThanOrEqual(220);
+      expect(spec.mobileTextureSize / spec.tileMeters, kind).toBeGreaterThanOrEqual(110);
+      expect(spec.mobileTextureSize, kind).toBeLessThanOrEqual(spec.textureSize);
+    }
+    expect(
+      resolveBuildingTextureSize('floorboards', { isMobile: false, isSoftwareGl: false }),
+    ).toBe(512);
+    expect(
+      resolveBuildingTextureSize('floorboards', { isMobile: true, isSoftwareGl: false }),
+    ).toBe(256);
+    expect(
+      resolveBuildingTextureSize('linen', { isMobile: true, isSoftwareGl: true }),
+    ).toBe(192);
+  });
+
+  it('flache Oberflächen haben jetzt messbaren Kontrast und AO', () => {
+    const std = (f: Float32Array) => {
+      let sum = 0;
+      for (const v of f) sum += v;
+      const avg = sum / f.length;
+      let sq = 0;
+      for (const v of f) sq += (v - avg) * (v - avg);
+      return Math.sqrt(sq / f.length);
+    };
+    const mean = (f: Float32Array) => {
+      let sum = 0;
+      for (const v of f) sum += v;
+      return sum / f.length;
+    };
+    // Vorher: timber Std 0,047 / AO-Mittel 0,987; limewash 0,014/0,991.
+    const timber = generateBuildingSurfaceBuffers('timber', 256);
+    expect(std(timber.r)).toBeGreaterThan(0.05);
+    expect(mean(timber.ao)).toBeLessThan(0.97);
+    const limewash = generateBuildingSurfaceBuffers('limewash', 192);
+    expect(std(limewash.r)).toBeGreaterThan(0.02);
+    expect(mean(limewash.ao)).toBeLessThan(0.985);
+    const terracotta = generateBuildingSurfaceBuffers('terracotta', 192);
+    expect(std(terracotta.r)).toBeGreaterThan(0.025);
   });
 });
 

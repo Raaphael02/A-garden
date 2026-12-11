@@ -1,15 +1,29 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
+  FACE,
+  FOREARM_LENGTH,
+  UPPER_ARM_LENGTH,
   createBootSoleGeometry,
+  createCalfGeometry,
+  createEyeScleraGeometry,
+  createForearmSleeveGeometry,
+  createFringeLockGeometry,
   createHairCapGeometry,
   createHairStrandGeometry,
+  createHatBandGeometry,
   createHatBrimGeometry,
   createHeadGeometry,
+  createLipGeometry,
+  createNoseGeometry,
   createPalmGeometry,
+  createPetalGeometry,
   createSkirtGeometry,
+  createSleeveCuffGeometry,
   createTaperedLimbGeometry,
   createTorsoGeometry,
+  createUpperArmSleeveGeometry,
 } from './characterGeometry';
 import { CHARACTER_COLLIDER_RADIUS, HEAD_SCALE } from './characterGait';
 
@@ -138,5 +152,253 @@ describe('Gliedmaßen/Stiefel', () => {
     const size = b.getSize(new THREE.Vector3());
     expect(size.y).toBeGreaterThan(size.x);
     expect(size.z).toBeLessThan(size.x * 0.75);
+  });
+});
+
+/** Maximaler Achsabstand der Vertices in einem y-Fenster. */
+function radiusNearY(
+  geo: THREE.BufferGeometry,
+  yMin: number,
+  yMax: number,
+): number {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  let maxR = 0;
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    if (y >= yMin && y <= yMax) {
+      maxR = Math.max(maxR, Math.hypot(pos.getX(i), pos.getZ(i)));
+    }
+  }
+  return maxR;
+}
+
+describe('Ärmel/Schultern (Paket A: keine Kugelgelenke)', () => {
+  it('Schulterkappe ist Teil des Ärmels und läuft in den Torso', () => {
+    for (const side of [-1, 1] as const) {
+      const b = bounds(createUpperArmSleeveGeometry(side));
+      // Medialer Ausläufer weit innerhalb der Torsoflanke
+      // (Pivot |x| 0,172, Torsoflanke ~0,155): kein Spalt, den
+      // eine Kugel überbrücken müsste.
+      const medialReach = side > 0 ? -b.min.x : b.max.x;
+      expect(medialReach).toBeGreaterThan(0.07);
+      // Kappe steigt medial zur Schulterlinie an ...
+      expect(b.max.y).toBeGreaterThan(0.05);
+      // ... bleibt lateral aber eine Deltamuskel-Silhouette
+      // (früher Kugel r 0,052 um den Pivot).
+      const lateralReach = side > 0 ? b.max.x : -b.min.x;
+      expect(lateralReach).toBeGreaterThan(0.045);
+      expect(lateralReach).toBeLessThan(0.06);
+      expect(b.min.y).toBeLessThan(-UPPER_ARM_LENGTH);
+    }
+  });
+
+  it('Ärmelradius verläuft stetig (keine Nahtstufe zur Kugel)', () => {
+    // Ringradien (um den jeweiligen Ringmittelpunkt) dürfen von
+    // Station zu Station nur sanft variieren.
+    const geo = createUpperArmSleeveGeometry(1);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const rings = new Map<number, Array<[number, number]>>();
+    for (let i = 0; i < pos.count; i++) {
+      const y = Math.round(pos.getY(i) * 1000);
+      const ring = rings.get(y) ?? [];
+      ring.push([pos.getX(i), pos.getZ(i)]);
+      rings.set(y, ring);
+    }
+    const radii = [...rings.entries()]
+      .filter(([, ring]) => ring.length > 8) // Endkappen-Pole auslassen
+      .sort((a, b) => b[0] - a[0])
+      .map(([, ring]) => {
+        const cx = ring.reduce((sum, [x]) => sum + x, 0) / ring.length;
+        const cz = ring.reduce((sum, [, z]) => sum + z, 0) / ring.length;
+        return Math.max(
+          ...ring.map(([x, z]) => Math.hypot(x - cx, z - cz)),
+        );
+      });
+    expect(radii.length).toBeGreaterThan(8);
+    for (let i = 1; i < radii.length; i++) {
+      expect(Math.abs(radii[i] - radii[i - 1])).toBeLessThan(0.012);
+    }
+  });
+
+  it('Ober-/Unterarm haben am Ellbogen denselben Querschnitt', () => {
+    const upper = createUpperArmSleeveGeometry(1);
+    const fore = createForearmSleeveGeometry(1);
+    const upperR = radiusNearY(
+      upper,
+      -UPPER_ARM_LENGTH - 0.002,
+      -UPPER_ARM_LENGTH + 0.006,
+    );
+    const foreR = radiusNearY(fore, -0.016, -0.004);
+    expect(Math.abs(upperR - foreR)).toBeLessThan(0.004);
+    // Unterarm überlappt oberhalb des Pivots (Ellbogenpunkt bei
+    // Beugung) und verjüngt sich dort statt Kugel.
+    const fb = bounds(fore);
+    expect(fb.max.y).toBeGreaterThan(0.04);
+    expect(radiusNearY(fore, 0.04, 0.06)).toBeLessThan(0.02);
+    expect(fb.min.y).toBeLessThan(-FOREARM_LENGTH);
+    // Handgelenk schmaler als Ellbogen.
+    expect(radiusNearY(fore, -FOREARM_LENGTH, -0.135)).toBeLessThan(
+      foreR - 0.006,
+    );
+  });
+
+  it('Bündchen setzt den Unterarm fort und ist gerippt', () => {
+    const cuff = createSleeveCuffGeometry();
+    const b = bounds(cuff);
+    // Überlappt den Unterarm (bis -0,145) und endet am Handgelenk.
+    expect(b.max.y).toBeGreaterThan(-0.115);
+    expect(b.min.y).toBeLessThan(-0.145);
+    const pos = cuff.attributes.position as THREE.BufferAttribute;
+    let minR = Infinity;
+    let maxR = 0;
+    for (let i = 0; i < pos.count; i++) {
+      if (Math.abs(pos.getY(i) + 0.133) < 0.002) {
+        const r = Math.hypot(pos.getX(i), pos.getZ(i));
+        minR = Math.min(minR, r);
+        maxR = Math.max(maxR, r);
+      }
+    }
+    expect(maxR - minR).toBeGreaterThan(0.0008); // Rippen
+    expect(maxR).toBeGreaterThan(0.029); // leicht ausgestellt
+  });
+
+  it('Torsoflanken weiten sich auf Schulterhöhe in den Ärmel', () => {
+    const torso = createTorsoGeometry();
+    const pos = torso.attributes.position as THREE.BufferAttribute;
+    let shoulderX = 0;
+    let waistX = 0;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i); // Torso-lokal, Schulterpivot ~+0,09
+      if (Math.abs(y - 0.09) < 0.03) {
+        shoulderX = Math.max(shoulderX, Math.abs(pos.getX(i)));
+      }
+      if (Math.abs(y + 0.1) < 0.03) {
+        waistX = Math.max(waistX, Math.abs(pos.getX(i)));
+      }
+    }
+    // Früher endete der Torso bei ~0,14 (Lücke zum Armpivot 0,172).
+    expect(shoulderX).toBeGreaterThan(0.15);
+    expect(shoulderX).toBeLessThan(CHARACTER_COLLIDER_RADIUS);
+    expect(shoulderX).toBeGreaterThan(waistX + 0.015);
+  });
+
+  it('keine separaten Schulter-/Ellbogen-/Kniekugeln im JSX', () => {
+    const src = readFileSync(
+      'src/character/GardenCharacter3D.tsx',
+      'utf8',
+    );
+    expect(src).not.toContain('sphereGeometry args={[0.052');
+    expect(src).not.toContain('sphereGeometry args={[0.037');
+    expect(src).not.toContain('sphereGeometry args={[0.047');
+    expect(src).toContain('createUpperArmSleeveGeometry');
+    expect(src).toContain('createForearmSleeveGeometry');
+  });
+
+  it('Unterschenkel: Kniepartie integriert, Knöchel schmaler', () => {
+    const calf = createCalfGeometry(0.225);
+    const b = bounds(calf);
+    expect(b.max.y).toBeGreaterThan(0.04); // Überlappung im Oberschenkel
+    const kneeR = radiusNearY(calf, -0.01, 0.01);
+    expect(kneeR).toBeGreaterThan(0.04);
+    expect(kneeR).toBeLessThan(0.052);
+    expect(radiusNearY(calf, -0.225, -0.21)).toBeLessThan(kneeR - 0.01);
+  });
+});
+
+describe('Gesicht (Paket A: feinere Proportionen)', () => {
+  it('Auge ist mandelförmig, Iris natürlich proportioniert', () => {
+    const b = bounds(createEyeScleraGeometry());
+    const size = b.getSize(new THREE.Vector3());
+    expect(size.x).toBeCloseTo(FACE.eyeWidth, 3);
+    expect(size.y).toBeCloseTo(FACE.eyeHeight, 3);
+    expect(size.x).toBeGreaterThan(size.y * 1.5);
+    expect(size.z).toBeLessThan(0.016); // flach in der Höhle
+    // Iris ~45 % der Augenbreite (früher 64 % = starr/puppenhaft).
+    const irisRatio = (FACE.irisRadius * 2) / FACE.eyeWidth;
+    expect(irisRatio).toBeGreaterThan(0.38);
+    expect(irisRatio).toBeLessThan(0.52);
+    // Augenabstand ~ eine Augenbreite zwischen den Innenwinkeln.
+    const innerGap = FACE.eyeX * 2 - FACE.eyeWidth;
+    expect(innerGap).toBeGreaterThan(FACE.eyeWidth * 1.2);
+    expect(innerGap).toBeLessThan(FACE.eyeWidth * 1.9);
+  });
+
+  it('Gesichtsvertikale: Braue > Auge > Nasenspitze > Mund', () => {
+    expect(FACE.browY).toBeGreaterThan(FACE.eyeY + 0.02);
+    expect(FACE.eyeY).toBeGreaterThan(FACE.noseTipY + 0.02);
+    expect(FACE.noseTipY).toBeGreaterThan(FACE.mouthY + 0.025);
+    // Nasenspitze ist der vorderste Punkt, Mund dahinter.
+    expect(FACE.noseTipZ).toBeGreaterThan(FACE.mouthZ + 0.02);
+    const nose = bounds(createNoseGeometry());
+    expect(nose.max.z).toBeCloseTo(FACE.noseTipZ, 2);
+    expect(nose.max.x - nose.min.x).toBeLessThan(0.036);
+    expect(nose.min.y).toBeGreaterThan(FACE.mouthY + 0.012);
+  });
+
+  it('Lippen folgen der Mundbreite und verjüngen zu den Winkeln', () => {
+    for (const upper of [true, false]) {
+      const b = bounds(createLipGeometry(upper));
+      const size = b.getSize(new THREE.Vector3());
+      expect(size.x).toBeGreaterThan(FACE.mouthWidth * 0.92);
+      expect(size.x).toBeLessThan(FACE.mouthWidth * 1.12);
+      expect(size.y).toBeLessThan(0.014);
+    }
+  });
+
+  it('Pony-Schwung bleibt über Braue/Auge frei', () => {
+    for (const side of [-1, 1] as const) {
+      const geo = createFringeLockGeometry(side);
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      // Über der Braue (x ~±0,05) darf kein Haar unter y 0,185
+      // hängen (Braue bei 0,163, Auge bei 0,134).
+      let minY = Infinity;
+      for (let i = 0; i < pos.count; i++) {
+        if (Math.abs(Math.abs(pos.getX(i)) - 0.05) < 0.02) {
+          minY = Math.min(minY, pos.getY(i));
+        }
+      }
+      expect(minY).toBeGreaterThan(FACE.browY + 0.02);
+    }
+  });
+});
+
+describe('Hut/Rock-Details (Paket A)', () => {
+  it('Hutband folgt der Kronenform', () => {
+    const b = bounds(createHatBandGeometry());
+    const size = b.getSize(new THREE.Vector3());
+    expect(size.x).toBeGreaterThan(0.29);
+    expect(size.x).toBeLessThan(0.33);
+    expect(size.y).toBeGreaterThan(0.035);
+    expect(size.y).toBeLessThan(0.055);
+  });
+
+  it('Blütenblatt ist spitz zulaufend statt Kugel', () => {
+    const b = bounds(createPetalGeometry());
+    const size = b.getSize(new THREE.Vector3());
+    expect(size.x).toBeGreaterThan(size.y * 1.6);
+    expect(size.z).toBeLessThan(size.y);
+  });
+
+  it('Rock: Bundfältchen und elliptische Form', () => {
+    const geo = createSkirtGeometry(0.128, 0.242, 0.3);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    let minTopR = Infinity;
+    let maxTopR = 0;
+    let maxX = 0;
+    let maxZ = 0;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      const r = Math.hypot(pos.getX(i), pos.getZ(i));
+      if (y > 0.14) {
+        minTopR = Math.min(minTopR, r);
+        maxTopR = Math.max(maxTopR, r);
+      }
+      if (y < -0.14) {
+        maxX = Math.max(maxX, Math.abs(pos.getX(i)));
+        maxZ = Math.max(maxZ, Math.abs(pos.getZ(i)));
+      }
+    }
+    expect(maxTopR - minTopR).toBeGreaterThan(0.002); // Fältchen
+    expect(maxZ).toBeLessThan(maxX); // vorn/hinten flacher
   });
 });

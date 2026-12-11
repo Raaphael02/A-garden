@@ -176,7 +176,7 @@ export function GlassMaterial({
     return resolveSurfaceTextures('condensation', rx, ry);
   }, [spec.condensation, size, repeat]);
   const condensationNormal = useMemo(
-    () => new THREE.Vector2(0.35, 0.35),
+    () => new THREE.Vector2(0.45, 0.45),
     [],
   );
   return (
