@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import type { AreaId } from '../storage/saveSchema';
 import {
+  AREA_LIGHT_IDENTITIES,
+  getAreaLightIdentity,
+} from './areaLightIdentity';
+import {
   getCurrentSeason,
   getSeasonState,
   type Season,
@@ -160,6 +164,48 @@ export function getWeatherFogDistances(weather: WeatherMode): {
 } {
   return WEATHER_FOG_DISTANCES[weather] ?? WEATHER_FOG_DISTANCES.clear;
 }
+
+/**
+ * Nebeldistanzen inkl. Welt-Identität (areaLightIdentity): Wald,
+ * Bachtal und Gewächshaus sind geschlossener, Abendfeld und
+ * Sonnenlichtung offener. Der Sternengarten behält seine harten
+ * Kappen (11/50) aus der Nacht-Sonderbehandlung.
+ */
+export function getAreaFogDistances(
+  weather: WeatherMode,
+  areaId: AreaId | undefined,
+): { near: number; far: number } {
+  const base = getWeatherFogDistances(weather);
+  if (areaId === 'star-garden') {
+    return { near: Math.min(base.near, 11), far: Math.min(base.far, 50) };
+  }
+  const identity = getAreaLightIdentity(areaId);
+  return {
+    near: base.near * identity.fogNearScale,
+    far: base.far * identity.fogFarScale,
+  };
+}
+
+/** Vorberechnete Tint-Farben je Welt (keine Allokation im Frame-Pfad). */
+const AREA_TINT_COLORS = Object.fromEntries(
+  Object.entries(AREA_LIGHT_IDENTITIES).map(([areaId, identity]) => [
+    areaId,
+    {
+      horizon: new THREE.Color(identity.horizonTint),
+      hemiGround: new THREE.Color(identity.hemiGroundTint),
+      rim: new THREE.Color(identity.rimTint),
+      sun: new THREE.Color(identity.sunTint),
+    },
+  ]),
+) as Record<
+  AreaId,
+  {
+    horizon: THREE.Color;
+    hemiGround: THREE.Color;
+    rim: THREE.Color;
+    sun: THREE.Color;
+  }
+>;
 
 /**
  * Bodennebel-Stärke aus dem `fogFactor` der Frame-Auflösung
@@ -598,7 +644,10 @@ export function getLanternGlowFactor(
   } else {
     glow = PRESETS[timeMode].lanternGlowFactor;
   }
-  return areaId === 'star-garden' ? Math.max(glow, 1.42) : glow;
+  if (areaId === 'star-garden') return Math.max(glow, 1.42);
+  // Beschattete Welten: Laternen leuchten dort auch tagsüber dezent
+  // (areaLightIdentity), statt wie auf der offenen Wiese auszugehen.
+  return Math.max(glow, getAreaLightIdentity(areaId).lanternGlowFloor);
 }
 
 /**
@@ -831,6 +880,39 @@ export function resolveAtmosphereFrame(
       seasonState.snowCoverFactor * 0.28 * seasonTintWeight,
     );
     out.butterflyFactor *= 1 - seasonState.snowCoverFactor * 0.85;
+  }
+
+  // Welt-Lichtidentität (areaLightIdentity): Tints/Skalen über
+  // Tageszeit+Wetter+Saison. Nachts abgeschwächt, damit die
+  // Tageszeit führt; Intensitäts-Skalen gelten immer (Wald bleibt
+  // auch nachts dunkler als die offene Wiese). Erste Wiese und
+  // Sternengarten sind neutral, dort ändert sich nichts.
+  if (areaId && areaId !== 'star-garden') {
+    const identity = getAreaLightIdentity(areaId);
+    const tints = AREA_TINT_COLORS[areaId];
+    const tintWeight = 1 - nightWeight * 0.55;
+    if (tints) {
+      out.horizonColor.lerp(tints.horizon, identity.horizonTintWeight * tintWeight);
+      out.groundHazeColor.lerp(tints.horizon, identity.horizonTintWeight * 0.6 * tintWeight);
+      out.hemiGroundColor.lerp(tints.hemiGround, identity.hemiGroundTintWeight * tintWeight);
+      out.rimColor.lerp(tints.rim, identity.rimTintWeight * tintWeight);
+      out.sunColor.lerp(tints.sun, identity.sunTintWeight * tintWeight);
+    }
+    out.sunIntensity *= identity.sunScale;
+    out.hemiIntensity *= identity.hemiScale;
+    out.rimIntensity *= identity.rimScale;
+    out.envIntensity *= identity.envScale;
+    out.lanternGlowFactor = Math.max(
+      out.lanternGlowFactor,
+      identity.lanternGlowFloor,
+    );
+    // Glühwürmchen in feuchten Schattenwelten auch in der Dämmerung;
+    // bei Starkregen/Gewitter hat das Wetter sie oben schon
+    // heruntergeregelt – der Boden gilt nur, wenn sie nicht
+    // wetterbedingt fast aus sind.
+    if (out.fireflyFactor > 0.02) {
+      out.fireflyFactor = Math.max(out.fireflyFactor, identity.fireflyFloor);
+    }
   }
 
   // Star Garden dreamy nocturnal moonlit sanctuary infusion

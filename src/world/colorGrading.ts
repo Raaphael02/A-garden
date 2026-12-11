@@ -1,3 +1,4 @@
+import type { AreaId } from '../storage/saveSchema';
 import type {
   EffectiveTimeOfDay,
   EffectiveWeatherMode,
@@ -107,6 +108,26 @@ const WEATHER_DELTA: Record<EffectiveWeatherMode, ColorGradeParams> = {
   },
 };
 
+/**
+ * Welt-Delta (Paket E): Jede Welt bekommt eine kleine, eigene
+ * Grading-Signatur zusätzlich zu Tageszeit/Wetter – der Wald kühler
+ * und vignettierter, das Abendfeld wärmer, das Gewächshaus feucht-
+ * gesättigt, der Sternengarten kühl mit Fokus-Vignette. Erste Wiese
+ * bleibt die neutrale Referenz. Alle Deltas sind klein genug, dass
+ * die Klemmen unten Weißflächen weiterhin schützen.
+ */
+const AREA_DELTA: Record<AreaId, ColorGradeParams> = {
+  'first-meadow': { vignetteStrength: 0, saturation: 0, warmth: 0, contrast: 0 },
+  'memory-forest': { vignetteStrength: 0.05, saturation: 0.01, warmth: -0.12, contrast: 0.01 },
+  'evening-field': { vignetteStrength: 0.01, saturation: 0.02, warmth: 0.18, contrast: 0 },
+  treehouse: { vignetteStrength: 0.03, saturation: 0.02, warmth: 0.08, contrast: 0 },
+  'star-garden': { vignetteStrength: 0.06, saturation: 0.01, warmth: -0.2, contrast: 0.01 },
+  greenhouse: { vignetteStrength: 0.04, saturation: 0.03, warmth: 0.06, contrast: -0.01 },
+  'secret-grove': { vignetteStrength: 0.04, saturation: 0.02, warmth: -0.08, contrast: 0 },
+  'sunlit-glade': { vignetteStrength: -0.02, saturation: 0.02, warmth: 0.1, contrast: 0 },
+  'whispering-brook': { vignetteStrength: 0.04, saturation: 0.01, warmth: -0.14, contrast: 0.01 },
+};
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
@@ -121,13 +142,19 @@ function clamp(value: number, min: number, max: number): number {
 export function getColorGradeParams(
   timeOfDay: EffectiveTimeOfDay,
   weather: EffectiveWeatherMode,
+  areaId?: AreaId,
 ): ColorGradeParams {
-  return getColorGradeParamsInto(timeOfDay, weather, {
-    vignetteStrength: 0,
-    saturation: 1,
-    warmth: 0,
-    contrast: 1,
-  });
+  return getColorGradeParamsInto(
+    timeOfDay,
+    weather,
+    {
+      vignetteStrength: 0,
+      saturation: 1,
+      warmth: 0,
+      contrast: 1,
+    },
+    areaId,
+  );
 }
 
 /** Wie {@link getColorGradeParams}, schreibt aber in `out` (Frame-Pfad). */
@@ -135,17 +162,27 @@ export function getColorGradeParamsInto(
   timeOfDay: EffectiveTimeOfDay,
   weather: EffectiveWeatherMode,
   out: ColorGradeParams,
+  areaId?: AreaId,
 ): ColorGradeParams {
   const base = TIME_OF_DAY_BASE[timeOfDay];
   const delta = WEATHER_DELTA[weather];
+  const area = areaId ? AREA_DELTA[areaId] : undefined;
   out.vignetteStrength = clamp(
-    base.vignetteStrength + delta.vignetteStrength,
+    base.vignetteStrength + delta.vignetteStrength + (area?.vignetteStrength ?? 0),
     0,
     0.35,
   );
-  out.saturation = clamp(base.saturation + delta.saturation, 0.8, 1.06);
-  out.warmth = clamp(base.warmth + delta.warmth, -1, 1);
-  out.contrast = clamp(base.contrast + delta.contrast, 0.95, 1.04);
+  out.saturation = clamp(
+    base.saturation + delta.saturation + (area?.saturation ?? 0),
+    0.8,
+    1.06,
+  );
+  out.warmth = clamp(base.warmth + delta.warmth + (area?.warmth ?? 0), -1, 1);
+  out.contrast = clamp(
+    base.contrast + delta.contrast + (area?.contrast ?? 0),
+    0.95,
+    1.04,
+  );
   return out;
 }
 

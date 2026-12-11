@@ -59,7 +59,8 @@ export const TELEPORT_WAYPOINTS: ReadonlyArray<TeleportWaypoint> = [
     name: 'Wiesenmitte',
     subtitle: 'Offene Blütenlichtung am Wegkreuz',
     kind: 'area-hub',
-    position: [0.25, 3.4],
+    // Wie der Spawn: (0,25|3,4) lag im Laternen-Collider.
+    position: [0.25, 4.15],
     yaw: Math.PI,
     showWaystone: true,
   },
@@ -89,7 +90,7 @@ export const TELEPORT_WAYPOINTS: ReadonlyArray<TeleportWaypoint> = [
     name: 'Sonnenhügel-Aussicht',
     subtitle: 'Weitblick über die äußere Wiese Richtung Sonnenlichtung',
     kind: 'viewpoint',
-    position: [15.4, -12.6],
+    position: [14.9, -13.1],
     yaw: 2.35,
     showWaystone: true,
   },
@@ -352,17 +353,17 @@ export function resolveSafeTeleportPose(
       out.x - waypoint.position[0],
       out.z - waypoint.position[1],
     );
-    const score = displacement * 4 + totalDrift;
+    // Aufgelöste Mitte (kleiner Push) schlägt den 0,65-m-Ring:
+    // vorher landete man unnötig 0,65 m neben dem Wegpunkt.
+    const score = displacement + totalDrift;
     if (score < bestError) {
       bestError = score;
       chosenX = out.x;
       chosenZ = out.z;
     }
-    if (displacement < 0.04) {
-      chosenX = out.x;
-      chosenZ = out.z;
-      break;
-    }
+    // Kein Early-Break: Der erste freie Ring-Kandidat überschrieb
+    // sonst die bessere aufgelöste Mitte (Drift 0,65 statt ~0,18).
+    if (displacement < 0.04 && totalDrift < 0.04) break;
   }
 
   const terrainY = getAreaHeight(waypoint.areaId, chosenX, chosenZ);

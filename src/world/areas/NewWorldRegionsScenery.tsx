@@ -31,6 +31,11 @@ import {
   WHISPERING_BROOK_WATERFALL_POOL,
 } from '../terrainMath';
 import { ZoneStreamingSection } from './ZoneStreamingSection';
+import { SlattedBenchModel } from '../props/ObjectAuditModels';
+import {
+  getSitRootYForSurface,
+  SEAT_SURFACE_Y,
+} from '../placementGeometry';
 import { getBrookPebblePlacements } from './brookPebbleLayout';
 import {
   SUNLIT_GLADE_BIRCHES,
@@ -50,11 +55,11 @@ import {
 } from '../proceduralTextures';
 import {
   createOrganicBoulderGeometry,
-  createOrganicPebbleGeometry,
   createSculptedTreeCrownGeometry,
   createSculptedTreeTrunkGeometry,
   createWildflowerSprayGeometry,
 } from '../organicGeometries';
+import { RockInstances } from '../props/RockInstances';
 import {
   InstancedBoxes,
   type BoxTransform,
@@ -407,29 +412,19 @@ export function SunlitGladeScenery() {
             distance={11}
             decay={1.8}
           />
-          {/* Bankbeine unter der Sitzplatte */}
-          {[
-            [0.05, -1.42],
-            [1.15, -1.08],
-          ].map(([lx, lz], idx) => (
-            <mesh key={`overlook-bench-leg-${idx}`} position={[lx, 0.11, lz]} rotation={[0, 0.35, 0]} castShadow>
-              <boxGeometry args={[0.09, 0.22, 0.44]} />
-              <meshStandardMaterial color="#7d5838" map={woodTex.map} normalMap={woodTex.normalMap} normalScale={SHARED_WOOD_N} roughness={0.86} />
-            </mesh>
-          ))}
-          {/* Cozy overlook bench seat */}
-          <mesh
-            position={[0.6, 0.28, -1.25]}
+          {/* Lattenbank statt Sitzplatte auf zwei Wangen. Sitzpunkt
+              war overlookY+0,28 (Plattenmitte) statt Sitzfläche
+              minus Sitz-Offset – die Figur schwebte 4,5 cm. */}
+          <group
+            position={[0.6, 0, -1.25]}
             rotation={[0, 0.35, 0]}
-            castShadow
-            receiveShadow
             onClick={(e) => {
               if (e.delta > 6) return;
               e.stopPropagation();
               useGameStore.getState().sitOnTarget({
                 label: 'die Talblick-Bank',
                 seatX: SUNLIT_GLADE_OVERLOOK_CENTER.x + 0.6,
-                seatY: overlookY + 0.28,
+                seatY: overlookY + getSitRootYForSurface(SEAT_SURFACE_Y.overlookBench),
                 seatZ: SUNLIT_GLADE_OVERLOOK_CENTER.z - 1.25,
                 seatYaw: -2.2,
                 returnX: SUNLIT_GLADE_OVERLOOK_CENTER.x - 0.1,
@@ -444,15 +439,15 @@ export function SunlitGladeScenery() {
               document.body.style.cursor = 'auto';
             }}
           >
-            <boxGeometry args={[1.45, 0.12, 0.52]} />
-            <meshStandardMaterial
-              color="#b6885e"
-              map={woodTex.map}
-              normalMap={woodTex.normalMap}
-              normalScale={SHARED_WOOD_N}
-              roughness={0.84}
+            <SlattedBenchModel
+              length={1.45}
+              depth={0.52}
+              seatTopY={SEAT_SURFACE_Y.overlookBench}
+              withBackrest={false}
+              woodColor="#b6885e"
+              frameColor="#7d5838"
             />
-          </mesh>
+          </group>
         </group>
       </ZoneStreamingSection>
 
@@ -470,7 +465,6 @@ export function SunlitGladeScenery() {
 }
 
 export function WhisperingBrookScenery() {
-  const pebbleMeshRef = useRef<THREE.InstancedMesh>(null);
   const splashDropsRef = useRef<THREE.InstancedMesh>(null);
   const mistPuffsRef = useRef<THREE.InstancedMesh>(null);
   const splashRingRefs = useRef<Array<THREE.Mesh | null>>([]);
@@ -1037,26 +1031,50 @@ export function WhisperingBrookScenery() {
     });
   }, []);
 
-  const pebbleGeo = useMemo(() => createOrganicPebbleGeometry(12, 0.19), []);
-  const cliffBoulderGeoA = useMemo(() => createOrganicBoulderGeometry(14, 2.35), []);
-  const cliffBoulderGeoB = useMemo(() => createOrganicBoulderGeometry(21, 1.55), []);
+  // Paket B: Klippen-Bank aus 6+3 unterschiedlichen Schiefer-Modellen
+  // (Archetypen/Bruchflächen/Schichtung) statt 2 Modellen × 15.
+  const cliffBoulderGeos = useMemo(
+    () =>
+      [21, 27.4, 33.9, 40.2, 46.8, 53.1].map((seed, idx) =>
+        createOrganicBoulderGeometry(seed, 1.55, 3, {
+          kind: 'slate',
+          archetype: (['shard', 'blocky', 'slab', 'tooth', 'dome', 'shard'] as const)[idx],
+          wetBase: true,
+        }),
+      ),
+    [],
+  );
+  const cliffBoulderGeosLarge = useMemo(
+    () =>
+      [14, 19.6, 25.3].map((seed, idx) =>
+        createOrganicBoulderGeometry(seed, 2.35, 3, {
+          kind: 'slate',
+          archetype: (['blocky', 'shard', 'dome'] as const)[idx],
+          wetBase: true,
+        }),
+      ),
+    [],
+  );
+  const slateTex = useMemo(() => getProceduralTextureSet('slate', 1, 1), []);
+  const brookPebbles = useMemo(
+    () =>
+      getBrookPebblePlacements().map((pebble, idx) => ({
+        x: pebble.x,
+        y: pebble.y,
+        z: pebble.z,
+        rotX: pebble.rotX,
+        rotY: pebble.rotY,
+        rotZ: pebble.rotZ,
+        scaleX: pebble.scaleX,
+        scaleY: pebble.scaleY,
+        scaleZ: pebble.scaleX * 0.9,
+        color: ['#a7b2a8', '#93a29a', '#b5b3a4', '#87988e'][idx % 4],
+      })),
+    [],
+  );
   const valleyTrunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(31), []);
   const valleyCrownGeo = useMemo(() => createSculptedTreeCrownGeometry(37, 1.02), []);
 
-  const pebbleMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#939e97',
-        map: stoneTex.map,
-        normalMap: stoneTex.normalMap,
-        normalScale: SHARED_STONE_N,
-        roughnessMap: stoneTex.roughnessMap,
-        aoMap: stoneTex.aoMap,
-        aoMapIntensity: 0.45,
-        roughness: 0.86,
-      }),
-    [stoneTex],
-  );
 
   const waterfallCurtainMat = useMemo(() => {
     const mat = new THREE.MeshPhysicalMaterial({
@@ -1533,19 +1551,6 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
   }, []);
 
   useEffect(() => {
-    const mesh = pebbleMeshRef.current;
-    if (!mesh) return;
-    const dummy = new THREE.Object3D();
-    getBrookPebblePlacements().forEach((pebble, i) => {
-      dummy.position.set(pebble.x, pebble.y, pebble.z);
-      dummy.rotation.set(pebble.rotX, pebble.rotY, pebble.rotZ);
-      dummy.scale.set(pebble.scaleX, pebble.scaleY, pebble.scaleX * 0.9);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.computeBoundingSphere();
-
     return () => {
       brookWaterGeo.dispose();
       waterfallPoolGeo.dispose();
@@ -1565,10 +1570,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
       dropletMat.dispose();
       mistPuffGeo.dispose();
       mistPuffMat.dispose();
-      pebbleGeo.dispose();
-      pebbleMat.dispose();
-      cliffBoulderGeoA.dispose();
-      cliffBoulderGeoB.dispose();
+      cliffBoulderGeos.forEach((geo) => geo.dispose());
+      cliffBoulderGeosLarge.forEach((geo) => geo.dispose());
       valleyTrunkGeo.dispose();
       valleyCrownGeo.dispose();
       springRivuletGeos.main.dispose();
@@ -1596,10 +1599,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
     dropletMat,
     mistPuffGeo,
     mistPuffMat,
-    pebbleGeo,
-    pebbleMat,
-    cliffBoulderGeoA,
-    cliffBoulderGeoB,
+    cliffBoulderGeos,
+    cliffBoulderGeosLarge,
     valleyTrunkGeo,
     valleyCrownGeo,
     springRivuletGeos,
@@ -1773,12 +1774,16 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
         {...waterLaunchProps}
       />
 
-      {/* Riverbank Stones */}
-      <instancedMesh
-        ref={pebbleMeshRef}
-        args={[pebbleGeo, pebbleMat, 52]}
-        castShadow
-        receiveShadow
+      {/* Paket B: Flussgeröll-Varianten (nass, Moosrand) statt 1×52 */}
+      <RockInstances
+        placements={brookPebbles}
+        kind="river"
+        radius={0.19}
+        seedBase={12}
+        variantCount={5}
+        detail={2}
+        form="pebble"
+        wet
       />
 
       {/* Arched Wooden Footbridge at Center Crossing */}
@@ -2120,19 +2125,20 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
             <mesh
               key={`outflow-bank-stone-${idx}`}
               position={[b.x, getAreaHeight('whispering-brook', b.x, b.z) - 0.14, b.z]}
-              geometry={cliffBoulderGeoB}
+              geometry={cliffBoulderGeos[0]}
               rotation={[0, b.rot, 0]}
               scale={b.scale}
               castShadow
               receiveShadow
             >
               <meshStandardMaterial
+                vertexColors
                 color={idx % 2 === 0 ? '#77847a' : '#6c7a71'}
-                map={stoneTex.map}
-                normalMap={stoneTex.normalMap}
+                map={slateTex.map}
+                normalMap={slateTex.normalMap}
                 normalScale={SHARED_STONE_N}
-                roughnessMap={stoneTex.roughnessMap}
-                aoMap={stoneTex.aoMap}
+                roughnessMap={slateTex.roughnessMap}
+                aoMap={slateTex.aoMap}
                 aoMapIntensity={0.45}
                 roughness={0.9}
               />
@@ -2147,7 +2153,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               normalMap={springWaterTex.normalMap}
               normalScale={SHARED_WATER_N}
               roughness={0.05}
-              metalness={0.22}
+              metalness={0}
               clearcoat={1.0}
               clearcoatRoughness={0.05}
               ior={1.333}
@@ -2239,70 +2245,74 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
           {/* Spring Grotto Backdrop Cleft & Mossy Rock Arch (Seals Water Source Origin) */}
           <mesh
             position={[23.8, getAreaHeight('whispering-brook', 23.8, -23.4) - 0.15, -23.4]}
-            geometry={cliffBoulderGeoA}
+            geometry={cliffBoulderGeosLarge[0]}
             rotation={[0.08, 0.85, 0]}
             scale={[1.32, 1.12, 1.24]}
             castShadow
             receiveShadow
           >
             <meshStandardMaterial
+              vertexColors
               color="#717c75"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
+              map={slateTex.map}
+              normalMap={slateTex.normalMap}
               normalScale={SHARED_STONE_N}
-              roughnessMap={stoneTex.roughnessMap}
-              aoMap={stoneTex.aoMap}
+              roughnessMap={slateTex.roughnessMap}
+              aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
               roughness={0.92}
             />
           </mesh>
           <mesh
             position={[21.4, getAreaHeight('whispering-brook', 21.4, -23.1) - 0.18, -23.1]}
-            geometry={cliffBoulderGeoB}
+            geometry={cliffBoulderGeos[1]}
             rotation={[0, 1.35, 0]}
             scale={[1.18, 1.05, 1.15]}
             castShadow
             receiveShadow
           >
             <meshStandardMaterial
+              vertexColors
               color="#77847a"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
+              map={slateTex.map}
+              normalMap={slateTex.normalMap}
               normalScale={SHARED_STONE_N}
-              roughnessMap={stoneTex.roughnessMap}
-              aoMap={stoneTex.aoMap}
+              roughnessMap={slateTex.roughnessMap}
+              aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
               roughness={0.92}
             />
           </mesh>
           <mesh
             position={[23.4, getAreaHeight('whispering-brook', 23.4, -21.0) - 0.18, -21.0]}
-            geometry={cliffBoulderGeoB}
+            geometry={cliffBoulderGeos[2]}
             rotation={[0, 2.45, 0]}
             scale={[1.15, 1.02, 1.18]}
             castShadow
             receiveShadow
           >
             <meshStandardMaterial
+              vertexColors
               color="#79877d"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
+              map={slateTex.map}
+              normalMap={slateTex.normalMap}
               normalScale={SHARED_STONE_N}
-              roughnessMap={stoneTex.roughnessMap}
-              aoMap={stoneTex.aoMap}
+              roughnessMap={slateTex.roughnessMap}
+              aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
               roughness={0.92}
             />
           </mesh>
           <mesh
             position={[22.9, 4.18, -22.5]}
-            geometry={cliffBoulderGeoB}
+            geometry={cliffBoulderGeos[3]}
             rotation={[0.05, 0.72, -0.06]}
             scale={[1.22, 0.46, 1.1]}
             castShadow
             receiveShadow
           >
             <meshStandardMaterial
+              vertexColors
               color="#58824b"
               map={mossTex.map}
               normalMap={mossTex.normalMap}
@@ -2321,19 +2331,20 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
             <mesh
               key={`spring-bank-boulder-${idx}`}
               position={[b.x, getAreaHeight('whispering-brook', b.x, b.z) - 0.16, b.z]}
-              geometry={cliffBoulderGeoB}
+              geometry={cliffBoulderGeos[4]}
               rotation={[0, b.rot, 0]}
               scale={b.scale}
               castShadow
               receiveShadow
             >
               <meshStandardMaterial
+                vertexColors
                 color={idx % 2 === 0 ? '#79857b' : '#6f7c73'}
-                map={stoneTex.map}
-                normalMap={stoneTex.normalMap}
+                map={slateTex.map}
+                normalMap={slateTex.normalMap}
                 normalScale={SHARED_STONE_N}
-                roughnessMap={stoneTex.roughnessMap}
-                aoMap={stoneTex.aoMap}
+                roughnessMap={slateTex.roughnessMap}
+                aoMap={slateTex.aoMap}
                 aoMapIntensity={0.45}
                 roughness={0.91}
               />
@@ -2343,19 +2354,20 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
           {/* Weathered Cliff Spillway Sill Stone directly beneath Waterfall Crest */}
           <mesh
             position={[16.1, 1.88, -15.7]}
-            geometry={cliffBoulderGeoB}
+            geometry={cliffBoulderGeos[5]}
             rotation={[0.08, 0.78, 0]}
             scale={[0.92, 0.44, 0.96]}
             castShadow
             receiveShadow
           >
             <meshStandardMaterial
+              vertexColors
               color="#68776e"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
+              map={slateTex.map}
+              normalMap={slateTex.normalMap}
               normalScale={SHARED_STONE_N}
-              roughnessMap={stoneTex.roughnessMap}
-              aoMap={stoneTex.aoMap}
+              roughnessMap={slateTex.roughnessMap}
+              aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
               roughness={0.86}
             />
@@ -2364,19 +2376,20 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
           {/* Wet Cliff Backing Wall directly behind the Waterfall Curtain */}
           <mesh
             position={[16.35, 0.35, -15.95]}
-            geometry={cliffBoulderGeoA}
+            geometry={cliffBoulderGeosLarge[1]}
             rotation={[0, 0.78, 0]}
             scale={[0.95, 0.85, 0.95]}
             castShadow
             receiveShadow
           >
             <meshStandardMaterial
+              vertexColors
               color="#69756d"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
+              map={slateTex.map}
+              normalMap={slateTex.normalMap}
               normalScale={SHARED_STONE_N}
-              roughnessMap={stoneTex.roughnessMap}
-              aoMap={stoneTex.aoMap}
+              roughnessMap={slateTex.roughnessMap}
+              aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
               roughness={0.86}
             />
@@ -2385,19 +2398,20 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
           {/* Mid-Cliff Rock Shelf cradling the Cascade Deflection */}
           <mesh
             position={[15.71, 1.12, -15.31]}
-            geometry={cliffBoulderGeoB}
+            geometry={cliffBoulderGeos[0]}
             rotation={[0.12, 0.78, 0]}
             scale={[0.76, 0.36, 0.8]}
             castShadow
             receiveShadow
           >
             <meshStandardMaterial
+              vertexColors
               color="#637269"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
+              map={slateTex.map}
+              normalMap={slateTex.normalMap}
               normalScale={SHARED_STONE_N}
-              roughnessMap={stoneTex.roughnessMap}
-              aoMap={stoneTex.aoMap}
+              roughnessMap={slateTex.roughnessMap}
+              aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
               roughness={0.84}
             />
@@ -2406,49 +2420,52 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
           {/* Left & Right Mossy Chute Flank Boulders hugging Waterfall Side Edges */}
           <mesh
             position={[14.36, 0.82, -16.3]}
-            geometry={cliffBoulderGeoB}
+            geometry={cliffBoulderGeos[1]}
             rotation={[0, 1.25, 0]}
             scale={[0.92, 1.15, 0.95]}
             castShadow
             receiveShadow
           >
             <meshStandardMaterial
+              vertexColors
               color="#748479"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
+              map={slateTex.map}
+              normalMap={slateTex.normalMap}
               normalScale={SHARED_STONE_N}
-              roughnessMap={stoneTex.roughnessMap}
-              aoMap={stoneTex.aoMap}
+              roughnessMap={slateTex.roughnessMap}
+              aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
               roughness={0.92}
             />
           </mesh>
           <mesh
             position={[16.7, 0.82, -13.96]}
-            geometry={cliffBoulderGeoB}
+            geometry={cliffBoulderGeos[2]}
             rotation={[0, 2.05, 0]}
             scale={[0.95, 1.18, 0.92]}
             castShadow
             receiveShadow
           >
             <meshStandardMaterial
+              vertexColors
               color="#7a887d"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
+              map={slateTex.map}
+              normalMap={slateTex.normalMap}
               normalScale={SHARED_STONE_N}
-              roughnessMap={stoneTex.roughnessMap}
-              aoMap={stoneTex.aoMap}
+              roughnessMap={slateTex.roughnessMap}
+              aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
               roughness={0.92}
             />
           </mesh>
           <mesh
             position={[14.36, 2.38, -16.3]}
-            geometry={cliffBoulderGeoB}
+            geometry={cliffBoulderGeos[3]}
             scale={[0.72, 0.24, 0.72]}
             receiveShadow
           >
             <meshStandardMaterial
+              vertexColors
               color="#5f8a4f"
               map={mossTex.map}
               normalMap={mossTex.normalMap}
@@ -2458,11 +2475,12 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
           </mesh>
           <mesh
             position={[16.7, 2.42, -13.96]}
-            geometry={cliffBoulderGeoB}
+            geometry={cliffBoulderGeos[4]}
             scale={[0.72, 0.24, 0.72]}
             receiveShadow
           >
             <meshStandardMaterial
+              vertexColors
               color="#5f8a4f"
               map={mossTex.map}
               normalMap={mossTex.normalMap}
@@ -2474,36 +2492,38 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
           {/* Outer Framing Cliff Boulders */}
           <mesh
             position={[14.8, 1.15, -17.2]}
-            geometry={cliffBoulderGeoB}
+            geometry={cliffBoulderGeos[5]}
             rotation={[0, 1.4, 0]}
             castShadow
             receiveShadow
           >
             <meshStandardMaterial
+              vertexColors
               color="#748479"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
+              map={slateTex.map}
+              normalMap={slateTex.normalMap}
               normalScale={SHARED_STONE_N}
-              roughnessMap={stoneTex.roughnessMap}
-              aoMap={stoneTex.aoMap}
+              roughnessMap={slateTex.roughnessMap}
+              aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
               roughness={0.92}
             />
           </mesh>
           <mesh
             position={[18.1, 1.05, -13.9]}
-            geometry={cliffBoulderGeoB}
+            geometry={cliffBoulderGeos[0]}
             rotation={[0, 2.2, 0]}
             castShadow
             receiveShadow
           >
             <meshStandardMaterial
+              vertexColors
               color="#7a887d"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
+              map={slateTex.map}
+              normalMap={slateTex.normalMap}
               normalScale={SHARED_STONE_N}
-              roughnessMap={stoneTex.roughnessMap}
-              aoMap={stoneTex.aoMap}
+              roughnessMap={slateTex.roughnessMap}
+              aoMap={slateTex.aoMap}
               aoMapIntensity={0.45}
               roughness={0.92}
             />

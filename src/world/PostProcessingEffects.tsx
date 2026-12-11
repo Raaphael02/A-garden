@@ -105,7 +105,11 @@ function currentColorGradeTarget(): ColorGradeParams {
     useGameStore.getState(),
     getAtmosphereElapsedSec(),
   );
-  return getColorGradeParams(modes.resolvedTimeOfDay, modes.resolvedWeather);
+  return getColorGradeParams(
+    modes.resolvedTimeOfDay,
+    modes.resolvedWeather,
+    useGameStore.getState().currentArea,
+  );
 }
 
 // Wiederverwendetes Ziel-Objekt für den Frame-Pfad (keine Allokation
@@ -122,7 +126,12 @@ function writeCurrentColorGradeTarget(out: ColorGradeParams): void {
     useGameStore.getState(),
     getAtmosphereElapsedSec(),
   );
-  getColorGradeParamsInto(modes.resolvedTimeOfDay, modes.resolvedWeather, out);
+  getColorGradeParamsInto(
+    modes.resolvedTimeOfDay,
+    modes.resolvedWeather,
+    out,
+    useGameStore.getState().currentArea,
+  );
 }
 
 interface PostProcessingEffectsProps {

@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
+import { characterMotionState } from '../character/characterState';
 import { useGameStore } from '../state/useGameStore';
+import { selectDecorationLightIds } from './decorationLightBudget';
 import {
   InstancedContactShadows,
   type ContactShadowPlacement,
@@ -41,11 +43,28 @@ export function GardenDecorationsLayer() {
     [areaDecorations],
   );
 
+  // Lichtbudget (decorationLightBudget): Nur die nächsten
+  // lichtragenden Stücke bekommen ein echtes PointLight, der Rest
+  // leuchtet per Emissive/Halo. Auswahl stabil pro Area/Deko-Stand,
+  // damit die Lichtanzahl beim Laufen nicht wechselt (Shader-Hitch).
+  const lightIds = useMemo(
+    () =>
+      selectDecorationLightIds(areaDecorations, {
+        x: characterMotionState.x,
+        z: characterMotionState.z,
+      }),
+    [areaDecorations],
+  );
+
   return (
     <group>
       <InstancedContactShadows placements={contactShadows} />
       {areaDecorations.map((deco) => (
-        <DecorationItem3D key={deco.id} decoration={deco} />
+        <DecorationItem3D
+          key={deco.id}
+          decoration={deco}
+          realLight={lightIds.has(deco.id)}
+        />
       ))}
     </group>
   );

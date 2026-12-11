@@ -9,7 +9,7 @@ import {
   createAtmosphereFrameState,
   getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
-  getWeatherFogDistances,
+  getAreaFogDistances,
   resolveAtmosphereFrame,
 } from './atmosphereCatalog';
 import { SKY_HORIZON_HEX } from './SkyDome';
@@ -153,15 +153,14 @@ export function SceneEnvironment({
 
     if (fogRef.current) {
       fogRef.current.color.lerp(targetRef.horizonColor, blend);
-      const { near: baseNear, far: baseFar } =
-        getWeatherFogDistances(resolvedWeather);
-      const isStarGarden = storeState.currentArea === 'star-garden';
-      const targetNear =
-        (isStarGarden ? Math.min(baseNear, 11) : baseNear) *
-        (1 - herbStrength * 0.16);
-      const targetFar =
-        (isStarGarden ? Math.min(baseFar, 50) : baseFar) *
-        (1 - herbStrength * 0.08);
+      // Nebeldichte trägt die Welt-Identität (Wald/Gewächshaus
+      // geschlossener, offene Welten weiter, Sternengarten gekappt).
+      const { near: baseNear, far: baseFar } = getAreaFogDistances(
+        resolvedWeather,
+        storeState.currentArea,
+      );
+      const targetNear = baseNear * (1 - herbStrength * 0.16);
+      const targetFar = baseFar * (1 - herbStrength * 0.08);
       fogRef.current.near = THREE.MathUtils.lerp(
         fogRef.current.near,
         targetNear,

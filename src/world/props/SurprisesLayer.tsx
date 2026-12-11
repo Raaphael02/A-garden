@@ -12,10 +12,11 @@ import type {
   SurpriseCategory,
   SurpriseRecord,
 } from '../../storage/personalContentSchema';
+import { createBrilliantCrystalGeometry } from '../organicGeometries';
 import {
-  createBrilliantCrystalGeometry,
-  createOrganicBoulderGeometry,
-} from '../organicGeometries';
+  createRockClusterGeometry,
+  createRockMaterial,
+} from '../rockGeometries';
 
 function SurpriseVisualModel({
   category,
@@ -27,15 +28,27 @@ function SurpriseVisualModel({
   const glowIntensity = alreadyDiscovered ? 0.25 : 0.95;
   const sproutCrystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.055, 0.14), []);
   const prismCrystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.095, 0.24), []);
-  const mossyBaseGeo = useMemo(() => createOrganicBoulderGeometry(6, 0.19), []);
+  const mossyBaseGeo = useMemo(
+    () =>
+      createRockClusterGeometry(6, 0.19, 3, {
+        kind: 'limestone',
+        mossAmount: 1,
+      }),
+    [],
+  );
+  const mossyBaseMat = useMemo(
+    () => createRockMaterial('limestone', { color: '#9aa294' }),
+    [],
+  );
 
   useEffect(() => {
     return () => {
       sproutCrystalGeo.dispose();
       prismCrystalGeo.dispose();
       mossyBaseGeo.dispose();
+      mossyBaseMat.dispose();
     };
-  }, [sproutCrystalGeo, prismCrystalGeo, mossyBaseGeo]);
+  }, [sproutCrystalGeo, prismCrystalGeo, mossyBaseGeo, mossyBaseMat]);
 
   switch (category) {
     case 'plant':
@@ -74,9 +87,13 @@ function SurpriseVisualModel({
       return (
         <group position={[0, 0.12, 0]}>
           {/* Mossy base stone */}
-          <mesh geometry={mossyBaseGeo} scale={[1.15, 0.65, 1.05]} castShadow receiveShadow>
-            <meshStandardMaterial color="#7d867a" roughness={0.9} />
-          </mesh>
+          <mesh
+            geometry={mossyBaseGeo}
+            material={mossyBaseMat}
+            scale={[1.15, 0.65, 1.05]}
+            castShadow
+            receiveShadow
+          />
           {/* Brass star pedestal */}
           <mesh position={[0, 0.12, 0]} castShadow>
             <cylinderGeometry args={[0.06, 0.08, 0.04, 12]} />

@@ -16,6 +16,7 @@ import {
   createSculptedTreeTrunkGeometry,
 } from '../organicGeometries';
 import { getProceduralTextureSet } from '../proceduralTextures';
+import { rockKindForArea } from '../rockGeometries';
 import { getAreaHeight } from '../terrainMath';
 
 const STONE_N = new THREE.Vector2(0.7, 0.7);
@@ -149,10 +150,29 @@ function HiddenSidePath({ spec }: { spec: HiddenSidePathSpec }) {
   const props = useMemo(() => getHiddenSidePathProps(spec), [spec]);
   const stones = useMemo(() => getSteppingStonePlacements(spec), [spec]);
 
-  const rockGeo = useMemo(() => createOrganicBoulderGeometry(17, 0.44), []);
+  // Paket B: Fels-Varianten je Pfad/Gesteinsart statt eines Modells
+  // für alle Flankensteine und den stehenden Stein.
+  const rockGeos = useMemo(
+    () =>
+      [17, 23.6, 30.1, 36.7].map((seed, idx) =>
+        createOrganicBoulderGeometry(seed, 0.44, 3, {
+          kind: rockKindForArea(spec.areaId),
+          archetype: (['blocky', 'shard', 'dome', 'tooth'] as const)[idx],
+        }),
+      ),
+    [spec.areaId],
+  );
   const shrubGeo = useMemo(() => createOrganicShrubGeometry(23), []);
   const fernGeo = useMemo(() => createOrganicFernGeometry(), []);
-  const stepStoneGeo = useMemo(() => createOrganicPebbleGeometry(5, 0.4), []);
+  const stepStoneGeos = useMemo(
+    () =>
+      [5, 11.3, 17.8].map((seed) =>
+        createOrganicPebbleGeometry(seed, 0.4, 2, {
+          kind: rockKindForArea(spec.areaId),
+        }),
+      ),
+    [spec.areaId],
+  );
   const trunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(31), []);
   const crownGeo = useMemo(() => createSculptedTreeCrownGeometry(37, 0.9), []);
 
@@ -164,20 +184,20 @@ function HiddenSidePath({ spec }: { spec: HiddenSidePathSpec }) {
     return () => {
       ribbonGeometry.dispose();
       discGeometry.dispose();
-      rockGeo.dispose();
+      rockGeos.forEach((geo) => geo.dispose());
       shrubGeo.dispose();
       fernGeo.dispose();
-      stepStoneGeo.dispose();
+      stepStoneGeos.forEach((geo) => geo.dispose());
       trunkGeo.dispose();
       crownGeo.dispose();
     };
   }, [
     ribbonGeometry,
     discGeometry,
-    rockGeo,
+    rockGeos,
     shrubGeo,
     fernGeo,
-    stepStoneGeo,
+    stepStoneGeos,
     trunkGeo,
     crownGeo,
   ]);
@@ -212,13 +232,14 @@ function HiddenSidePath({ spec }: { spec: HiddenSidePathSpec }) {
       {stones.map((stone, idx) => (
         <mesh
           key={`${spec.id}-step-${idx}`}
-          geometry={stepStoneGeo}
+          geometry={stepStoneGeos[idx % stepStoneGeos.length]}
           position={[stone.x, stone.y, stone.z]}
           rotation={[0, stone.rotY, 0]}
           scale={[1.05, 0.22, 0.9]}
           receiveShadow
         >
           <meshStandardMaterial
+            vertexColors
             color={spec.palette.stone}
             map={stoneTex.map}
             normalMap={stoneTex.normalMap}
@@ -269,8 +290,8 @@ function HiddenSidePath({ spec }: { spec: HiddenSidePathSpec }) {
           return (
             <mesh
               key={prop.id}
-              geometry={rockGeo}
-              position={[prop.x, y + 0.52, prop.z]}
+              geometry={rockGeos[3]}
+              position={[prop.x, y + 0.34, prop.z]}
               rotation={[0.06, prop.rotY, -0.04]}
               scale={[0.82, 1.95, 0.66]}
               castShadow
@@ -290,7 +311,11 @@ function HiddenSidePath({ spec }: { spec: HiddenSidePathSpec }) {
           return (
             <mesh
               key={prop.id}
-              geometry={rockGeo}
+              geometry={
+                rockGeos[
+                  Math.abs(Math.round(prop.x * 7 + prop.z * 13)) % rockGeos.length
+                ]
+              }
               position={[prop.x, y + 0.16 * prop.scale, prop.z]}
               rotation={[0, prop.rotY, 0]}
               scale={[prop.scale, prop.scale * 0.85, prop.scale]}

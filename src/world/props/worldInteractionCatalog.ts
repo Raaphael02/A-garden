@@ -469,6 +469,8 @@ export const INTERACTIVE_OPENABLES: InteractiveOpenableDef[] = [
     rotY: 0,
     title: 'Geheimes Dielenfach',
     kind: 'drawer',
+    // Kein Bodenkreis: Wand-/Bodenbauteil (s. worldCollision).
+    colliderRadius: 0,
     openLabel: 'Lose Holzdiele anheben',
     closeLabel: 'Holzdiele schließen',
     inspectTitle: 'Verstecktes Baumhaus-Geheimnis',
@@ -485,6 +487,8 @@ export const INTERACTIVE_OPENABLES: InteractiveOpenableDef[] = [
     rotY: 0.8,
     title: 'Baumhaus-Holzfenster',
     kind: 'vent',
+    // Kein Bodenkreis: Wand-/Bodenbauteil (s. worldCollision).
+    colliderRadius: 0,
     openLabel: 'Fensterläden aufstoßen',
     closeLabel: 'Fensterläden anlehnen',
     inspectTitle: 'Ausblick ins Geäst',
@@ -537,6 +541,8 @@ export const INTERACTIVE_OPENABLES: InteractiveOpenableDef[] = [
     rotY: GREENHOUSE_VENT_ROT_Y,
     title: 'Gewächshaus-Lüftungsklappe',
     kind: 'vent',
+    // Kein Bodenkreis: Wand-/Bodenbauteil (s. worldCollision).
+    colliderRadius: 0,
     openLabel: 'Lüftungsklappe öffnen',
     closeLabel: 'Lüftungsklappe schließen',
   },
@@ -908,7 +914,7 @@ export const INTERACTIVE_SEATS: InteractiveSeatDef[] = [
     absoluteY: -0.18,
     seatYaw: -1.55,
     returnX: 5.4,
-    returnZ: WB_BOAT_STREAM_Z + 1.5,
+    returnZ: WB_BOAT_STREAM_Z + 1.8,
     title: 'Vertäutes Holzruderboot',
     actionLabel: 'Ins Ruderboot steigen',
     kind: 'rowboat',

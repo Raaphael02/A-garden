@@ -16,7 +16,7 @@ import {
   disposeProceduralTextureSet,
   getProceduralTextureSet,
 } from '../proceduralTextures';
-import { smoothVertexNormals } from '../organicGeometries';
+import { RockInstances } from './RockInstances';
 import {
   getFirstMeadowHeight,
   getPondContourScale,
@@ -86,31 +86,6 @@ function createPondWaterGeometry(): THREE.BufferGeometry {
   geometry.setIndex(indices);
   geometry.computeBoundingSphere();
   return geometry;
-}
-
-function createRiverStoneGeometry(): THREE.BufferGeometry {
-  const geom = new THREE.IcosahedronGeometry(1, 3);
-  const pos = geom.attributes.position as THREE.BufferAttribute;
-
-  for (let i = 0; i < pos.count; i++) {
-    const vx = pos.getX(i);
-    const vy = pos.getY(i);
-    const vz = pos.getZ(i);
-
-    const n =
-      1 +
-      0.13 * Math.sin(vx * 2.7 + vy * 1.9) +
-      0.09 * Math.cos(vz * 3.1 - vx * 1.4) +
-      0.04 * Math.sin((vx + vz) * 6.8 + vy * 5.2);
-
-    // Flatten bottom half slightly for natural river-cobble profile
-    const yScale = vy < 0 ? 0.52 : 0.72;
-    pos.setXYZ(i, vx * n, vy * yScale * n, vz * 0.88 * n);
-  }
-
-  smoothVertexNormals(geom);
-  geom.computeBoundingSphere();
-  return geom;
 }
 
 function createLilyPadGeometry(): THREE.BufferGeometry {
@@ -312,7 +287,6 @@ const POND_FROGS: ReadonlyArray<{
 ];
 
 export function GardenPond() {
-  const stonesRef = useRef<THREE.InstancedMesh>(null);
   const reedsRef = useRef<THREE.InstancedMesh>(null);
   const lilyGroupRefs = useRef<Array<THREE.Group | null>>([]);
   const koiGroupRefs = useRef<Array<THREE.Group | null>>([]);
@@ -335,19 +309,16 @@ export function GardenPond() {
   const waterShaderRef = useRef<{ uniforms: { uTime: { value: number } } } | null>(null);
   const waterMeshRef = useRef<THREE.Mesh>(null);
 
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   // Own clone: offset is animated below and must not scroll other waters sharing the cache.
   const waterTex = useMemo(
     () => cloneProceduralTextureSet(getProceduralTextureSet('water-normal', 3, 3)),
     [],
   );
-  const stoneNormalScale = useMemo(() => new THREE.Vector2(0.85, 0.85), []);
   const foliageNormalScale = useMemo(() => new THREE.Vector2(0.48, 0.48), []);
   const waterNormalScale = useMemo(() => new THREE.Vector2(0.32, 0.32), []);
 
   const waterGeometry = useMemo(() => createPondWaterGeometry(), []);
-  const stoneGeometry = useMemo(() => createRiverStoneGeometry(), []);
   const lilyGeometry = useMemo(() => createLilyPadGeometry(), []);
   const reedGeometry = useMemo(() => createReedBladeGeometry(), []);
   const koiBodyGeometry = useMemo(() => createKoiBodyGeometry(), []);
@@ -533,24 +504,6 @@ export function GardenPond() {
   }, []);
 
   useEffect(() => {
-    const mesh = stonesRef.current;
-    if (!mesh) return;
-    const dummy = new THREE.Object3D();
-
-    stoneData.forEach((stone, idx) => {
-      dummy.position.set(stone.x, stone.y, stone.z);
-      dummy.rotation.set(0, stone.rotY, stone.rotZ);
-      dummy.scale.set(stone.sx, stone.sy, stone.sz);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(idx, dummy.matrix);
-      mesh.setColorAt(idx, stone.color);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-  }, [stoneData]);
-
-  useEffect(() => {
     const mesh = reedsRef.current;
     if (!mesh) return;
     const dummy = new THREE.Object3D();
@@ -574,7 +527,6 @@ export function GardenPond() {
     return () => {
       waterGeometry.dispose();
       waterMaterial.dispose();
-      stoneGeometry.dispose();
       lilyGeometry.dispose();
       reedGeometry.dispose();
       koiBodyGeometry.dispose();
@@ -588,7 +540,6 @@ export function GardenPond() {
   }, [
     waterGeometry,
     waterMaterial,
-    stoneGeometry,
     lilyGeometry,
     reedGeometry,
     koiBodyGeometry,
@@ -782,24 +733,28 @@ export function GardenPond() {
         }}
       />
 
-      {/* Shoreline River Stones */}
-      <instancedMesh
-        ref={stonesRef}
-        args={[stoneGeometry, undefined, stoneData.length]}
-        castShadow
-        receiveShadow
-      >
-        <meshStandardMaterial
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          normalScale={stoneNormalScale}
-          roughnessMap={stoneTex.roughnessMap}
-          aoMap={stoneTex.aoMap}
-          aoMapIntensity={0.6}
-          roughness={0.84}
-          metalness={0.04}
-        />
-      </instancedMesh>
+      {/* Paket B: Ufergeröll-Varianten (nass, eingebettet) statt
+          eines Modells für den ganzen Teichrand */}
+      <RockInstances
+        placements={stoneData.map((stone) => ({
+          x: stone.x,
+          y: stone.y,
+          z: stone.z,
+          rotY: stone.rotY,
+          rotZ: stone.rotZ,
+          scaleX: stone.sx,
+          scaleY: stone.sy,
+          scaleZ: stone.sz,
+          color: `#${stone.color.getHexString()}`,
+        }))}
+        kind="river"
+        radius={1}
+        seedBase={31.7}
+        variantCount={5}
+        detail={2}
+        form="pebble"
+        wet
+      />
 
       {/* Pond Reeds */}
       <instancedMesh

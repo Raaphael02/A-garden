@@ -40,9 +40,9 @@ import {
   EXPANDED_AREA_FENCES,
   EXPANDED_AREA_LANTERNS,
   EXPANDED_AREA_SHRUBS,
+  getExpandedBenchReturnPosition,
 } from './expandedAreaPropLayout';
 import {
-  createOrganicBoulderGeometry,
   createOrganicGrassClusterGeometry,
   createOrganicMushroomGeometry,
   createOrganicPebbleGeometry,
@@ -51,6 +51,19 @@ import {
   createWildflowerSprayGeometry,
 } from '../organicGeometries';
 import { getProceduralTextureSet } from '../proceduralTextures';
+import { rockKindForArea } from '../rockGeometries';
+import { RockInstances } from '../props/RockInstances';
+import {
+  SlattedBenchModel,
+  TeacupModel,
+  TeapotModel,
+  type BenchFooting,
+} from '../props/ObjectAuditModels';
+import {
+  buildSlattedBenchSpec,
+  footingForGroundRelY,
+  localToWorldXZ,
+} from '../props/objectAuditSpecs';
 
 const DECOR_STONE_N = new THREE.Vector2(0.75, 0.75);
 const DECOR_WOOD_N = new THREE.Vector2(0.45, 0.45);
@@ -93,7 +106,6 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
   const highQuality = useGameStore((state) => state.highQuality);
   const grassRef = useRef<THREE.InstancedMesh>(null);
   const mushroomRef = useRef<THREE.InstancedMesh>(null);
-  const rockRef = useRef<THREE.InstancedMesh>(null);
   const flowerRef = useRef<THREE.InstancedMesh>(null);
   const mossRef = useRef<THREE.InstancedMesh>(null);
   const atmosphereState = useMemo(() => createAtmosphereFrameState(), []);
@@ -130,12 +142,14 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
 
   const grassGeo = useMemo(() => createOrganicGrassClusterGeometry(), []);
   const mushroomGeo = useMemo(() => createOrganicMushroomGeometry(), []);
-  const rockGeo = useMemo(() => createOrganicBoulderGeometry(3, 0.34), []);
   const flowerGeo = useMemo(() => createWildflowerSprayGeometry(), []);
   const mossGeo = useMemo(() => createOrganicPebbleGeometry(9, 0.24), []);
   const shrubGeo = useMemo(() => createOrganicShrubGeometry(7), []);
-  const brookStepGeoA = useMemo(() => createRiverSteppingStoneGeometry(5), []);
-  const brookStepGeoB = useMemo(() => createRiverSteppingStoneGeometry(11), []);
+  // Paket B: drei unterschiedliche Trittstein-Modelle statt A/B-Wechsel.
+  const brookStepGeos = useMemo(
+    () => [5, 11, 23].map((seed) => createRiverSteppingStoneGeometry(seed)),
+    [],
+  );
 
   const grassMat = useMemo(
     () =>
@@ -163,21 +177,6 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
         sheen: 0.2,
       }),
     [plasterTex],
-  );
-  const rockMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#f2efe8',
-        map: stoneTex.map,
-        normalMap: stoneTex.normalMap,
-        normalScale: DECOR_STONE_N,
-        roughnessMap: stoneTex.roughnessMap,
-        aoMap: stoneTex.aoMap,
-        aoMapIntensity: 0.45,
-        roughness: 0.9,
-        metalness: 0.03,
-      }),
-    [stoneTex],
   );
   const flowerMat = useMemo(
     () =>
@@ -450,8 +449,8 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
         y: getAreaHeight(areaId, x, z) + 0.03,
         z,
         scale: 0.7 + rand() * 0.85,
-        rotY: rand() * Math.PI,
-        color: i % 2 === 0 ? '#858d83' : '#6c8168',
+        rotY: rand() * Math.PI * 2,
+        color: ['#9aa294', '#8b968a', '#a8a294', '#7e8d7c', '#96908a'][i % 5],
       });
     }
     return items;
@@ -608,25 +607,6 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
   }, [mushroomSpots]);
 
   useEffect(() => {
-    const mesh = rockRef.current;
-    if (!mesh || rockSpots.length === 0) return;
-    const dummy = new THREE.Object3D();
-    const color = new THREE.Color();
-    rockSpots.forEach((r, idx) => {
-      dummy.position.set(r.x, r.y, r.z);
-      dummy.rotation.set(0.08, r.rotY, -0.06);
-      dummy.scale.set(r.scale * 1.15, r.scale * 0.72, r.scale);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(idx, dummy.matrix);
-      color.set(r.color);
-      mesh.setColorAt(idx, color);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-  }, [rockSpots]);
-
-  useEffect(() => {
     const mesh = flowerRef.current;
     if (!mesh || flowerSpots.length === 0) return;
     const dummy = new THREE.Object3D();
@@ -668,15 +648,12 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     return () => {
       grassGeo.dispose();
       mushroomGeo.dispose();
-      rockGeo.dispose();
       flowerGeo.dispose();
       mossGeo.dispose();
       shrubGeo.dispose();
-      brookStepGeoA.dispose();
-      brookStepGeoB.dispose();
+      brookStepGeos.forEach((geo) => geo.dispose());
       grassMat.dispose();
       mushroomMat.dispose();
-      rockMat.dispose();
       flowerMat.dispose();
       mossMat.dispose();
       Object.values(sharedPropResources).forEach((res) => res.dispose());
@@ -684,15 +661,12 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
   }, [
     grassGeo,
     mushroomGeo,
-    rockGeo,
     flowerGeo,
     mossGeo,
     shrubGeo,
-    brookStepGeoA,
-    brookStepGeoB,
+    brookStepGeos,
     grassMat,
     mushroomMat,
-    rockMat,
     flowerMat,
     mossMat,
     sharedPropResources,
@@ -731,15 +705,26 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
         />
       )}
 
-      {/* Instanced Weathered Boulders */}
-      {rockSpots.length > 0 && (
-        <instancedMesh
-          ref={rockRef}
-          args={[rockGeo, rockMat, rockSpots.length]}
-          castShadow
-          receiveShadow
-        />
-      )}
+      {/* Paket B: Fels-Varianten je Gesteinsart der Welt statt eines
+          Modells für alle 16 Instanzen; ungleichmäßige Skalierung und
+          leichte Neigung je Platzierung, Fuß eingebettet. */}
+      <RockInstances
+        placements={rockSpots.map((r, idx) => ({
+          x: r.x, y: r.y, z: r.z,
+          rotX: ((idx % 5) - 2) * 0.035,
+          rotY: r.rotY,
+          rotZ: ((idx % 3) - 1) * 0.04,
+          scaleX: r.scale * (1.02 + (idx % 4) * 0.07),
+          scaleY: r.scale * (0.68 + (idx % 3) * 0.09),
+          scaleZ: r.scale * (0.94 + (idx % 5) * 0.04),
+          color: r.color,
+        }))}
+        kind={rockKindForArea(areaId)}
+        radius={0.34}
+        seedBase={getAreaSeedOffset(areaId) / 100}
+        variantCount={5}
+        detail={3}
+      />
 
       {/* Instanced Clustered Wildflower Colonies */}
       {flowerSpots.length > 0 && (
@@ -798,8 +783,40 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       {/* Garden Lantern Posts */}
       {lanterns.map((lan) => {
         const y = getAreaHeight(areaId, lan.x, lan.z) - 0.02;
+        // Sockel-Verlängerung: Am Hang (z. B. Bachufer) schwebte die
+        // Sockelunterkante über dem tieferen Gelände. Der Steinring
+        // reicht bis unter die tiefste Geländehöhe am Fuß.
+        const minGroundRelY = Math.min(
+          ...[0, 1, 2, 3].map((i) => {
+            const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+            return (
+              getAreaHeight(
+                areaId,
+                lan.x + Math.cos(a) * 0.16,
+                lan.z + Math.sin(a) * 0.16,
+              ) - y
+            );
+          }),
+        );
+        const plinth = footingForGroundRelY(minGroundRelY, 0.06);
         return (
           <group key={lan.id} position={[lan.x, y, lan.z]}>
+            {plinth.height > 0.05 && (
+              <mesh
+                position={[0, plinth.bottomY + plinth.height / 2, 0]}
+                castShadow
+                receiveShadow
+              >
+                <cylinderGeometry args={[0.17, 0.2, plinth.height, 12]} />
+                <meshStandardMaterial
+                  color="#7d8478"
+                  map={stoneTex.map}
+                  normalMap={stoneTex.normalMap}
+                  normalScale={DECOR_STONE_N}
+                  roughness={0.94}
+                />
+              </mesh>
+            )}
             <mesh
               position={[0, 0.07, 0]}
               geometry={sharedPropResources.lanternPedestalGeo}
@@ -877,6 +894,20 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
         const sideTableX = b.x + Math.cos(b.rotY) * 1.12;
         const sideTableZ = b.z - Math.sin(b.rotY) * 1.12;
         const tableY = getAreaHeight(areaId, sideTableX, sideTableZ) - 0.02;
+        // Steinpads unter den Beinen: Die Bank steht waagerecht auf
+        // der Mittelhöhe, am Hang (Flüsterbach/Sonnenlichtung)
+        // schwebte ein Bein bis 14 cm. Pads reichen ins Gelände.
+        const benchFootings: BenchFooting[] = buildSlattedBenchSpec({
+          length: 1.4,
+          depth: 0.44,
+          seatTopY: SEAT_SURFACE_Y.expandedBench,
+          withBackrest: true,
+        }).legFootprints.map(([lx, lz]) => {
+          const w = localToWorldXZ(b.x, b.z, b.rotY, lx, lz);
+          const groundRelY = getAreaHeight(areaId, w.x, w.z) - y;
+          const footing = footingForGroundRelY(groundRelY);
+          return { x: lx, z: lz, bottomY: footing.bottomY, height: footing.height };
+        });
         return (
           <group key={b.id}>
             <group
@@ -891,8 +922,8 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
                   seatY: y + getSitRootYForSurface(SEAT_SURFACE_Y.expandedBench),
                   seatZ: b.z,
                   seatYaw: b.rotY,
-                  returnX: b.x + Math.sin(b.rotY) * 0.9,
-                  returnZ: b.z + Math.cos(b.rotY) * 0.9,
+                  returnX: getExpandedBenchReturnPosition(b).x,
+                  returnZ: getExpandedBenchReturnPosition(b).z,
                 });
               }}
               onPointerOver={(e) => {
@@ -903,66 +934,18 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
                 document.body.style.cursor = 'auto';
               }}
             >
-              <mesh position={[-0.55, 0.2, 0]} castShadow receiveShadow>
-                <boxGeometry args={[0.1, 0.4, 0.4]} />
-                <meshStandardMaterial
-                  color="#5d422d"
-                  map={woodTex.map}
-                  normalMap={woodTex.normalMap}
-                  normalScale={DECOR_WOOD_N}
-                  roughness={0.86}
-                />
-              </mesh>
-              <mesh position={[0.55, 0.2, 0]} castShadow receiveShadow>
-                <boxGeometry args={[0.1, 0.4, 0.4]} />
-                <meshStandardMaterial
-                  color="#5d422d"
-                  map={woodTex.map}
-                  normalMap={woodTex.normalMap}
-                  normalScale={DECOR_WOOD_N}
-                  roughness={0.86}
-                />
-              </mesh>
-              <mesh position={[-0.64, 0.48, 0]} castShadow>
-                <boxGeometry args={[0.07, 0.14, 0.44]} />
-                <meshStandardMaterial
-                  color="#6c4d35"
-                  map={woodTex.map}
-                  normalMap={woodTex.normalMap}
-                  normalScale={DECOR_WOOD_N}
-                  roughness={0.84}
-                />
-              </mesh>
-              <mesh position={[0.64, 0.48, 0]} castShadow>
-                <boxGeometry args={[0.07, 0.14, 0.44]} />
-                <meshStandardMaterial
-                  color="#6c4d35"
-                  map={woodTex.map}
-                  normalMap={woodTex.normalMap}
-                  normalScale={DECOR_WOOD_N}
-                  roughness={0.84}
-                />
-              </mesh>
-              <mesh position={[0, 0.42, 0]} castShadow receiveShadow>
-                <boxGeometry args={[1.4, 0.075, 0.44]} />
-                <meshStandardMaterial
-                  color={b.woodColor}
-                  map={woodTex.map}
-                  normalMap={woodTex.normalMap}
-                  normalScale={DECOR_WOOD_N}
-                  roughness={0.82}
-                />
-              </mesh>
-              <mesh position={[0, 0.72, -0.18]} castShadow receiveShadow>
-                <boxGeometry args={[1.4, 0.28, 0.065]} />
-                <meshStandardMaterial
-                  color={b.woodColor}
-                  map={woodTex.map}
-                  normalMap={woodTex.normalMap}
-                  normalScale={DECOR_WOOD_N}
-                  roughness={0.82}
-                />
-              </mesh>
+              {/* Lattenbank statt Massivplatten: Die Alt-Rückenlehne
+                  schwebte ohne Pfosten über den Armlehnen, Sitz/Lehne
+                  waren je eine Platte. Sitzhöhe unverändert
+                  (SEAT_SURFACE_Y.expandedBench). */}
+              <SlattedBenchModel
+                length={1.4}
+                depth={0.44}
+                seatTopY={SEAT_SURFACE_Y.expandedBench}
+                withBackrest
+                woodColor={b.woodColor}
+                footings={benchFootings}
+              />
             </group>
 
             {b.hasTeaTable && (
@@ -987,14 +970,12 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
                     roughness={0.8}
                   />
                 </mesh>
-                <mesh position={[0.06, 0.65, -0.02]} castShadow>
-                  <sphereGeometry args={[0.085, 14, 10]} />
-                  <meshPhysicalMaterial color="#f5efe3" roughness={0.28} clearcoat={0.55} />
-                </mesh>
-                <mesh position={[-0.12, 0.615, 0.09]}>
-                  <cylinderGeometry args={[0.045, 0.036, 0.055, 12]} />
-                  <meshPhysicalMaterial color="#f3ede0" roughness={0.3} clearcoat={0.5} />
-                </mesh>
+                <group position={[0.06, 0.598, -0.02]} rotation={[0, -0.6, 0]}>
+                  <TeapotModel color="#f5efe3" scale={0.92} />
+                </group>
+                <group position={[-0.14, 0.598, 0.1]}>
+                  <TeacupModel color="#f3ede0" />
+                </group>
               </group>
             )}
           </group>
@@ -1165,7 +1146,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
           {WHISPERING_BROOK_STEPPING_STONES.map((stone, idx) => (
             <group key={stone.id}>
               <mesh
-                geometry={idx % 2 === 0 ? brookStepGeoA : brookStepGeoB}
+                geometry={brookStepGeos[idx % brookStepGeos.length]}
                 position={[stone.x, stone.topY, stone.z]}
                 rotation={[0, stone.rotY, 0]}
                 scale={[stone.topRadius, stone.slabDepth, stone.topRadius]}
@@ -1180,6 +1161,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
                         ? '#8b9289'
                         : '#9aa097'
                   }
+                  vertexColors
                   map={stoneTex.map}
                   normalMap={stoneTex.normalMap}
                   normalScale={DECOR_STONE_N}

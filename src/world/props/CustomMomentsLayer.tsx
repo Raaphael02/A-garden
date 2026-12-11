@@ -12,10 +12,11 @@ import type {
   CustomMomentRecord,
   MomentPresentationStyle,
 } from '../../storage/personalContentSchema';
+import { createBrilliantCrystalGeometry } from '../organicGeometries';
 import {
-  createBrilliantCrystalGeometry,
-  createOrganicBoulderGeometry,
-} from '../organicGeometries';
+  createRockClusterGeometry,
+  createRockMaterial,
+} from '../rockGeometries';
 
 function MomentVisualModel({
   style,
@@ -28,15 +29,23 @@ function MomentVisualModel({
 }) {
   const glowColor = unlocked ? '#ffe194' : '#aeb5ae';
   const glowIntensity = alreadyRead ? 0.28 : unlocked ? 0.85 : 0.12;
-  const stoneCarvingGeo = useMemo(() => createOrganicBoulderGeometry(8, 0.22), []);
+  const stoneCarvingGeo = useMemo(
+    () => createRockClusterGeometry(8, 0.22, 3, { kind: 'granite' }),
+    [],
+  );
+  const stoneCarvingMat = useMemo(
+    () => createRockMaterial('granite', { color: '#a8ada2' }),
+    [],
+  );
   const secretCrystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.11, 0.28), []);
 
   useEffect(() => {
     return () => {
       stoneCarvingGeo.dispose();
+      stoneCarvingMat.dispose();
       secretCrystalGeo.dispose();
     };
-  }, [stoneCarvingGeo, secretCrystalGeo]);
+  }, [stoneCarvingGeo, stoneCarvingMat, secretCrystalGeo]);
 
   switch (style) {
     case 'letter':
@@ -117,7 +126,10 @@ function MomentVisualModel({
               transparent
               opacity={0.78}
               roughness={0.12}
-              metalness={0.05}
+              metalness={0}
+              clearcoat={0.8}
+              clearcoatRoughness={0.1}
+              envMapIntensity={1.3}
             />
           </mesh>
           {/* Bottle neck & cork */}
@@ -151,9 +163,13 @@ function MomentVisualModel({
       return (
         <group position={[0, 0.13, 0]}>
           {/* Rounded mossy stone */}
-          <mesh geometry={stoneCarvingGeo} scale={[1.15, 0.72, 0.95]} castShadow receiveShadow>
-            <meshStandardMaterial color="#8c9288" roughness={0.9} />
-          </mesh>
+          <mesh
+            geometry={stoneCarvingGeo}
+            material={stoneCarvingMat}
+            scale={[1.15, 0.72, 0.95]}
+            castShadow
+            receiveShadow
+          />
           {/* Engraved golden plaque */}
           <mesh position={[0, 0.12, 0.04]} rotation={[-0.2, 0, 0]}>
             <boxGeometry args={[0.14, 0.025, 0.1]} />

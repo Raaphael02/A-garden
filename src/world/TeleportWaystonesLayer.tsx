@@ -4,6 +4,11 @@ import * as THREE from 'three';
 import { useGameStore } from '../state/useGameStore';
 import { getAreaHeight } from './terrainMath';
 import { getWaypointsForArea, type TeleportWaypoint } from './teleportCatalog';
+import {
+  createFlatSlabGeometry,
+  createRockMaterial,
+  rockKindForArea,
+} from './rockGeometries';
 
 function WaystoneMarker({
   waypoint,
@@ -16,6 +21,32 @@ function WaystoneMarker({
   const y = useMemo(
     () => getAreaHeight(waypoint.areaId, waypoint.position[0], waypoint.position[1]),
     [waypoint.areaId, waypoint.position],
+  );
+  // Paket B: unregelmäßige Steinplatte je Wegpunkt statt Zylinderscheibe.
+  const slabGeo = useMemo(
+    () =>
+      createFlatSlabGeometry(
+        waypoint.position[0] * 3.1 + waypoint.position[1] * 7.7,
+        0.42,
+        0.38,
+        0.07,
+        { kind: rockKindForArea(waypoint.areaId) },
+      ),
+    [waypoint.areaId, waypoint.position],
+  );
+  const slabMat = useMemo(
+    () =>
+      createRockMaterial(rockKindForArea(waypoint.areaId), {
+        color: '#b5b0a0',
+      }),
+    [waypoint.areaId],
+  );
+  useEffect(
+    () => () => {
+      slabGeo.dispose();
+      slabMat.dispose();
+    },
+    [slabGeo, slabMat],
   );
 
   useEffect(() => {
@@ -52,11 +83,13 @@ function WaystoneMarker({
         document.body.style.cursor = 'auto';
       }}
     >
-      {/* Moss-rimmed carved flat stepping stone */}
-      <mesh position={[0, 0.015, 0]} receiveShadow>
-        <cylinderGeometry args={[0.38, 0.44, 0.032, 12]} />
-        <meshStandardMaterial color="#969285" roughness={0.92} />
-      </mesh>
+      {/* Moosrand-Steinplatte mit Bruchkante */}
+      <mesh
+        geometry={slabGeo}
+        material={slabMat}
+        position={[0, 0.015, 0]}
+        receiveShadow
+      />
       {/* Inner carved compass inlay */}
       <mesh position={[0, 0.033, 0]} receiveShadow>
         <cylinderGeometry args={[0.24, 0.25, 0.01, 12]} />

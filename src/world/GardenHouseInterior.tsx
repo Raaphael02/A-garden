@@ -1460,7 +1460,7 @@ export function GardenHouseInterior() {
         </mesh>
         <mesh position={[0, 1.66, 0]} castShadow>
           <coneGeometry args={[0.17, 0.16, 16, 1, true]} />
-          <meshStandardMaterial color="#7d5a3d" map={woodTex.map} roughness={0.6} metalness={0.25} side={THREE.DoubleSide} />
+          <meshStandardMaterial color="#7d5a3d" map={woodTex.map} roughness={0.6} metalness={0} side={THREE.DoubleSide} />
         </mesh>
         <mesh position={[0, 1.6, 0]}>
           <sphereGeometry args={[0.045, 10, 8]} />

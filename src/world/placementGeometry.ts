@@ -145,10 +145,12 @@ export const SEAT_SURFACE_Y = {
   rowboat: 0.205,
   /** Gartenbank erste Wiese: Sitzlatten */
   gardenBench: 0.47,
-  /** Bänke in den erweiterten Gebieten: Sitzbrett */
+  /** Bänke in den erweiterten Gebieten: Sitzlatten */
   expandedBench: 0.4575,
-  /** Tee-Gartenbank: Sitzbrett */
+  /** Tee-Gartenbank: Sitzlatten */
   teaBench: 0.4125,
+  /** Talblick-Bank (Sonnenlichtung): Sitzlatten über Plattform */
+  overlookBench: 0.34,
 } as const;
 
 export interface CushionPlacement {

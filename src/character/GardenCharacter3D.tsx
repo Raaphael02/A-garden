@@ -40,6 +40,7 @@ import {
 } from '../world/placementGeometry';
 import {
   createGaitWeightShift,
+  getBlinkFactor,
   sampleGaitWeightShift,
   sampleGazeOffset,
   stepFollowThrough,
@@ -63,6 +64,53 @@ import {
   resolveCharacterMoveVector,
   shortestAngleDelta,
 } from './characterState';
+import {
+  HEAD_GROUP_Y,
+  HEAD_SCALE,
+  HIP_Y,
+  SHIN_LEN,
+  SIT_PIVOT_COMPENSATION,
+  THIGH_LEN,
+  WAIST_Y,
+  createLegPose,
+  createPelvisPose,
+  createSitLegPose,
+  crouchLegPose,
+  easeBlend,
+  gaitParamsForSpeed,
+  sampleLegPose,
+  samplePelvisPose,
+  sitLegPose,
+} from './characterGait';
+import {
+  createBootSoleGeometry,
+  createBrowGeometry,
+  createFingerGeometry,
+  createHairCapGeometry,
+  createHairStrandGeometry,
+  createHatBrimGeometry,
+  createHatCrownGeometry,
+  createHeadGeometry,
+  createPalmGeometry,
+  createRibbonTailGeometry,
+  createRoundedBoxGeometry,
+  createSatchelStrapGeometry,
+  createSkirtGeometry,
+  createTaperedLimbGeometry,
+  createTorsoGeometry,
+} from './characterGeometry';
+
+/** Schulterhöhe relativ zum Oberkörper-Pivot. */
+const SHOULDER_Y = 0.24;
+/** Rockmitte im Stand (Saum ~0,41, über dem Knie, Bund unter Gürtel). */
+const SKIRT_STAND_Y = 0.56;
+/** Finger: Ansatz x, Länge, Spreizung (Zeige- bis Kleinfinger). */
+const FINGER_SPECS = [
+  { x: -0.0195, length: 0.044, spread: 0.07 },
+  { x: -0.0065, length: 0.05, spread: 0.02 },
+  { x: 0.0065, length: 0.047, spread: -0.02 },
+  { x: 0.019, length: 0.037, spread: -0.08 },
+] as const;
 
 // Pre-allocated math helpers for zero GC inside useFrame
 const _camForward = new THREE.Vector3();
@@ -110,140 +158,6 @@ function isEditableElement(target: EventTarget | null): boolean {
   );
 }
 
-function createFlaredSkirtGeometry(
-  topRadius: number,
-  bottomRadius: number,
-  height: number,
-): THREE.BufferGeometry {
-  const pts: THREE.Vector2[] = [];
-  const segs = 12;
-  for (let i = 0; i <= segs; i++) {
-    const t = i / segs;
-    const y = (0.5 - t) * height;
-    const bell = Math.pow(t, 0.85);
-    const r = THREE.MathUtils.lerp(topRadius, bottomRadius, bell);
-    pts.push(new THREE.Vector2(r, y));
-  }
-  const geo = new THREE.LatheGeometry(pts, 28);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-function createWavySunHatBrimGeometry(): THREE.BufferGeometry {
-  const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.145, 0.014),
-    new THREE.Vector2(0.205, 0.008),
-    new THREE.Vector2(0.255, -0.006),
-    new THREE.Vector2(0.295, -0.022),
-    new THREE.Vector2(0.292, -0.03),
-    new THREE.Vector2(0.245, -0.014),
-    new THREE.Vector2(0.145, 0.004),
-  ];
-  const geo = new THREE.LatheGeometry(pts, 32);
-  // Subtle organic wave along the woven straw brim
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    const r = Math.hypot(x, z);
-    if (r > 0.16) {
-      const ang = Math.atan2(z, x);
-      const wave =
-        Math.sin(ang * 2 + 0.4) * 0.012 * ((r - 0.16) / 0.14) +
-        Math.cos(ang * 3) * 0.005 * ((r - 0.16) / 0.14);
-      pos.setY(i, pos.getY(i) + wave);
-    }
-  }
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/** Kopf aus deformierter Sphäre: Schädel, Wangenknochen, Kiefer-Taper, Kinn. */
-function createCharacterHeadGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(0.142, 36, 28);
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    let x = pos.getX(i);
-    const y = pos.getY(i);
-    let z = pos.getZ(i);
-    const ny = y / 0.142;
-    // Kiefer verjüngt sich nach unten, Kinn leicht vor.
-    if (ny < -0.15) {
-      const k = Math.min(1, (-ny - 0.15) / 0.85);
-      x *= 1 - k * 0.34;
-      z = z * (1 - k * 0.18) + k * 0.012;
-    }
-    // Wangenknochen sanft betont, Stirn leicht abgeflacht.
-    const cheek = Math.exp(-Math.pow((ny + 0.05) * 3.2, 2));
-    x *= 1 + cheek * 0.045;
-    if (ny > 0.45 && z > 0) z *= 0.96;
-    pos.setXYZ(i, x * 0.96, y * 1.04, z * 0.98);
-  }
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/** Torso als Lathe-Profil: Taille, Brust, Schultern statt Kapsel. */
-function createCharacterTorsoGeometry(): THREE.BufferGeometry {
-  const pts = [
-    new THREE.Vector2(0.0, -0.21),
-    new THREE.Vector2(0.105, -0.19),
-    new THREE.Vector2(0.128, -0.1),
-    new THREE.Vector2(0.118, -0.01),
-    new THREE.Vector2(0.132, 0.09),
-    new THREE.Vector2(0.128, 0.16),
-    new THREE.Vector2(0.1, 0.215),
-    new THREE.Vector2(0.055, 0.245),
-    new THREE.Vector2(0.0, 0.25),
-  ];
-  const geo = new THREE.LatheGeometry(pts, 30);
-  geo.scale(1.04, 1, 0.86);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/** Gerundete Box (Schuhsohle/Tasche) aus Extrude mit Bevel. */
-function createRoundedBoxGeometry(
-  w: number, h: number, d: number, r: number,
-): THREE.BufferGeometry {
-  const shape = new THREE.Shape();
-  const x = -w / 2 + r;
-  const y = -h / 2 + r;
-  shape.moveTo(x, -h / 2);
-  shape.lineTo(w / 2 - r, -h / 2);
-  shape.quadraticCurveTo(w / 2, -h / 2, w / 2, y);
-  shape.lineTo(w / 2, h / 2 - r);
-  shape.quadraticCurveTo(w / 2, h / 2, w / 2 - r, h / 2);
-  shape.lineTo(x, h / 2);
-  shape.quadraticCurveTo(-w / 2, h / 2, -w / 2, h / 2 - r);
-  shape.lineTo(-w / 2, y);
-  shape.quadraticCurveTo(-w / 2, -h / 2, x, -h / 2);
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: Math.max(0.004, d - r * 2),
-    bevelEnabled: true,
-    bevelThickness: r,
-    bevelSize: r * 0.9,
-    bevelSegments: 3,
-    curveSegments: 8,
-  });
-  geo.translate(0, 0, -d / 2 + r);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/** Haarsträhne als Tube entlang einer Kurve (Follow-Through-fähig). */
-function createHairStrandGeometry(side: number): THREE.BufferGeometry {
-  const curve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(side * 0.1, 0.2, 0.05),
-    new THREE.Vector3(side * 0.135, 0.1, 0.045),
-    new THREE.Vector3(side * 0.128, -0.01, 0.03),
-    new THREE.Vector3(side * 0.112, -0.1, 0.015),
-  ]);
-  const geo = new THREE.TubeGeometry(curve, 20, 0.017, 8, false);
-  geo.computeVertexNormals();
-  return geo;
-}
-
 export function GardenCharacter3D() {
   const { camera } = useThree();
   const currentArea = useGameStore((state) => state.currentArea);
@@ -272,6 +186,14 @@ export function GardenCharacter3D() {
   const rightLegRef = useRef<THREE.Group>(null);
   const leftKneeRef = useRef<THREE.Group>(null);
   const rightKneeRef = useRef<THREE.Group>(null);
+  const leftAnkleRef = useRef<THREE.Group>(null);
+  const rightAnkleRef = useRef<THREE.Group>(null);
+  const leftHandRef = useRef<THREE.Group>(null);
+  const rightHandRef = useRef<THREE.Group>(null);
+  const leftFingersRef = useRef<THREE.Group>(null);
+  const rightFingersRef = useRef<THREE.Group>(null);
+  const ribbonRef = useRef<THREE.Group>(null);
+  const waterStreamRef = useRef<THREE.Group>(null);
 
   const skirtMeshRef = useRef<THREE.Mesh>(null);
   const underSkirtRef = useRef<THREE.Mesh>(null);
@@ -295,8 +217,6 @@ export function GardenCharacter3D() {
   const headLeadRef = useRef(0);
   const prevSpeedRef = useRef(0);
   const stopImpulseRef = useRef(0);
-  const blinkTimerRef = useRef(2.8);
-  const blinkPhaseRef = useRef(0);
   const portalCooldownUntilRef = useRef(0);
   const prevGaitPhaseRef = useRef(characterMotionState.gaitPhase);
   const footstepFootRef = useRef<'left' | 'right'>('left');
@@ -305,19 +225,44 @@ export function GardenCharacter3D() {
   const armLagRef = useRef<FollowThroughState>({ value: 0, velocity: 0 });
   const hairLagRef = useRef<FollowThroughState>({ value: 0, velocity: 0 });
   const gazeRef = useRef<GazeOffset>({ x: 0, y: 0 });
+  const skirtLagRef = useRef<FollowThroughState>({ value: 0, velocity: 0 });
+  const accelLeanRef = useRef(0);
+  const leanPrevSpeedRef = useRef(0);
+  /** Sitzhöhe über dem Boden (für sitzhöhenabhängige Beinpose). */
+  const sitSeatAboveRef = useRef(0.45);
+  const legPoseL = useMemo(() => createLegPose(), []);
+  const legPoseR = useMemo(() => createLegPose(), []);
+  const pelvisPose = useMemo(() => createPelvisPose(), []);
+  const crouchPose = useMemo(() => createLegPose(), []);
+  const sitPose = useMemo(() => createSitLegPose(), []);
 
   const geometries = useMemo(() => {
     return {
-      outerSkirt: createFlaredSkirtGeometry(0.142, 0.245, 0.35),
-      innerSkirt: createFlaredSkirtGeometry(0.138, 0.23, 0.37),
-      hatBrim: createWavySunHatBrimGeometry(),
+      outerSkirt: createSkirtGeometry(0.128, 0.242, 0.3),
+      innerSkirt: createSkirtGeometry(0.124, 0.228, 0.325, 9, 0.062),
+      hatBrim: createHatBrimGeometry(),
+      hatCrown: createHatCrownGeometry(),
       paperBoat: createOrigamiPaperBoatGeometry(),
-      head: createCharacterHeadGeometry(),
-      torso: createCharacterTorsoGeometry(),
-      bootSole: createRoundedBoxGeometry(0.088, 0.02, 0.155, 0.009),
-      satchel: createRoundedBoxGeometry(0.07, 0.14, 0.15, 0.02),
+      head: createHeadGeometry(),
+      hairCap: createHairCapGeometry(),
+      torso: createTorsoGeometry(),
+      thigh: createTaperedLimbGeometry(THIGH_LEN, 0.064, 0.058, 0.045, 0.9),
+      calf: createTaperedLimbGeometry(SHIN_LEN, 0.046, 0.05, 0.033, 0.92),
+      upperArm: createTaperedLimbGeometry(0.155, 0.046, 0.042, 0.034, 0.95),
+      forearm: createTaperedLimbGeometry(0.145, 0.034, 0.032, 0.025, 0.95),
+      palm: createPalmGeometry(),
+      fingers: FINGER_SPECS.map((f) => createFingerGeometry(f.length, 0.0072)),
+      thumb: createFingerGeometry(0.04, 0.0085),
+      bootSole: createBootSoleGeometry(),
+      satchel: createRoundedBoxGeometry(0.075, 0.15, 0.16, 0.022),
+      satchelFlap: createRoundedBoxGeometry(0.082, 0.072, 0.165, 0.02),
+      buckle: createRoundedBoxGeometry(0.042, 0.036, 0.014, 0.006),
+      satchelStrap: createSatchelStrapGeometry(),
       hairStrandL: createHairStrandGeometry(-1),
       hairStrandR: createHairStrandGeometry(1),
+      browL: createBrowGeometry(-1),
+      browR: createBrowGeometry(1),
+      ribbonTail: createRibbonTailGeometry(),
     };
   }, []);
 
@@ -330,13 +275,18 @@ export function GardenCharacter3D() {
       color: '#f4cfb6',
       normalMap: textileTex.normalMap,
       normalScale: new THREE.Vector2(0.06, 0.06),
-      roughness: 0.62,
+      roughness: 0.58,
       metalness: 0.0,
-      sheen: 0.3,
-      sheenRoughness: 0.7,
+      // Leichte Lichtstreuung im Material statt Lack-Glanz:
+      // wirkt wie Haut statt wie bemalter Kunststoff.
+      thickness: 0.35,
+      attenuationColor: new THREE.Color('#e8a58c'),
+      attenuationDistance: 0.6,
+      sheen: 0.18,
+      sheenRoughness: 0.8,
       sheenColor: new THREE.Color('#ffd9c8'),
-      clearcoat: 0.12,
-      clearcoatRoughness: 0.65,
+      clearcoat: 0.06,
+      clearcoatRoughness: 0.8,
     });
     const cheekBlush = new THREE.MeshStandardMaterial({
       color: '#e6948a',
@@ -405,15 +355,91 @@ export function GardenCharacter3D() {
       sheen: 0.24,
       sheenColor: new THREE.Color('#779683'),
     });
-    const leather = new THREE.MeshStandardMaterial({
+    const leather = new THREE.MeshPhysicalMaterial({
       color: '#6b4734',
       normalMap: furTex.normalMap,
       normalScale: new THREE.Vector2(0.26, 0.26),
       roughnessMap: furTex.roughnessMap,
       aoMap: furTex.aoMap,
       aoMapIntensity: 0.45,
-      roughness: 0.56,
-      metalness: 0.05,
+      roughness: 0.52,
+      metalness: 0.0,
+      clearcoat: 0.22,
+      clearcoatRoughness: 0.55,
+      sheen: 0.2,
+      sheenColor: new THREE.Color('#a97c5f'),
+    });
+    const leatherDark = new THREE.MeshPhysicalMaterial({
+      color: '#54382a',
+      normalMap: furTex.normalMap,
+      normalScale: new THREE.Vector2(0.24, 0.24),
+      roughness: 0.58,
+      clearcoat: 0.16,
+      clearcoatRoughness: 0.6,
+    });
+    const knitDark = new THREE.MeshPhysicalMaterial({
+      color: '#b26652',
+      normalMap: textileTex.normalMap,
+      normalScale: new THREE.Vector2(0.34, 0.34),
+      roughnessMap: textileTex.roughnessMap,
+      roughness: 0.88,
+      sheen: 0.5,
+      sheenRoughness: 0.85,
+      sheenColor: new THREE.Color('#e8a58f'),
+    });
+    const skinShadow = new THREE.MeshStandardMaterial({
+      color: '#dfa98d',
+      roughness: 0.7,
+    });
+    const lip = new THREE.MeshPhysicalMaterial({
+      color: '#c47a6d',
+      roughness: 0.45,
+      clearcoat: 0.35,
+      clearcoatRoughness: 0.5,
+      sheen: 0.3,
+      sheenColor: new THREE.Color('#e8a294'),
+    });
+    const lipLine = new THREE.MeshStandardMaterial({
+      color: '#9d5a50',
+      roughness: 0.6,
+    });
+    const sclera = new THREE.MeshPhysicalMaterial({
+      color: '#f4ecdc',
+      roughness: 0.22,
+      clearcoat: 0.7,
+      clearcoatRoughness: 0.25,
+    });
+    const iris = new THREE.MeshPhysicalMaterial({
+      color: '#4f7350',
+      roughness: 0.15,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.12,
+    });
+    const irisRing = new THREE.MeshStandardMaterial({
+      color: '#2c422a',
+      roughness: 0.3,
+    });
+    const pupil = new THREE.MeshStandardMaterial({
+      color: '#1d1714',
+      roughness: 0.15,
+    });
+    const catchlight = new THREE.MeshBasicMaterial({ color: '#fff6e2' });
+    const catchlightSoft = new THREE.MeshBasicMaterial({
+      color: '#ffe9c4',
+      transparent: true,
+      opacity: 0.75,
+    });
+    const lash = new THREE.MeshStandardMaterial({
+      color: '#3d2a20',
+      roughness: 0.7,
+    });
+    const petal = new THREE.MeshStandardMaterial({
+      color: '#fff9eb',
+      roughness: 0.55,
+    });
+    const petalCenter = new THREE.MeshStandardMaterial({
+      color: '#ebc053',
+      roughness: 0.5,
     });
     const bootSole = new THREE.MeshStandardMaterial({
       color: '#422c21',
@@ -432,6 +458,7 @@ export function GardenCharacter3D() {
       sheen: 0.45,
       sheenRoughness: 0.6,
       sheenColor: new THREE.Color('#9a725b'),
+      anisotropy: 0.55,
     });
     const hairDark = new THREE.MeshPhysicalMaterial({
       color: '#4c3023',
@@ -534,13 +561,27 @@ export function GardenCharacter3D() {
 
     return {
       skin,
+      skinShadow,
       cheekBlush,
+      lip,
+      lipLine,
+      sclera,
+      iris,
+      irisRing,
+      pupil,
+      catchlight,
+      catchlightSoft,
+      lash,
+      petal,
+      petalCenter,
       knit,
+      knitDark,
       blouse,
       skirtLinen,
       underHem,
       legging,
       leather,
+      leatherDark,
       bootSole,
       hair,
       hairDark,
@@ -567,16 +608,14 @@ export function GardenCharacter3D() {
 
   useEffect(() => {
     return () => {
-      geometries.outerSkirt.dispose();
-      geometries.innerSkirt.dispose();
-      geometries.hatBrim.dispose();
-      geometries.paperBoat.dispose();
-      geometries.head.dispose();
-      geometries.torso.dispose();
-      geometries.bootSole.dispose();
-      geometries.satchel.dispose();
-      geometries.hairStrandL.dispose();
-      geometries.hairStrandR.dispose();
+      (
+        Object.values(geometries) as Array<
+          THREE.BufferGeometry | THREE.BufferGeometry[]
+        >
+      ).forEach((g) => {
+        if (Array.isArray(g)) g.forEach((item) => item.dispose());
+        else g.dispose();
+      });
       Object.values(materials).forEach((m) => m.dispose());
     };
   }, [geometries, materials]);
@@ -733,7 +772,40 @@ export function GardenCharacter3D() {
         9.5,
         delta,
       );
-      groundY = characterMotionState.y;
+      // Sitzhöhe über dem tatsächlichen Boden ableiten (Sitzpunkt
+      // liegt 0,105 m unter der Sitzfläche, placementGeometry),
+      // damit niedrige Sitze die Füße auf den Boden stellen statt
+      // sie darunter zu drücken. Schatten gehört auf den Boden,
+      // nicht auf Sitzhöhe.
+      const poseTerrainY = getAreaHeight(
+        state.currentArea,
+        characterMotionState.targetPoseX,
+        characterMotionState.targetPoseZ,
+      );
+      const poseGroundY =
+        state.currentArea === 'first-meadow'
+          ? getFirstMeadowSurfaceHeight(
+              characterMotionState.targetPoseX,
+              characterMotionState.targetPoseZ,
+              poseTerrainY,
+              state.gardenHouseFloor,
+            )
+          : getExpandedAreaWalkSurfaceHeight(
+              state.currentArea,
+              characterMotionState.targetPoseX,
+              characterMotionState.targetPoseZ,
+              poseTerrainY,
+              characterMotionState.targetPoseY,
+            );
+      sitSeatAboveRef.current = THREE.MathUtils.clamp(
+        characterMotionState.targetPoseY + 0.105 - poseGroundY,
+        0,
+        0.85,
+      );
+      groundY =
+        characterMotionState.pose === 'sit'
+          ? poseGroundY
+          : characterMotionState.y;
     } else {
       const targetSpeed = hasInput
         ? isSprinting
@@ -779,6 +851,7 @@ export function GardenCharacter3D() {
         state.gardenHouseDoorOpen,
         state.gardenHouseFloor,
         characterMotionState.y,
+        characterMotionState,
       );
       const nextX = _collisionOut.x;
       const nextZ = _collisionOut.z;
@@ -937,7 +1010,7 @@ export function GardenCharacter3D() {
       }
 
       if (hSpeed > 0.08) {
-        const cadence = 3.2 + hSpeed * 1.45;
+        const cadence = gaitParamsForSpeed(hSpeed).cadence;
         characterMotionState.gaitPhase =
           (characterMotionState.gaitPhase + delta * cadence) % (Math.PI * 2);
       }
@@ -1020,24 +1093,14 @@ export function GardenCharacter3D() {
       );
     }
 
-    // Natural eye blink timer
-    if (characterMotionState.pose !== 'sleep') {
-      blinkTimerRef.current -= delta;
-      if (blinkTimerRef.current <= 0) {
-        blinkPhaseRef.current = 1.0;
-        blinkTimerRef.current = 2.6 + ((Math.sin(t * 7.3) + 1) * 0.5) * 3.1;
-      }
-    }
-    if (blinkPhaseRef.current > 0) {
-      blinkPhaseRef.current = Math.max(0, blinkPhaseRef.current - delta * 6.5);
-    }
+    // Blinzeln inkl. gelegentlichem Doppelblinzeln (microMotion).
     const blinkAmount =
-      blinkPhaseRef.current > 0
-        ? Math.sin(blinkPhaseRef.current * Math.PI)
-        : 0;
+      characterMotionState.pose === 'sleep' ? 0 : getBlinkFactor(t, 4242);
 
-    const sitBlend = characterMotionState.sitBlend;
-    const sleepBlend = characterMotionState.sleepBlend;
+    // Smootherstep: Posenübergänge laufen weich an UND aus
+    // (reines Dampen hat maximale Geschwindigkeit am Anfang = Pop).
+    const sitBlend = easeBlend(characterMotionState.sitBlend);
+    const sleepBlend = easeBlend(characterMotionState.sleepBlend);
     const wakePulse =
       characterMotionState.wakeTimer > 0
         ? Math.sin((1 - characterMotionState.wakeTimer / 1.05) * Math.PI)
@@ -1090,54 +1153,109 @@ export function GardenCharacter3D() {
     const hSpeed = characterMotionState.horizontalSpeed;
     const moveFactor = THREE.MathUtils.clamp(hSpeed / CHARACTER_JOG_SPEED, 0, 1.35);
     const gait = characterMotionState.gaitPhase;
-    const swingAmp = 0.58 * Math.min(1.22, moveFactor);
+    const gaitParams = gaitParamsForSpeed(hSpeed);
     const strideSin = Math.sin(gait);
-    const strideCos = Math.cos(gait);
-    const strideBounce =
-      Math.abs(strideCos) * 0.032 * Math.min(1.15, moveFactor);
-    const idleBreath = Math.sin(t * 2.1) * 0.01 * (1 - Math.min(1, moveFactor));
+    const grounded = characterMotionState.grounded;
+    const airborne = grounded ? 0 : 1;
+    // Ruhe-Blend: Beim Anhalten kehren die Beine weich in die
+    // Neutralstellung zurück, statt in Schrittstellung einzufrieren
+    // und dann seitlich zu rutschen.
+    const idleWeight =
+      grounded && characterMotionState.pose === 'stand'
+        ? THREE.MathUtils.clamp(1 - hSpeed / 0.55, 0, 1)
+        : 0;
+    const gaitWeight = (1 - idleWeight) * (1 - sitBlend) * (1 - sleepBlend);
     const sleepBreath = Math.sin(t * 1.45) * 0.011;
-    const squashOffset = -characterMotionState.landingSquash * 0.055;
-    const stopForwardBob = stopImpulseRef.current * 0.14;
+    const breathPhase = Math.sin(t * 2.1);
+    const stopForwardBob = stopImpulseRef.current * 0.12;
 
-    sampleGaitWeightShift(gait, Math.min(1, moveFactor), gaitShift);
+    // Beschleunigungs-Neigung: Anlaufen lehnt vor, Abbremsen zurück.
+    const accelRaw =
+      delta > 0.0001
+        ? THREE.MathUtils.clamp(
+            (hSpeed - leanPrevSpeedRef.current) / delta,
+            -6,
+            6,
+          )
+        : 0;
+    leanPrevSpeedRef.current = hSpeed;
+    accelLeanRef.current = THREE.MathUtils.damp(
+      accelLeanRef.current,
+      accelRaw * 0.016,
+      7,
+      delta,
+    );
+
+    sampleGaitWeightShift(gait, gaitParams.intensity * gaitWeight, gaitShift);
+    sampleLegPose(gait, 1, gaitParams, legPoseL);
+    sampleLegPose(gait, -1, gaitParams, legPoseR);
+    samplePelvisPose(gait, gaitParams, pelvisPose);
+    // Hocke (Landung/Interaktion): Becken senkt sich, Füße bleiben
+    // per IK flach am Boden (früher sank der ganze Pivot inkl. Füße).
+    const crouchDip =
+      characterMotionState.landingSquash * 0.034 +
+      interactPulse * 0.042 * idleWeight +
+      stopImpulseRef.current * 0.012;
+    crouchLegPose(crouchDip, crouchPose);
+    const crouchWeight = THREE.MathUtils.clamp(crouchDip / 0.04, 0, 1);
+    // Anteil der Hocke, der per Bein-IK kompensiert wird (im Lauf
+    // federt der Gang einen Teil selbst ab).
+    const crouchApply = idleWeight + (1 - idleWeight) * 0.45;
+    sitLegPose(sitSeatAboveRef.current, sitPose);
+
     const armLag = stepFollowThrough(
-      armLagRef.current, strideSin * Math.min(1, moveFactor), 42, 8, delta,
+      armLagRef.current, strideSin * gaitWeight, 42, 8, delta,
     );
     const hairLag = stepFollowThrough(
-      hairLagRef.current, strideSin * Math.min(1, moveFactor), 30, 6.5, delta,
+      hairLagRef.current, strideSin * gaitWeight, 30, 6.5, delta,
+    );
+    const skirtLag = stepFollowThrough(
+      skirtLagRef.current, strideSin * gaitWeight, 22, 5.2, delta,
     );
     sampleGazeOffset(t, 4242, gazeRef.current);
 
     if (bodyPivotRef.current) {
-      const standY =
-        strideBounce + idleBreath + squashOffset - interactPulse * 0.12 - stopImpulseRef.current * 0.025;
-      const sitY = SIT_BODY_PIVOT_Y + Math.sin(t * 1.9) * 0.005;
-
+      // Stand: nur Beckenabsenkung im Gang + Hocke. Atmung bewegt
+      // ausschließlich den Oberkörper (früher hoben/senkten sich die
+      // Füße mit der Atmung und dem Bounce über/unter den Boden).
+      const standY = -pelvisPose.dip * gaitWeight - crouchDip * crouchApply;
+      const sitY =
+        SIT_BODY_PIVOT_Y - SIT_PIVOT_COMPENSATION + Math.sin(t * 1.9) * 0.004;
       let posY = THREE.MathUtils.lerp(standY, sitY, sitBlend);
-      posY = THREE.MathUtils.lerp(posY, 0.1 + sleepBreath, sleepBlend);
+      posY = THREE.MathUtils.lerp(posY, 0.1 + sleepBreath * 0.4, sleepBlend);
       bodyPivotRef.current.position.y = posY;
-      // Hüftverlagerung zur Standbeinseite (Gewicht sichtbar verlagern).
+      // Hüftverlagerung zur Standbeinseite + ruhiges Gewichtsverlagern
+      // im Stand (langsam, asymmetrisch, ohne Fußbewegung).
+      const idleSway = Math.sin(t * 0.34) * 0.009 * idleWeight;
       bodyPivotRef.current.position.x =
-        gaitShift.hipSway * 1.4 * (1 - sitBlend) * (1 - sleepBlend);
+        (pelvisPose.swayX * gaitWeight + idleSway) *
+        (1 - sitBlend) *
+        (1 - sleepBlend);
       bodyPivotRef.current.rotation.y =
-        -gaitShift.shoulderYaw * 0.7 * (1 - sitBlend) * (1 - sleepBlend);
+        pelvisPose.yaw * gaitWeight * (1 - sitBlend) * (1 - sleepBlend);
       bodyPivotRef.current.position.z = THREE.MathUtils.lerp(0, 0.12, sleepBlend);
-
-      const standRootPitch = interactPulse * 0.24;
-      let rotX = THREE.MathUtils.lerp(standRootPitch, -0.05, sitBlend);
+      // Interaktions-Beugung gehört in den Oberkörper, nicht in den
+      // Pivot (der kippte sonst Beine/Füße mit).
+      let rotX = THREE.MathUtils.lerp(0, -0.05, sitBlend);
       rotX = THREE.MathUtils.lerp(rotX, -Math.PI / 2, sleepBlend);
       bodyPivotRef.current.rotation.x = rotX;
       bodyPivotRef.current.rotation.z =
-        (gaitShift.roll * 0.85 + turnBankRef.current) * (1 - sitBlend) * (1 - sleepBlend);
+        (pelvisPose.roll * gaitWeight +
+          turnBankRef.current +
+          Math.sin(t * 0.34 + 0.6) * 0.012 * idleWeight) *
+        (1 - sitBlend) *
+        (1 - sleepBlend);
     }
 
     if (upperBodyRef.current) {
       const standPitch =
-        (characterMotionState.grounded
-          ? Math.min(0.2, moveFactor * 0.11) + stopForwardBob + interactPulse * 0.18
-          : THREE.MathUtils.clamp(-characterMotionState.vy * 0.028, -0.14, 0.16)) +
-        Math.sin(t * 2.1) * 0.014 * (1 - Math.min(1, moveFactor));
+        (grounded
+          ? Math.min(0.17, moveFactor * 0.095) +
+            accelLeanRef.current +
+            stopForwardBob +
+            interactPulse * 0.34
+          : THREE.MathUtils.clamp(-characterMotionState.vy * 0.026, -0.13, 0.15)) +
+        breathPhase * 0.013 * idleWeight;
       const sitPitch = -0.04 + Math.sin(t * 1.9) * 0.012;
       upperBodyRef.current.rotation.x = THREE.MathUtils.lerp(
         THREE.MathUtils.lerp(standPitch, sitPitch, sitBlend),
@@ -1145,150 +1263,200 @@ export function GardenCharacter3D() {
         sleepBlend,
       );
       upperBodyRef.current.rotation.y =
-        -strideSin * 0.075 * Math.min(1, moveFactor) * (1 - sitBlend) * (1 - sleepBlend);
-      upperBodyRef.current.rotation.z =
-        (turnBankRef.current * 0.85 - gaitShift.roll * 0.45 + Math.sin(t * 0.8) * 0.022 * herbStrength) *
+        (pelvisPose.shoulderYaw * gaitWeight +
+          Math.sin(t * 0.42) * 0.03 * idleWeight) *
         (1 - sitBlend) *
         (1 - sleepBlend);
-      const breatheScale =
-        Math.sin(t * 2.1) * 0.012 * (1 - Math.min(0.6, moveFactor));
+      upperBodyRef.current.rotation.z =
+        (turnBankRef.current * 0.85 -
+          pelvisPose.roll * 0.5 * gaitWeight +
+          Math.sin(t * 0.8) * 0.022 * herbStrength) *
+        (1 - sitBlend) *
+        (1 - sleepBlend);
+      // Atmung: Brustkorb weitet sich, Schultern heben sich minimal.
+      const breathe =
+        breathPhase * (0.011 * idleWeight + 0.005 * sitBlend) +
+        sleepBreath * 0.7 * sleepBlend;
       upperBodyRef.current.scale.set(
-        1 + breatheScale * 0.6,
-        1 + breatheScale * 0.4,
-        1 + breatheScale * 0.8,
+        1 + breathe * 0.7,
+        1 + breathe * 0.35,
+        1 + breathe,
       );
+      upperBodyRef.current.position.y =
+        WAIST_Y + breathe * 0.35 - crouchDip * 0.25;
     }
 
-    // Articulated Legs + Knees
-    if (leftLegRef.current && rightLegRef.current) {
-      const standLeftHip = !characterMotionState.grounded
-        ? -0.38
-        : strideSin * swingAmp - interactPulse * 0.16;
-      const standRightHip = !characterMotionState.grounded
-        ? 0.24
-        : -strideSin * swingAmp + interactPulse * 0.1;
-
-      const sitHip = -Math.PI * 0.46;
-      leftLegRef.current.rotation.x = THREE.MathUtils.lerp(
-        THREE.MathUtils.lerp(standLeftHip, sitHip, sitBlend),
-        0.16,
-        sleepBlend,
+    // Beine: Gangpose -> Hocke -> Sitz/Schlaf, jeweils weich geblendet.
+    const legTargets = [
+      { pose: legPoseL, hip: leftLegRef, knee: leftKneeRef, ankle: leftAnkleRef, side: -1 },
+      { pose: legPoseR, hip: rightLegRef, knee: rightKneeRef, ankle: rightAnkleRef, side: 1 },
+    ];
+    for (const leg of legTargets) {
+      if (!leg.hip.current || !leg.knee.current || !leg.ankle.current) continue;
+      // Sprung: Beine gestaffelt nach hinten gestreckt, Zehen gestreckt.
+      const jumpHip = leg.side < 0 ? -0.34 : 0.22;
+      const jumpKnee = leg.side < 0 ? 0.5 : 0.32;
+      let hip = THREE.MathUtils.lerp(
+        leg.pose.hip * gaitWeight + crouchPose.hip * crouchWeight * crouchApply,
+        jumpHip,
+        airborne,
       );
-      rightLegRef.current.rotation.x = THREE.MathUtils.lerp(
-        THREE.MathUtils.lerp(standRightHip, sitHip, sitBlend),
-        0.08,
-        sleepBlend,
+      let knee = THREE.MathUtils.lerp(
+        leg.pose.knee * gaitWeight +
+          crouchPose.knee * crouchWeight * crouchApply +
+          // Stand: ein Knie minimal weich (Gewichtsverlagerung).
+          (leg.side < 0 ? 0.035 + Math.sin(t * 0.34) * 0.02 : 0.02) *
+            idleWeight,
+        jumpKnee,
+        airborne,
       );
-    }
-
-    if (leftKneeRef.current && rightKneeRef.current) {
-      // Natural knee bend during stride recovery & landing & sitting!
-      const leftSwingFlex =
-        Math.max(0, -strideCos) * (0.28 + Math.min(1.1, moveFactor) * 0.55) * Math.min(1, moveFactor * 1.6);
-      const rightSwingFlex =
-        Math.max(0, strideCos) * (0.28 + Math.min(1.1, moveFactor) * 0.55) * Math.min(1, moveFactor * 1.6);
-      const jumpKneeL = !characterMotionState.grounded ? 0.55 : 0;
-      const jumpKneeR = !characterMotionState.grounded ? 0.35 : 0;
-      const crouchKnee = characterMotionState.landingSquash * 0.35 + interactPulse * 0.28;
-
-      const standLeftKnee = Math.min(1.25, leftSwingFlex + jumpKneeL + crouchKnee);
-      const standRightKnee = Math.min(1.25, rightSwingFlex + jumpKneeR + crouchKnee);
-      const sitKnee = Math.PI * 0.45; // Hangs shins neatly downward off bench/chair!
-
-      leftKneeRef.current.rotation.x = THREE.MathUtils.lerp(
-        THREE.MathUtils.lerp(standLeftKnee, sitKnee, sitBlend),
-        0.12,
-        sleepBlend,
+      let ankle = THREE.MathUtils.lerp(
+        leg.pose.ankle * gaitWeight +
+          crouchPose.ankle * crouchWeight * crouchApply,
+        0.42,
+        airborne,
       );
-      rightKneeRef.current.rotation.x = THREE.MathUtils.lerp(
-        THREE.MathUtils.lerp(standRightKnee, sitKnee, sitBlend),
-        0.2,
-        sleepBlend,
+      // Sitzen: Beinpose aus Sitzhöhe; baumelnde Beine schwingen
+      // sanft gegenphasig, Füße auf dem Boden bleiben ruhig.
+      const dangleSwing =
+        Math.sin(t * 1.7 + (leg.side < 0 ? 0 : Math.PI)) *
+        0.09 *
+        sitPose.dangling;
+      hip = THREE.MathUtils.lerp(hip, sitPose.hip + dangleSwing * 0.35, sitBlend);
+      knee = THREE.MathUtils.lerp(knee, sitPose.knee + dangleSwing, sitBlend);
+      ankle = THREE.MathUtils.lerp(
+        ankle,
+        sitPose.ankle + dangleSwing * 0.5,
+        sitBlend,
       );
+      hip = THREE.MathUtils.lerp(hip, leg.side < 0 ? 0.14 : 0.07, sleepBlend);
+      knee = THREE.MathUtils.lerp(knee, leg.side < 0 ? 0.12 : 0.19, sleepBlend);
+      ankle = THREE.MathUtils.lerp(ankle, 0.38, sleepBlend);
+      leg.hip.current.rotation.x = hip;
+      leg.knee.current.rotation.x = knee;
+      leg.ankle.current.rotation.x = ankle;
+      // Füße leicht auswärts gedreht, im Sitz etwas weiter geöffnet.
+      leg.hip.current.rotation.z =
+        leg.side * (0.035 + sitBlend * 0.05) * (1 - sleepBlend);
     }
 
     const holdingBoat = Boolean(state.heldPaperBoatId) && sleepBlend < 0.35;
 
-    // Articulated Arms + Elbows
+    // Arme: gegenphasig zu den Beinen, mit Nachlauf (Follow-Through),
+    // Ellbogenbeugung wächst mit Tempo; Ruhepose asymmetrisch.
     if (leftArmRef.current && rightArmRef.current) {
-      const idleArm = Math.sin(t * 1.6) * 0.032;
+      const idleArmL = Math.sin(t * 1.35) * 0.028 * idleWeight;
+      const idleArmR = Math.sin(t * 1.35 + 1.1) * 0.024 * idleWeight;
       const standLeftX =
-        (!characterMotionState.grounded
-          ? -0.45
-          : (-strideSin * 0.6 - armLag * 0.4) * swingAmp * (holdingBoat ? 0.25 : 0.78) +
-            idleArm -
-            stopForwardBob * 0.4) - (holdingBoat ? 0.34 : 0);
-      const standRightX = !characterMotionState.grounded
-        ? -0.45
-        : (strideSin * 0.6 + armLag * 0.4) * swingAmp * 0.78 - idleArm - interactPulse * 0.95 - stopForwardBob * 0.4;
-      const standLeftZ = !characterMotionState.grounded
-        ? 0.26
-        : 0.1 + moveFactor * 0.05;
-      const standRightZ = !characterMotionState.grounded
-        ? -0.26
-        : -0.1 - moveFactor * 0.05 + interactPulse * 0.16;
-
+        (legPoseR.hip * 0.72 - armLag * 0.16) * (holdingBoat ? 0.3 : 1) *
+          Math.min(1, gaitWeight + 0.001) +
+        idleArmL -
+        stopForwardBob * 0.35 -
+        (holdingBoat ? 0.36 : 0);
+      const standRightX =
+        (legPoseL.hip * 0.72 + armLag * 0.16) *
+          Math.min(1, gaitWeight + 0.001) +
+        idleArmR -
+        interactPulse * 0.92 -
+        stopForwardBob * 0.35;
+      const standLeftZ = 0.085 + moveFactor * 0.045 + airborne * 0.34;
+      const standRightZ = -0.085 - moveFactor * 0.045 - airborne * 0.34 +
+        interactPulse * 0.14;
+      const jumpArmX = -0.55;
       leftArmRef.current.rotation.x =
         THREE.MathUtils.lerp(
-          THREE.MathUtils.lerp(standLeftX, -0.28, sitBlend),
+          THREE.MathUtils.lerp(
+            THREE.MathUtils.lerp(standLeftX, jumpArmX, airborne),
+            -0.3,
+            sitBlend,
+          ),
           -0.14 + sleepBreath,
           sleepBlend,
         ) -
         wakePulse * 1.25;
       rightArmRef.current.rotation.x =
         THREE.MathUtils.lerp(
-          THREE.MathUtils.lerp(standRightX, -0.28, sitBlend),
+          THREE.MathUtils.lerp(
+            THREE.MathUtils.lerp(standRightX, jumpArmX, airborne),
+            -0.3,
+            sitBlend,
+          ),
           -0.18 - sleepBreath,
           sleepBlend,
         ) -
         wakePulse * 1.25 -
         consumePulse * 1.08;
       leftArmRef.current.rotation.z = THREE.MathUtils.lerp(
-        THREE.MathUtils.lerp(standLeftZ, 0.14, sitBlend),
+        THREE.MathUtils.lerp(standLeftZ, 0.15, sitBlend),
         0.22,
         sleepBlend,
       );
       rightArmRef.current.rotation.z =
         THREE.MathUtils.lerp(
-          THREE.MathUtils.lerp(standRightZ, -0.14, sitBlend),
+          THREE.MathUtils.lerp(standRightZ, -0.15, sitBlend),
           -0.22,
           sleepBlend,
         ) -
         consumePulse * 0.14;
+      // Schultern heben sich mit der Atmung, senken sich im Lauf leicht.
+      const shoulderLift =
+        breathPhase * 0.004 * idleWeight - moveFactor * 0.006;
+      leftArmRef.current.position.y = SHOULDER_Y + shoulderLift;
+      rightArmRef.current.position.y = SHOULDER_Y + shoulderLift;
     }
 
     if (leftElbowRef.current && rightElbowRef.current) {
-      const baseIdleBend = -0.16 - Math.sin(t * 1.6) * 0.03;
-      const runElbowL = -0.22 - Math.min(1.1, moveFactor) * 0.45 - Math.max(0, -strideSin) * 0.22;
-      const runElbowR =
-        -0.22 -
-        Math.min(1.1, moveFactor) * 0.45 -
-        Math.max(0, strideSin) * 0.22 -
-        interactPulse * 0.35;
+      const runBend = -0.24 - gaitParams.intensity * 0.52;
       const standElbowL =
-        THREE.MathUtils.lerp(baseIdleBend, runElbowL, Math.min(1, moveFactor)) -
-        (holdingBoat ? 0.52 : 0);
-      const standElbowR = THREE.MathUtils.lerp(baseIdleBend, runElbowR, Math.min(1, moveFactor));
-      const sitElbow = -0.58; // Forearms rest gracefully over lap
-
+        THREE.MathUtils.lerp(-0.17, runBend, gaitWeight) -
+        Math.max(0, -strideSin) * 0.16 * gaitWeight -
+        (holdingBoat ? 0.5 : 0);
+      const standElbowR =
+        THREE.MathUtils.lerp(-0.2, runBend, gaitWeight) -
+        Math.max(0, strideSin) * 0.16 * gaitWeight -
+        interactPulse * 0.32;
       leftElbowRef.current.rotation.x = THREE.MathUtils.lerp(
-        THREE.MathUtils.lerp(standElbowL, sitElbow, sitBlend),
+        THREE.MathUtils.lerp(standElbowL, -0.6, sitBlend),
         -0.36,
         sleepBlend,
       );
       rightElbowRef.current.rotation.x =
         THREE.MathUtils.lerp(
-          THREE.MathUtils.lerp(standElbowR, sitElbow, sitBlend),
+          THREE.MathUtils.lerp(standElbowR, -0.6, sitBlend),
           -0.44,
           sleepBlend,
         ) -
         consumePulse * 0.92;
     }
 
-    // Expressive Head, Blinking & Secondary Hair/Skirt Sway
+    // Hände: Handgelenk-Nachlauf + Fingerkrümmung je nach Tätigkeit
+    // (ruhend leicht gekrümmt, greifend stärker, im Schlaf entspannt).
+    const fingerCurl =
+      0.22 +
+      interactPulse * 0.38 +
+      (holdingBoat ? 0.34 : 0) +
+      sitBlend * 0.08 -
+      sleepBlend * 0.14 +
+      airborne * 0.18;
+    if (leftFingersRef.current) leftFingersRef.current.rotation.x = fingerCurl;
+    if (rightFingersRef.current) {
+      rightFingersRef.current.rotation.x =
+        fingerCurl + consumePulse * 0.3;
+    }
+    if (leftHandRef.current) {
+      leftHandRef.current.rotation.x = -0.12 - armLag * 0.14 * gaitWeight;
+    }
+    if (rightHandRef.current) {
+      rightHandRef.current.rotation.x =
+        -0.12 + armLag * 0.14 * gaitWeight - interactPulse * 0.2;
+    }
+
+    // Kopf: Blickführung, Dreh-Vorlauf, Stabilisierung gegen
+    // Beckenroll/Bob (Blick bleibt ruhig, statt mitzuwippen).
     if (headGroupRef.current) {
-      const lookIdle = Math.sin(t * 0.85) * 0.09 * (1 - Math.min(1, moveFactor));
-      const sitLook = Math.sin(t * 0.55) * 0.14;
+      const lookIdle = Math.sin(t * 0.62) * 0.11 * idleWeight +
+        Math.sin(t * 0.23 + 1.7) * 0.06 * idleWeight;
+      const sitLook = Math.sin(t * 0.5) * 0.15;
       headGroupRef.current.rotation.y =
         THREE.MathUtils.lerp(
           THREE.MathUtils.lerp(lookIdle, sitLook, sitBlend),
@@ -1296,9 +1464,11 @@ export function GardenCharacter3D() {
           sleepBlend,
         ) +
         headLeadRef.current * (1 - sitBlend) * (1 - sleepBlend);
-
       const standHeadX =
-        Math.sin(t * 2.1) * 0.024 - squashOffset * 0.55 + interactPulse * 0.16;
+        breathPhase * 0.02 * idleWeight -
+        accelLeanRef.current * 0.55 +
+        interactPulse * 0.14 +
+        pelvisPose.dip * gaitWeight * 1.1;
       headGroupRef.current.rotation.x =
         THREE.MathUtils.lerp(
           THREE.MathUtils.lerp(standHeadX, 0.05, sitBlend),
@@ -1308,75 +1478,109 @@ export function GardenCharacter3D() {
         wakePulse * 0.12 +
         consumePulse * 0.14;
       headGroupRef.current.rotation.z =
-        (Math.sin(t * 0.65) * 0.035 * (1 - Math.min(1, moveFactor)) +
+        (Math.sin(t * 0.58) * 0.032 * idleWeight +
           Math.sin(t * 0.9) * 0.03 * herbStrength +
-          gaitShift.headCounterRoll) *
+          gaitShift.headCounterRoll -
+          turnBankRef.current * 0.45) *
         (1 - sleepBlend);
-      headGroupRef.current.position.y = 0.39 + gaitShift.headBob * 0.7;
+      headGroupRef.current.position.y =
+        HEAD_GROUP_Y + gaitShift.headBob * 0.6 - crouchDip * 0.1;
     }
 
     const eyeCloseFactor = Math.max(sleepBlend, blinkAmount);
     if (leftEyeRef.current && rightEyeRef.current) {
-      const eyeOpenScale = Math.max(0.28, 1 - eyeCloseFactor * 0.72);
+      const eyeOpenScale = Math.max(0.07, 1 - eyeCloseFactor * 0.93);
       leftEyeRef.current.scale.y = eyeOpenScale;
       rightEyeRef.current.scale.y = eyeOpenScale;
-      const gazeX = gazeRef.current.x * 0.006 * (1 - Math.min(1, moveFactor));
-      const gazeY = gazeRef.current.y * 0.004 * (1 - Math.min(1, moveFactor));
+      const gazeWeight = idleWeight * 0.9 + sitBlend * 0.7;
+      const gazeX = gazeRef.current.x * 0.007 * gazeWeight;
+      const gazeY = gazeRef.current.y * 0.0045 * gazeWeight;
       leftEyeRef.current.position.x = -0.05 + gazeX;
       rightEyeRef.current.position.x = 0.05 + gazeX;
       leftEyeRef.current.position.y = 0.132 + gazeY;
       rightEyeRef.current.position.y = 0.132 + gazeY;
     }
     if (leftEyelidRef.current && rightEyelidRef.current) {
-      leftEyelidRef.current.visible = eyeCloseFactor > 0.12;
-      rightEyelidRef.current.visible = eyeCloseFactor > 0.12;
-      const lidScaleY = THREE.MathUtils.lerp(0.25, 1.05, eyeCloseFactor);
-      leftEyelidRef.current.scale.set(1.18, lidScaleY, 0.72);
-      rightEyelidRef.current.scale.set(1.18, lidScaleY, 0.72);
+      // Lider senken sich über das Auge statt per Sichtbarkeit zu
+      // poppen; Skalierung folgt dem Schließfaktor.
+      const lidVisible = eyeCloseFactor > 0.04;
+      leftEyelidRef.current.visible = lidVisible;
+      rightEyelidRef.current.visible = lidVisible;
+      const lidY = 0.15 - eyeCloseFactor * 0.017;
+      const lidScaleY = THREE.MathUtils.lerp(0.32, 1.02, eyeCloseFactor);
+      leftEyelidRef.current.position.y = lidY;
+      rightEyelidRef.current.position.y = lidY;
+      leftEyelidRef.current.scale.set(1.16, lidScaleY, 0.7);
+      rightEyelidRef.current.scale.set(1.16, lidScaleY, 0.7);
     }
 
     if (hairBunRef.current) {
       hairBunRef.current.rotation.x =
-        (-strideBounce * 1.4 - Math.min(0.16, moveFactor * 0.08)) * (1 - sleepBlend);
+        (-pelvisPose.dip * gaitWeight * 2.2 -
+          Math.min(0.15, moveFactor * 0.07) -
+          accelLeanRef.current * 1.4) *
+        (1 - sleepBlend);
       hairBunRef.current.rotation.z =
-        hairLag * 0.09 * (1 - sitBlend) * (1 - sleepBlend);
+        hairLag * 0.1 * (1 - sitBlend) * (1 - sleepBlend);
+    }
+    if (ribbonRef.current) {
+      ribbonRef.current.rotation.x =
+        Math.sin(t * 2.3) * 0.05 * idleWeight -
+        moveFactor * 0.22 +
+        hairLag * 0.12;
+      ribbonRef.current.rotation.z = hairLag * 0.16 * (1 - sleepBlend);
     }
 
     if (hatGroupRef.current) {
       hatGroupRef.current.visible = sleepBlend < 0.45;
       hatGroupRef.current.rotation.x =
-        -0.1 - Math.min(0.06, moveFactor * 0.04) + strideBounce * 0.6;
+        -0.1 -
+        Math.min(0.07, moveFactor * 0.045) +
+        pelvisPose.dip * gaitWeight * 1.5 -
+        accelLeanRef.current * 0.8;
+      hatGroupRef.current.rotation.z = hairLag * 0.035 * (1 - sleepBlend);
+      hatGroupRef.current.position.y =
+        0.22 + Math.abs(strideSin) * 0.004 * gaitWeight;
     }
 
     if (skirtMeshRef.current && underSkirtRef.current) {
-      const standSkirtX = -Math.min(0.14, moveFactor * 0.065) - stopForwardBob * 0.25;
-      const skirtSwayZ =
-        -strideSin * 0.045 * Math.min(1, moveFactor) * (1 - sitBlend) * (1 - sleepBlend);
-      // Sitzpose: Rock fällt vorn über die Oberschenkel (positive
-      // X-Rotation senkt den vorderen Saum) und ruht hinten auf der
-      // Sitzfläche. Die frühere negative Rotation hob den vorderen
-      // Saum an und drückte den hinteren durch die Sitzfläche.
-      // Zusätzlich rückt der Rock leicht vor und spreizt sich, wie
-      // Stoff auf gespreizten Oberschenkeln.
+      // Rock: Fahrtwind drückt den Saum nach hinten, Schwungphase
+      // lässt ihn mit Feder-Nachlauf seitlich schwingen; im Sitz
+      // fällt er vorn über die Oberschenkel (siehe placementGeometry).
+      const standSkirtX =
+        Math.min(0.16, moveFactor * 0.085) +
+        stopForwardBob * 0.3 -
+        airborne * 0.1;
+      const skirtSwayZ = -skirtLag * 0.055 * (1 - sitBlend) * (1 - sleepBlend);
       const skirtRotX = THREE.MathUtils.lerp(
         THREE.MathUtils.lerp(standSkirtX, SKIRT_SIT_ROT_X, sitBlend),
         0.04,
         sleepBlend,
       );
-      const skirtForwardZ =
-        SKIRT_SIT_FORWARD_Z * sitBlend * (1 - sleepBlend);
+      const skirtForwardZ = SKIRT_SIT_FORWARD_Z * sitBlend * (1 - sleepBlend);
       const skirtFlare = THREE.MathUtils.lerp(
-        1,
+        1 + airborne * 0.1 + moveFactor * 0.03,
         SKIRT_SIT_FLARE,
         sitBlend * (1 - sleepBlend),
       );
+      // Sitzhöhe des Rocks bleibt wie vor der Skelett-Anpassung
+      // (Pivot senkt sich kompensiert, Rock hebt sich lokal an).
+      const skirtY = THREE.MathUtils.lerp(
+        SKIRT_STAND_Y,
+        SKIRT_STAND_Y + SIT_PIVOT_COMPENSATION,
+        sitBlend,
+      );
       skirtMeshRef.current.rotation.x = skirtRotX;
       skirtMeshRef.current.rotation.z = skirtSwayZ;
-      skirtMeshRef.current.position.z = skirtForwardZ;
+      skirtMeshRef.current.position.set(0, skirtY, skirtForwardZ);
       skirtMeshRef.current.scale.set(skirtFlare, 1, skirtFlare);
       underSkirtRef.current.rotation.x = skirtRotX * 0.94;
-      underSkirtRef.current.rotation.z = skirtSwayZ * 1.15;
-      underSkirtRef.current.position.z = skirtForwardZ * 0.9;
+      underSkirtRef.current.rotation.z = skirtSwayZ * 1.18;
+      underSkirtRef.current.position.set(
+        0,
+        skirtY - 0.018,
+        skirtForwardZ * 0.9,
+      );
       underSkirtRef.current.scale.set(skirtFlare, 1, skirtFlare);
     }
 
@@ -1389,6 +1593,12 @@ export function GardenCharacter3D() {
       wateringCanRef.current.position.y = -0.055 - interactPulse * 0.045;
       wateringCanRef.current.position.z = 0.075 + interactPulse * 0.055;
     }
+    if (waterStreamRef.current) {
+      waterStreamRef.current.visible =
+        activeTool === 'water' &&
+        characterMotionState.interactionTimer > 0 &&
+        sleepBlend < 0.35;
+    }
 
     if (heldPaperBoatRef.current) {
       heldPaperBoatRef.current.visible = holdingBoat;
@@ -1398,8 +1608,24 @@ export function GardenCharacter3D() {
       const airHeight = Math.max(0, characterMotionState.y - groundY);
       shadowRef.current.position.y = groundY - characterMotionState.y + 0.018;
       const air = airborneContactShadow(airHeight);
-      // Leicht elliptisch (Standfläche ist länger als breit).
-      shadowRef.current.scale.set(air.scale, air.scale * 1.18, 1);
+      // Elliptisch und posenabhängig: im Schlaf länglich unter dem
+      // liegenden Körper, im Sitz kompakter unter Sitz+Beinen.
+      const shadowLen = THREE.MathUtils.lerp(
+        THREE.MathUtils.lerp(1.18, 1.45, sitBlend),
+        2.6,
+        sleepBlend,
+      );
+      const shadowWidth = THREE.MathUtils.lerp(1, 0.82, sleepBlend);
+      shadowRef.current.scale.set(
+        air.scale * shadowWidth,
+        air.scale * shadowLen,
+        1,
+      );
+      shadowRef.current.position.z = THREE.MathUtils.lerp(
+        sitBlend * 0.1,
+        -0.42,
+        sleepBlend,
+      );
       materials.shadow.opacity =
         contactShadowOpacityRef.current *
         air.opacityFactor *
@@ -1466,82 +1692,87 @@ export function GardenCharacter3D() {
         <planeGeometry args={[0.66, 0.66]} />
       </mesh>
 
-      {/* Articulated character body (bottom pivot at 0) */}
+      {/* Körper-Pivot am Boden (y=0 = Sohlenunterkante im Stand) */}
       <group ref={bodyPivotRef}>
-        {/* Left Leg (hip at y = 0.44, knee at -0.21, foot lands cleanly at y = 0) */}
-        <group ref={leftLegRef} position={[-0.088, 0.44, 0]}>
-          {/* Thigh */}
-          <mesh position={[0, -0.105, 0]} material={materials.legging} castShadow receiveShadow>
-            <capsuleGeometry args={[0.056, 0.125, 10, 18]} />
-          </mesh>
-          {/* Knee Joint + Lower Leg + Boot */}
-          <group ref={leftKneeRef} position={[0, -0.21, 0]}>
-            <mesh material={materials.legging} castShadow>
-              <sphereGeometry args={[0.048, 10, 10]} />
-            </mesh>
-            <mesh position={[0, -0.09, 0]} material={materials.legging} castShadow receiveShadow>
-              <capsuleGeometry args={[0.044, 0.11, 10, 18]} />
-            </mesh>
-            {/* Cozy Cream Sock Cuff */}
-            <mesh position={[0, -0.155, 0]} material={materials.blouse}>
-              <cylinderGeometry args={[0.048, 0.046, 0.036, 14]} />
-            </mesh>
-            {/* Sculpted Rounded Garden Boot */}
-            <group position={[0, -0.195, 0.022]}>
-              <mesh material={materials.leather} castShadow receiveShadow>
-                <capsuleGeometry args={[0.048, 0.065, 8, 12]} />
+        {([-1, 1] as const).map((side) => (
+          <group
+            key={`leg-${side}`}
+            ref={side < 0 ? leftLegRef : rightLegRef}
+            position={[side * 0.086, HIP_Y, 0]}
+          >
+            {/* Oberschenkel: verjüngtes Profil statt Kapsel */}
+            <mesh geometry={geometries.thigh} material={materials.legging} castShadow receiveShadow />
+            <group
+              ref={side < 0 ? leftKneeRef : rightKneeRef}
+              position={[0, -THIGH_LEN, 0]}
+            >
+              {/* Knie + Wade mit Muskelbauch, zum Knöchel verjüngt */}
+              <mesh position={[0, -0.004, 0.006]} scale={[0.92, 0.82, 0.95]} material={materials.legging} castShadow>
+                <sphereGeometry args={[0.047, 18, 14]} />
               </mesh>
-              <mesh
-                position={[0, -0.01, 0.038]}
-                rotation={[Math.PI / 2, 0, 0]}
-                material={materials.leather}
-                castShadow
-                receiveShadow
+              <mesh geometry={geometries.calf} material={materials.legging} castShadow receiveShadow />
+              {/* Sockenbund mit Rippenringen über dem Stiefelschaft */}
+              <mesh position={[0, -0.132, 0]} material={materials.blouse} castShadow>
+                <cylinderGeometry args={[0.04, 0.042, 0.042, 20]} />
+              </mesh>
+              {[0, 1, 2].map((i) => (
+                <mesh
+                  key={`sock-rib-${i}`}
+                  position={[0, -0.118 - i * 0.013, 0]}
+                  rotation={[Math.PI / 2, 0, 0]}
+                  material={materials.blouse}
+                >
+                  <torusGeometry args={[0.0415, 0.0028, 6, 24]} />
+                </mesh>
+              ))}
+              {/* Fußgelenk: Stiefel bleibt in der Standphase flach.
+                  Schaft/Fuß sind so gebaut, dass nichts unter die
+                  Sohlenunterkante ragt (früher -4,5 cm). */}
+              <group
+                ref={side < 0 ? leftAnkleRef : rightAnkleRef}
+                position={[0, -SHIN_LEN, 0]}
               >
-                <capsuleGeometry args={[0.044, 0.048, 8, 12]} />
-              </mesh>
-              <mesh position={[0, -0.027, 0.025]} geometry={geometries.bootSole} material={materials.bootSole} receiveShadow />
+                {/* Stiefelschaft mit oberem Abschlussring */}
+                <mesh position={[0, 0.045, -0.004]} material={materials.leather} castShadow receiveShadow>
+                  <cylinderGeometry args={[0.047, 0.041, 0.105, 22]} />
+                </mesh>
+                <mesh position={[0, 0.096, -0.004]} rotation={[Math.PI / 2, 0, 0]} material={materials.leatherDark} castShadow>
+                  <torusGeometry args={[0.046, 0.006, 8, 24]} />
+                </mesh>
+                {/* Fußrücken/Zehenbox: geformt, vorn verjüngt */}
+                <mesh position={[0, -0.008, 0.032]} scale={[0.88, 0.62, 1.55]} material={materials.leather} castShadow receiveShadow>
+                  <sphereGeometry args={[0.042, 22, 16]} />
+                </mesh>
+                {/* Fersenkappe */}
+                <mesh position={[0, -0.006, -0.026]} scale={[0.9, 0.7, 0.9]} material={materials.leather} castShadow>
+                  <sphereGeometry args={[0.04, 18, 14]} />
+                </mesh>
+                {/* Zehennaht */}
+                <mesh position={[0, -0.004, 0.068]} rotation={[0.5, 0, 0]} material={materials.leatherDark}>
+                  <torusGeometry args={[0.033, 0.0026, 6, 22, Math.PI]} />
+                </mesh>
+                {/* Sohle mit Zehenfeder; Unterkante exakt bei -ANKLE_Y */}
+                <mesh position={[0, -0.0265, 0.026]} geometry={geometries.bootSole} material={materials.bootSole} castShadow receiveShadow />
+                {/* Schnürsenkel-Kreuzung am Schaft */}
+                {[0, 1, 2].map((i) => (
+                  <mesh
+                    key={`lace-${i}`}
+                    position={[0, 0.028 + i * 0.024, 0.04 - i * 0.002]}
+                    rotation={[0.25, 0, i % 2 === 0 ? 0.5 : -0.5]}
+                    material={materials.leatherDark}
+                  >
+                    <capsuleGeometry args={[0.0035, 0.038, 4, 8]} />
+                  </mesh>
+                ))}
+              </group>
             </group>
           </group>
-        </group>
+        ))}
 
-        {/* Right Leg */}
-        <group ref={rightLegRef} position={[0.088, 0.44, 0]}>
-          <mesh position={[0, -0.105, 0]} material={materials.legging} castShadow receiveShadow>
-            <capsuleGeometry args={[0.056, 0.125, 10, 18]} />
-          </mesh>
-          <group ref={rightKneeRef} position={[0, -0.21, 0]}>
-            <mesh material={materials.legging} castShadow>
-              <sphereGeometry args={[0.048, 10, 10]} />
-            </mesh>
-            <mesh position={[0, -0.09, 0]} material={materials.legging} castShadow receiveShadow>
-              <capsuleGeometry args={[0.044, 0.11, 10, 18]} />
-            </mesh>
-            <mesh position={[0, -0.155, 0]} material={materials.blouse}>
-              <cylinderGeometry args={[0.048, 0.046, 0.036, 14]} />
-            </mesh>
-            <group position={[0, -0.195, 0.022]}>
-              <mesh material={materials.leather} castShadow receiveShadow>
-                <capsuleGeometry args={[0.048, 0.065, 8, 12]} />
-              </mesh>
-              <mesh
-                position={[0, -0.01, 0.038]}
-                rotation={[Math.PI / 2, 0, 0]}
-                material={materials.leather}
-                castShadow
-                receiveShadow
-              >
-                <capsuleGeometry args={[0.044, 0.048, 8, 12]} />
-              </mesh>
-              <mesh position={[0, -0.027, 0.025]} geometry={geometries.bootSole} material={materials.bootSole} receiveShadow />
-            </group>
-          </group>
-        </group>
-
-        {/* Flowing Two-Layer Linen Skirt & Sage Under-Hem */}
+        {/* Zweilagiger Leinenrock mit Faltenwurf + Saumborte */}
         <mesh
           ref={underSkirtRef}
-          position={[0, 0.55, 0]}
+          position={[0, SKIRT_STAND_Y - 0.018, 0]}
           geometry={geometries.innerSkirt}
           material={materials.underHem}
           castShadow
@@ -1549,433 +1780,438 @@ export function GardenCharacter3D() {
         />
         <mesh
           ref={skirtMeshRef}
-          position={[0, 0.57, 0]}
+          position={[0, SKIRT_STAND_Y, 0]}
           geometry={geometries.outerSkirt}
           material={materials.skirtLinen}
           castShadow
           receiveShadow
         />
 
-        {/* Upper Body Pivot at Waist (y = 0.62) for natural torso counter-twist & turn banking */}
-        <group ref={upperBodyRef} position={[0, 0.62, 0]}>
-          {/* Fitted Waist Sash / Leather Belt */}
-          <mesh position={[0, 0.02, 0]} material={materials.leather} castShadow>
-            <cylinderGeometry args={[0.136, 0.144, 0.048, 18]} />
+        {/* Oberkörper-Pivot an der Taille */}
+        <group ref={upperBodyRef} position={[0, WAIST_Y, 0]}>
+          {/* Rockbund + Gürtel mit gerundeter Schnalle */}
+          <mesh position={[0, 0.055, 0]} material={materials.skirtLinen} castShadow>
+            <cylinderGeometry args={[0.13, 0.138, 0.05, 28]} />
           </mesh>
-          <mesh position={[0, 0.02, 0.14]} material={materials.brass}>
-            <boxGeometry args={[0.04, 0.034, 0.016]} />
+          <mesh position={[0, 0.018, 0]} scale={[1.05, 1, 0.88]} material={materials.leather} castShadow>
+            <cylinderGeometry args={[0.133, 0.14, 0.046, 28]} />
+          </mesh>
+          <mesh position={[0, 0.018, 0.124]} geometry={geometries.buckle} material={materials.brass} castShadow />
+          <mesh position={[0, 0.018, 0.13]} material={materials.leatherDark}>
+            <boxGeometry args={[0.026, 0.02, 0.006]} />
           </mesh>
 
-          {/* Warm Knit Cardigan / Sweater Torso */}
-          <mesh position={[0, 0.16, 0]} geometry={geometries.torso} material={materials.knit} castShadow receiveShadow />
-          {/* Soft Blouse Collar & Front Placket */}
-          <mesh position={[0, 0.29, 0.015]} rotation={[0.14, 0, 0]} material={materials.blouse} castShadow>
-            <cylinderGeometry args={[0.082, 0.108, 0.055, 16]} />
+          {/* Strickjacke: modellierter Torso, offene Vorderkanten,
+              Bluseneinsatz, Schalkragen, Saumbündchen, Knöpfe */}
+          <mesh position={[0, 0.15, 0]} geometry={geometries.torso} material={materials.knit} castShadow receiveShadow />
+          <mesh position={[0, 0.145, 0.096]} scale={[0.62, 1, 0.42]} material={materials.blouse} castShadow>
+            <sphereGeometry args={[0.085, 22, 18]} />
           </mesh>
-          {[0.1, 0.17, 0.24].map((by, idx) => (
-            <mesh key={idx} position={[0, by, 0.122]} material={materials.leather}>
-              <sphereGeometry args={[0.011, 8, 8]} />
+          {([-1, 1] as const).map((side) => (
+            <mesh
+              key={`cardigan-edge-${side}`}
+              position={[side * 0.052, 0.15, 0.112]}
+              rotation={[0.06, side * -0.18, side * 0.05]}
+              material={materials.knitDark}
+              castShadow
+            >
+              <capsuleGeometry args={[0.013, 0.19, 6, 12]} />
             </mesh>
           ))}
-
-          {/* Crossbody Woven Satchel Strap & Side Garden Pouch */}
-          <mesh position={[0.01, 0.16, 0]} rotation={[0, 0, -0.58]} material={materials.leather}>
-            <torusGeometry args={[0.15, 0.012, 8, 22]} />
+          <mesh position={[0, 0.045, 0]} scale={[1.05, 1, 0.87]} material={materials.knitDark} castShadow>
+            <cylinderGeometry args={[0.128, 0.134, 0.045, 28]} />
           </mesh>
-          <group position={[0.155, 0.03, -0.01]} rotation={[0.06, 0, -0.1]}>
-            <mesh geometry={geometries.satchel} material={materials.leather} castShadow receiveShadow />
-            <mesh position={[0.036, 0.022, 0]} material={materials.brass}>
-              <boxGeometry args={[0.012, 0.032, 0.032]} />
+          {[0, 1, 2].map((i) => (
+            <mesh
+              key={`hem-rib-${i}`}
+              position={[0, 0.032 + i * 0.014, 0]}
+              rotation={[Math.PI / 2, 0, 0]}
+              scale={[1.05, 0.87, 1]}
+              material={materials.knitDark}
+            >
+              <torusGeometry args={[0.131, 0.0026, 6, 36]} />
             </mesh>
+          ))}
+          <mesh position={[0, 0.315, 0.012]} rotation={[0.32, 0, 0]} scale={[1, 0.62, 1]} material={materials.blouse} castShadow>
+            <torusGeometry args={[0.078, 0.024, 12, 28]} />
+          </mesh>
+          {[0.09, 0.155, 0.22].map((by, idx) => (
+            <group key={`button-${idx}`} position={[0.052, by, 0.124]}>
+              <mesh rotation={[Math.PI / 2, 0, 0]} material={materials.leatherDark} castShadow>
+                <cylinderGeometry args={[0.011, 0.011, 0.006, 14]} />
+              </mesh>
+              <mesh position={[0, 0, 0.004]} material={materials.brass}>
+                <sphereGeometry args={[0.0035, 8, 8]} />
+              </mesh>
+            </group>
+          ))}
+
+          {/* Umhängetasche: Riemen folgt der Torsoform, Klappe+Schnalle */}
+          <mesh geometry={geometries.satchelStrap} material={materials.leather} castShadow />
+          <group position={[0.158, -0.015, 0.01]} rotation={[0.04, -0.12, -0.08]}>
+            <mesh geometry={geometries.satchel} material={materials.leather} castShadow receiveShadow />
+            <mesh position={[0.004, 0.045, 0]} geometry={geometries.satchelFlap} material={materials.leatherDark} castShadow />
+            <mesh position={[0.04, 0.01, 0]} geometry={geometries.buckle} scale={0.72} material={materials.brass} castShadow />
+            {/* Zierstiche an der Klappenkante */}
+            {[-0.05, -0.025, 0, 0.025, 0.05].map((sz, i) => (
+              <mesh key={`stitch-${i}`} position={[0.037, 0.028, sz]} rotation={[0, 0, Math.PI / 2]} material={materials.blouse}>
+                <capsuleGeometry args={[0.0018, 0.008, 3, 6]} />
+              </mesh>
+            ))}
           </group>
 
-          {/* Left Arm (Shoulder + Upper Arm + Elbow + Forearm + Shaped Hand) */}
-          <group ref={leftArmRef} position={[-0.178, 0.265, 0]}>
-            <mesh material={materials.knit} castShadow>
-              <sphereGeometry args={[0.05, 10, 10]} />
-            </mesh>
-            <mesh position={[0, -0.075, 0]} material={materials.knit} castShadow receiveShadow>
-              <capsuleGeometry args={[0.04, 0.105, 10, 16]} />
-            </mesh>
-            <group ref={leftElbowRef} position={[0, -0.145, 0]}>
-              <mesh material={materials.knit} castShadow>
-                <sphereGeometry args={[0.036, 10, 8]} />
+          {([-1, 1] as const).map((side) => (
+            <group
+              key={`arm-${side}`}
+              ref={side < 0 ? leftArmRef : rightArmRef}
+              position={[side * 0.172, SHOULDER_Y, 0]}
+            >
+              {/* Schulterkugel geht in den Oberarm über (Ärmelkopf) */}
+              <mesh position={[side * -0.008, 0.012, 0]} scale={[1, 0.92, 0.95]} material={materials.knit} castShadow>
+                <sphereGeometry args={[0.052, 22, 18]} />
               </mesh>
-              <mesh position={[0, -0.065, 0]} material={materials.knit} castShadow receiveShadow>
-                <capsuleGeometry args={[0.034, 0.085, 10, 16]} />
-              </mesh>
-              {/* Soft Cream Sleeve Cuff */}
-              <mesh position={[0, -0.115, 0]} material={materials.blouse}>
-                <cylinderGeometry args={[0.038, 0.041, 0.028, 12]} />
-              </mesh>
-              {/* Delicate Hand with Palm, Fingers & Thumb */}
-              <group position={[0, -0.148, 0.005]}>
-                <mesh scale={[0.8, 1.0, 0.56]} material={materials.skin} castShadow>
-                  <sphereGeometry args={[0.036, 12, 10]} />
+              <mesh geometry={geometries.upperArm} material={materials.knit} castShadow receiveShadow />
+              <group
+                ref={side < 0 ? leftElbowRef : rightElbowRef}
+                position={[0, -0.155, 0]}
+              >
+                <mesh scale={[0.95, 0.85, 0.95]} material={materials.knit} castShadow>
+                  <sphereGeometry args={[0.037, 18, 14]} />
                 </mesh>
-                {[-0.018, -0.006, 0.006, 0.018].map((fx, fi) => (
-                  <mesh key={fi} position={[fx, -0.038, 0.006]} rotation={[0.18, 0, fx * 1.6]} material={materials.skin} castShadow>
-                    <capsuleGeometry args={[0.0062, 0.02 - Math.abs(fi - 1.5) * 0.003, 4, 8]} />
+                <mesh geometry={geometries.forearm} material={materials.knit} castShadow receiveShadow />
+                {/* Ärmelbündchen mit Rippen */}
+                <mesh position={[0, -0.128, 0]} material={materials.blouse} castShadow>
+                  <cylinderGeometry args={[0.034, 0.037, 0.034, 20]} />
+                </mesh>
+                {[0, 1].map((i) => (
+                  <mesh
+                    key={`cuff-rib-${i}`}
+                    position={[0, -0.12 - i * 0.014, 0]}
+                    rotation={[Math.PI / 2, 0, 0]}
+                    material={materials.blouse}
+                  >
+                    <torusGeometry args={[0.036, 0.0026, 6, 24]} />
                   </mesh>
                 ))}
-                <mesh position={[0.02, -0.008, 0.015]} rotation={[0.3, 0, -0.45]} material={materials.skin}>
-                  <capsuleGeometry args={[0.009, 0.018, 4, 6]} />
-                </mesh>
-
-                {/* Cradled Folded Paper Boat when carried in hand */}
+                {/* Hand: Handgelenk, geformte Handfläche, verjüngte
+                    Finger mit Krümmungs-Gruppe, Daumen innen */}
                 <group
-                  ref={heldPaperBoatRef}
-                  position={[0.02, -0.028, 0.072]}
-                  rotation={[0.78, 0.15, 0.08]}
-                  scale={0.58}
-                  visible={false}
+                  ref={side < 0 ? leftHandRef : rightHandRef}
+                  position={[0, -0.152, 0.004]}
                 >
+                  <mesh position={[0, 0.012, 0]} material={materials.skin} castShadow>
+                    <cylinderGeometry args={[0.021, 0.024, 0.032, 16]} />
+                  </mesh>
+                  <mesh position={[0, -0.026, 0.002]} geometry={geometries.palm} material={materials.skin} castShadow />
+                  <group
+                    ref={side < 0 ? leftFingersRef : rightFingersRef}
+                    position={[0, -0.052, 0.006]}
+                  >
+                    {FINGER_SPECS.map((finger, fi) => (
+                      <mesh
+                        key={`finger-${fi}`}
+                        position={[side < 0 ? -finger.x : finger.x, 0, 0.002]}
+                        rotation={[0, 0, side < 0 ? -finger.spread : finger.spread]}
+                        geometry={geometries.fingers[fi]}
+                        material={materials.skin}
+                        castShadow
+                      />
+                    ))}
+                  </group>
                   <mesh
-                    geometry={geometries.paperBoat}
-                    material={materials.heldPaperBoat}
+                    position={[side * -0.026, -0.032, 0.014]}
+                    rotation={[0.35, 0, side * 0.62]}
+                    geometry={geometries.thumb}
+                    material={materials.skin}
                     castShadow
                   />
-                </group>
-              </group>
-            </group>
-          </group>
-
-          {/* Right Arm */}
-          <group ref={rightArmRef} position={[0.178, 0.265, 0]}>
-            <mesh material={materials.knit} castShadow>
-              <sphereGeometry args={[0.05, 10, 10]} />
-            </mesh>
-            <mesh position={[0, -0.075, 0]} material={materials.knit} castShadow receiveShadow>
-              <capsuleGeometry args={[0.04, 0.105, 10, 16]} />
-            </mesh>
-            <group ref={rightElbowRef} position={[0, -0.145, 0]}>
-              <mesh material={materials.knit} castShadow>
-                <sphereGeometry args={[0.036, 10, 8]} />
-              </mesh>
-              <mesh position={[0, -0.065, 0]} material={materials.knit} castShadow receiveShadow>
-                <capsuleGeometry args={[0.034, 0.085, 10, 16]} />
-              </mesh>
-              <mesh position={[0, -0.115, 0]} material={materials.blouse}>
-                <cylinderGeometry args={[0.038, 0.041, 0.028, 12]} />
-              </mesh>
-              <group position={[0, -0.148, 0.005]}>
-                <mesh scale={[0.8, 1.0, 0.56]} material={materials.skin} castShadow>
-                  <sphereGeometry args={[0.036, 12, 10]} />
-                </mesh>
-                {[-0.018, -0.006, 0.006, 0.018].map((fx, fi) => (
-                  <mesh key={fi} position={[fx, -0.038, 0.006]} rotation={[0.18, 0, fx * 1.6]} material={materials.skin} castShadow>
-                    <capsuleGeometry args={[0.0062, 0.02 - Math.abs(fi - 1.5) * 0.003, 4, 8]} />
-                  </mesh>
-                ))}
-                <mesh position={[-0.02, -0.008, 0.015]} rotation={[0.3, 0, 0.45]} material={materials.skin}>
-                  <capsuleGeometry args={[0.009, 0.018, 4, 6]} />
-                </mesh>
-
-                {/* Cozy Vintage Watering Can */}
-                <group
-                  ref={wateringCanRef}
-                  position={[0.015, -0.06, 0.08]}
-                  rotation={[0.3, 0.2, 0]}
-                  visible={activeTool === 'water'}
-                >
-                  {/* Can Body */}
-                  <mesh material={materials.wateringCan} castShadow>
-                    <cylinderGeometry args={[0.042, 0.048, 0.082, 14]} />
-                  </mesh>
-                  {/* Spout */}
-                  <mesh
-                    position={[0, 0.02, 0.055]}
-                    rotation={[-0.65, 0, 0]}
-                    material={materials.wateringCan}
-                    castShadow
-                  >
-                    <cylinderGeometry args={[0.009, 0.015, 0.085, 10]} />
-                  </mesh>
-                  {/* Brass Rosette Rose / Nozzle */}
-                  <mesh
-                    position={[0, 0.052, 0.088]}
-                    rotation={[-0.65, 0, 0]}
-                    material={materials.brassNozzle}
-                  >
-                    <cylinderGeometry args={[0.018, 0.012, 0.015, 12]} />
-                  </mesh>
-                  {/* Arched Top Handle */}
-                  <mesh
-                    position={[0, 0.055, -0.01]}
-                    rotation={[0, 0, Math.PI / 2]}
-                    material={materials.wateringCan}
-                  >
-                    <torusGeometry args={[0.038, 0.006, 6, 14, Math.PI]} />
-                  </mesh>
-                  {/* Sparkling Water stream when pouring */}
-                  {characterMotionState.interactionTimer > 0 && (
-                    <group position={[0, 0.062, 0.096]}>
-                      <mesh rotation={[0.42, 0, 0]} material={materials.waterStream}>
-                        <cylinderGeometry args={[0.004, 0.014, 0.22, 6]} />
-                      </mesh>
+                  {side < 0 ? (
+                    <group
+                      ref={heldPaperBoatRef}
+                      position={[0.02, -0.055, 0.07]}
+                      rotation={[0.78, 0.15, 0.08]}
+                      scale={0.58}
+                      visible={false}
+                    >
+                      <mesh geometry={geometries.paperBoat} material={materials.heldPaperBoat} castShadow />
                     </group>
+                  ) : (
+                    <>
+                      <group
+                        ref={wateringCanRef}
+                        position={[0.015, -0.085, 0.08]}
+                        rotation={[0.3, 0.2, 0]}
+                        visible={activeTool === 'water'}
+                      >
+                        <mesh material={materials.wateringCan} castShadow>
+                          <cylinderGeometry args={[0.042, 0.048, 0.082, 20]} />
+                        </mesh>
+                        <mesh position={[0, 0.038, 0]} rotation={[Math.PI / 2, 0, 0]} material={materials.brassNozzle}>
+                          <torusGeometry args={[0.043, 0.004, 8, 24]} />
+                        </mesh>
+                        <mesh position={[0, 0.02, 0.055]} rotation={[-0.65, 0, 0]} material={materials.wateringCan} castShadow>
+                          <cylinderGeometry args={[0.009, 0.015, 0.085, 12]} />
+                        </mesh>
+                        <mesh position={[0, 0.052, 0.088]} rotation={[-0.65, 0, 0]} material={materials.brassNozzle}>
+                          <cylinderGeometry args={[0.018, 0.012, 0.015, 16]} />
+                        </mesh>
+                        <mesh position={[0, 0.055, -0.01]} rotation={[0, 0, Math.PI / 2]} material={materials.wateringCan}>
+                          <torusGeometry args={[0.038, 0.006, 8, 20, Math.PI]} />
+                        </mesh>
+                        {/* Wasserstrahl: Sichtbarkeit per Ref im Frame
+                            (früher Render-Bedingung auf mutiertem State,
+                            die nie reaktiv aktualisierte). */}
+                        <group ref={waterStreamRef} position={[0, 0.062, 0.096]} visible={false}>
+                          <mesh rotation={[0.42, 0, 0]} material={materials.waterStream}>
+                            <cylinderGeometry args={[0.004, 0.014, 0.22, 8]} />
+                          </mesh>
+                        </group>
+                      </group>
+                      <group
+                        ref={consumeRollRef}
+                        position={[-0.01, -0.05, 0.04]}
+                        rotation={[0.5, 0, -0.2]}
+                        visible={false}
+                      >
+                        <mesh material={materials.herbRoll} castShadow>
+                          <cylinderGeometry args={[0.0055, 0.0075, 0.068, 10]} />
+                        </mesh>
+                        <mesh position={[0, 0.036, 0]} material={materials.herbEmber}>
+                          <sphereGeometry args={[0.0065, 10, 8]} />
+                        </mesh>
+                      </group>
+                      <group
+                        ref={consumeCookieRef}
+                        position={[-0.008, -0.048, 0.034]}
+                        rotation={[0.35, 0.2, 0]}
+                        visible={false}
+                      >
+                        <mesh material={materials.herbCookie}>
+                          <cylinderGeometry args={[0.026, 0.026, 0.012, 18]} />
+                        </mesh>
+                        <mesh position={[0.008, 0.006, 0.006]} material={materials.hairDark}>
+                          <sphereGeometry args={[0.005, 8, 8]} />
+                        </mesh>
+                        <mesh position={[-0.009, 0.006, -0.005]} material={materials.hairDark}>
+                          <sphereGeometry args={[0.0045, 8, 8]} />
+                        </mesh>
+                      </group>
+                    </>
                   )}
                 </group>
-
-                {/* Hand-held Herbal Roll / Pipe during consume animation */}
-                <group
-                  ref={consumeRollRef}
-                  position={[-0.01, -0.025, 0.038]}
-                  rotation={[0.5, 0, -0.2]}
-                  visible={false}
-                >
-                  <mesh material={materials.herbRoll} castShadow>
-                    <cylinderGeometry args={[0.0055, 0.0075, 0.068, 8]} />
-                  </mesh>
-                  <mesh position={[0, 0.036, 0]} material={materials.herbEmber}>
-                    <sphereGeometry args={[0.0065, 8, 8]} />
-                  </mesh>
-                </group>
-
-                {/* Hand-held Warm Baked Cookie during consume animation */}
-                <group
-                  ref={consumeCookieRef}
-                  position={[-0.008, -0.022, 0.032]}
-                  rotation={[0.35, 0.2, 0]}
-                  visible={false}
-                >
-                  <mesh material={materials.herbCookie}>
-                    <cylinderGeometry args={[0.026, 0.026, 0.012, 12]} />
-                  </mesh>
-                  <mesh position={[0.008, 0.006, 0.006]} material={materials.hairDark}>
-                    <sphereGeometry args={[0.005, 6, 6]} />
-                  </mesh>
-                  <mesh position={[-0.009, 0.006, -0.005]} material={materials.hairDark}>
-                    <sphereGeometry args={[0.0045, 6, 6]} />
-                  </mesh>
-                </group>
               </group>
             </group>
-          </group>
+          ))}
 
-          {/* Head, Expressive Face, Layered Hair & Woven Garden Sunhat */}
-          <group ref={headGroupRef} position={[0, 0.39, 0]}>
-            {/* Slender Neck */}
-            <mesh position={[0, -0.005, 0]} material={materials.skin}>
-              <cylinderGeometry args={[0.048, 0.058, 0.095, 14]} />
+          {/* Kopf (leicht verkleinert: weniger puppenhaft, Hutkrempe
+              bleibt innerhalb des Kollisionsradius) */}
+          <group ref={headGroupRef} position={[0, HEAD_GROUP_Y, 0]} scale={HEAD_SCALE}>
+            {/* Hals mit Übergang zu Kiefer/Schultern */}
+            <mesh position={[0, -0.012, 0.002]} material={materials.skin} castShadow>
+              <cylinderGeometry args={[0.042, 0.056, 0.1, 20]} />
             </mesh>
-
-            {/* Sculpted Head & Gentle Jaw/Chin Taper */}
             <mesh position={[0, 0.128, 0]} geometry={geometries.head} material={materials.skin} castShadow />
 
-            {/* Ears */}
-            {[-1, 1].map((side) => (
+            {/* Ohren mit Innenmuschel */}
+            {([-1, 1] as const).map((side) => (
+              <group key={`ear-${side}`} position={[side * 0.132, 0.12, -0.004]}>
+                <mesh scale={[0.42, 0.82, 0.62]} material={materials.skin} castShadow>
+                  <sphereGeometry args={[0.033, 16, 12]} />
+                </mesh>
+                <mesh position={[side * 0.01, 0.002, 0.002]} scale={[0.3, 0.55, 0.42]} material={materials.skinShadow}>
+                  <sphereGeometry args={[0.026, 12, 10]} />
+                </mesh>
+              </group>
+            ))}
+
+            {/* Nase: Rücken, Spitze, Flügel statt Kugelblob */}
+            <mesh position={[0, 0.128, 0.128]} rotation={[0.42, 0, 0]} scale={[0.62, 1, 0.8]} material={materials.skin}>
+              <capsuleGeometry args={[0.011, 0.026, 6, 12]} />
+            </mesh>
+            <mesh position={[0, 0.104, 0.14]} scale={[0.95, 0.8, 0.85]} material={materials.skin}>
+              <sphereGeometry args={[0.0145, 16, 12]} />
+            </mesh>
+            {([-1, 1] as const).map((side) => (
               <mesh
-                key={`ear-${side}`}
-                position={[side * 0.132, 0.122, -0.006]}
-                scale={[0.45, 0.85, 0.65]}
-                material={materials.skin}
+                key={`nostril-${side}`}
+                position={[side * 0.011, 0.096, 0.132]}
+                scale={[0.8, 0.55, 0.7]}
+                material={materials.skinShadow}
               >
-                <sphereGeometry args={[0.034, 10, 8]} />
+                <sphereGeometry args={[0.0075, 10, 8]} />
               </mesh>
             ))}
 
-            {/* Soft Nose */}
-            <mesh position={[0, 0.114, 0.137]} scale={[0.85, 1.1, 0.9]} material={materials.skin}>
-              <sphereGeometry args={[0.016, 10, 8]} />
-            </mesh>
-
-            {/* Gentle Rosy Cheek Blushes */}
-            {[-1, 1].map((side) => (
+            {/* Wangenröte, flach auf der Haut */}
+            {([-1, 1] as const).map((side) => (
               <mesh
                 key={`cheek-${side}`}
-                position={[side * 0.072, 0.096, 0.112]}
-                rotation={[0, side * 0.42, 0]}
-                scale={[1.25, 0.75, 0.4]}
+                position={[side * 0.068, 0.094, 0.108]}
+                rotation={[0, side * 0.45, 0]}
+                scale={[1.3, 0.72, 0.32]}
                 material={materials.cheekBlush}
               >
-                <sphereGeometry args={[0.022, 10, 8]} />
+                <sphereGeometry args={[0.022, 16, 12]} />
               </mesh>
             ))}
 
-            {/* Warm Subtle Smile */}
-            <mesh position={[0, 0.072, 0.128]} rotation={[0.15, 0, Math.PI * 1.11]}>
-              <torusGeometry args={[0.018, 0.004, 6, 14, Math.PI * 0.78]} />
-              <meshStandardMaterial color="#b96d62" roughness={0.65} />
+            {/* Lippen: Ober-/Unterlippe + Mundlinie */}
+            <mesh position={[0, 0.076, 0.124]} scale={[1.5, 0.42, 0.55]} material={materials.lip}>
+              <sphereGeometry args={[0.013, 16, 12]} />
+            </mesh>
+            <mesh position={[0, 0.066, 0.122]} scale={[1.25, 0.5, 0.6]} material={materials.lip}>
+              <sphereGeometry args={[0.012, 16, 12]} />
+            </mesh>
+            <mesh position={[0, 0.0715, 0.13]} rotation={[0.12, 0, Math.PI * 1.08]} material={materials.lipLine}>
+              <torusGeometry args={[0.0165, 0.0018, 6, 20, Math.PI * 0.84]} />
             </mesh>
 
-            {/* Expressive Multi-Part Eyes (Sclera, Forest-Hazel Iris, Pupil, Catchlight & Blink Lid) */}
-            <group ref={leftEyeRef} position={[-0.05, 0.132, 0.118]} rotation={[0, -0.14, 0]}>
-              <mesh scale={[1.15, 0.95, 0.55]}>
-                <sphereGeometry args={[0.021, 12, 10]} />
-                <meshStandardMaterial color="#f2ead9" roughness={0.25} />
-              </mesh>
-              <mesh position={[0, 0, 0.008]} scale={[1, 1, 0.5]}>
-                <sphereGeometry args={[0.014, 18, 14]} />
-                <meshPhysicalMaterial color="#557554" roughness={0.18} clearcoat={0.8} />
-              </mesh>
-              <mesh position={[0, 0, 0.0135]}>
-                <torusGeometry args={[0.0132, 0.0018, 6, 22]} />
-                <meshStandardMaterial color="#2e4429" roughness={0.35} />
-              </mesh>
-              <mesh position={[0, 0.016, 0.01]} rotation={[0.4, 0, 0]} scale={[1.15, 0.28, 0.5]}>
-                <sphereGeometry args={[0.019, 14, 8]} />
-                <meshStandardMaterial color="#4c3023" roughness={0.75} />
-              </mesh>
-              <mesh position={[0, 0, 0.0115]} scale={[1, 1, 0.45]}>
-                <sphereGeometry args={[0.0085, 10, 8]} />
-                <meshStandardMaterial color="#231c19" roughness={0.18} />
-              </mesh>
-              <mesh position={[0.0048, 0.0055, 0.014]}>
-                <sphereGeometry args={[0.0032, 6, 6]} />
-                <meshBasicMaterial color="#fff4e0" />
-              </mesh>
-            </group>
-            <mesh
-              ref={leftEyelidRef}
-              position={[-0.05, 0.133, 0.122]}
-              rotation={[0, -0.14, 0]}
-              scale={[1.18, 1.0, 0.72]}
-              material={materials.skin}
-              visible={false}
-            >
-              <sphereGeometry args={[0.022, 12, 10]} />
-            </mesh>
-
-            <group ref={rightEyeRef} position={[0.05, 0.132, 0.118]} rotation={[0, 0.14, 0]}>
-              <mesh scale={[1.15, 0.95, 0.55]}>
-                <sphereGeometry args={[0.021, 12, 10]} />
-                <meshStandardMaterial color="#f2ead9" roughness={0.25} />
-              </mesh>
-              <mesh position={[0, 0, 0.008]} scale={[1, 1, 0.5]}>
-                <sphereGeometry args={[0.014, 18, 14]} />
-                <meshPhysicalMaterial color="#557554" roughness={0.18} clearcoat={0.8} />
-              </mesh>
-              <mesh position={[0, 0, 0.0135]}>
-                <torusGeometry args={[0.0132, 0.0018, 6, 22]} />
-                <meshStandardMaterial color="#2e4429" roughness={0.35} />
-              </mesh>
-              <mesh position={[0, 0.016, 0.01]} rotation={[0.4, 0, 0]} scale={[1.15, 0.28, 0.5]}>
-                <sphereGeometry args={[0.019, 14, 8]} />
-                <meshStandardMaterial color="#4c3023" roughness={0.75} />
-              </mesh>
-              <mesh position={[0, 0, 0.0115]} scale={[1, 1, 0.45]}>
-                <sphereGeometry args={[0.0085, 10, 8]} />
-                <meshStandardMaterial color="#231c19" roughness={0.18} />
-              </mesh>
-              <mesh position={[0.0048, 0.0055, 0.014]}>
-                <sphereGeometry args={[0.0032, 6, 6]} />
-                <meshBasicMaterial color="#fff4e0" />
-              </mesh>
-            </group>
-            <mesh
-              ref={rightEyelidRef}
-              position={[0.05, 0.133, 0.122]}
-              rotation={[0, 0.14, 0]}
-              scale={[1.18, 1.0, 0.72]}
-              material={materials.skin}
-              visible={false}
-            >
-              <sphereGeometry args={[0.022, 12, 10]} />
-            </mesh>
-
-            {/* Soft Arched Horizontal Eyebrows */}
-            <mesh position={[-0.052, 0.164, 0.124]} rotation={[0, -0.14, Math.PI / 2 - 0.14]} material={materials.hairDark}>
-              <capsuleGeometry args={[0.0045, 0.022, 4, 6]} />
-            </mesh>
-            <mesh position={[0.052, 0.164, 0.124]} rotation={[0, 0.14, Math.PI / 2 + 0.14]} material={materials.hairDark}>
-              <capsuleGeometry args={[0.0045, 0.022, 4, 6]} />
-            </mesh>
-
-            {/* Layered Chestnut Hairstyle: Crown, Swept Fringe, Side Framing Locks & Braided Bun */}
-            <mesh position={[0, 0.158, -0.022]} scale={[1.02, 1.02, 1.05]} material={materials.hair} castShadow>
-              <sphereGeometry args={[0.146, 30, 22]} />
-            </mesh>
-            {/* Side-swept bangs */}
-            <mesh position={[-0.06, 0.2, 0.085]} rotation={[0.35, -0.3, 0.55]} scale={[1.25, 0.72, 0.8]} material={materials.hair} castShadow>
-              <sphereGeometry args={[0.068, 12, 10]} />
-            </mesh>
-            <mesh position={[0.06, 0.2, 0.085]} rotation={[0.35, 0.3, -0.55]} scale={[1.25, 0.72, 0.8]} material={materials.hair} castShadow>
-              <sphereGeometry args={[0.068, 12, 10]} />
-            </mesh>
-            {/* Soft face-framing side curls */}
-            {[-1, 1].map((side) => (
-              <mesh
-                key={`lock-${side}`}
-                position={[side * 0.118, 0.095, 0.042]}
-                rotation={[0.15, 0, side * -0.14]}
-                material={materials.hair}
-                castShadow
-              >
-                <capsuleGeometry args={[0.032, 0.11, 6, 10]} />
-              </mesh>
+            {/* Augen: Sklera, Iris mit Ring, Pupille, Glanzlichter,
+                Wimpernkranz; Lider senken sich beim Blinzeln */}
+            {([-1, 1] as const).map((side) => (
+              <group key={`eye-${side}`}>
+                <group
+                  ref={side < 0 ? leftEyeRef : rightEyeRef}
+                  position={[side * 0.05, 0.132, 0.116]}
+                  rotation={[0, side * 0.13, 0]}
+                >
+                  <mesh scale={[1.12, 0.94, 0.52]} material={materials.sclera}>
+                    <sphereGeometry args={[0.021, 24, 18]} />
+                  </mesh>
+                  <mesh position={[0, 0, 0.0075]} scale={[1, 1, 0.5]} material={materials.iris}>
+                    <sphereGeometry args={[0.0135, 24, 18]} />
+                  </mesh>
+                  <mesh position={[0, 0, 0.0128]} material={materials.irisRing}>
+                    <torusGeometry args={[0.0126, 0.0017, 6, 28]} />
+                  </mesh>
+                  <mesh position={[0, 0, 0.011]} scale={[1, 1, 0.45]} material={materials.pupil}>
+                    <sphereGeometry args={[0.0078, 18, 14]} />
+                  </mesh>
+                  <mesh position={[0.0048, 0.0055, 0.0145]} material={materials.catchlight}>
+                    <sphereGeometry args={[0.0032, 10, 8]} />
+                  </mesh>
+                  <mesh position={[-0.0038, -0.0042, 0.014]} material={materials.catchlightSoft}>
+                    <sphereGeometry args={[0.0018, 8, 6]} />
+                  </mesh>
+                  {/* Oberer Wimpernkranz */}
+                  <mesh position={[0, 0.004, 0.009]} rotation={[0.25, 0, Math.PI * 0.08]} scale={[1.12, 0.92, 0.6]} material={materials.lash}>
+                    <torusGeometry args={[0.0195, 0.0026, 6, 26, Math.PI * 0.84]} />
+                  </mesh>
+                </group>
+                <mesh
+                  ref={side < 0 ? leftEyelidRef : rightEyelidRef}
+                  position={[side * 0.05, 0.15, 0.12]}
+                  rotation={[0, side * 0.13, 0]}
+                  scale={[1.16, 0.32, 0.7]}
+                  material={materials.skin}
+                  visible={false}
+                >
+                  <sphereGeometry args={[0.022, 20, 14]} />
+                </mesh>
+                {/* Braue als gebogene, verjüngte Tube */}
+                <mesh
+                  position={[side * 0.052, 0.166, 0.12]}
+                  rotation={[0, side * 0.13, 0]}
+                  geometry={side < 0 ? geometries.browL : geometries.browR}
+                  material={materials.hairDark}
+                />
+              </group>
             ))}
 
+            {/* Haar: Kappe mit Haarlinie, Pony-Schwung, Seitensträhnen,
+                Dutt mit Flechtringen und Schleife */}
+            <mesh position={[0, 0.158, -0.022]} geometry={geometries.hairCap} material={materials.hair} castShadow />
+            <mesh position={[-0.028, 0.212, 0.082]} rotation={[0.5, -0.25, 0.72]} scale={[1.5, 0.55, 0.72]} material={materials.hair} castShadow>
+              <sphereGeometry args={[0.062, 22, 16]} />
+            </mesh>
+            <mesh position={[0.062, 0.198, 0.07]} rotation={[0.45, 0.35, -0.5]} scale={[1.15, 0.5, 0.66]} material={materials.hair} castShadow>
+              <sphereGeometry args={[0.054, 20, 14]} />
+            </mesh>
             <mesh geometry={geometries.hairStrandL} material={materials.hair} castShadow />
             <mesh geometry={geometries.hairStrandR} material={materials.hair} castShadow />
-            {/* Back Hair Bun with Sage Hair Ribbon */}
-            <group ref={hairBunRef} position={[0, 0.095, -0.15]}>
-              <mesh material={materials.hairDark} castShadow>
-                <sphereGeometry args={[0.072, 14, 12]} />
+            <group ref={hairBunRef} position={[0, 0.1, -0.148]}>
+              <mesh scale={[1, 0.92, 1]} material={materials.hairDark} castShadow>
+                <sphereGeometry args={[0.07, 24, 18]} />
               </mesh>
-              <mesh position={[0, 0.01, -0.02]} rotation={[0.2, 0, 0]} material={materials.hair} castShadow>
-                <torusGeometry args={[0.056, 0.022, 8, 16]} />
+              <mesh position={[0, 0.012, -0.018]} rotation={[0.35, 0.4, 0]} material={materials.hair} castShadow>
+                <torusGeometry args={[0.054, 0.02, 10, 24]} />
               </mesh>
-              {/* Ribbon tie & trailing tails */}
-              <mesh position={[0, 0.042, 0.02]} material={materials.sageRibbon}>
-                <sphereGeometry args={[0.018, 8, 8]} />
+              <mesh position={[0, -0.014, -0.026]} rotation={[-0.3, -0.5, 0.3]} material={materials.hair} castShadow>
+                <torusGeometry args={[0.05, 0.017, 10, 24]} />
               </mesh>
-              <mesh position={[-0.02, -0.03, -0.02]} rotation={[0.25, 0, -0.18]} material={materials.sageRibbon}>
-                <boxGeometry args={[0.016, 0.09, 0.008]} />
-              </mesh>
-              <mesh position={[0.02, -0.03, -0.02]} rotation={[0.25, 0, 0.18]} material={materials.sageRibbon}>
-                <boxGeometry args={[0.016, 0.09, 0.008]} />
-              </mesh>
+              <group ref={ribbonRef} position={[0, 0.045, 0.012]}>
+                <mesh material={materials.sageRibbon} castShadow>
+                  <sphereGeometry args={[0.017, 14, 10]} />
+                </mesh>
+                {([-1, 1] as const).map((side) => (
+                  <mesh
+                    key={`ribbon-loop-${side}`}
+                    position={[side * 0.026, 0.008, 0]}
+                    rotation={[0, side * 0.35, side * 0.5]}
+                    scale={[1.25, 0.62, 0.42]}
+                    material={materials.sageRibbon}
+                    castShadow
+                  >
+                    <sphereGeometry args={[0.02, 16, 12]} />
+                  </mesh>
+                ))}
+                {([-1, 1] as const).map((side) => (
+                  <mesh
+                    key={`ribbon-tail-${side}`}
+                    position={[side * 0.018, -0.055, -0.012]}
+                    rotation={[0.22, 0, side * 0.16]}
+                    geometry={geometries.ribbonTail}
+                    material={materials.sageRibbon}
+                    castShadow
+                  />
+                ))}
+              </group>
             </group>
 
-            {/* Woven Wavy Straw Garden Hat with Ribbon & Daisy Accent (hidden when sleeping) */}
+            {/* Strohhut: gewellte Krempe, gewölbte Krone, Band+Schleife,
+                Gänseblümchen (im Schlaf ausgeblendet) */}
             <group ref={hatGroupRef} position={[0, 0.22, -0.01]} rotation={[-0.1, 0, 0]}>
               <mesh geometry={geometries.hatBrim} material={materials.straw} castShadow receiveShadow />
-              <mesh position={[0, 0.058, 0]} material={materials.straw} castShadow>
-                <cylinderGeometry args={[0.132, 0.156, 0.105, 22]} />
+              <mesh position={[0, 0.004, 0]} geometry={geometries.hatCrown} material={materials.straw} castShadow />
+              <mesh position={[0, 0.026, 0]} material={materials.sageRibbon} castShadow>
+                <cylinderGeometry args={[0.156, 0.16, 0.032, 36]} />
               </mesh>
-              <mesh position={[0, 0.108, 0]} scale={[1, 0.28, 1]} material={materials.straw} castShadow>
-                <sphereGeometry args={[0.132, 18, 10]} />
-              </mesh>
-              <mesh position={[0, 0.026, 0]} material={materials.sageRibbon}>
-                <cylinderGeometry args={[0.157, 0.16, 0.03, 22]} />
-              </mesh>
-              {/* Tiny Meadow Daisy tucked into the hat ribbon */}
-              <group position={[-0.155, 0.042, 0.045]} rotation={[0.2, -0.8, 0.25]}>
-                {[0, 1, 2, 3, 4, 5].map((i) => {
-                  const ang = (i / 6) * Math.PI * 2;
+              <group position={[-0.15, 0.04, 0.055]} rotation={[0.2, -0.85, 0.25]}>
+                {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
+                  const ang = (i / 8) * Math.PI * 2;
                   return (
                     <mesh
                       key={`hat-petal-${i}`}
-                      position={[Math.cos(ang) * 0.017, Math.sin(ang) * 0.017, 0]}
-                      scale={[1, 0.65, 0.5]}
+                      position={[Math.cos(ang) * 0.016, Math.sin(ang) * 0.016, 0]}
+                      rotation={[0, 0, ang]}
+                      scale={[1.35, 0.62, 0.42]}
+                      material={materials.petal}
                     >
-                      <sphereGeometry args={[0.011, 6, 6]} />
-                      <meshStandardMaterial color="#fff9eb" roughness={0.6} />
+                      <sphereGeometry args={[0.0105, 12, 8]} />
                     </mesh>
                   );
                 })}
-                <mesh position={[0, 0, 0.004]}>
-                  <sphereGeometry args={[0.009, 8, 8]} />
-                  <meshStandardMaterial color="#ebc053" roughness={0.5} />
+                <mesh position={[0, 0, 0.004]} scale={[1, 1, 0.6]} material={materials.petalCenter}>
+                  <sphereGeometry args={[0.0085, 14, 10]} />
                 </mesh>
               </group>
             </group>
-            {/* Rising aromatic wisps / sparkles when enjoying herbal items */}
+
+            {/* Aroma-Wölkchen beim Genießen */}
             <mesh ref={smokeWisp1Ref} position={[0, 0.09, 0.15]} material={materials.herbWisp} visible={false}>
-              <sphereGeometry args={[0.018, 8, 8]} />
+              <sphereGeometry args={[0.018, 12, 10]} />
             </mesh>
             <mesh ref={smokeWisp2Ref} position={[0.02, 0.14, 0.17]} material={materials.herbWisp} visible={false}>
-              <sphereGeometry args={[0.024, 8, 8]} />
+              <sphereGeometry args={[0.024, 12, 10]} />
             </mesh>
             <mesh ref={smokeWisp3Ref} position={[-0.02, 0.2, 0.18]} material={materials.herbWisp} visible={false}>
-              <sphereGeometry args={[0.03, 8, 8]} />
+              <sphereGeometry args={[0.03, 12, 10]} />
             </mesh>
           </group>
         </group>
       </group>
 
-      {/* Subtle orbiting light motes during relaxed herbal effect */}
+      {/* Lichtpartikel während der Kräuterwirkung */}
       <group ref={herbAuraRef} position={[0, 0.92, 0]} visible={false}>
         {[0, 1, 2, 3, 4, 5].map((idx) => {
           const ang = (idx / 6) * Math.PI * 2;
@@ -1989,7 +2225,7 @@ export function GardenCharacter3D() {
               ]}
               material={materials.herbAuraMote}
             >
-              <sphereGeometry args={[0.014, 6, 6]} />
+              <sphereGeometry args={[0.014, 10, 8]} />
             </mesh>
           );
         })}

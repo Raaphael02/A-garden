@@ -8,10 +8,8 @@ import {
 } from './areaConnections';
 import { evaluateAreaUnlock, getGardenArea } from './areasCatalog';
 import { getAreaHeight } from './terrainMath';
-import {
-  createOrganicPebbleGeometry,
-  createOrganicShrubGeometry,
-} from './organicGeometries';
+import { createOrganicShrubGeometry } from './organicGeometries';
+import { createFlatSlabGeometry, rockKindForArea } from './rockGeometries';
 import { getProceduralTextureSet } from './proceduralTextures';
 
 const PORTAL_STONE_N = new THREE.Vector2(0.7, 0.7);
@@ -32,7 +30,15 @@ function PortalArchMesh({
 
   const y = getAreaHeight(portal.fromArea, portal.position[0], portal.position[1]);
   const vineGeo = useMemo(() => createOrganicShrubGeometry(5), []);
-  const thresholdGeo = useMemo(() => createOrganicPebbleGeometry(3, 0.72), []);
+  const thresholdGeos = useMemo(
+    () =>
+      [3.4, 9.1].map((seed) =>
+        createFlatSlabGeometry(seed, 0.78, 0.62, 0.11, {
+          kind: rockKindForArea(portal.fromArea),
+        }),
+      ),
+    [portal.fromArea],
+  );
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
@@ -40,10 +46,10 @@ function PortalArchMesh({
   useEffect(() => {
     return () => {
       vineGeo.dispose();
-      thresholdGeo.dispose();
+      thresholdGeos.forEach((geo) => geo.dispose());
       document.body.style.cursor = 'auto';
     };
-  }, [vineGeo, thresholdGeo]);
+  }, [vineGeo, thresholdGeos]);
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
@@ -115,13 +121,14 @@ function PortalArchMesh({
     >
       {/* Organic Stepping Stone Threshold */}
       <mesh
-        geometry={thresholdGeo}
+        geometry={thresholdGeos[0]}
         position={[0, 0.015, 0.32]}
-        scale={[1.05, 0.14, 0.88]}
+        scale={[1.05, 1, 0.88]}
         receiveShadow
       >
         <meshStandardMaterial
-          color="#a6a190"
+          vertexColors
+          color="#b8b09c"
           map={stoneTex.map}
           normalMap={stoneTex.normalMap}
           normalScale={PORTAL_STONE_N}
@@ -129,14 +136,15 @@ function PortalArchMesh({
         />
       </mesh>
       <mesh
-        geometry={thresholdGeo}
+        geometry={thresholdGeos[1]}
         position={[0, 0.015, -0.28]}
         rotation={[0, 0.8, 0]}
-        scale={[0.92, 0.14, 0.78]}
+        scale={[0.92, 0.9, 0.78]}
         receiveShadow
       >
         <meshStandardMaterial
-          color="#9c9786"
+          vertexColors
+          color="#aca48e"
           map={stoneTex.map}
           normalMap={stoneTex.normalMap}
           normalScale={PORTAL_STONE_N}

@@ -58,6 +58,7 @@ import {
 import { getFireflyActivity } from '../wildlifeActivity';
 import { MEMORY_FOREST_TREES } from '../sceneryTreeLayout';
 import { ExpandedAreasDecorations } from './ExpandedAreasDecorations';
+import { TeacupModel, TeapotModel } from '../props/ObjectAuditModels';
 import { StarGardenAtmosphere } from './StarGardenAtmosphere';
 import { ZoneStreamingSection } from './ZoneStreamingSection';
 import {
@@ -82,6 +83,7 @@ import {
   createTaperedBranchGeometry,
   getSoftGlowHaloTexture,
 } from '../organicGeometries';
+import { RockInstances } from '../props/RockInstances';
 import {
   ForgedLanternProp,
   PergolaFrameProp,
@@ -166,16 +168,44 @@ function MemoryForestScenery() {
 
   const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 2), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
 
   const fernGeo = useMemo(() => createOrganicFernGeometry(), []);
   const treeTrunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(11), []);
   const treeCrownGeoA = useMemo(() => createSculptedTreeCrownGeometry(3, 1.05), []);
   const treeCrownGeoB = useMemo(() => createSculptedTreeCrownGeometry(9, 1.0), []);
-  const boulderGeo = useMemo(() => createOrganicBoulderGeometry(4, 0.56), []);
-  const mossCapGeo = useMemo(() => createOrganicPebbleGeometry(7, 0.34), []);
-  const stepStoneGeo = useMemo(() => createOrganicPebbleGeometry(2, 0.45), []);
+  // Paket B: je Fels/Trittstein ein eigenes Sandstein-Modell.
+  const boulderGeos = useMemo(
+    () =>
+      [4, 9.5, 15.2, 21.8, 28.4].map((seed, idx) =>
+        createOrganicBoulderGeometry(seed, 0.56, 3, {
+          kind: 'sandstone',
+          archetype: (['slab', 'blocky', 'dome', 'shard', 'slab'] as const)[idx],
+        }),
+      ),
+    [],
+  );
+  const mossCapGeos = useMemo(
+    () =>
+      [7, 13.6, 19.1].map((seed) =>
+        createOrganicPebbleGeometry(seed, 0.34, 2, {
+          kind: 'sandstone',
+          mossAmount: 1,
+        }),
+      ),
+    [],
+  );
+  const stepStoneGeos = useMemo(
+    () =>
+      [2, 6.4, 10.9, 15.5, 20.2].map((seed) =>
+        createOrganicPebbleGeometry(seed, 0.45, 2, { kind: 'sandstone' }),
+      ),
+    [],
+  );
+  const sandstoneTex = useMemo(
+    () => getProceduralTextureSet('sandstone', 1, 1),
+    [],
+  );
 
   const fernMat = useMemo(
     () =>
@@ -229,9 +259,9 @@ function MemoryForestScenery() {
       treeTrunkGeo.dispose();
       treeCrownGeoA.dispose();
       treeCrownGeoB.dispose();
-      boulderGeo.dispose();
-      mossCapGeo.dispose();
-      stepStoneGeo.dispose();
+      boulderGeos.forEach((geo) => geo.dispose());
+      mossCapGeos.forEach((geo) => geo.dispose());
+      stepStoneGeos.forEach((geo) => geo.dispose());
     };
   }, [
     fernGeo,
@@ -239,9 +269,9 @@ function MemoryForestScenery() {
     treeTrunkGeo,
     treeCrownGeoA,
     treeCrownGeoB,
-    boulderGeo,
-    mossCapGeo,
-    stepStoneGeo,
+    boulderGeos,
+    mossCapGeos,
+    stepStoneGeos,
   ]);
 
   return (
@@ -311,21 +341,22 @@ function MemoryForestScenery() {
           rotation={[0, idx * 1.1, 0]}
           scale={b.scale}
         >
-          <mesh position={[0, 0.24, 0]} geometry={boulderGeo} castShadow receiveShadow>
+          <mesh position={[0, 0.24, 0]} geometry={boulderGeos[idx % boulderGeos.length]} castShadow receiveShadow>
             <meshStandardMaterial
-              color="#949a8e"
-              map={stoneTex.map}
-              normalMap={stoneTex.normalMap}
+              vertexColors
+              color="#a89a86"
+              map={sandstoneTex.map}
+              normalMap={sandstoneTex.normalMap}
               normalScale={SHARED_STONE_N}
-              roughnessMap={stoneTex.roughnessMap}
-              aoMap={stoneTex.aoMap}
+              roughnessMap={sandstoneTex.roughnessMap}
+              aoMap={sandstoneTex.aoMap}
               aoMapIntensity={0.45}
-              roughness={0.9}
+              roughness={0.92}
             />
           </mesh>
           <mesh
             position={[0.08, 0.42, 0.04]}
-            geometry={mossCapGeo}
+            geometry={mossCapGeos[idx % mossCapGeos.length]}
             scale={[1.1, 0.45, 0.95]}
             receiveShadow
           >
@@ -347,21 +378,22 @@ function MemoryForestScenery() {
       {steppingStones.map((stone, idx) => (
         <mesh
           key={`forest-step-${idx}`}
-          geometry={stepStoneGeo}
+          geometry={stepStoneGeos[idx % stepStoneGeos.length]}
           position={[stone.x, stone.y, stone.z]}
           rotation={[0, stone.rot, 0]}
           scale={[1.1, 0.25, 0.95]}
           receiveShadow
         >
           <meshStandardMaterial
-            color="#a8a49a"
-            map={stoneTex.map}
-            normalMap={stoneTex.normalMap}
+            vertexColors
+            color="#b3a58e"
+            map={sandstoneTex.map}
+            normalMap={sandstoneTex.normalMap}
             normalScale={SHARED_STONE_N}
-            roughnessMap={stoneTex.roughnessMap}
-            aoMap={stoneTex.aoMap}
+            roughnessMap={sandstoneTex.roughnessMap}
+            aoMap={sandstoneTex.aoMap}
             aoMapIntensity={0.45}
-            roughness={0.9}
+            roughness={0.92}
           />
         </mesh>
       ))}
@@ -586,7 +618,6 @@ function EveningFieldScenery() {
 }
 
 function StarGardenScenery() {
-  const pebbleMeshRef = useRef<THREE.InstancedMesh>(null);
   const waterMatRef = useRef<THREE.MeshPhysicalMaterial>(null);
   const basinWaterMeshRef = useRef<THREE.Mesh>(null);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
@@ -633,51 +664,36 @@ function StarGardenScenery() {
       }),
     [detailTier],
   );
-  const pebbleGeo = useMemo(() => createOrganicPebbleGeometry(5, 0.16), []);
-  const pebbleMat = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: '#99a8b2',
-        map: stoneTex.map,
-        normalMap: stoneTex.normalMap,
-        normalScale: SHARED_STONE_N,
-        roughnessMap: stoneTex.roughnessMap,
-        aoMap: stoneTex.aoMap,
-        aoMapIntensity: 0.45,
-        roughness: 0.76,
-        metalness: 0.08,
-      }),
-    [stoneTex],
-  );
-
-  useEffect(() => {
-    const mesh = pebbleMeshRef.current;
-    if (!mesh) return;
+  // Paket B: Schieferkiesel-Varianten um das Mondbecken.
+  const basinPebbles = useMemo(() => {
     const rand = seededRand(9031);
-    const dummy = new THREE.Object3D();
-    for (let i = 0; i < 24; i++) {
+    return Array.from({ length: 24 }, (_, i) => {
       const angle = (i / 24) * Math.PI * 2 + (rand() - 0.5) * 0.12;
       const radius = 2.28 + rand() * 0.32;
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
-      const y = getAreaHeight('star-garden', x, z) + 0.02;
       const sx = 0.75 + rand() * 0.65;
-      dummy.position.set(x, y, z);
-      dummy.rotation.set(rand() * 0.25, rand() * Math.PI, rand() * 0.25);
-      dummy.scale.set(sx, 0.65 + rand() * 0.3, sx * 0.9);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.computeBoundingSphere();
+      return {
+        x,
+        y: getAreaHeight('star-garden', x, z) + 0.02,
+        z,
+        rotX: rand() * 0.25,
+        rotY: rand() * Math.PI * 2,
+        rotZ: rand() * 0.25,
+        scaleX: sx,
+        scaleY: 0.65 + rand() * 0.3,
+        scaleZ: sx * 0.9,
+        color: ['#aebac2', '#98a8b4', '#bcc4c8', '#8fa0ae'][i % 4],
+      };
+    });
+  }, []);
 
+  useEffect(() => {
     return () => {
-      pebbleGeo.dispose();
-      pebbleMat.dispose();
       starCrystalGeo.dispose();
       disposeProceduralTextureSet(waterTex);
     };
-  }, [pebbleGeo, pebbleMat, starCrystalGeo, waterTex]);
+  }, [starCrystalGeo, waterTex]);
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
@@ -812,12 +828,15 @@ function StarGardenScenery() {
         </group>
       ))}
 
-      {/* Instanced Slate Rim Pebbles */}
-      <instancedMesh
-        ref={pebbleMeshRef}
-        args={[pebbleGeo, pebbleMat, 24]}
-        castShadow
-        receiveShadow
+      {/* Paket B: Schieferkiesel-Varianten statt eines Modells ×24 */}
+      <RockInstances
+        placements={basinPebbles}
+        kind="slate"
+        radius={0.16}
+        seedBase={5}
+        variantCount={4}
+        detail={2}
+        form="pebble"
       />
 
       {/* Dreamy Moon, Shooting Stars, Mist, Bioluminescent Flora, Moon Bench & Ambient Music */}
@@ -1103,7 +1122,10 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
             transparent
             opacity={isSoftwareGl ? 0.22 : 0.16}
             roughness={0.08}
-            metalness={0.05}
+            metalness={0}
+            clearcoat={0.6}
+            clearcoatRoughness={0.12}
+            envMapIntensity={1.2}
             depthWrite={false}
             side={THREE.DoubleSide}
           />
@@ -1142,7 +1164,10 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
           transparent
           opacity={isSoftwareGl ? 0.26 : 0.2}
           roughness={0.08}
-          metalness={0.05}
+          metalness={0}
+          clearcoat={0.6}
+          clearcoatRoughness={0.12}
+          envMapIntensity={1.2}
           depthWrite={false}
           side={THREE.DoubleSide}
         />
@@ -2369,14 +2394,13 @@ function TreehouseScenery() {
               roughness={0.86}
             />
           </mesh>
-          <mesh position={[0.06, 0.4, 0.04]} castShadow>
-            <sphereGeometry args={[0.11, 10, 8]} />
-            <meshPhysicalMaterial color="#f1ede3" roughness={0.28} clearcoat={0.55} />
-          </mesh>
-          <mesh position={[-0.14, 0.38, -0.06]}>
-            <cylinderGeometry args={[0.045, 0.04, 0.09, 8]} />
-            <meshStandardMaterial color="#fff1c7" emissive="#ffd17a" emissiveIntensity={1.2} />
-          </mesh>
+          {/* Teekanne mit Tülle/Henkel statt Kugel (Paket D) */}
+          <group position={[0.06, 0.32, 0.04]} rotation={[0, -0.8, 0]}>
+            <TeapotModel color="#f1ede3" scale={1.05} />
+          </group>
+          <group position={[-0.16, 0.32, -0.08]}>
+            <TeacupModel color="#f6efdd" />
+          </group>
         </group>
 
         <pointLight
@@ -2416,7 +2440,21 @@ function SecretGroveScenery() {
   );
   const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
 
-  const springStoneGeo = useMemo(() => createOrganicPebbleGeometry(8, 0.3), []);
+  const springStoneGeos = useMemo(
+    () =>
+      [8, 14.7, 21.3, 27.9].map((seed) =>
+        createOrganicPebbleGeometry(seed, 0.3, 2, {
+          kind: 'limestone',
+          mossAmount: 0.95,
+          wetBase: true,
+        }),
+      ),
+    [],
+  );
+  const limestoneTex = useMemo(
+    () => getProceduralTextureSet('limestone', 1, 1),
+    [],
+  );
   const shrineCrystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.24, 0.56), []);
   const groveTrunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(17), []);
   const groveCrownGeo = useMemo(() => createSculptedTreeCrownGeometry(19, 1.0), []);
@@ -2490,7 +2528,7 @@ function SecretGroveScenery() {
     return () => {
       fireflyGeo.dispose();
       fireflyMat.dispose();
-      springStoneGeo.dispose();
+      springStoneGeos.forEach((geo) => geo.dispose());
       shrineCrystalGeo.dispose();
       groveTrunkGeo.dispose();
       groveCrownGeo.dispose();
@@ -2499,7 +2537,7 @@ function SecretGroveScenery() {
   }, [
     fireflyGeo,
     fireflyMat,
-    springStoneGeo,
+    springStoneGeos,
     shrineCrystalGeo,
     groveTrunkGeo,
     groveCrownGeo,
@@ -2602,7 +2640,7 @@ function SecretGroveScenery() {
       {springStones.map((s, idx) => (
         <mesh
           key={`spring-stone-${idx}`}
-          geometry={springStoneGeo}
+          geometry={springStoneGeos[idx % springStoneGeos.length]}
           position={[s.x, s.y, s.z]}
           rotation={[0, s.rotY, 0]}
           scale={[s.scale * 1.1, s.scale * 0.62, s.scale * 0.92]}
@@ -2610,14 +2648,15 @@ function SecretGroveScenery() {
           receiveShadow
         >
           <meshStandardMaterial
-            color="#8e9f96"
-            map={stoneTex.map}
-            normalMap={stoneTex.normalMap}
+            vertexColors
+            color="#a9b4a4"
+            map={limestoneTex.map}
+            normalMap={limestoneTex.normalMap}
             normalScale={SHARED_STONE_N}
-            roughnessMap={stoneTex.roughnessMap}
-            aoMap={stoneTex.aoMap}
+            roughnessMap={limestoneTex.roughnessMap}
+            aoMap={limestoneTex.aoMap}
             aoMapIntensity={0.45}
-            roughness={0.86}
+            roughness={0.72}
           />
         </mesh>
       ))}

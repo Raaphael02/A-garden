@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { getProceduralTextureSet } from '../proceduralTextures';
-import { smoothVertexNormals } from '../organicGeometries';
+import {
+  createFlatSlabGeometry,
+  createPebbleVariantGeometries,
+} from '../rockGeometries';
 import { getFirstMeadowHeight, getFirstMeadowNormal } from '../terrainMath';
 
 function createPathRibbonGeometry(
@@ -66,74 +69,13 @@ function createPathRibbonGeometry(
   return geometry;
 }
 
-function createSteppingStoneGeometry(): THREE.BufferGeometry {
-  const shape = new THREE.Shape();
-  const points = 18;
-  const rx = 0.43;
-  const rz = 0.32;
-
-  for (let i = 0; i < points; i++) {
-    const angle = (i / points) * Math.PI * 2;
-    const wobble =
-      1 +
-      0.08 * Math.sin(angle * 3 + 0.5) +
-      0.045 * Math.cos(angle * 5 - 0.8) +
-      0.03 * Math.sin(angle * 2);
-    const x = Math.cos(angle) * rx * wobble;
-    const y = Math.sin(angle) * rz * wobble;
-    if (i === 0) shape.moveTo(x, y);
-    else shape.lineTo(x, y);
-  }
-  shape.closePath();
-
-  const geom = new THREE.ExtrudeGeometry(shape, {
-    depth: 0.044,
-    bevelEnabled: true,
-    bevelThickness: 0.024,
-    bevelSize: 0.034,
-    bevelSegments: 3,
-  });
-  geom.rotateX(-Math.PI / 2);
-
-  // Subtle weathered surface crown on top vertices
-  const pos = geom.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i);
-    if (y > 0.04) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      const relief = 0.008 * Math.sin(x * 9.5 + z * 7.2);
-      pos.setY(i, y + relief);
-    }
-  }
-
-  geom.computeVertexNormals();
-  geom.computeBoundingSphere();
-  return geom;
-}
-
-function createPathPebbleGeometry(): THREE.BufferGeometry {
-  const geom = new THREE.IcosahedronGeometry(0.055, 1);
-  const pos = geom.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const vx = pos.getX(i);
-    const vy = pos.getY(i);
-    const vz = pos.getZ(i);
-    const bump = 1 + 0.14 * Math.sin(vx * 24 + vz * 19);
-    pos.setXYZ(i, vx * 1.15 * bump, vy * 0.52 * bump, vz * 0.92 * bump);
-  }
-  smoothVertexNormals(geom);
-  geom.computeBoundingSphere();
-  return geom;
-}
-
 export function GardenPath() {
-  const stonesRef = useRef<THREE.InstancedMesh>(null);
-  const pebblesRef = useRef<THREE.InstancedMesh>(null);
+  const stonesRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const pebblesRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   // Kies mit sandigen Fugen statt Erd-Textur: Steinchen-Relief +
   // AO in den Fugen, Vertex-Farben geben den Gras-Übergang.
   const earthTex = useMemo(() => getProceduralTextureSet('gravel', 2, 2), []);
-  const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
+  const stoneTex = useMemo(() => getProceduralTextureSet('sandstone', 1, 1), []);
   const earthNormalScale = useMemo(() => new THREE.Vector2(0.55, 0.55), []);
   const stoneNormalScale = useMemo(() => new THREE.Vector2(0.58, 0.58), []);
 
@@ -198,8 +140,20 @@ export function GardenPath() {
     () => createPathRibbonGeometry(outerGladeCurve, 0.6, 32),
     [outerGladeCurve],
   );
-  const steppingStoneGeometry = useMemo(() => createSteppingStoneGeometry(), []);
-  const pebbleGeometry = useMemo(() => createPathPebbleGeometry(), []);
+  // Paket B: vier unterschiedliche Sandstein-Platten (Kontur/Riss/
+  // Moosrand je Seed) + vier Kies-Modelle statt je eines Extrude-/
+  // Icosaeder-Modells für den ganzen Weg.
+  const steppingStoneGeometries = useMemo(
+    () =>
+      [4.2, 9.7, 15.3, 21.9].map((seed) =>
+        createFlatSlabGeometry(seed, 0.43, 0.32, 0.09, { kind: 'sandstone' }),
+      ),
+    [],
+  );
+  const pebbleGeometries = useMemo(
+    () => createPebbleVariantGeometries(4, 7.4, 0.055, 1, { kind: 'granite' }),
+    [],
+  );
 
   const ribbonMaterial = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
@@ -369,16 +323,18 @@ export function GardenPath() {
   }, [mainCurve, pondBranchCurve, outerNorthCurve, outerGladeCurve]);
 
   useEffect(() => {
-    const mesh = stonesRef.current;
-    if (!mesh) return;
-
     const dummy = new THREE.Object3D();
     const normal = new THREE.Vector3();
     const up = new THREE.Vector3(0, 1, 0);
     const alignQuat = new THREE.Quaternion();
     const yawQuat = new THREE.Quaternion();
+    const bucketCounts = steppingStoneGeometries.map(() => 0);
 
     stonePlacements.forEach((stone, idx) => {
+      const variant = idx % steppingStoneGeometries.length;
+      const mesh = stonesRefs.current[variant];
+      if (!mesh) return;
+      const instanceIdx = bucketCounts[variant]++;
       const y = getFirstMeadowHeight(stone.x, stone.z) + 0.008;
       getFirstMeadowNormal(stone.x, stone.z, normal);
 
@@ -390,32 +346,42 @@ export function GardenPath() {
       dummy.scale.set(stone.sx, 1, stone.sz);
       dummy.updateMatrix();
 
-      mesh.setMatrixAt(idx, dummy.matrix);
-      mesh.setColorAt(idx, stone.color);
+      mesh.setMatrixAt(instanceIdx, dummy.matrix);
+      mesh.setColorAt(instanceIdx, stone.color);
     });
-
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-  }, [stonePlacements]);
+    stonesRefs.current.forEach((mesh, variant) => {
+      if (!mesh) return;
+      mesh.count = bucketCounts[variant];
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    });
+  }, [stonePlacements, steppingStoneGeometries]);
 
   useEffect(() => {
-    const mesh = pebblesRef.current;
-    if (!mesh) return;
     const dummy = new THREE.Object3D();
+    const bucketCounts = pebbleGeometries.map(() => 0);
     pebblePlacements.forEach((p, idx) => {
+      const variant = (idx * 3 + Math.floor(idx / 5)) % pebbleGeometries.length;
+      const mesh = pebblesRefs.current[variant];
+      if (!mesh) return;
+      const instanceIdx = bucketCounts[variant]++;
       const y = getFirstMeadowHeight(p.x, p.z) + 0.01;
       dummy.position.set(p.x, y, p.z);
       dummy.rotation.set(0.06, p.rotY, -0.05);
-      dummy.scale.setScalar(p.scale);
+      dummy.scale.set(p.scale * 1.12, p.scale * 0.72, p.scale * 0.94);
       dummy.updateMatrix();
-      mesh.setMatrixAt(idx, dummy.matrix);
-      mesh.setColorAt(idx, p.color);
+      mesh.setMatrixAt(instanceIdx, dummy.matrix);
+      mesh.setColorAt(instanceIdx, p.color);
     });
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-  }, [pebblePlacements]);
+    pebblesRefs.current.forEach((mesh, variant) => {
+      if (!mesh) return;
+      mesh.count = bucketCounts[variant];
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    });
+  }, [pebblePlacements, pebbleGeometries]);
 
   useEffect(() => {
     return () => {
@@ -423,8 +389,8 @@ export function GardenPath() {
       branchRibbonGeometry.dispose();
       outerNorthRibbonGeometry.dispose();
       outerGladeRibbonGeometry.dispose();
-      steppingStoneGeometry.dispose();
-      pebbleGeometry.dispose();
+      steppingStoneGeometries.forEach((geo) => geo.dispose());
+      pebbleGeometries.forEach((geo) => geo.dispose());
       ribbonMaterial.dispose();
     };
   }, [
@@ -432,8 +398,8 @@ export function GardenPath() {
     branchRibbonGeometry,
     outerNorthRibbonGeometry,
     outerGladeRibbonGeometry,
-    steppingStoneGeometry,
-    pebbleGeometry,
+    steppingStoneGeometries,
+    pebbleGeometries,
     ribbonMaterial,
   ]);
 
@@ -445,38 +411,50 @@ export function GardenPath() {
       <mesh geometry={outerNorthRibbonGeometry} material={ribbonMaterial} receiveShadow />
       <mesh geometry={outerGladeRibbonGeometry} material={ribbonMaterial} receiveShadow />
 
-      {/* Natural path-edge gravel pebbles */}
-      <instancedMesh
-        ref={pebblesRef}
-        args={[pebbleGeometry, undefined, pebblePlacements.length]}
-        receiveShadow
-      >
-        <meshStandardMaterial
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          normalScale={stoneNormalScale}
-          roughness={0.92}
-        />
-      </instancedMesh>
+      {/* Kies-Varianten am Wegrand */}
+      {pebbleGeometries.map((geo, variant) => (
+        <instancedMesh
+          key={`path-pebble-${variant}`}
+          ref={(el) => {
+            pebblesRefs.current[variant] = el;
+          }}
+          args={[geo, undefined, pebblePlacements.length]}
+          receiveShadow
+        >
+          <meshStandardMaterial
+            vertexColors
+            map={stoneTex.map}
+            normalMap={stoneTex.normalMap}
+            normalScale={stoneNormalScale}
+            roughness={0.92}
+          />
+        </instancedMesh>
+      ))}
 
-      {/* Beveled Sandstone Stepping Stones */}
-      <instancedMesh
-        ref={stonesRef}
-        args={[steppingStoneGeometry, undefined, stonePlacements.length]}
-        castShadow
-        receiveShadow
-      >
-        <meshStandardMaterial
-          map={stoneTex.map}
-          normalMap={stoneTex.normalMap}
-          normalScale={stoneNormalScale}
-          roughnessMap={stoneTex.roughnessMap}
-          aoMap={stoneTex.aoMap}
-          aoMapIntensity={0.55}
-          roughness={0.88}
-          metalness={0.02}
-        />
-      </instancedMesh>
+      {/* Sandstein-Trittplatten-Varianten */}
+      {steppingStoneGeometries.map((geo, variant) => (
+        <instancedMesh
+          key={`path-slab-${variant}`}
+          ref={(el) => {
+            stonesRefs.current[variant] = el;
+          }}
+          args={[geo, undefined, stonePlacements.length]}
+          castShadow
+          receiveShadow
+        >
+          <meshStandardMaterial
+            vertexColors
+            map={stoneTex.map}
+            normalMap={stoneTex.normalMap}
+            normalScale={stoneNormalScale}
+            roughnessMap={stoneTex.roughnessMap}
+            aoMap={stoneTex.aoMap}
+            aoMapIntensity={0.55}
+            roughness={0.9}
+            metalness={0.0}
+          />
+        </instancedMesh>
+      ))}
     </group>
   );
 }
