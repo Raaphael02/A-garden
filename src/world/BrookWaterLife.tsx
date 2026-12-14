@@ -122,7 +122,9 @@ function createFishDorsalFinGeometry(): THREE.BufferGeometry {
   shape.closePath();
   const geom = new THREE.ShapeGeometry(shape, 7);
   normalizeShapeUvs(geom, 0.08);
-  geom.rotateY(Math.PI / 2);
+  // Shape-+X ist die steile Vorderkante und muss nach +Z (Kopf) zeigen:
+  // rotateY(-PI/2) bildet +X auf +Z ab, +PI/2 spiegelte die Flosse.
+  geom.rotateY(-Math.PI / 2);
   geom.computeVertexNormals();
   return geom;
 }
@@ -150,7 +152,9 @@ function createTadpoleGeometry(): THREE.BufferGeometry {
   tailShape.closePath();
   const tail = new THREE.ShapeGeometry(tailShape, 8);
   normalizeShapeUvs(tail, 0.09);
-  tail.rotateY(Math.PI / 2);
+  // Schwanzspitze liegt in der Shape bei -X und muss nach -Z (hinten):
+  // rotateY(-PI/2) bildet -X auf -Z ab, +PI/2 steckte ihn durch den Kopf.
+  tail.rotateY(-Math.PI / 2);
   tail.translate(0, 0, -0.016);
 
   const merged = mergeGeometries(

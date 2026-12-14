@@ -10,6 +10,9 @@ import {
   HOUSE_CAMERA_WALL_MARGIN,
   HOUSE_FOLLOW_TARGET_HEIGHT,
   readControlLimits,
+  CAMERA_NEAR_HOUSE,
+  CAMERA_NEAR_OUTDOOR,
+  resolveCameraNearPlane,
   resolveHouseCameraDistance,
   shouldSnapCameraOnFloorChange,
   shouldSnapCameraOnFollowResume,
@@ -310,5 +313,18 @@ describe('Wohnhaus-Kamera beim Drehen (Punkt 6)', () => {
     expect(applied).toBeCloseTo(2.4, 2);
     // Erster Frame im Haus übernimmt die geprüfte Pose direkt.
     expect(resolveHouseCameraDistance(null, 2.15, 2.15, 1 / 60)).toBe(2.15);
+  });
+});
+
+describe('Hauskamera Near-Plane und Limits-Quelle', () => {
+  it('verwendet innen eine kleinere Near-Plane als außen', () => {
+    expect(resolveCameraNearPlane(true)).toBe(CAMERA_NEAR_HOUSE);
+    expect(resolveCameraNearPlane(false)).toBe(CAMERA_NEAR_OUTDOOR);
+    expect(CAMERA_NEAR_HOUSE).toBeLessThan(HOUSE_CAMERA_WALL_MARGIN);
+    expect(CAMERA_NEAR_OUTDOOR).toBe(0.2);
+  });
+
+  it('Haus-Orbitlimits haben nur eine gemeinsame Quelle', () => {
+    expect(HOUSE_CAMERA_LIMITS).toBe(HOUSE_CONTROL_LIMITS);
   });
 });

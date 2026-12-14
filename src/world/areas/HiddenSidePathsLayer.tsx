@@ -178,8 +178,8 @@ function HiddenSidePath({ spec }: { spec: HiddenSidePathSpec }) {
       ),
     [spec.areaId],
   );
-  const shrubGeo = useMemo(() => createOrganicShrubGeometry(23), []);
-  const fernGeo = useMemo(() => createOrganicFernGeometry(), []);
+  const shrubGeo = useMemo(() => createOrganicShrubGeometry(23, 2, { leafCount: 44 }), []);
+  const fernGeo = useMemo(() => createOrganicFernGeometry(8, 13.7), []);
   const stepStoneGeos = useMemo(
     () =>
       [5, 11.3, 17.8].map((seed) =>
@@ -190,10 +190,10 @@ function HiddenSidePath({ spec }: { spec: HiddenSidePathSpec }) {
     [spec.areaId],
   );
   const trunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(31, { species: 'blossom' }), []);
-  const crownGeo = useMemo(
-    () => createSculptedTreeCrownGeometry(37, 0.9, 2, { species: 'blossom' }),
-    [],
-  );
+  // Reconcile: dichtere Krone meines Passes (leafCount/leafLength) plus
+  // Geminis Blattspray-Schicht; Seed/Art/Skala (37/blossom/0.9) sind in
+  // beiden identisch, die Spray-Hülle sitzt also exakt auf der Krone.
+  const crownGeo = useMemo(() => createSculptedTreeCrownGeometry(37, 0.9, 2, { species: 'blossom', leafCount: 76, leafLength: 0.16 }), []);
   const crownSprayGeo = useMemo(
     () =>
       createCrownLeafSprayShellGeometry(
@@ -270,7 +270,7 @@ function HiddenSidePath({ spec }: { spec: HiddenSidePathSpec }) {
             `#include <color_fragment>
              float spMacro = spNoise(vSidePathWorldPos.xz * 1.45) * 0.65
                + spNoise(vSidePathWorldPos.xz * 4.3) * 0.35;
-             float spBorderMoss = smoothstep(0.62, 0.14, diffuseColor.a) * (0.45 + spMacro * 0.55);
+             float spBorderMoss = (1.0 - smoothstep(0.14, 0.62, diffuseColor.a)) * (0.45 + spMacro * 0.55);
              diffuseColor.rgb = mix(
                diffuseColor.rgb * (0.9 + spMacro * 0.2),
                vec3(${mossColor.r.toFixed(3)}, ${mossColor.g.toFixed(3)}, ${mossColor.b.toFixed(3)}),

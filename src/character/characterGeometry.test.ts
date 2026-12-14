@@ -34,6 +34,7 @@ import {
   createTaperedLimbGeometry,
   createTempleCurlGeometry,
   createTorsoGeometry,
+  createHatCrownGeometry,
   createUpperArmSleeveGeometry,
 } from './characterGeometry';
 import { CHARACTER_COLLIDER_RADIUS, HEAD_SCALE } from './characterGait';
@@ -480,3 +481,86 @@ describe('Detail-Upgrade (Schritt 4: Stiefel, Auge, Kleidung, Haar)', () => {
   });
 });
 
+describe('Naht-Normalen / Sohle / Hutprofil (Teilbereich C)', () => {
+  function seamNormalMismatch(geo: THREE.BufferGeometry): number {
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const normal = geo.attributes.normal as THREE.BufferAttribute;
+    const byPos = new Map<string, [number, number, number]>();
+    let maxMismatch = 0;
+    for (let i = 0; i < pos.count; i++) {
+      const key = [pos.getX(i), pos.getY(i), pos.getZ(i)]
+        .map((v) => v.toFixed(6))
+        .join(',');
+      const n: [number, number, number] = [
+        normal.getX(i),
+        normal.getY(i),
+        normal.getZ(i),
+      ];
+      const seen = byPos.get(key);
+      if (seen) {
+        const dot = n[0] * seen[0] + n[1] * seen[1] + n[2] * seen[2];
+        maxMismatch = Math.max(maxMismatch, 1 - dot);
+      } else {
+        byPos.set(key, n);
+      }
+    }
+    return maxMismatch;
+  }
+
+  it('UV-Naht hat keine Schattierungskante mehr (Ärmel/Rock/Hut/Kopf)', () => {
+    const geos = [
+      createUpperArmSleeveGeometry(1),
+      createForearmSleeveGeometry(-1),
+      createSkirtGeometry(0.13, 0.24, 0.34),
+      createHatBrimGeometry(),
+      createHatCrownGeometry(),
+      createHeadGeometry(),
+    ];
+    for (const geo of geos) {
+      expect(seamNormalMismatch(geo)).toBeLessThan(1e-6);
+      geo.dispose();
+    }
+  });
+
+  it('Sohlenunterkante endet exakt auf dem Boden (kein 2-mm-Einsinken)', () => {
+    const b = bounds(createBootSoleGeometry());
+    // Fußgelenk 0,035 + Sohlenoffset -0,0265 + Unterkante = 0
+    expect(0.035 - 0.0265 + b.min.y).toBeCloseTo(0, 3);
+    expect(b.min.y).toBeGreaterThanOrEqual(-0.0086);
+  });
+
+  it('Hutprofil ist dicht abgetastet, Maße bleiben erhalten', () => {
+    const brim = createHatBrimGeometry();
+    const crown = createHatCrownGeometry();
+    // Vorher 7 Profilpunkte × 48/40 Segmente, jetzt Spline-Profil
+    expect(brim.attributes.position.count).toBeGreaterThan(1200);
+    expect(crown.attributes.position.count).toBeGreaterThan(1000);
+    const bb = bounds(brim);
+    expect(Math.max(Math.abs(bb.min.x), bb.max.x) * HEAD_SCALE).toBeLessThan(
+      CHARACTER_COLLIDER_RADIUS,
+    );
+    const cb = bounds(crown);
+    expect(cb.max.y).toBeGreaterThan(0.12);
+    expect(cb.max.y).toBeLessThan(0.16);
+    brim.dispose();
+    crown.dispose();
+  });
+
+  it('Unterarm-Querschnitt am Ellbogen-Pivot exakt wie Oberarm-Ende', () => {
+    const forearm = createForearmSleeveGeometry(1);
+    const pos = forearm.attributes.position as THREE.BufferAttribute;
+    let radiusAtPivot = 0;
+    for (let i = 0; i < pos.count; i++) {
+      if (Math.abs(pos.getY(i)) < 0.0005) {
+        radiusAtPivot = Math.max(
+          radiusAtPivot,
+          Math.hypot(pos.getX(i), pos.getZ(i)),
+        );
+      }
+    }
+    // Oberarm endet mit rx 0,034 / rz 0,031 (Shape-Modulation ±)
+    expect(radiusAtPivot).toBeGreaterThan(0.032);
+    expect(radiusAtPivot).toBeLessThan(0.037);
+    forearm.dispose();
+  });
+});

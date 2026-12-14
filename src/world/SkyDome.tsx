@@ -38,6 +38,11 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
         uSiderealAngle: { value: 0.0 },
         uTime: { value: 0.0 },
         uDetail: { value: 1 },
+        // Himmels-Charakter je Welt (areaLightIdentity via Frame).
+        uCloudScale: { value: 1 },
+        uStarDensity: { value: 1 },
+        uAuroraHue: { value: 0 },
+        uHorizonGlow: { value: 1 },
       },
       vertexShader: /* glsl */ `
         varying vec3 vWorldDir;
@@ -63,6 +68,10 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
         uniform float uSiderealAngle;
         uniform float uTime;
         uniform float uDetail;
+        uniform float uCloudScale;
+        uniform float uStarDensity;
+        uniform float uAuroraHue;
+        uniform float uHorizonGlow;
 
         varying vec3 vWorldDir;
 
@@ -223,6 +232,8 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
         void main() {
           vec3 dir = normalize(vWorldDir);
           float h = dir.y;
+          vec3 sunDir = normalize(uSunDirection);
+          float moonWeightEarly = smoothstep(0.22, 0.85, uStarIntensity);
 
           // 1. Atmospheric Horizon-to-Zenith Sky Gradient
           vec3 skyColor;
@@ -235,22 +246,50 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
             // Subtle warm/cool horizon airglow scatter band
             skyColor = mix(uHorizonColor * 1.02, skyColor, lowScatter);
           } else {
-            float belowMix = smoothstep(0.0, -0.25, h);
+            // Unter dem Horizont kein flaches Dunstblatt: stetig
+            // dunkler Richtung Bodennebel, damit die Terrainkante
+            // (Fog = Horizontfarbe) ohne helle Naht in den Himmel läuft.
+            float belowMix = smoothstep(0.0, -0.18, h);
             skyColor = mix(uHorizonColor, uGroundHazeColor, belowMix);
+            skyColor *= 1.0 + h * 0.45;
+          }
+
+          // 1b. Azimutale Atmosphären-Streuung: Vorher war der
+          // Horizont in alle Richtungen gleich gefärbt (einförmiger
+          // Himmel, abrupter Übergang zur Kulisse). Jetzt: warme
+          // Vorwärtsstreuung um den Sonnenazimut (stärkste bei
+          // tiefem Sonnenstand), gegenüber Erdschatten-Band plus
+          // rosa Venusgürtel darüber – räumliche Tiefe statt
+          // rotationssymmetrischem Verlauf.
+          {
+            vec2 dirAz = dir.xz / max(0.0001, length(dir.xz));
+            vec2 sunAz = sunDir.xz / max(0.0001, length(sunDir.xz));
+            float azim = dot(dirAz, sunAz);
+            float lowSun = smoothstep(0.55, 0.06, sunDir.y) * (1.0 - moonWeightEarly);
+            float scatterVis = (1.0 - uStormFactor * 0.7) * (1.0 - uCloudCover * 0.4);
+            float horizonBand = exp(-abs(h) * 5.0);
+            float forwardLobe = pow(max(azim, 0.0), 3.0) * horizonBand;
+            float forwardStrength =
+              (0.1 + 0.34 * lowSun) * uHorizonGlow * scatterVis;
+            skyColor = mix(skyColor, uSunGlowColor, clamp(forwardLobe * forwardStrength, 0.0, 0.55));
+            float antiLobe = pow(max(-azim, 0.0), 2.5);
+            float earthShadow = antiLobe * exp(-max(h, 0.0) * 14.0) * lowSun * scatterVis;
+            skyColor = mix(skyColor, vec3(0.32, 0.40, 0.55), earthShadow * 0.38);
+            float venusBelt = antiLobe * exp(-pow((h - 0.13) * 7.0, 2.0)) * lowSun * scatterVis;
+            skyColor = mix(skyColor, vec3(0.94, 0.60, 0.56), venusBelt * 0.22);
           }
 
           // 2. Pre-evaluate Layered Procedural Clouds (High Cirrus + Billowy Cumulus)
           // Done before celestial stars/moon so dense cloud banks physically occlude the night sky.
           float cloudAlpha = 0.0;
           vec3 cloudFinalCol = vec3(0.95);
-          vec3 sunDir = normalize(uSunDirection);
           float sunDot = max(dot(dir, sunDir), 0.0);
-          float moonWeight = smoothstep(0.22, 0.85, uStarIntensity);
+          float moonWeight = moonWeightEarly;
 
           if (h > 0.005) {
             // Curved perspective sky-dome projection avoids zenith pinching
             float horizonFade = smoothstep(0.008, 0.14, h);
-            vec2 domeUv = dir.xz / (h + 0.17);
+            vec2 domeUv = dir.xz / (h + 0.17) * uCloudScale;
 
             // High wispy cirrus ribbons
             vec2 cirrusDrift = vec2(uTime * 0.0085, uTime * 0.0032);
@@ -265,7 +304,7 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
             vec2 cumUv = domeUv * 0.92 + cumDrift;
             float cumMacro = fbm3(vec3(cumUv * 0.58 + vec2(3.1, -1.7), 1.4));
             float cumDetail = cumMacro;
-            if (uDetail > 0.5) {
+            if (uDetail > 0.25) {
               cumDetail = fbm3(vec3(cumUv * 1.48 - vec2(uTime * 0.006, 0.0), 4.7));
             }
             float cumShape = cumMacro * 0.68 + cumDetail * 0.32;
@@ -277,7 +316,7 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
             // Pseudo-3D directional self-shadowing along sun/moon vector
             vec2 sunStepUv = sunDir.xz * 0.095;
             float cumSunSample = cumShape;
-            if (uDetail > 0.5) {
+            if (uDetail > 0.25) {
               cumSunSample = fbm3(vec3((cumUv + sunStepUv) * 0.58 + vec2(3.1, -1.7), 1.4)) * 0.68
                 + fbm3(vec3((cumUv + sunStepUv) * 1.48 - vec2(uTime * 0.006, 0.0), 4.7)) * 0.32;
             }
@@ -287,12 +326,17 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
             float silverLining = pow(sunDot, 5.5) * (1.0 - cumRaw * 0.45);
             // Wolkenweiß bleibt unter der Bloom-Schwelle (1,15):
             // sonnenbeschienene Wolken sind keine Leuchtquelle.
-            vec3 dayLit = mix(vec3(0.92, 0.93, 0.95), uSunGlowColor, 0.45);
+            // Tiefstehende Sonne färbt Wolkenoberseiten warm und
+            // Unterseiten mauve-rosa (vorher festes Wolkenweiß auch
+            // im Abendlicht – falsche Lichtfarbe).
+            float cloudLowSun = smoothstep(0.5, 0.05, sunDir.y) * (1.0 - moonWeight);
+            vec3 dayLit = mix(vec3(0.92, 0.93, 0.95), uSunGlowColor, 0.45 + cloudLowSun * 0.4);
             vec3 nightLit = mix(uMidSkyColor * 1.55, vec3(0.70, 0.80, 0.96), 0.48);
             vec3 cloudLitCol = mix(dayLit, nightLit, moonWeight);
             cloudLitCol += uSunGlowColor * silverLining * mix(0.28, 0.18, moonWeight);
 
             vec3 dayShadow = mix(uMidSkyColor * 0.82, uHorizonColor * 0.92, 0.45);
+            dayShadow = mix(dayShadow, vec3(0.56, 0.43, 0.50), cloudLowSun * 0.45);
             vec3 nightShadow = uZenithColor * 0.72;
             vec3 cloudShadowCol = mix(dayShadow, nightShadow, moonWeight);
 
@@ -305,9 +349,28 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
             vec3 cumColor = mix(cloudShadowCol, cloudLitCol, clamp(sunlitTop * 0.78 + 0.22 * (1.0 - cumRaw), 0.0, 1.0));
             vec3 cirrusColor = mix(cloudLitCol, uSunGlowColor, 0.32);
 
-            cloudAlpha = clamp(cumDensity + cirrusDensity * (1.0 - cumDensity * 0.85), 0.0, 0.97);
-            float cumWeight = cumDensity / max(0.0001, cumDensity + cirrusDensity * 0.65);
-            cloudFinalCol = mix(cirrusColor, cumColor, cumWeight);
+            // Dritte Schicht: Altocumulus („Schäfchenwolken") in
+            // mittlerer Höhe, eigener Maßstab/Drift – räumliche
+            // Tiefe zwischen Cirrus und Cumulus statt zwei Ebenen.
+            float altoDensity = 0.0;
+            vec3 altoColor = cumColor;
+            if (uDetail > 0.25) {
+              vec2 altoUv = domeUv * 2.35 + vec2(uTime * 0.011, uTime * 0.004);
+              float altoRaw = fbm3(vec3(altoUv, 7.9));
+              float altoBand = smoothstep(0.52, 0.66, altoRaw)
+                * (1.0 - smoothstep(0.72, 0.86, altoRaw));
+              altoDensity = altoBand * 0.3 * horizonFade
+                * clamp(uCloudCover * 1.6, 0.0, 1.0);
+              altoColor = mix(cloudShadowCol, cloudLitCol, 0.62);
+            }
+
+            cloudAlpha = clamp(
+              cumDensity
+                + cirrusDensity * (1.0 - cumDensity * 0.85)
+                + altoDensity * (1.0 - cumDensity * 0.9),
+              0.0, 0.97);
+            float cumWeight = cumDensity / max(0.0001, cumDensity + cirrusDensity * 0.65 + altoDensity * 0.5);
+            cloudFinalCol = mix(mix(cirrusColor, altoColor, 0.55), cumColor, cumWeight);
           }
 
           // Physical optical transmittance through cloud banks (0 = fully opaque cloud, 1 = clear sky)
@@ -320,46 +383,69 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
             moonWeight
           );
           skyColor = mix(skyColor, uSunGlowColor, clamp(haloIntensity * mix(0.32, 1.0, skyCloudTransmit), 0.0, 0.72));
+          // Enge Korona direkt an der Sonnenscheibe (tagsüber).
+          skyColor += uSunGlowColor * pow(sunDot, 320.0) * 0.35
+            * (1.0 - moonWeight) * skyCloudTransmit;
 
           float discAngle = acos(clamp(sunDot, -1.0, 1.0));
           float discRadius = mix(0.025, 0.036, moonWeight);
           float discMask = smoothstep(discRadius + 0.004, discRadius - 0.0025, discAngle) * skyCloudTransmit;
 
           if (discMask > 0.001) {
-            if (moonWeight > 0.1) {
-              // Construct local orthonormal frame centered on moon disc
-              vec3 worldUpRef = abs(sunDir.y) > 0.92 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
-              vec3 moonRight = normalize(cross(worldUpRef, sunDir));
-              vec3 moonUp = normalize(cross(sunDir, moonRight));
-              vec2 mUv = vec2(dot(dir, moonRight), dot(dir, moonUp)) / discRadius;
-              float r2 = dot(mUv, mUv);
-              if (r2 < 1.02) {
-                vec3 mNorm = normalize(vec3(mUv, sqrt(max(0.001, 1.0 - min(0.999, r2)))));
+            // Lokales Koordinatensystem auf der Scheibe (Sonne + Mond).
+            vec3 worldUpRef = abs(sunDir.y) > 0.92 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+            vec3 discRight = normalize(cross(worldUpRef, sunDir));
+            vec3 discUp = normalize(cross(sunDir, discRight));
+            vec2 mUv = vec2(dot(dir, discRight), dot(dir, discUp)) / discRadius;
+            float r2 = dot(mUv, mUv);
+            if (r2 < 1.02) {
+              float limb = sqrt(max(0.0, 1.0 - min(0.999, r2)));
+              // Sonnenscheibe knapp über der Bloom-Schwelle, mit
+              // Randverdunkelung (Limb Darkening) statt flacher Scheibe.
+              vec3 dayCol = uSunGlowColor * 1.22 * (0.84 + 0.26 * limb);
+              vec3 finalDisc = dayCol;
+              if (moonWeight > 0.1) {
+                vec3 mNorm = normalize(vec3(mUv, max(0.03, limb)));
 
-                // Maria & highland craters via multi-scale 3D noise
-                float maria = fbm3(mNorm * 2.6 + vec3(1.2, -0.4, 2.1));
+                // Mare-Karte: benannte Basalt-Ebenen an festen
+                // Positionen (Oceanus Procellarum, Imbrium,
+                // Serenitatis, Tranquillitatis, Fecunditatis,
+                // Nubium, Humorum, Crisium) statt generischem
+                // Rauschen – wiedererkennbares Mondgesicht.
+                float mare = 0.0;
+                mare = max(mare, smoothstep(0.46, 0.20, length(mUv - vec2(-0.55, 0.05))));
+                mare = max(mare, smoothstep(0.34, 0.16, length(mUv - vec2(-0.38, 0.48))));
+                mare = max(mare, smoothstep(0.28, 0.13, length(mUv - vec2(0.28, 0.42))));
+                mare = max(mare, smoothstep(0.34, 0.16, length(mUv - vec2(0.42, 0.12))));
+                mare = max(mare, smoothstep(0.26, 0.12, length(mUv - vec2(0.62, -0.18))));
+                mare = max(mare, smoothstep(0.28, 0.13, length(mUv - vec2(-0.18, -0.42))));
+                mare = max(mare, smoothstep(0.20, 0.09, length(mUv - vec2(-0.48, -0.38))));
+                mare = max(mare, smoothstep(0.19, 0.08, length(mUv - vec2(0.78, 0.38))));
+                float mariaNoise = fbm3(mNorm * 3.1 + vec3(1.2, -0.4, 2.1));
+                float mareMask = clamp(mare * (0.72 + mariaNoise * 0.5), 0.0, 1.0);
                 float craterDetail = fbm3(mNorm * 9.5 + vec3(-2.3, 1.4, 0.6));
-                float highlands = smoothstep(0.36, 0.68, maria);
-                vec3 regolith = mix(vec3(0.56, 0.60, 0.68), vec3(0.92, 0.94, 0.98), highlands);
-                regolith *= 0.88 + craterDetail * 0.22;
+                float craterPits = smoothstep(0.70, 0.88, noise3(mNorm * 17.0));
+                float ejecta = smoothstep(0.84, 0.97, noise3(mNorm * 9.0 + vec3(5.0)));
+                vec3 highland = vec3(0.92, 0.94, 0.98) * (0.86 + craterDetail * 0.24);
+                vec3 basalt = vec3(0.36, 0.40, 0.48) * (0.9 + craterDetail * 0.18);
+                vec3 regolith = mix(highland, basalt, mareMask);
+                regolith *= 1.0 - craterPits * 0.16;
+                regolith += ejecta * 0.12;
 
-                // Cyclic Lunar Phase Terminator + gentle Earthshine on shadowed side
+                // Terminator schärfer als früher (weiche 0,24-Breite
+                // ließ den Mond matschig wirken), Erdlicht bläulich
+                // auf der Schattenseite.
                 float phaseAng = uMoonPhase * 6.2831853;
                 vec3 phaseLight = normalize(vec3(sin(phaseAng), 0.16, -cos(phaseAng)));
                 float ndotl = dot(mNorm, phaseLight);
-                float sunlit = smoothstep(-0.08, 0.16, ndotl);
+                float sunlit = smoothstep(-0.04, 0.10, ndotl);
                 float limbDark = pow(max(0.0, mNorm.z), 0.28);
-
-                vec3 moonLit = regolith * (1.08 * sunlit + 0.085) * limbDark;
-                vec3 moonSkyBlend = mix(skyColor * 0.88, moonLit, sunlit * 0.94 + 0.28);
-                // Sonnenscheibe knapp über der Bloom-Schwelle: dezentes
-                // Glühen nur an der Scheibe selbst, nicht am Himmel.
-                vec3 dayCol = uSunGlowColor * 1.22;
-                vec3 finalDisc = mix(dayCol, moonSkyBlend, moonWeight);
-                skyColor = mix(skyColor, finalDisc, discMask);
+                vec3 earthshine = vec3(0.10, 0.14, 0.23) * regolith * limbDark;
+                vec3 moonLit = regolith * 1.08 * sunlit * limbDark + earthshine * (1.0 - sunlit);
+                vec3 moonSkyBlend = mix(skyColor * 0.88, moonLit, sunlit * 0.94 + 0.30);
+                finalDisc = mix(dayCol, moonSkyBlend, moonWeight);
               }
-            } else {
-              skyColor = mix(skyColor, uSunGlowColor * 1.22, discMask * 0.92);
+              skyColor = mix(skyColor, finalDisc, discMask);
             }
           }
 
@@ -405,19 +491,20 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
 
             // Layer 1: Primary 1st/2nd magnitude navigation & constellation stars (rotated basis A)
             vec3 cDirA = rotateAroundAxis(cDir, normalize(vec3(0.3, 0.8, 0.5)), 0.41);
-            vec3 stars1 = sampleStarLayer(cDirA, 15.0, 0.945, 1.05, 3.1, h, uTime);
+            vec3 stars1 = sampleStarLayer(cDirA, 15.0, clamp(0.945 - (uStarDensity - 1.0) * 0.025, 0.88, 0.97), 1.05, 3.1, h, uTime);
             skyColor += stars1 * skyVis * uStarIntensity * moonGlareMask * 1.12;
 
             // Layer 2: Mid-brightness field stars (rotated basis B)
             vec3 cDirB = rotateAroundAxis(cDir, normalize(vec3(-0.6, 0.7, 0.35)), 1.08);
-            vec3 stars2 = sampleStarLayer(cDirB, 28.0, 0.918, 0.92, 17.7, h, uTime);
+            vec3 stars2 = sampleStarLayer(cDirB, 28.0, clamp(0.918 - (uStarDensity - 1.0) * 0.035, 0.84, 0.96), 0.92, 17.7, h, uTime);
             skyColor += stars2 * skyVis * uStarIntensity * moonGlareMask * dustAtten * 0.74;
 
-            // Layer 3+4 nur bei vollem Detail (Mobil/Software-GL sparen die Samples)
-            if (uDetail > 0.5) {
+            // Layer 3+4 nur bei vollem Detail (Mobil spart die Samples,
+            // bekommt aber Wolken-Detail über uDetail 0,5)
+            if (uDetail > 0.75) {
             // Layer 3: Rich background stars (rotated basis C)
             vec3 cDirC = rotateAroundAxis(cDir, normalize(vec3(0.25, -0.5, 0.82)), 2.19);
-            vec3 stars3 = sampleStarLayer(cDirC, 46.0, 0.885, 0.78, 39.4, h, uTime);
+            vec3 stars3 = sampleStarLayer(cDirC, 46.0, clamp(0.885 - (uStarDensity - 1.0) * 0.04, 0.80, 0.95), 0.78, 39.4, h, uTime);
             skyColor += stars3 * highSkyVis * uStarIntensity * moonGlareMask * dustAtten * 0.46;
 
             // Layer 4: Dense Milky Way micro-stardust concentrated strongly inside galactic plane
@@ -436,8 +523,11 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
               float curtain = smoothstep(0.15, 0.92, foldA * 0.6 + foldB * 0.4);
               float rayStriations = 0.65 + 0.35 * sin(dir.x * 26.0 + uTime * 0.4 + foldA * 3.0);
               float aurAlpha = curtain * rayStriations * aurBand * northMask * uAuroraStrength * skyCloudTransmit;
-              vec3 aurLow = vec3(0.22, 0.88, 0.68);
-              vec3 aurHigh = vec3(0.48, 0.36, 0.92);
+              // Farbton je Welt: türkis (Bachtal/Grotte) bis
+              // violett (Sternengarten).
+              vec3 aurLow = mix(vec3(0.22, 0.88, 0.68), vec3(0.16, 0.82, 0.78), clamp(-uAuroraHue, 0.0, 1.0));
+              aurLow = mix(aurLow, vec3(0.42, 0.72, 0.72), clamp(uAuroraHue, 0.0, 1.0) * 0.6);
+              vec3 aurHigh = mix(vec3(0.48, 0.36, 0.92), vec3(0.66, 0.30, 0.95), clamp(uAuroraHue, 0.0, 1.0));
               vec3 aurCol = mix(aurLow, aurHigh, smoothstep(0.18, 0.56, h));
               skyColor += aurCol * aurAlpha * 0.32;
             }
@@ -532,10 +622,11 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
       celestial.auroraStrength,
       blend,
     );
-    const desiredCloudCover = Math.max(
-      0.16,
-      targetRef.cloudFactor,
-      targetRef.rainFactor * 0.72,
+    const desiredCloudCover = THREE.MathUtils.clamp(
+      Math.max(0.16, targetRef.cloudFactor, targetRef.rainFactor * 0.72)
+        + targetRef.cloudCoverBias,
+      0.05,
+      0.98,
     );
     const desiredStorm = THREE.MathUtils.clamp(
       (targetRef.rainFactor - 0.35) * 1.15,
@@ -550,6 +641,26 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
     skyMaterial.uniforms.uStormFactor.value = THREE.MathUtils.lerp(
       skyMaterial.uniforms.uStormFactor.value,
       desiredStorm,
+      blend,
+    );
+    skyMaterial.uniforms.uCloudScale.value = THREE.MathUtils.lerp(
+      skyMaterial.uniforms.uCloudScale.value,
+      targetRef.cloudScale,
+      blend,
+    );
+    skyMaterial.uniforms.uStarDensity.value = THREE.MathUtils.lerp(
+      skyMaterial.uniforms.uStarDensity.value,
+      targetRef.starDensityScale,
+      blend,
+    );
+    skyMaterial.uniforms.uAuroraHue.value = THREE.MathUtils.lerp(
+      skyMaterial.uniforms.uAuroraHue.value,
+      targetRef.auroraHueShift,
+      blend,
+    );
+    skyMaterial.uniforms.uHorizonGlow.value = THREE.MathUtils.lerp(
+      skyMaterial.uniforms.uHorizonGlow.value,
+      targetRef.horizonGlowScale,
       blend,
     );
     skyMaterial.uniforms.uSiderealAngle.value = elapsed * 0.0048;

@@ -67,6 +67,8 @@ import {
   createSculptedTreeTrunkGeometry,
   createWildflowerSprayGeometry,
   resolveCrownLobeLayout,
+  vegetationPlacementVariation,
+  type TreeSpeciesKind,
 } from '../organicGeometries';
 import { RockInstances } from '../props/RockInstances';
 import { createTeardropGeometry } from '../props/detailGeometries';
@@ -110,21 +112,37 @@ export function SunlitGladeScenery() {
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 2, 2), []);
 
   const flowerGeo = useMemo(() => createWildflowerSprayGeometry(), []);
-  const birchTrunkGeo = useMemo(
-    () => createSculptedTreeTrunkGeometry(23, { species: 'birch' }),
+  // 2 Stamm- × 3 Kronen-Varianten mit Blatt-Hülle statt eines
+  // Modells für alle 13 Birken (deterministisch kombiniert).
+  const birchTrunkGeos = useMemo(
+    () => [
+      createSculptedTreeTrunkGeometry(23, { species: 'birch' }),
+      createSculptedTreeTrunkGeometry(41.6, { species: 'birch' }),
+    ],
     [],
   );
-  const birchCrownGeo = useMemo(
-    () => createSculptedTreeCrownGeometry(29, 0.98, 2, { species: 'birch' }),
-    [],
-  );
-  const birchSprayGeo = useMemo(
+  const birchCrownGeos = useMemo(
     () =>
-      createCrownLeafSprayShellGeometry(
-        resolveCrownLobeLayout(29, 'birch', 0.98),
-        29,
-        46,
-        0.56,
+      [29, 37.4, 47.9].map((seed) =>
+        createSculptedTreeCrownGeometry(seed, 0.98, 2, {
+          species: 'birch',
+          leafCount: 64,
+          leafLength: 0.15,
+        }),
+      ),
+    [],
+  );
+  // Blattspray je Kronen-Variante (gleicher Seed wie die Krone,
+  // damit die Spray-Hülle auf deren Loben-Layout sitzt).
+  const birchSprayGeos = useMemo(
+    () =>
+      [29, 37.4, 47.9].map((seed) =>
+        createCrownLeafSprayShellGeometry(
+          resolveCrownLobeLayout(seed, 'birch', 0.98),
+          seed,
+          46,
+          0.56,
+        ),
       ),
     [],
   );
@@ -164,11 +182,13 @@ export function SunlitGladeScenery() {
 
     return () => {
       flowerGeo.dispose();
-      birchTrunkGeo.dispose();
-      birchCrownGeo.dispose();
-      birchSprayGeo.dispose();
+      // flowerMat ist ein Shared-Material (sharedPetalMaterial)
+      // und wird bewusst nie disposed (Cache-Lebensdauer = App).
+      birchTrunkGeos.forEach((geo) => geo.dispose());
+      birchCrownGeos.forEach((geo) => geo.dispose());
+      birchSprayGeos.forEach((geo) => geo.dispose());
     };
-  }, [flowerGeo, birchTrunkGeo, birchCrownGeo, birchSprayGeo]);
+  }, [flowerGeo, birchTrunkGeos, birchCrownGeos, birchSprayGeos]);
 
   useFrame(() => {
     const elapsed = getAtmosphereElapsedSec();
@@ -242,17 +262,22 @@ export function SunlitGladeScenery() {
     <group>
       {/* Sculpted Sunlit Birch Grove Trees (inner + streamed outer belt) */}
       {birchTrees.map((tree, idx) => {
+        const variation = vegetationPlacementVariation(idx * 4.1 + 3, 3);
         const treeNode = (
           <group
             key={`glade-birch-${idx}`}
             position={[tree.x, tree.y, tree.z]}
-            rotation={[0, tree.rotY, 0]}
-            scale={tree.scale}
+            rotation={[variation.tiltX, tree.rotY, variation.tiltZ]}
+            scale={[
+              tree.scale * variation.scaleX,
+              tree.scale * variation.scaleY,
+              tree.scale * variation.scaleZ,
+            ]}
           >
-            <mesh geometry={birchTrunkGeo} material={sharedBarkMaterial('sunlit-glade', 'birch', '#e4dbc6')} castShadow receiveShadow />
-            <mesh geometry={birchCrownGeo} material={sharedCanopyMaterial('sunlit-glade', tree.canopyColor)} castShadow receiveShadow />
+            <mesh geometry={birchTrunkGeos[idx % birchTrunkGeos.length]} material={sharedBarkMaterial('sunlit-glade', 'birch', '#e4dbc6')} castShadow receiveShadow />
+            <mesh geometry={birchCrownGeos[variation.variant]} material={sharedCanopyMaterial('sunlit-glade', tree.canopyColor)} castShadow receiveShadow />
             <mesh
-              geometry={birchSprayGeo}
+              geometry={birchSprayGeos[variation.variant]}
               material={sharedLeafSprayMaterial('sunlit-glade', 'birch', tree.canopyColor)}
               customDepthMaterial={sharedLeafSprayDepthMaterial('birch', 1.6, 4.6)}
               castShadow
@@ -1093,18 +1118,35 @@ export function WhisperingBrookScenery() {
       })),
     [],
   );
-  const valleyTrunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(31, { species: 'oak' }), []);
-  const valleyCrownGeo = useMemo(() => createSculptedTreeCrownGeometry(37, 1.02, 2, { species: 'oak' }), []);
-  const valleySprayGeo = useMemo(
-    () =>
-      createCrownLeafSprayShellGeometry(
-        resolveCrownLobeLayout(37, 'oak', 1.02),
-        37,
+  // Talbäume als Artenmix: innen Laubbaum/Weide am Wasser, außen
+  // Nadelbäume als Rahmung – wie im Layout-Kommentar vorgesehen,
+  // vorher aber alle generisch mit demselben Modell. Stammradius
+  // aller Arten = 0,24, Collider bleiben exakt gültig. Blattspray-
+  // Hülle je Art mit demselben Seed/Layout wie die Krone.
+  const valleyTreeGeos = useMemo(() => {
+    const make = (species: TreeSpeciesKind, seed: number) => ({
+      species,
+      trunk: createSculptedTreeTrunkGeometry(seed, { species }),
+      crown: createSculptedTreeCrownGeometry(seed + 6.3, 1.02, 2, {
+        species,
+        leafCount: species === 'conifer' ? 48 : 76,
+        leafLength: species === 'willow' ? 0.15 : 0.18,
+      }),
+      spray: createCrownLeafSprayShellGeometry(
+        resolveCrownLobeLayout(seed + 6.3, species, 1.02),
+        seed + 6.3,
         48,
         0.62,
       ),
-    [],
-  );
+    });
+    return {
+      generic: make('generic', 31),
+      genericB: make('oak', 43.7),
+      willow: make('willow', 53.1),
+      conifer: make('conifer', 61.9),
+      coniferB: make('conifer', 71.4),
+    };
+  }, []);
 
 
   const waterfallCurtainMat = useMemo(() => {
@@ -1604,9 +1646,11 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
       bridgeLanternMat.dispose();
       cliffBoulderGeos.forEach((geo) => geo.dispose());
       cliffBoulderGeosLarge.forEach((geo) => geo.dispose());
-      valleyTrunkGeo.dispose();
-      valleyCrownGeo.dispose();
-      valleySprayGeo.dispose();
+      Object.values(valleyTreeGeos).forEach(({ trunk, crown, spray }) => {
+        trunk.dispose();
+        crown.dispose();
+        spray.dispose();
+      });
       springRivuletGeos.main.dispose();
       springRivuletGeos.trickle.dispose();
       disposeProceduralTextureSet(brookWaterTex);
@@ -1635,9 +1679,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
     bridgeLanternMat,
     cliffBoulderGeos,
     cliffBoulderGeosLarge,
-    valleyTrunkGeo,
-    valleyCrownGeo,
-    valleySprayGeo,
+    valleyTreeGeos,
     springRivuletGeos,
     brookWaterTex,
     poolWaterTex,
@@ -2577,19 +2619,43 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
 
       {/* Sculpted Valley Trees */}
       {valleyTrees.map((tree, idx) => {
+        // Innen (0-5): Weide/Laubbaum im Wechsel, außen (6-10):
+        // Nadelbäume als Talrahmung.
+        const speciesKey =
+          idx >= 6
+            ? idx % 2 === 0
+              ? 'conifer'
+              : 'coniferB'
+            : idx % 3 === 1
+              ? 'willow'
+              : idx % 3 === 2
+                ? 'genericB'
+                : 'generic';
+        const geos = valleyTreeGeos[speciesKey];
+        const barkSpecies =
+          speciesKey === 'willow'
+            ? 'willow'
+            : speciesKey.startsWith('conifer')
+              ? 'conifer'
+              : 'generic';
+        const variation = vegetationPlacementVariation(idx * 6.7 + 19, 2);
         const treeGroup = (
           <group
             key={`brook-tree-${idx}`}
             position={[tree.x, tree.y, tree.z]}
-            rotation={[0, tree.rotY, 0]}
-            scale={tree.scale}
+            rotation={[variation.tiltX, tree.rotY, variation.tiltZ]}
+            scale={[
+              tree.scale * variation.scaleX,
+              tree.scale * variation.scaleY,
+              tree.scale * variation.scaleZ,
+            ]}
           >
-            <mesh geometry={valleyTrunkGeo} material={sharedBarkMaterial('whispering-brook', 'oak', '#765a45')} castShadow receiveShadow />
-            <mesh geometry={valleyCrownGeo} material={sharedCanopyMaterial('whispering-brook', tree.canopy)} castShadow receiveShadow />
+            <mesh geometry={geos.trunk} material={sharedBarkMaterial('whispering-brook', barkSpecies, '#765a45')} castShadow receiveShadow />
+            <mesh geometry={geos.crown} material={sharedCanopyMaterial('whispering-brook', tree.canopy)} castShadow receiveShadow />
             <mesh
-              geometry={valleySprayGeo}
-              material={sharedLeafSprayMaterial('whispering-brook', 'oak', tree.canopy)}
-              customDepthMaterial={sharedLeafSprayDepthMaterial('oak', 1.6, 4.6)}
+              geometry={geos.spray}
+              material={sharedLeafSprayMaterial('whispering-brook', geos.species, tree.canopy)}
+              customDepthMaterial={sharedLeafSprayDepthMaterial(geos.species, 1.6, 4.6)}
               castShadow
               receiveShadow
             />

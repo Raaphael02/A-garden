@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import {
   applyFoliageShader,
   getSharedFoliageUniforms,
+  resolveFoliageShaderParams,
   softenBrightColor,
 } from './foliageMaterial';
 
@@ -54,5 +55,43 @@ describe('applyFoliageShader', () => {
     expect(a.customProgramCacheKey()).not.toBe(b.customProgramCacheKey());
     a.dispose();
     b.dispose();
+  });
+});
+
+describe('sky fill / parameter bounds (Teilbereich C)', () => {
+  it('clamps translucency and sky fill to non-glowing ranges', () => {
+    const params = resolveFoliageShaderParams({
+      translucency: 5,
+      skyFill: 5,
+      windAmplitude: 5,
+      hueVariation: -2,
+    });
+    expect(params.translucency).toBeLessThanOrEqual(0.75);
+    expect(params.skyFill).toBeLessThanOrEqual(0.6);
+    expect(params.amplitude).toBeLessThanOrEqual(0.12);
+    expect(params.hueVariation).toBe(0);
+    expect(resolveFoliageShaderParams().skyFill).toBeGreaterThan(0);
+  });
+
+  it('injects hemisphere sky/ground fill tied to sun intensity', () => {
+    const material = new THREE.MeshStandardMaterial();
+    applyFoliageShader(material, { skyFill: 0.4, hueVariation: 0.5 });
+    const shader = {
+      uniforms: {} as Record<string, unknown>,
+      vertexShader: '#include <begin_vertex>\n#include <project_vertex>',
+      fragmentShader:
+        '#include <color_fragment>\n#include <emissivemap_fragment>',
+    };
+    material.onBeforeCompile(shader as never, undefined as never);
+    expect(shader.fragmentShader).toContain('foliageSkyTint');
+    expect(shader.fragmentShader).toContain('foliageGroundTint');
+    expect(shader.fragmentShader).toContain('uSunIntensity');
+    const other = new THREE.MeshStandardMaterial();
+    applyFoliageShader(other, { skyFill: 0.1, hueVariation: 0.5 });
+    expect(material.customProgramCacheKey()).not.toBe(
+      other.customProgramCacheKey(),
+    );
+    material.dispose();
+    other.dispose();
   });
 });

@@ -85,7 +85,19 @@ import {
   STAR_GARDEN_CHEST,
   STAR_GARDEN_CHEST_POS,
   STAR_GARDEN_CHEST_ROT_Y,
+  STONE_STEPS,
+  STONE_STEPS_SEAT_SURFACE_Y,
+  TOADSTOOL_CAP,
+  getToadstoolCapSurfaceY,
+  getToadstoolSpotPlacements,
+  ORCHID_AERIAL_ROOTS,
+  ORCHID_BLOOMS,
+  ORCHID_CLOCHE,
+  ORCHID_LEAVES,
+  ORCHID_STEM_POINTS,
+  getOrchidGlassRadiusAtY,
 } from './placementGeometry';
+import { ROWBOAT_THWARTS } from './props/rowboatGeometry';
 import { getAreaHeight, TREEHOUSE_DECK_HEIGHT } from './terrainMath';
 import {
   GARDEN_HOUSE_CENTER,
@@ -734,5 +746,61 @@ describe('Alle Katalog-Sitzpunkte passen zur Sitzfläche', () => {
       const hipY = seat.seatYOffset + SIT_BODY_PIVOT_Y + SIT_HIP_LOCAL_Y;
       expect(hipY - surface, seat.id).toBeCloseTo(SIT_HIP_ABOVE_SURFACE, 6);
     }
+  });
+});
+
+describe('Restdefekte Sitzflächen, Pilzpunkte und Orchideen-Cloche', () => {
+  it('Steinstufen-Sitzfläche ist exakt die mittlere Stufe', () => {
+    expect(STONE_STEPS).toHaveLength(3);
+    expect(STONE_STEPS[1].x).toBe(0);
+    expect(STONE_STEPS_SEAT_SURFACE_Y).toBeCloseTo(0.3, 10);
+    expect(SEAT_SURFACE_Y.stoneSteps).toBe(STONE_STEPS_SEAT_SURFACE_Y);
+    for (const step of STONE_STEPS) {
+      expect(step.centerY - step.height / 2).toBeCloseTo(0, 10);
+    }
+  });
+
+  it('Ruderboot-Sitzfläche ist exakt die mittlere Ducht', () => {
+    expect(SEAT_SURFACE_Y.rowboat).toBe(ROWBOAT_THWARTS[1].topY);
+  });
+
+  it('alle Fliegenpilz-Hutpunkte ragen sichtbar aus dem Hut, schweben aber nicht', () => {
+    const halfHeight = TOADSTOOL_CAP.spotRadius * TOADSTOOL_CAP.spotScaleY;
+    for (const spot of getToadstoolSpotPlacements()) {
+      const [x, y, z] = spot.position;
+      expect(spot.surfaceY).toBeCloseTo(getToadstoolCapSurfaceY(x, z), 10);
+      expect(y + halfHeight).toBeGreaterThan(spot.surfaceY + 0.008);
+      expect(y - halfHeight).toBeLessThan(spot.surfaceY);
+      expect(y).toBeLessThan(spot.surfaceY);
+    }
+    expect(SEAT_SURFACE_Y.toadstool).toBeLessThan(getToadstoolCapSurfaceY(0, 0));
+  });
+
+  it('Orchideenblüten, Blätter und Luftwurzeln bleiben in der Glasglocke', () => {
+    expect(ORCHID_BLOOMS.length).toBeGreaterThanOrEqual(4);
+    for (const bloom of ORCHID_BLOOMS) {
+      const [x, y, z] = bloom.position;
+      const radial = Math.hypot(x, z) + bloom.radius;
+      expect(radial).toBeLessThan(getOrchidGlassRadiusAtY(y));
+      expect(y + bloom.radius).toBeLessThan(ORCHID_CLOCHE.glassTopY);
+      expect(y - bloom.radius).toBeGreaterThan(ORCHID_CLOCHE.soilY);
+    }
+    for (const leaf of ORCHID_LEAVES) {
+      const [x, y, z] = leaf.position;
+      expect(Math.hypot(x, z) + leaf.length / 2).toBeLessThan(
+        getOrchidGlassRadiusAtY(y) + 0.02,
+      );
+    }
+    for (const root of ORCHID_AERIAL_ROOTS) {
+      for (const [x, y, z] of root) {
+        expect(Math.hypot(x, z)).toBeLessThan(getOrchidGlassRadiusAtY(y));
+      }
+    }
+    // Stängel verbindet Substrat und oberste Blüte ohne Sprung.
+    expect(ORCHID_STEM_POINTS[0][1]).toBeCloseTo(ORCHID_CLOCHE.soilY + 0.015, 10);
+    const topStem = ORCHID_STEM_POINTS[ORCHID_STEM_POINTS.length - 1];
+    const topBloom = ORCHID_BLOOMS[2].position;
+    expect(Math.hypot(topStem[0] - topBloom[0], topStem[2] - topBloom[2])).toBeLessThan(0.04);
+    expect(ORCHID_CLOCHE.baseRadiusBottom).toBe(0.3);
   });
 });

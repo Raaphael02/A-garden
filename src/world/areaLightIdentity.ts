@@ -51,6 +51,30 @@ export interface AreaLightIdentity {
   lanternGlowFloor: number;
   /** Mindest-Glühwürmchen-Faktor in feuchten, schattigen Welten. */
   fireflyFloor: number;
+  /**
+   * Himmels-Charakter (Paket B vertieft): Vorher teilten sich alle
+   * Welten denselben Zenit/Mittelhimmel und dieselbe Wolken-/
+   * Sternenstruktur – nur der Horizont war getönt, der Himmel
+   * darüber blieb überall gleichförmig. Zenit-/Mittelhimmel-Tints
+   * plus Wolkenmaßstab/-deckung, Sternendichte, Polarlicht-Farbton
+   * und Horizont-Glow-Stärke geben jeder Welt einen eigenen Himmel,
+   * ohne ein zweites System: `atmosphereCatalog` trägt die Werte in
+   * den Frame, `SkyDome` liest sie als Uniforms.
+   */
+  zenithTint: string;
+  zenithTintWeight: number;
+  midSkyTint: string;
+  midSkyTintWeight: number;
+  /** Wolken-Deckungs-Bias (-0,15..0,15) auf die Wetter-Deckung. */
+  cloudCoverBias: number;
+  /** Wolken-Maßstab: > 1 kleinere Wolkenflecken, < 1 breite Bänke. */
+  cloudScale: number;
+  /** Sternendichte-Faktor (0,4..1,6); Sternengarten am dichtesten. */
+  starDensityScale: number;
+  /** Polarlicht-Farbton: -1 türkisgrün, 0 grün, +1 violett. */
+  auroraHueShift: number;
+  /** Stärke der azimutalen Horizont-Streuung um die Sonne (0,6..1,4). */
+  horizonGlowScale: number;
 }
 
 const NEUTRAL: Omit<AreaLightIdentity, 'identity'> = {
@@ -70,6 +94,15 @@ const NEUTRAL: Omit<AreaLightIdentity, 'identity'> = {
   fogFarScale: 1,
   lanternGlowFloor: 0,
   fireflyFloor: 0,
+  zenithTint: '#ffffff',
+  zenithTintWeight: 0,
+  midSkyTint: '#ffffff',
+  midSkyTintWeight: 0,
+  cloudCoverBias: 0,
+  cloudScale: 1,
+  starDensityScale: 1,
+  auroraHueShift: 0,
+  horizonGlowScale: 1,
 };
 
 export const AREA_LIGHT_IDENTITIES: Record<AreaId, AreaLightIdentity> = {
@@ -94,6 +127,15 @@ export const AREA_LIGHT_IDENTITIES: Record<AreaId, AreaLightIdentity> = {
     fogFarScale: 0.72,
     lanternGlowFloor: 0.55,
     fireflyFloor: 0.3,
+    zenithTint: '#4a6b58',
+    zenithTintWeight: 0.22,
+    midSkyTint: '#7d9b84',
+    midSkyTintWeight: 0.18,
+    cloudCoverBias: 0.1,
+    cloudScale: 1.25,
+    starDensityScale: 0.55,
+    auroraHueShift: -0.3,
+    horizonGlowScale: 0.6,
   },
   'evening-field': {
     ...NEUTRAL,
@@ -113,6 +155,15 @@ export const AREA_LIGHT_IDENTITIES: Record<AreaId, AreaLightIdentity> = {
     fogNearScale: 1.05,
     fogFarScale: 1.08,
     lanternGlowFloor: 0.3,
+    zenithTint: '#7d86b8',
+    zenithTintWeight: 0.18,
+    midSkyTint: '#e8b48a',
+    midSkyTintWeight: 0.16,
+    cloudCoverBias: -0.08,
+    cloudScale: 0.75,
+    starDensityScale: 1.1,
+    auroraHueShift: 0.2,
+    horizonGlowScale: 1.35,
   },
   treehouse: {
     ...NEUTRAL,
@@ -130,10 +181,27 @@ export const AREA_LIGHT_IDENTITIES: Record<AreaId, AreaLightIdentity> = {
     fogNearScale: 0.9,
     fogFarScale: 0.88,
     lanternGlowFloor: 0.4,
+    zenithTint: '#6f9a7a',
+    zenithTintWeight: 0.16,
+    midSkyTint: '#b5cf9a',
+    midSkyTintWeight: 0.14,
+    cloudCoverBias: 0.04,
+    cloudScale: 1.1,
+    starDensityScale: 0.8,
+    auroraHueShift: -0.15,
+    horizonGlowScale: 0.85,
   },
   'star-garden': {
     ...NEUTRAL,
-    identity: 'Eigene Nacht-Sonderbehandlung in atmosphereCatalog (hier neutral)',
+    identity: 'Eigene Nacht-Sonderbehandlung in atmosphereCatalog (Licht hier neutral, Himmel eigen)',
+    // Licht-Skalen/Tints bleiben neutral (Sonderbehandlung), der
+    // Himmel selbst ist aber der dichteste Sternenhimmel aller
+    // Welten mit violettem Polarlicht – keine umgefärbte Wiese.
+    cloudCoverBias: -0.12,
+    cloudScale: 0.85,
+    starDensityScale: 1.6,
+    auroraHueShift: 0.55,
+    horizonGlowScale: 0.7,
   },
   greenhouse: {
     ...NEUTRAL,
@@ -151,6 +219,15 @@ export const AREA_LIGHT_IDENTITIES: Record<AreaId, AreaLightIdentity> = {
     fogNearScale: 0.62,
     fogFarScale: 0.55,
     lanternGlowFloor: 0.4,
+    zenithTint: '#a8c8b8',
+    zenithTintWeight: 0.2,
+    midSkyTint: '#cfe4d4',
+    midSkyTintWeight: 0.18,
+    cloudCoverBias: 0.14,
+    cloudScale: 0.7,
+    starDensityScale: 0.4,
+    auroraHueShift: -0.1,
+    horizonGlowScale: 0.75,
   },
   'secret-grove': {
     ...NEUTRAL,
@@ -169,6 +246,15 @@ export const AREA_LIGHT_IDENTITIES: Record<AreaId, AreaLightIdentity> = {
     fogFarScale: 0.78,
     lanternGlowFloor: 0.6,
     fireflyFloor: 0.4,
+    zenithTint: '#3f6b6e',
+    zenithTintWeight: 0.22,
+    midSkyTint: '#7fb3a8',
+    midSkyTintWeight: 0.18,
+    cloudCoverBias: 0.06,
+    cloudScale: 1.15,
+    starDensityScale: 1.15,
+    auroraHueShift: -0.45,
+    horizonGlowScale: 0.8,
   },
   'sunlit-glade': {
     ...NEUTRAL,
@@ -185,6 +271,15 @@ export const AREA_LIGHT_IDENTITIES: Record<AreaId, AreaLightIdentity> = {
     rimTintWeight: 0.18,
     fogNearScale: 1.12,
     fogFarScale: 1.15,
+    zenithTint: '#4f8fd0',
+    zenithTintWeight: 0.16,
+    midSkyTint: '#a8d4e8',
+    midSkyTintWeight: 0.12,
+    cloudCoverBias: -0.1,
+    cloudScale: 0.8,
+    starDensityScale: 0.9,
+    auroraHueShift: 0,
+    horizonGlowScale: 1.15,
   },
   'whispering-brook': {
     ...NEUTRAL,
@@ -203,6 +298,15 @@ export const AREA_LIGHT_IDENTITIES: Record<AreaId, AreaLightIdentity> = {
     fogFarScale: 0.8,
     lanternGlowFloor: 0.5,
     fireflyFloor: 0.35,
+    zenithTint: '#5a7f96',
+    zenithTintWeight: 0.2,
+    midSkyTint: '#9fc4c2',
+    midSkyTintWeight: 0.16,
+    cloudCoverBias: 0.05,
+    cloudScale: 1.05,
+    starDensityScale: 1.0,
+    auroraHueShift: -0.35,
+    horizonGlowScale: 0.85,
   },
 };
 

@@ -18,6 +18,56 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 /**
+ * Normalen coincidenter Vertices mitteln (UV-Naht/Pole von
+ * Lathe-/Sphere-/Loft-Geometrien). `computeVertexNormals` sieht an
+ * der Naht nur die Dreiecke einer Seite; die duplizierten
+ * Naht-Vertices bekommen dadurch unterschiedliche Normalen und die
+ * Schattierung zeigt eine sichtbare Kante/Treppchen entlang der
+ * Naht (Ärmel, Rock, Hut). Positionen/UVs bleiben unverändert.
+ */
+export function weldCoincidentNormals(
+  geo: THREE.BufferGeometry,
+): THREE.BufferGeometry {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const normal = geo.attributes.normal as THREE.BufferAttribute;
+  if (!normal) return geo;
+  const sums = new Map<string, [number, number, number, number]>();
+  const keyOf = (i: number) =>
+    `${Math.round(pos.getX(i) * 1e6)},${Math.round(pos.getY(i) * 1e6)},${Math.round(pos.getZ(i) * 1e6)}`;
+  for (let i = 0; i < pos.count; i++) {
+    const key = keyOf(i);
+    const sum = sums.get(key) ?? [0, 0, 0, 0];
+    sum[0] += normal.getX(i);
+    sum[1] += normal.getY(i);
+    sum[2] += normal.getZ(i);
+    sum[3] += 1;
+    sums.set(key, sum);
+  }
+  for (let i = 0; i < pos.count; i++) {
+    const sum = sums.get(keyOf(i));
+    if (!sum || sum[3] < 2) continue;
+    const len = Math.hypot(sum[0], sum[1], sum[2]) || 1;
+    normal.setXYZ(i, sum[0] / len, sum[1] / len, sum[2] / len);
+  }
+  return geo;
+}
+
+/**
+ * Lathe-Profil per Spline dichter abtasten: Hutkrempe/-krone hatten
+ * nur 7 Profilpunkte, die Silhouette zeigte Treppchen/Facetten
+ * entlang des Profils (radial war sie mit 40-48 Segmenten fein).
+ */
+function smoothLatheProfile(
+  pts: THREE.Vector2[],
+  samples: number,
+): THREE.Vector2[] {
+  const curve = new THREE.SplineCurve(pts);
+  return curve
+    .getPoints(samples)
+    .map((pt) => new THREE.Vector2(Math.max(0, pt.x), pt.y));
+}
+
+/**
  * Kopf aus deformierter Sphäre: Schädel, Wangenknochen, Kiefer-Taper,
  * Kinn, leichte Stirn-/Augenhöhlen-Modellierung statt reiner Kugel.
  * Zentrum = Geometrie-Ursprung, Radius ~0,14.
@@ -74,7 +124,7 @@ export function createHeadGeometry(): THREE.BufferGeometry {
     pos.setXYZ(i, x * 0.94, y * 1.045, z * 0.985);
   }
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /**
@@ -127,7 +177,7 @@ export function createHairCapGeometry(): THREE.BufferGeometry {
     );
   }
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /**
@@ -179,7 +229,7 @@ export function createTorsoGeometry(): THREE.BufferGeometry {
     pos.setXYZ(i, x * 1.05 + Math.sign(x) * shoulderPush, y * 0.94, z * 0.86);
   }
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /**
@@ -195,7 +245,7 @@ export function createSkirtGeometry(
   foldAmp = 0.055,
 ): THREE.BufferGeometry {
   const pts: THREE.Vector2[] = [];
-  const segs = 14;
+  const segs = 28;
   for (let i = 0; i <= segs; i++) {
     const t = i / segs;
     const y = (0.5 - t) * height;
@@ -234,7 +284,7 @@ export function createSkirtGeometry(
     );
   }
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /**
@@ -265,7 +315,7 @@ export function createTaperedLimbGeometry(
   applyArcLengthLatheUvs(geo, pts);
   geo.scale(1, 1, ellipseZ);
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /** Handfläche: am Handgelenk schmal, zu den Knöcheln breiter/flach. */
@@ -282,7 +332,7 @@ export function createPalmGeometry(): THREE.BufferGeometry {
     pos.setXYZ(i, x * width, y * 1.18, z * thick);
   }
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /** Finger als leicht gekrümmtes, verjüngtes Profil mit gerundeter Kuppe, -Y ab Ursprung. */
@@ -365,7 +415,9 @@ export function createBootSoleGeometry(): THREE.BufferGeometry {
     // Zehenfeder vorn, Absatz hinten minimal tiefer.
     const toeLift = smoothstep(0.035, 0.079, z) * 0.007;
     const heelDrop = smoothstep(-0.04, -0.079, z) * 0.002;
-    pos.setY(i, y + toeLift - heelDrop);
+    // +0,0025 kompensiert Absatzabzug + Bevel-Überstand: Unterkante -0,0085,
+    // sonst sank die Ferse 2 mm unter den Boden (Test erlaubte es).
+    pos.setY(i, y + toeLift - heelDrop + 0.0025);
     // Taille der Sohle (Mittelteil schmaler als Ballen/Ferse).
     const waist = 1 - 0.1 * Math.exp(-Math.pow(z * 14, 2));
     pos.setX(i, pos.getX(i) * waist);
@@ -465,6 +517,28 @@ function taperTube(
   geo.computeVertexNormals();
 }
 
+/**
+ * Offenes Tube-Ende kappen: den Endring (uv.x = 0 bzw. 1) auf den
+ * Kurvenendpunkt kollabieren, sodass über das letzte Segment ein
+ * geschlossener Kegel entsteht statt eines sichtbaren Lochs.
+ */
+function capTubeEnd(
+  geo: THREE.TubeGeometry,
+  curve: THREE.Curve<THREE.Vector3>,
+  end: 'start' | 'end',
+): void {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+  const center = curve.getPointAt(end === 'start' ? 0 : 1);
+  const targetU = end === 'start' ? 0 : 1;
+  for (let i = 0; i < pos.count; i++) {
+    if (Math.abs(uv.getX(i) - targetU) < 1e-6) {
+      pos.setXYZ(i, center.x, center.y, center.z);
+    }
+  }
+  geo.computeVertexNormals();
+}
+
 /** Sonnenhut-Krempe mit organischer Welle (Ursprung = Hutmitte). */
 export function createHatBrimGeometry(): THREE.BufferGeometry {
   const pts: THREE.Vector2[] = [
@@ -476,8 +550,9 @@ export function createHatBrimGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.24, -0.013),
     new THREE.Vector2(0.142, 0.005),
   ];
-  const geo = new THREE.LatheGeometry(pts, 48);
-  applyArcLengthLatheUvs(geo, pts);
+  const profile = smoothLatheProfile(pts, 30);
+  const geo = new THREE.LatheGeometry(profile, 56);
+  applyArcLengthLatheUvs(geo, profile);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -496,7 +571,7 @@ export function createHatBrimGeometry(): THREE.BufferGeometry {
     }
   }
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /** Hutkrone als gewölbtes Lathe-Profil statt Zylinder+Kugelkappe. */
@@ -510,8 +585,9 @@ export function createHatCrownGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.04, 0.136),
     new THREE.Vector2(0.0, 0.139),
   ];
-  const geo = new THREE.LatheGeometry(pts, 40);
-  applyArcLengthLatheUvs(geo, pts);
+  const profile = smoothLatheProfile(pts, 28);
+  const geo = new THREE.LatheGeometry(profile, 48);
+  applyArcLengthLatheUvs(geo, profile);
   // Leichter Pinch vorn und ovale Grundform wie bei einem
   // getragenen Strohhut statt gedrechselter Kuppel.
   const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -530,7 +606,7 @@ export function createHatCrownGeometry(): THREE.BufferGeometry {
     }
   }
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /**
@@ -557,7 +633,7 @@ export function createSatchelStrapGeometry(): THREE.BufferGeometry {
   // Lederkachel ~0,14 m, Riemenlänge ~0,95 m -> 7 Kacheln längs.
   orientTubeUvsAlongLength(geo, 7, 1);
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /** Band-Ende (Haarschleife/Hutband) als verjüngte flache Form. */
@@ -710,7 +786,7 @@ function createLoftGeometry(
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /**
@@ -776,6 +852,9 @@ export function createForearmSleeveGeometry(
     { x: 0, y: 0.036, z: -0.005, rx: 0.015, rz: 0.014 },
     { x: 0, y: 0.024, z: -0.004, rx: 0.026, rz: 0.024 },
     { x: 0, y: 0.008, z: -0.002, rx: 0.0325, rz: 0.0295 },
+    // Exakt am Pivot derselbe Querschnitt wie das Oberarm-Ende
+    // (vorher nur interpoliert ~0,033 statt 0,034).
+    { x: 0, y: 0, z: -0.001, rx: 0.034, rz: 0.031 },
     { x: 0, y: -0.01, z: -0.001, rx: 0.034, rz: 0.031 },
     { x: 0, y: -0.038, z: 0.001, rx: 0.033, rz: 0.0305 },
     { x: 0, y: -0.072, z: 0.001, rx: 0.0305, rz: 0.0275 },
@@ -904,7 +983,7 @@ export function createEyeScleraGeometry(): THREE.BufferGeometry {
     );
   }
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /** Iris als leicht gewölbte Scheibe mit zentrierten Polar-UVs (0..1) für die Iris-Textur. */
@@ -923,7 +1002,7 @@ export function createIrisGeometry(): THREE.BufferGeometry {
     );
   }
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /**
@@ -946,7 +1025,7 @@ export function createEyelidGeometry(): THREE.BufferGeometry {
     );
   }
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /**
@@ -1054,7 +1133,7 @@ export function createEarGeometry(): THREE.BufferGeometry {
     );
   }
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1102,7 +1181,7 @@ export function createHairBunGeometry(): THREE.BufferGeometry {
     pos.setXYZ(i, x * groove, y * 0.92 * groove, z * frontFlat * groove);
   }
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /** Hutband als der Kronenform folgendes Lathe-Profil statt Zylinder. */
@@ -1120,7 +1199,7 @@ export function createHatBandGeometry(): THREE.BufferGeometry {
   applyArcLengthLatheUvs(geo, pts);
   geo.scale(0.97, 1, 1.03);
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /** Blütenblatt: spitz zulaufend und leicht gewölbt statt Kugel. */
@@ -1140,7 +1219,7 @@ export function createPetalGeometry(): THREE.BufferGeometry {
     );
   }
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /** Schleifen-Schlaufe als abgeflachte Tropfenform statt Kugel. */
@@ -1161,7 +1240,7 @@ export function createRibbonLoopGeometry(): THREE.BufferGeometry {
     );
   }
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /**
@@ -1184,7 +1263,7 @@ export function createBlouseFrontGeometry(): THREE.BufferGeometry {
     );
   }
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /** Schalkragen als Lathe-Profil mit vorderem Ausschnitt statt Torus. */
@@ -1217,7 +1296,7 @@ export function createCollarGeometry(): THREE.BufferGeometry {
     );
   }
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /** Rockbund als elliptisches Lathe-Profil statt Zylinder. */
@@ -1233,7 +1312,7 @@ export function createSkirtWaistbandGeometry(): THREE.BufferGeometry {
   applyArcLengthLatheUvs(geo, pts);
   geo.scale(1.04, 1, 0.9);
   geo.computeVertexNormals();
-  return geo;
+  return weldCoincidentNormals(geo);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1315,6 +1394,9 @@ export function createCardiganPlacketGeometry(
   ]);
   const geo = new THREE.TubeGeometry(curve, 24, 0.0125, 10, false);
   taperTube(geo, curve, 0.92, 0.72, 0.65);
+  // Oberes Ende liegt frei am Ausschnitt: kappen statt offenes Loch
+  // (unteres Ende steckt im Saumbündchen).
+  capTubeEnd(geo, curve, 'start');
   orientTubeUvsAlongLength(geo, 3, 1);
   return geo;
 }
@@ -1375,6 +1457,10 @@ export function createTempleCurlGeometry(side: 1 | -1): THREE.BufferGeometry {
   ]);
   const geo = new THREE.TubeGeometry(curve, 20, 0.009, 8, false);
   taperTube(geo, curve, 0.25, 0.75, 0.7);
+  // Beide Enden liegen frei (oben nicht sicher in der Haarkappe
+  // versenkt, unten als Strähnenspitze): kappen statt offene Löcher.
+  capTubeEnd(geo, curve, 'start');
+  capTubeEnd(geo, curve, 'end');
   orientTubeUvsAlongLength(geo, 1.5, 1);
   return geo;
 }

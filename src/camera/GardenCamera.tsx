@@ -41,6 +41,7 @@ import {
   HOUSE_CONTROL_LIMITS,
   HOUSE_CAMERA_LIMITS,
   readControlLimits,
+  resolveCameraNearPlane,
   resolveHouseCameraDistance,
   shouldSnapCameraOnFloorChange,
   shouldSnapCameraOnFollowResume,
@@ -597,6 +598,15 @@ export function GardenCamera({ isSoftwareGl }: GardenCameraProps) {
         : baseFov + herbFovOffset;
       if (Math.abs(camera.fov - targetFov) > 0.01) {
         camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 9.5, delta);
+        camera.updateProjectionMatrix();
+      }
+      // Im Haus kleinere Near-Plane, damit Vorhänge/Wände nahe der
+      // Kamera nicht von der Near-Plane aufgeschnitten werden.
+      const targetNear = resolveCameraNearPlane(
+        activeArea === 'first-meadow' && state.playerInsideGardenHouse,
+      );
+      if (Math.abs(camera.near - targetNear) > 1e-6) {
+        camera.near = targetNear;
         camera.updateProjectionMatrix();
       }
     }

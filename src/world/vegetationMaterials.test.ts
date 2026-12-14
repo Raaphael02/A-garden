@@ -246,3 +246,16 @@ describe('world-scale UV contract', () => {
     wet.dispose();
   });
 });
+
+describe('sky fill per world (Teilbereich C)', () => {
+  it('every world style carries bounded sky fill', () => {
+    for (const style of Object.values(WORLD_VEGETATION_STYLES)) {
+      expect(style.skyFill).toBeGreaterThan(0.2);
+      expect(style.skyFill).toBeLessThanOrEqual(0.45);
+    }
+    // Lichtung hellstes Fülllicht, Sternengarten gedämpft
+    expect(WORLD_VEGETATION_STYLES['sunlit-glade'].skyFill).toBeGreaterThan(
+      WORLD_VEGETATION_STYLES['star-garden'].skyFill,
+    );
+  });
+});

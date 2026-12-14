@@ -126,6 +126,140 @@ export function getSkirtSitHemRootY(front: boolean): number {
 }
 
 /**
+ * Mondpool-Steinstufen als gemeinsame Spezifikation für Renderer und
+ * Sitzpunkt. Gesessen wird auf der mittleren Stufe (x = 0); deren
+ * Oberkante ist centerY + height / 2 = 0,30 m. Der frühere Sitzwert
+ * 0,32 m lag 2 cm über dieser Stufe und ließ die Figur schweben.
+ */
+export const STONE_STEPS = [
+  { x: -0.44, centerY: 0.13, width: 0.42, height: 0.26, depth: 0.46 },
+  { x: 0, centerY: 0.15, width: 0.42, height: 0.3, depth: 0.46 },
+  { x: 0.44, centerY: 0.17, width: 0.42, height: 0.34, depth: 0.46 },
+] as const;
+export const STONE_STEPS_SEAT_SURFACE_Y =
+  STONE_STEPS[1].centerY + STONE_STEPS[1].height / 2;
+
+/**
+ * Fliegenpilz-Hut als Ellipsoid. Die weißen Hutpunkte werden aus der
+ * Hutoberfläche abgeleitet; feste Y-Werte lagen früher teilweise
+ * vollständig unter der gewölbten Oberfläche und waren unsichtbar.
+ */
+export const TOADSTOOL_CAP = {
+  centerY: 0.38,
+  radius: 0.42,
+  scaleX: 1.1,
+  scaleY: 0.55,
+  scaleZ: 1.1,
+  spotRadius: 0.055,
+  spotScaleY: 0.35,
+} as const;
+export const TOADSTOOL_SPOT_XZ = [
+  [0.16, 0.1],
+  [-0.2, -0.06],
+  [0.02, -0.18],
+  [-0.08, 0.22],
+] as const;
+
+export function getToadstoolCapSurfaceY(x: number, z: number): number {
+  const normalized =
+    (x / (TOADSTOOL_CAP.radius * TOADSTOOL_CAP.scaleX)) ** 2 +
+    (z / (TOADSTOOL_CAP.radius * TOADSTOOL_CAP.scaleZ)) ** 2;
+  return (
+    TOADSTOOL_CAP.centerY +
+    TOADSTOOL_CAP.radius *
+      TOADSTOOL_CAP.scaleY *
+      Math.sqrt(Math.max(0, 1 - normalized))
+  );
+}
+
+export function getToadstoolSpotPlacements(): Array<{
+  position: [number, number, number];
+  surfaceY: number;
+}> {
+  const spotHalfHeight =
+    TOADSTOOL_CAP.spotRadius * TOADSTOOL_CAP.spotScaleY;
+  return TOADSTOOL_SPOT_XZ.map(([x, z]) => {
+    const surfaceY = getToadstoolCapSurfaceY(x, z);
+    return {
+      // Unterer Teil eingebettet, oberer Teil sichtbar: kein Schweben
+      // und kein vollständig im Hut vergrabener Punkt.
+      position: [x, surfaceY - spotHalfHeight * 0.35, z],
+      surfaceY,
+    };
+  });
+}
+
+/**
+ * Mond-Orchidee unter Glasglocke. Maße und Blütenlagen sind Daten,
+ * damit Renderer und Tests dieselbe Hüllgeometrie verwenden. Der
+ * Fußabdruck bleibt der bisherige Sockelradius 0,30 m; alle Blüten
+ * bleiben innerhalb der sich verjüngenden Glasglocke.
+ */
+export const ORCHID_CLOCHE = {
+  baseRadiusBottom: 0.3,
+  baseRadiusTop: 0.26,
+  baseHeight: 0.68,
+  trayY: 0.7,
+  soilY: 0.73,
+  glassBottomY: 0.67,
+  glassShoulderY: 1.02,
+  glassTopY: 1.13,
+  glassRadiusBottom: 0.22,
+  glassRadiusTop: 0.185,
+} as const;
+
+export function getOrchidGlassRadiusAtY(y: number): number {
+  if (y <= ORCHID_CLOCHE.glassShoulderY) {
+    const t =
+      (y - ORCHID_CLOCHE.glassBottomY) /
+      (ORCHID_CLOCHE.glassShoulderY - ORCHID_CLOCHE.glassBottomY);
+    return (
+      ORCHID_CLOCHE.glassRadiusBottom +
+      (ORCHID_CLOCHE.glassRadiusTop - ORCHID_CLOCHE.glassRadiusBottom) *
+        Math.min(1, Math.max(0, t))
+    );
+  }
+  const t =
+    (y - ORCHID_CLOCHE.glassShoulderY) /
+    (ORCHID_CLOCHE.glassTopY - ORCHID_CLOCHE.glassShoulderY);
+  return ORCHID_CLOCHE.glassRadiusTop * Math.sqrt(Math.max(0, 1 - t * t));
+}
+
+export const ORCHID_STEM_POINTS = [
+  [0, 0.745, 0],
+  [0.015, 0.845, 0.008],
+  [0.045, 0.935, 0.014],
+  [0.085, 1.005, 0.01],
+  [0.105, 1.045, 0.004],
+] as const;
+
+export const ORCHID_BLOOMS = [
+  { position: [0.035, 0.905, 0.035], radius: 0.052, rotationY: 0.35 },
+  { position: [0.075, 0.97, -0.018], radius: 0.047, rotationY: -0.55 },
+  { position: [0.108, 1.025, 0.025], radius: 0.04, rotationY: 0.8 },
+  { position: [-0.025, 0.955, -0.045], radius: 0.038, rotationY: -1.15 },
+] as const;
+
+export const ORCHID_LEAVES = [
+  { position: [-0.075, 0.775, 0.035], rotation: [0.15, 0.55, -0.72], length: 0.17 },
+  { position: [0.07, 0.77, -0.04], rotation: [-0.1, -0.7, 0.68], length: 0.15 },
+  { position: [-0.035, 0.765, -0.075], rotation: [0.62, 0.15, -0.35], length: 0.13 },
+] as const;
+
+export const ORCHID_AERIAL_ROOTS = [
+  [
+    [-0.035, 0.75, 0.055],
+    [-0.1, 0.79, 0.09],
+    [-0.13, 0.86, 0.075],
+  ],
+  [
+    [0.04, 0.75, -0.045],
+    [0.105, 0.8, -0.075],
+    [0.125, 0.875, -0.045],
+  ],
+] as const;
+
+/**
  * Sitzflächenhöhen (lokal über dem jeweiligen Gruppenursprung) der
  * übrigen Sitzgelegenheiten, aus der gerenderten Geometrie abgelesen.
  * Sitzpunkte werden daraus mit getSitRootYForSurface abgeleitet statt
@@ -135,14 +269,14 @@ export function getSkirtSitHemRootY(front: boolean): number {
 export const SEAT_SURFACE_Y = {
   /** Moosiger Baumstamm: Stammoberkante + Moospolster */
   mossLog: 0.46,
-  /** Mondpool-Steinstufen: mittlere Stufe */
-  stoneSteps: 0.32,
+  /** Mondpool-Steinstufen: Oberkante der mittleren Stufe */
+  stoneSteps: STONE_STEPS_SEAT_SURFACE_Y,
   /** Eisen-/Birkenbank: Sitzlatten-Oberkante */
   slatBench: 0.4425,
   /** Pilzsitz: Hutkuppel unter dem Gesäß */
   toadstool: 0.58,
-  /** Ruderboot: Sitzbank im Rumpf (über Wasserlinie) */
-  rowboat: 0.205,
+  /** Ruderboot: Oberkante der mittleren Ducht (ROWBOAT_THWARTS[1]) */
+  rowboat: 0.16,
   /** Gartenbank erste Wiese: Sitzlatten */
   gardenBench: 0.47,
   /** Bänke in den erweiterten Gebieten: Sitzlatten */

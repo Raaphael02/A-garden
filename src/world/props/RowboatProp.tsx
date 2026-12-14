@@ -5,6 +5,7 @@ import {
   createRowboatHullGeometry,
   createRowboatStrakeGeometry,
   createRowboatTransomGeometry,
+  getRowboatMooringRopePoints,
   ROWBOAT_OAR_LENGTH,
   ROWBOAT_RIB_Z,
   ROWBOAT_THWARTS,
@@ -40,12 +41,14 @@ export function RowboatProp() {
       const curve = new THREE.CatmullRomCurve3(rowboatGunwalePoints(side));
       return new THREE.TubeGeometry(curve, 32, 0.028, 7, false);
     });
-    // Vertäuung: Seil vom Bug zum Stegpfosten (lokal -Z/+X zum Ufer).
-    const ropeCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.05, 0.3, 0.92),
-      new THREE.Vector3(-0.18, 0.18, 1.18),
-      new THREE.Vector3(-0.42, 0.34, 1.34),
-    ]);
+    // Vertäuung: Seil vom Bugbeschlag exakt zum Stegpfosten. Die
+    // Punkte sind aus der gemeinsamen Spezifikation abgeleitet, weil
+    // Boot und Steg unterschiedlich gedreht sind.
+    const ropeCurve = new THREE.CatmullRomCurve3(
+      getRowboatMooringRopePoints().map(
+        (point) => new THREE.Vector3(point.x, point.y, point.z),
+      ),
+    );
     const rope = new THREE.TubeGeometry(ropeCurve, 16, 0.014, 6, false);
     return { hull, transom, strakes, gunwales, rope };
   }, []);

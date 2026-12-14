@@ -6,6 +6,8 @@ import {
   createRockClusterGeometry,
   createRockMaterial,
   createRockVariantGeometries,
+  normalizeRockInstanceTint,
+  rockInstanceVariation,
   type RockKind,
 } from '../rockGeometries';
 
@@ -109,32 +111,52 @@ export function RockInstances({
   useEffect(() => {
     const dummy = new THREE.Object3D();
     const instanceColor = new THREE.Color();
+    const rawColor = new THREE.Color();
     buckets.forEach((bucket, bucketIdx) => {
       const mesh = meshRefs.current[bucketIdx];
       if (!mesh) return;
       bucket.forEach((placement, idx) => {
         const scale = placement.scale ?? 1;
-        dummy.position.set(placement.x, placement.y, placement.z);
+        // Deterministische Variation je Instanz (Spiegelung,
+        // Skalen-Jitter, Neigung, Einsinkung): 4–6 Varianten
+        // wiederholen sich sonst als dieselbe Silhouette, und am
+        // Hang hob sich die Talseite sichtbar vom Boden ab.
+        const variation = rockInstanceVariation(
+          placement.x,
+          placement.z,
+          seedBase,
+        );
+        const scaleY = (placement.scaleY ?? scale) * variation.scaleJitter[1];
+        dummy.position.set(
+          placement.x,
+          placement.y - radius * Math.abs(scaleY) * variation.sinkFactor,
+          placement.z,
+        );
         dummy.rotation.set(
-          placement.rotX ?? 0,
+          (placement.rotX ?? 0) + variation.tiltX,
           placement.rotY ?? 0,
-          placement.rotZ ?? 0,
+          (placement.rotZ ?? 0) + variation.tiltZ,
         );
         dummy.scale.set(
-          placement.scaleX ?? scale,
-          placement.scaleY ?? scale,
-          placement.scaleZ ?? scale,
+          (placement.scaleX ?? scale) *
+            variation.scaleJitter[0] *
+            (variation.mirrorX ? -1 : 1),
+          scaleY,
+          (placement.scaleZ ?? scale) * variation.scaleJitter[2],
         );
         dummy.updateMatrix();
         mesh.setMatrixAt(idx, dummy.matrix);
-        instanceColor.set(placement.color ?? '#ffffff');
+        // Palettenfarbe als Tönung, nicht als dritter Abdunkler
+        // über Vertexfarben + Albedo (siehe normalizeRockInstanceTint).
+        rawColor.set(placement.color ?? '#ffffff');
+        normalizeRockInstanceTint(rawColor, instanceColor);
         mesh.setColorAt(idx, instanceColor);
       });
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
     });
-  }, [buckets]);
+  }, [buckets, radius, seedBase]);
 
   useEffect(
     () => () => {

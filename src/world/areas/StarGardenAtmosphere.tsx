@@ -133,7 +133,7 @@ export function StarGardenAtmosphere() {
   }, []);
 
   const moteGeo = useMemo(() => new THREE.SphereGeometry(0.032, 8, 8), []);
-  const moonShrubGeo = useMemo(() => createOrganicShrubGeometry(13), []);
+  const moonShrubGeo = useMemo(() => createOrganicShrubGeometry(13, 2, { leafCount: 40 }), []);
   const lotusFlowerGeo = useMemo(
     () => createBotanicalLotusFlowerGeometry('#ffffff', '#ffe285', 0.08),
     [],

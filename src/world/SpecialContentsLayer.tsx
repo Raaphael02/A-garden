@@ -853,7 +853,9 @@ function UnderwaterPond({ highQuality }: { highQuality: boolean }) {
     s.closePath();
     const g = new THREE.ShapeGeometry(s, 8);
     normalizeShapeUvs(g, 0.09);
-    g.rotateY(Math.PI / 2);
+    // Shape läuft nach −X; −π/2 dreht das nach −Z (hinter den Körper,
+    // Kopf ist +Z). Mit +π/2 zeigte die Flosse in den Körper hinein.
+    g.rotateY(-Math.PI / 2);
     g.computeVertexNormals();
     return g;
   }, []);
@@ -1006,7 +1008,10 @@ function UnderwaterPond({ highQuality }: { highQuality: boolean }) {
                   side={THREE.DoubleSide}
                 />
               </mesh>
-              <mesh position={[side * 0.015, 0.008, 0.078]}>
+              {/* Halbbreite bei z=0,078 ≈ 0,019: Zentrum auf der
+                  Oberfläche, damit die Kugel (r=0,0046) halb heraussteht
+                  statt fast ganz im Körper zu stecken. */}
+              <mesh position={[side * 0.019, 0.008, 0.078]}>
                 <sphereGeometry args={[0.0046, 8, 6]} />
                 <meshPhysicalMaterial color="#191614" roughness={0.15} clearcoat={0.9} />
               </mesh>

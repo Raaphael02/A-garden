@@ -200,21 +200,27 @@ export function readControlLimits(controls: ControlLimits): ControlLimits {
  * Abstand scheinbar springen ließ. Die engeren Grenzen halten die
  * Figur in naher Perspektive im Bild; die verbleibende Kollision
  * löst `houseCameraBoxFraction` entlang der Blickachse.
+ *
+ * Bewusst dieselbe Objektidentität wie HOUSE_CONTROL_LIMITS: Zwei
+ * gleich aussehende Kopien könnten bei einer späteren Anpassung
+ * auseinanderlaufen und Snap-Pose gegen OrbitControls kämpfen lassen.
  */
-export const HOUSE_CAMERA_LIMITS: Record<GardenHouseFloor, ControlLimits> = {
-  ground: {
-    minDistance: 0.85,
-    maxDistance: 2.75,
-    minPolarAngle: 0.62,
-    maxPolarAngle: Math.PI / 2 - 0.06,
-  },
-  attic: {
-    minDistance: 0.75,
-    maxDistance: 2.35,
-    minPolarAngle: 0.72,
-    maxPolarAngle: 1.72,
-  },
-};
+export const HOUSE_CAMERA_LIMITS = HOUSE_CONTROL_LIMITS;
+
+/**
+ * Near-Plane der Kamera. Außen bleibt 0,20 m für gute Tiefenpräzision
+ * bei far = 240 m. Im Gartenhaus darf die Kamera aber bis 0,14 m an
+ * Innenwände und noch näher an vorstehende Vorhänge/Möbel kommen;
+ * mit near = 0,20 m schnitt die Near-Plane diese opaken Flächen auf
+ * und ließ Geometrie scheinbar durch Vorhänge/Wände scheinen. Innen
+ * genügen 0,05 m, weil die Sichtweite dort durch den Raum begrenzt ist.
+ */
+export const CAMERA_NEAR_OUTDOOR = 0.2;
+export const CAMERA_NEAR_HOUSE = 0.05;
+
+export function resolveCameraNearPlane(insideHouse: boolean): number {
+  return insideHouse ? CAMERA_NEAR_HOUSE : CAMERA_NEAR_OUTDOOR;
+}
 
 /** Abstand der Kamera zur Innenwandfläche (Wandstärke). */
 export const HOUSE_CAMERA_WALL_MARGIN = 0.14;

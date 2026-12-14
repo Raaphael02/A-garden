@@ -205,7 +205,11 @@ export function AmbientFauna() {
       bevelSegments: 2,
     });
     normalizeShapeUvs(geo, 0.15);
-    geo.rotateX(-Math.PI / 2);
+    // Fächer zeigt in der Shape nach -Y; rotateX(+PI/2) bildet -Y auf -Z
+    // (hinten) ab, rotateX(-PI/2) ließ ihn nach vorn zeigen. Extrusion
+    // liegt danach unter y=0, daher um die Tiefe (0.01) anheben.
+    geo.rotateX(Math.PI / 2);
+    geo.translate(0, 0.01, 0);
     geo.computeVertexNormals();
     return geo;
   }, []);
@@ -220,7 +224,10 @@ export function AmbientFauna() {
       bevelSize: 0.006, bevelSegments: 2, curveSegments: 14,
     });
     normalizeShapeUvs(geo, 0.1);
-    geo.rotateX(-Math.PI / 2);
+    // Vorderkante (+Y in der Shape) muss nach +Z zeigen;
+    // rotateX(-PI/2) spiegelte das Flügelprofil nach hinten.
+    geo.rotateX(Math.PI / 2);
+    geo.translate(0, 0.012, 0);
     geo.computeVertexNormals();
     return geo;
   }, []);

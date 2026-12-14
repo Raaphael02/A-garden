@@ -27,11 +27,20 @@ import {
  * frische Bruchflächen.
  *
  * Maßvertrag (damit Platzierungen/Collider gültig bleiben):
- * - Fels: maxY = 0.78·radius, minY >= -0.62·radius,
- *   max. Horizontalradius = 1.14·radius.
- * - Kiesel: maxY = 0.60·radius, minY >= -0.55·radius,
- *   max. Horizontalradius = 1.18·radius.
+ * - Fels: maxY <= 0.78·radius, minY >= -0.62·radius,
+ *   max. Horizontalradius <= 1.14·radius.
+ * - Kiesel: maxY <= 0.60·radius, minY >= -0.55·radius,
+ *   max. Horizontalradius <= 1.18·radius.
  * - Trittstein (Fluss): Krone bei y≈0, Fuß bei y=-1, Radius <= 1.15.
+ *
+ * Die Bounds sind Obergrenzen, keine Zielwerte: Früher wurde jede
+ * Geometrie exakt auf maxY = 0.78·r und Horizontalradius = 1.14·r
+ * normiert – Platte und Zahn waren dadurch exakt gleich hoch und
+ * gleich breit, die Archetyp-Proportionen (sy 0.4–1.55) wurden von
+ * der Normalisierung wieder eingeebnet. Jetzt bekommt jeder
+ * Archetyp sein eigenes Höhen-/Breitenziel innerhalb des Vertrags
+ * (`rockArchetypeBounds`), Collider bleiben gültig, weil sie mit
+ * den Obergrenzen rechnen.
  */
 
 export type RockKind =
@@ -48,7 +57,11 @@ export type RockArchetype =
   | 'dome'
   | 'shard'
   | 'tooth'
-  | 'rounded';
+  | 'rounded'
+  /** Gespaltener Block: tiefe Kluft teilt die Krone in zwei Loben. */
+  | 'split'
+  /** Keil: eine Steilseite, eine flache Rampe, geneigte Krone. */
+  | 'wedge';
 
 export const ROCK_MAX_Y_FACTOR = 0.78;
 export const ROCK_MIN_Y_FACTOR = -0.62;
@@ -114,7 +127,7 @@ export const ROCK_KIND_PARAMS: Record<RockKind, RockKindParams> = {
     creaseAngle: 46,
     tint: [0.98, 0.97, 0.96],
     roughness: 0.92,
-    archetypes: ['blocky', 'dome', 'shard', 'blocky', 'tooth'],
+    archetypes: ['blocky', 'dome', 'shard', 'split', 'tooth', 'wedge'],
   },
   sandstone: {
     texture: 'sandstone',
@@ -128,7 +141,7 @@ export const ROCK_KIND_PARAMS: Record<RockKind, RockKindParams> = {
     creaseAngle: 52,
     tint: [1.04, 0.99, 0.9],
     roughness: 0.95,
-    archetypes: ['slab', 'blocky', 'dome', 'slab', 'shard'],
+    archetypes: ['slab', 'blocky', 'dome', 'wedge', 'shard', 'split'],
   },
   slate: {
     texture: 'slate',
@@ -142,7 +155,7 @@ export const ROCK_KIND_PARAMS: Record<RockKind, RockKindParams> = {
     creaseAngle: 38,
     tint: [0.9, 0.96, 1.04],
     roughness: 0.88,
-    archetypes: ['shard', 'slab', 'tooth', 'blocky', 'shard'],
+    archetypes: ['shard', 'slab', 'tooth', 'wedge', 'shard', 'split'],
   },
   limestone: {
     texture: 'limestone',
@@ -156,7 +169,7 @@ export const ROCK_KIND_PARAMS: Record<RockKind, RockKindParams> = {
     creaseAngle: 56,
     tint: [1.05, 1.03, 0.97],
     roughness: 0.94,
-    archetypes: ['dome', 'blocky', 'rounded', 'slab', 'dome'],
+    archetypes: ['dome', 'blocky', 'rounded', 'slab', 'split', 'wedge'],
   },
   river: {
     texture: 'stone',
@@ -184,7 +197,7 @@ export const ROCK_KIND_PARAMS: Record<RockKind, RockKindParams> = {
     creaseAngle: 34,
     tint: [0.82, 0.86, 0.9],
     roughness: 0.9,
-    archetypes: ['tooth', 'blocky', 'shard', 'tooth'],
+    archetypes: ['tooth', 'blocky', 'shard', 'wedge', 'split'],
   },
 };
 
@@ -356,6 +369,10 @@ interface ArchetypeShape {
   shearZ: number;
   /** Abflachung der Krone. */
   crownFlat: number;
+  /** Geneigte Krone (Keil): Höhenversatz pro lokalem x, -0.45..0.45. */
+  crownSlope: number;
+  /** Klufttiefe (split): 0 = keine, sonst 0.16..0.3. */
+  cleftDepth: number;
 }
 
 function archetypeShape(
@@ -365,18 +382,22 @@ function archetypeShape(
   const r = (lo: number, hi: number) => lo + rand() * (hi - lo);
   switch (archetype) {
     case 'slab':
-      return { sx: r(1.25, 1.55), sy: r(0.4, 0.58), sz: r(0.85, 1.1), taper: 0.08, shearX: r(-0.08, 0.08), shearZ: r(-0.06, 0.06), crownFlat: 0.55 };
+      return { sx: r(1.25, 1.55), sy: r(0.4, 0.58), sz: r(0.85, 1.1), taper: 0.08, shearX: r(-0.08, 0.08), shearZ: r(-0.06, 0.06), crownFlat: 0.55, crownSlope: 0, cleftDepth: 0 };
     case 'tooth':
-      return { sx: r(0.6, 0.8), sy: r(1.2, 1.55), sz: r(0.6, 0.85), taper: r(0.38, 0.55), shearX: r(-0.22, 0.22), shearZ: r(-0.16, 0.16), crownFlat: 0 };
+      return { sx: r(0.6, 0.8), sy: r(1.2, 1.55), sz: r(0.6, 0.85), taper: r(0.38, 0.55), shearX: r(-0.22, 0.22), shearZ: r(-0.16, 0.16), crownFlat: 0, crownSlope: 0, cleftDepth: 0 };
     case 'shard':
-      return { sx: r(1.05, 1.3), sy: r(0.75, 1.0), sz: r(0.55, 0.75), taper: r(0.15, 0.3), shearX: r(-0.18, 0.18), shearZ: r(-0.1, 0.1), crownFlat: 0.15 };
+      return { sx: r(1.05, 1.3), sy: r(0.75, 1.0), sz: r(0.55, 0.75), taper: r(0.15, 0.3), shearX: r(-0.18, 0.18), shearZ: r(-0.1, 0.1), crownFlat: 0.15, crownSlope: 0, cleftDepth: 0 };
     case 'dome':
-      return { sx: r(1.05, 1.25), sy: r(0.6, 0.78), sz: r(0.95, 1.12), taper: 0.05, shearX: r(-0.06, 0.06), shearZ: r(-0.06, 0.06), crownFlat: 0.25 };
+      return { sx: r(1.05, 1.25), sy: r(0.6, 0.78), sz: r(0.95, 1.12), taper: 0.05, shearX: r(-0.06, 0.06), shearZ: r(-0.06, 0.06), crownFlat: 0.25, crownSlope: 0, cleftDepth: 0 };
     case 'rounded':
-      return { sx: r(1.0, 1.2), sy: r(0.66, 0.82), sz: r(0.88, 1.05), taper: 0.03, shearX: r(-0.05, 0.05), shearZ: r(-0.05, 0.05), crownFlat: 0.2 };
+      return { sx: r(1.0, 1.2), sy: r(0.66, 0.82), sz: r(0.88, 1.05), taper: 0.03, shearX: r(-0.05, 0.05), shearZ: r(-0.05, 0.05), crownFlat: 0.2, crownSlope: 0, cleftDepth: 0 };
+    case 'split':
+      return { sx: r(1.0, 1.22), sy: r(0.78, 1.0), sz: r(0.85, 1.05), taper: r(0.05, 0.15), shearX: r(-0.07, 0.07), shearZ: r(-0.06, 0.06), crownFlat: r(0.1, 0.3), crownSlope: r(-0.08, 0.08), cleftDepth: r(0.17, 0.3) };
+    case 'wedge':
+      return { sx: r(1.1, 1.35), sy: r(0.72, 0.95), sz: r(0.8, 1.0), taper: r(0.1, 0.24), shearX: r(-0.16, 0.16), shearZ: r(-0.08, 0.08), crownFlat: r(0.05, 0.2), crownSlope: (rand() > 0.5 ? 1 : -1) * r(0.24, 0.42), cleftDepth: 0 };
     case 'blocky':
     default:
-      return { sx: r(0.92, 1.18), sy: r(0.72, 0.98), sz: r(0.82, 1.05), taper: r(0.05, 0.18), shearX: r(-0.1, 0.1), shearZ: r(-0.08, 0.08), crownFlat: r(0.2, 0.45) };
+      return { sx: r(0.92, 1.18), sy: r(0.72, 0.98), sz: r(0.82, 1.05), taper: r(0.05, 0.18), shearX: r(-0.1, 0.1), shearZ: r(-0.08, 0.08), crownFlat: r(0.2, 0.45), crownSlope: r(-0.1, 0.1), cleftDepth: 0 };
   }
 }
 
@@ -387,6 +408,60 @@ export function resolveRockArchetype(
   const rand = seededRandom(seed * 31 + kind.length * 101);
   const list = ROCK_KIND_PARAMS[kind].archetypes;
   return list[Math.floor(rand() * list.length) % list.length];
+}
+
+export interface RockArchetypeBounds {
+  /** Ziel-Kronenhöhe als Faktor von radius (<= Vertragsobergrenze). */
+  maxYFactor: number;
+  /** Ziel-Fußtiefe als Faktor von radius (negativ, >= Vertragsgrenze). */
+  minYFactor: number;
+  /** Ziel-Horizontalradius als Faktor von radius (<= Obergrenze). */
+  horizontalFactor: number;
+}
+
+/**
+ * Höhen-/Breitenziel je Archetyp (deterministisch je Seed).
+ * Platten bleiben flach und breit, Zähne hoch und schmal, Kuppeln
+ * mittel – statt dass die Normalisierung alle auf dieselben
+ * Außenmaße zwingt. Alle Werte bleiben innerhalb des Maßvertrags,
+ * damit Platzierungen und Collider (Obergrenzen) gültig bleiben.
+ */
+export function rockArchetypeBounds(
+  archetype: RockArchetype,
+  seed: number,
+  pebble = false,
+): RockArchetypeBounds {
+  const rand = seededRandom(seed * 53 + archetype.length * 977 + (pebble ? 31 : 7));
+  const r = (lo: number, hi: number) => lo + rand() * (hi - lo);
+  if (pebble) {
+    switch (archetype) {
+      case 'slab':
+        return { maxYFactor: r(0.34, 0.44), minYFactor: r(-0.5, -0.4), horizontalFactor: r(1.08, 1.18) };
+      case 'dome':
+        return { maxYFactor: r(0.48, 0.58), minYFactor: r(-0.55, -0.46), horizontalFactor: r(0.98, 1.1) };
+      default:
+        return { maxYFactor: r(0.42, 0.56), minYFactor: r(-0.55, -0.44), horizontalFactor: r(1.0, 1.16) };
+    }
+  }
+  switch (archetype) {
+    case 'slab':
+      return { maxYFactor: r(0.4, 0.52), minYFactor: r(-0.52, -0.42), horizontalFactor: r(1.04, 1.14) };
+    case 'tooth':
+      return { maxYFactor: r(0.7, 0.78), minYFactor: r(-0.62, -0.52), horizontalFactor: r(0.82, 0.95) };
+    case 'shard':
+      return { maxYFactor: r(0.58, 0.72), minYFactor: r(-0.58, -0.48), horizontalFactor: r(0.95, 1.08) };
+    case 'dome':
+      return { maxYFactor: r(0.54, 0.66), minYFactor: r(-0.6, -0.5), horizontalFactor: r(1.0, 1.12) };
+    case 'rounded':
+      return { maxYFactor: r(0.56, 0.68), minYFactor: r(-0.6, -0.5), horizontalFactor: r(0.98, 1.1) };
+    case 'split':
+      return { maxYFactor: r(0.62, 0.74), minYFactor: r(-0.62, -0.52), horizontalFactor: r(1.0, 1.12) };
+    case 'wedge':
+      return { maxYFactor: r(0.58, 0.72), minYFactor: r(-0.58, -0.48), horizontalFactor: r(1.02, 1.14) };
+    case 'blocky':
+    default:
+      return { maxYFactor: r(0.6, 0.74), minYFactor: r(-0.62, -0.52), horizontalFactor: r(0.98, 1.12) };
+  }
 }
 
 function clampDetail(detail: number): number {
@@ -463,6 +538,7 @@ function shapeRock(
     });
   }
 
+  const cleftOffset = (rand() - 0.5) * 0.36;
   const geo = new THREE.IcosahedronGeometry(1, clampDetail(detail));
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const fractureFactor = new Float32Array(pos.count);
@@ -500,17 +576,41 @@ function shapeRock(
     }
     p.copy(dir).multiplyScalar(disp);
 
-    // Bruchflächen-Schnitte.
+    // Bruchflächen-Schnitte. Die erste Ebene schneidet fast voll
+    // (echte ebene Bruchfläche mit scharfer Kante), die übrigen
+    // graduell (ältere, verwitterte Abplatzungen). Vorher schnitten
+    // alle nur zu 50–90 %, die "Bruchfläche" blieb eine gestauchte
+    // Wölbung ohne Kante.
     let fracture = 0;
-    for (const plane of fracturePlanes) {
+    for (let fi = 0; fi < fracturePlanes.length; fi++) {
+      const plane = fracturePlanes[fi];
       const dist = p.dot(plane.n);
       if (dist > plane.d) {
-        const cut = (dist - plane.d) * params.fractureStrength;
+        const strength =
+          fi === 0
+            ? Math.min(1, params.fractureStrength + 0.28)
+            : params.fractureStrength * (fi === 1 ? 1 : 0.8);
+        const cut = (dist - plane.d) * strength;
         p.addScaledVector(plane.n, -cut);
         fracture = Math.max(fracture, Math.min(1, cut * 4));
       }
     }
     fractureFactor[i] = fracture;
+
+    // Kluft (split): tiefe Furche durch die Krone, teilt den Block
+    // in zwei Loben. Ebene senkrecht zur lokalen x-Achse mit
+    // Seed-Versatz, nur oberhalb der Mitte wirksam.
+    if (shape.cleftDepth > 0) {
+      const cleftDist = Math.abs(p.x - cleftOffset);
+      const groove = Math.exp(-(cleftDist * cleftDist) / (0.16 * 0.16));
+      const upper = smoothstep01((dir.y + 0.15) / 0.75);
+      const amount = groove * upper;
+      if (amount > 0.01) {
+        p.y -= shape.cleftDepth * amount;
+        p.x += Math.sign(p.x - cleftOffset || 1) * shape.cleftDepth * 0.22 * amount;
+        crackFactor[i] = Math.max(crackFactor[i], amount * 0.9);
+      }
+    }
 
     // Risse: Furche nur, wo das Noise den Riss nicht unterbricht.
     let crack = 0;
@@ -528,7 +628,7 @@ function shapeRock(
         crack = Math.max(crack, amount);
       }
     }
-    crackFactor[i] = crack;
+    crackFactor[i] = Math.max(crackFactor[i], crack);
 
     // Abplatzungen.
     for (const chip of chips) {
@@ -550,6 +650,11 @@ function shapeRock(
     if (y > 0.45 && shape.crownFlat > 0) {
       y = 0.45 + (y - 0.45) * (1 - shape.crownFlat * 0.55);
     }
+    // Geneigte Krone (Keil/Block): eine Seite hoch/steil, die
+    // andere als Rampe – bricht die symmetrische Kuppel-Silhouette.
+    if (shape.crownSlope !== 0 && y > 0) {
+      y += shape.crownSlope * (x / Math.max(0.001, shape.sx)) * Math.min(1, y * 1.6) * 0.55;
+    }
     if (y < -0.32) {
       y = -0.32 + (y + 0.32) * 0.55;
       x *= 1.04;
@@ -567,12 +672,12 @@ function shapeRock(
     maxY = Math.max(maxY, pos.getY(i));
     minY = Math.min(minY, pos.getY(i));
   }
-  const targetRadial =
-    (pebble ? PEBBLE_HORIZONTAL_FACTOR : ROCK_HORIZONTAL_FACTOR) * radius;
-  const targetMaxY =
-    (pebble ? PEBBLE_MAX_Y_FACTOR : ROCK_MAX_Y_FACTOR) * radius;
-  const targetMinY =
-    (pebble ? PEBBLE_MIN_Y_FACTOR : ROCK_MIN_Y_FACTOR) * radius;
+  // Archetyp-eigene Ziele innerhalb des Maßvertrags (siehe
+  // rockArchetypeBounds): Platte flach/breit, Zahn hoch/schmal.
+  const bounds = rockArchetypeBounds(archetype, seed, pebble);
+  const targetRadial = bounds.horizontalFactor * radius;
+  const targetMaxY = bounds.maxYFactor * radius;
+  const targetMinY = bounds.minYFactor * radius;
   const scaleXZ = targetRadial / (maxRadial || 1);
   const scaleYUp = targetMaxY / (maxY || 1);
   const scaleYDown = Math.min(scaleYUp, targetMinY / (minY || -1));
@@ -616,6 +721,36 @@ function shapeRock(
     let r = shade * params.tint[0];
     let g = shade * params.tint[1];
     let b = shade * params.tint[2];
+    // Großfleck-Tönung: warme/kühle Verwitterungszonen über den
+    // ganzen Block (Eisen-/Algenfilm), damit die Fläche nicht als
+    // gleichmäßig getöntes Grau liest.
+    const patch = fbm3(
+      x / radius * 1.4 + offset[1],
+      y / radius * 1.4,
+      z / radius * 1.4 + offset[2],
+      noiseSeed + 131,
+    );
+    r *= 0.94 + patch * 0.13;
+    g *= 0.97 + patch * 0.05;
+    b *= 1.05 - patch * 0.11;
+    // Regenstreifen: dunkle Ablaufspuren unter der Krone, an den
+    // Winkel um die Hochachse gebunden (vertikal, nicht fleckig).
+    const streakAngle = Math.atan2(z, x);
+    const streakNoise = fbm3(
+      Math.cos(streakAngle) * 3.4 + offset[0],
+      0,
+      Math.sin(streakAngle) * 3.4 + offset[1],
+      noiseSeed + 149,
+    );
+    const streak =
+      smoothstep01((streakNoise - 0.58) / 0.2) *
+      smoothstep01((0.55 - ny) / 0.5) *
+      smoothstep01((ny + 0.5) / 0.45) *
+      (pebble ? 0.25 : 1);
+    const streakDark = 1 - streak * 0.3;
+    r *= streakDark;
+    g *= streakDark * (1 - streak * 0.04);
+    b *= streakDark;
 
     // Moos: oben + Nordseite (-z) + feuchte Risse, fleckig.
     const mossNoise = fbm3(
@@ -631,7 +766,9 @@ function shapeRock(
         smoothstep01((-nz - 0.1) / 0.9) * smoothstep01((ny + 0.35) / 0.8),
       ) *
       smoothstep01((mossNoise - 0.3) / 0.32) *
-      (0.85 + crackFactor[i] * 0.5);
+      (0.85 + crackFactor[i] * 0.5) *
+      // Frische Bruchflächen sind noch unbewachsen.
+      (1 - fractureFactor[i] * 0.75);
     const m = THREE.MathUtils.clamp(moss, 0, 0.92);
     r = THREE.MathUtils.lerp(r, 0.34 * shade + 0.08, m * 0.85);
     g = THREE.MathUtils.lerp(g, 0.62 * shade + 0.1, m * 0.85);
@@ -770,10 +907,11 @@ export function createRockClusterGeometry(
       options,
     );
     sat.rotateY(rand() * Math.PI * 2);
-    // Satellit sitzt tiefer: nur die Krone ragt aus der Erde.
+    // Satellit sitzt tiefer: nur die Krone ragt aus der Erde,
+    // Einsinktiefe je Satellit verschieden (keine gleiche Linie).
     sat.translate(
       Math.cos(angle) * dist,
-      -satRadius * 0.28,
+      -satRadius * (0.14 + rand() * 0.3),
       Math.sin(angle) * dist,
     );
     parts.push(sat);
@@ -789,9 +927,13 @@ export function createRockClusterGeometry(
       mossAmount: (options.mossAmount ?? 0.5) * 0.7,
     });
     pebble.rotateY(rand() * Math.PI * 2);
+    // Kies am Fuß: teilweise eingebettet, Krone über dem Boden.
+    // Vorher lag die Mitte bei -0.52·radius, die Krone damit bei
+    // ca. -0.4·radius – der gesamte Kiessaum war unsichtbar unter
+    // dem Gelände vergraben (tote Geometrie, kein Übergang).
     pebble.translate(
       Math.cos(angle) * dist,
-      -radius * 0.52,
+      -pebbleRadius * (0.1 + rand() * 0.35),
       Math.sin(angle) * dist,
     );
     parts.push(pebble);
@@ -1069,6 +1211,70 @@ export function rockGroundOffsetY(
 ): number {
   const below = Math.abs(ROCK_MIN_Y_FACTOR) * radius * scaleY;
   return below * (1 - THREE.MathUtils.clamp(embed, 0, 1));
+}
+
+export interface RockInstanceVariation {
+  /** Spiegelung der x-Achse: verdoppelt die Silhouetten je Variante. */
+  mirrorX: boolean;
+  /** Multiplikative Skalen-Jitter je Achse (0.92..1.1). */
+  scaleJitter: [number, number, number];
+  /** Zusätzliche Neigung in Radiant (±0.045). */
+  tiltX: number;
+  tiltZ: number;
+  /** Zusätzliche Einsinkung als Anteil von radius·scaleY (0.02..0.07). */
+  sinkFactor: number;
+}
+
+/**
+ * Deterministische Variation je Instanz aus der Position (kein
+ * Index-Zyklus): Dieselbe Varianten-Geometrie liest sich gespiegelt,
+ * ungleichmäßig skaliert und leicht geneigt als anderer Stein.
+ * Ohne das wiederholte sich bei 4–6 Varianten und Dutzenden
+ * Instanzen dieselbe Silhouette erkennbar, nur rotiert.
+ */
+export function rockInstanceVariation(
+  x: number,
+  z: number,
+  seedBase: number,
+): RockInstanceVariation {
+  const h = (salt: number) =>
+    hash3(
+      Math.round(x * 512),
+      Math.round(z * 512),
+      salt,
+      Math.floor(Math.abs(seedBase) * 1000) + 0x51ab,
+    );
+  return {
+    mirrorX: h(11) > 0.5,
+    scaleJitter: [
+      0.92 + h(23) * 0.18,
+      0.9 + h(37) * 0.2,
+      0.92 + h(41) * 0.18,
+    ],
+    tiltX: (h(53) - 0.5) * 0.09,
+    tiltZ: (h(67) - 0.5) * 0.09,
+    sinkFactor: 0.02 + h(71) * 0.05,
+  };
+}
+
+/**
+ * Instanzfarbe als Tönung normalisieren. Die Platzierungs-Paletten
+ * sind als Endfarben gewählt (z. B. #9aa294), wurden aber mit
+ * Vertexfarben (~0.85), Albedo-Map und Materialfarbe multipliziert
+ * – in linearen Werten ca. 0.33·0.85·0.8 ≈ 0.22 statt der gemeinten
+ * ~0.6: Steine lasen deutlich dunkler/flacher als ihre Palette und
+ * Moos/Flechten wurden mit abgedunkelt. Die Potenz hebt die Tönung
+ * Richtung 1, erhält aber Farbton und relative Helligkeit der
+ * Palette (Weiß bleibt Weiß, dunkle Paletten bleiben dunkler).
+ */
+export function normalizeRockInstanceTint(
+  color: THREE.Color,
+  target: THREE.Color = new THREE.Color(),
+): THREE.Color {
+  const lift = (c: number) =>
+    Math.min(1.06, Math.pow(Math.max(0, c), 0.62));
+  target.setRGB(lift(color.r), lift(color.g), lift(color.b));
+  return target;
 }
 
 export interface RockMaterialOptions {

@@ -109,6 +109,46 @@ export interface FoliageShaderOptions {
    * Nachbarbäume/Büsche nicht exakt denselben Ton haben.
    */
   hueVariation?: number;
+  /**
+   * Himmels-/Bodenfülllicht (0..1, ohne neue Lichtquelle): Nach oben
+   * zeigende Blätter bekommen einen kühlen Himmelsanteil, nach unten
+   * zeigende einen warmen Boden-Reflex. Das hebt die sonst fast
+   * schwarzen Kronen-Unterseiten/Innenräume an (dort kommen weder
+   * Sonne noch Hemisphere-Licht der Szene an, weil die Vertexfarben
+   * und die AO-Map zusätzlich abdunkeln), skaliert aber mit der
+   * Sonnenintensität – nachts bleibt es dunkel.
+   */
+  skyFill?: number;
+}
+
+export interface ResolvedFoliageShaderParams {
+  amplitude: number;
+  heightMin: number;
+  heightMax: number;
+  flutter: number;
+  translucency: number;
+  hueVariation: number;
+  skyFill: number;
+}
+
+/**
+ * Shader-Parameter in sichere Bereiche klemmen (reine Funktion,
+ * testbar): Transluzenz/Sky-Fill dürfen nie so groß werden, dass
+ * Blätter nachts leuchten oder im Gegenlicht ausbrennen.
+ */
+export function resolveFoliageShaderParams(
+  options: FoliageShaderOptions = {},
+): ResolvedFoliageShaderParams {
+  const heightMin = options.windHeightMin ?? 0;
+  return {
+    amplitude: THREE.MathUtils.clamp(options.windAmplitude ?? 0.04, 0, 0.12),
+    heightMin,
+    heightMax: Math.max(heightMin + 0.001, options.windHeightMax ?? 1),
+    flutter: THREE.MathUtils.clamp(options.flutterAmplitude ?? 0.006, 0, 0.03),
+    translucency: THREE.MathUtils.clamp(options.translucency ?? 0.35, 0, 0.75),
+    hueVariation: THREE.MathUtils.clamp(options.hueVariation ?? 0, 0, 1),
+    skyFill: THREE.MathUtils.clamp(options.skyFill ?? 0.32, 0, 0.6),
+  };
 }
 
 /**
@@ -120,12 +160,15 @@ export function applyFoliageShader(
   material: THREE.MeshStandardMaterial,
   options: FoliageShaderOptions = {},
 ): void {
-  const amplitude = options.windAmplitude ?? 0.04;
-  const heightMin = options.windHeightMin ?? 0;
-  const heightMax = Math.max(heightMin + 0.001, options.windHeightMax ?? 1);
-  const flutter = options.flutterAmplitude ?? 0.006;
-  const translucency = options.translucency ?? 0.35;
-  const hueVariation = Math.min(1, Math.max(0, options.hueVariation ?? 0));
+  const {
+    amplitude,
+    heightMin,
+    heightMax,
+    flutter,
+    translucency,
+    hueVariation,
+    skyFill,
+  } = resolveFoliageShaderParams(options);
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uFoliageTime = sharedUniforms.uFoliageTime;
@@ -142,6 +185,7 @@ export function applyFoliageShader(
         'uniform vec3 uSunDirection;',
         'varying vec3 vFoliageSunView;',
         'varying vec3 vFoliageNormalView;',
+        'varying vec3 vFoliageUpView;',
         'varying vec3 vFoliageWorldPos;',
       ].join('\n') +
       '\n' +
@@ -153,6 +197,7 @@ export function applyFoliageShader(
       #include <begin_vertex>
       vFoliageSunView = normalize((viewMatrix * vec4(uSunDirection, 0.0)).xyz);
       vFoliageNormalView = transformedNormal;
+      vFoliageUpView = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
       {
         float foliageWeight = smoothstep(${heightMin.toFixed(4)}, ${heightMax.toFixed(4)}, position.y);
         vec4 foliageWorld = vec4(transformed, 1.0);
@@ -196,6 +241,7 @@ export function applyFoliageShader(
         'uniform float uSunIntensity;',
         'varying vec3 vFoliageSunView;',
         'varying vec3 vFoliageNormalView;',
+        'varying vec3 vFoliageUpView;',
         'varying vec3 vFoliageWorldPos;',
       ].join('\n') +
       '\n' +
@@ -213,8 +259,17 @@ export function applyFoliageShader(
             * 0.58
             + sin(vFoliageWorldPos.x * 1.13 - vFoliageWorldPos.z * 0.71
               + vFoliageWorldPos.y * 1.71) * 0.42;
-          float foliageNuance = foliageMacro * ${hueVariation.toFixed(4)};
-          diffuseColor.rgb *= 1.0 + foliageNuance * 0.085;
+          // Feine zweite Skala (~Blattgruppen), damit Nachbarblätter
+          // nicht denselben Ton haben und die Texturkachel bricht.
+          // Faktor 0.065 statt 0.085: Die Nuance erreicht mit der
+          // Feinskala bis ~1.35x, der Spitzenwert bleibt so auf
+          // Geminis Niveau, die Verteilung wird nur reicher.
+          float foliageFine = sin(vFoliageWorldPos.x * 6.7
+              + vFoliageWorldPos.y * 5.3 - vFoliageWorldPos.z * 7.9)
+            * sin(vFoliageWorldPos.z * 5.9 - vFoliageWorldPos.y * 4.1);
+          float foliageNuance = (foliageMacro + foliageFine * 0.35)
+            * ${hueVariation.toFixed(4)};
+          diffuseColor.rgb *= 1.0 + foliageNuance * 0.065;
           diffuseColor.rgb = mix(
             diffuseColor.rgb,
             diffuseColor.rgb * vec3(1.12, 1.06, 0.84),
@@ -245,18 +300,35 @@ export function applyFoliageShader(
           dot(foliageNView, vFoliageSunView) * 0.5 + 0.5,
           0.0, 1.0
         );
-        // Durchscheinendes Blattlicht (warm-gelbgrün) + weiches Himmels-Streulicht
-        // gegen schwarze Schatten in Kronen-Unterseiten und bei Nacht.
+        // Durchscheinendes Blattlicht (warm-gelbgrün) + weiches
+        // Himmels-Streulicht gegen schwarze Schatten in Kronen-
+        // Unterseiten. Alle Terme sind über uSunIntensity an die
+        // Tageszeit gekoppelt (nachts ~0, kein Eigenleuchten –
+        // kein Nacht-Floor wie max(0.14, ...) / +0.04).
         vec3 foliageTransmitted = diffuseColor.rgb
           * vec3(1.24, 1.14, 0.56);
-        float sunOrMoon = max(0.14, uSunIntensity);
         totalEmissiveRadiance += foliageTransmitted
           * foliageBacklight * ${translucency.toFixed(4)}
-          * sunOrMoon * (0.4 + 0.6 * foliageWrap);
+          * uSunIntensity * (0.4 + 0.6 * foliageWrap);
+        // Geminis Sky-Bounce, aber ohne Nacht-Floor: statt
+        // (0.04 + 0.055 * uSunIntensity) jetzt 0.095 * uSunIntensity
+        // – gleiches Tagesmaximum, nachts 0 statt Eigenleuchten.
         float skyBounce = clamp(foliageNView.y * 0.35 + 0.65, 0.35, 1.0);
         totalEmissiveRadiance += diffuseColor.rgb
-          * (0.04 + 0.055 * uSunIntensity)
+          * (0.095 * uSunIntensity)
           * skyBounce * ${Math.min(1, translucency * 1.45).toFixed(4)};
+        // Himmels-/Bodenfülllicht ohne neue Lichtquelle: oben kühler
+        // Himmelsanteil, unten warmer Boden-Reflex. Hebt dunkle
+        // Kronen-Unterseiten an, bleibt über uSunIntensity an die
+        // Tageszeit gekoppelt (nachts ~0, kein Eigenleuchten).
+        float foliageUp = clamp(
+          dot(normalize(vFoliageNormalView), normalize(vFoliageUpView))
+            * 0.5 + 0.5, 0.0, 1.0);
+        vec3 foliageSkyTint = diffuseColor.rgb * vec3(0.82, 0.95, 1.08);
+        vec3 foliageGroundTint = diffuseColor.rgb * vec3(1.08, 0.98, 0.78);
+        totalEmissiveRadiance += mix(
+            foliageGroundTint, foliageSkyTint, foliageUp)
+          * ${skyFill.toFixed(4)} * uSunIntensity * 0.16;
       }
       `,
     );
@@ -264,7 +336,7 @@ export function applyFoliageShader(
   // Unterschiedliche Konstanten => unterschiedliche Programme; ohne
   // eigenen Cache-Key würde Three das erste Programm für alle nehmen.
   material.customProgramCacheKey = () =>
-    `foliage-${amplitude}-${heightMin}-${heightMax}-${flutter}-${translucency}-${hueVariation}`;
+    `foliage-${amplitude}-${heightMin}-${heightMax}-${flutter}-${translucency}-${hueVariation}-${skyFill}`;
 }
 
 /**

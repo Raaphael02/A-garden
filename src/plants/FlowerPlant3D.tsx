@@ -936,6 +936,7 @@ export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
                       opacity={Math.min(0.28, glowIntensity * 0.72 * bloomFactor)}
                       blending={THREE.AdditiveBlending}
                       depthWrite={false}
+                      fog
                     />
                   </sprite>
                 )}

@@ -412,15 +412,8 @@ export function GardenCharacter3D() {
       ictx.fillStyle = lidShadow;
       ictx.fillRect(0, 0, 128, 60);
 
-      // Dezenter Lichtreflex in der Iris (ohne hervortretende Kugeln)
-      ictx.fillStyle = 'rgba(255, 248, 232, 0.72)';
-      ictx.beginPath();
-      ictx.ellipse(cx + 12, cy - 13, 5.2, 3.8, -0.45, 0, Math.PI * 2);
-      ictx.fill();
-      ictx.fillStyle = 'rgba(255, 240, 210, 0.38)';
-      ictx.beginPath();
-      ictx.arc(cx - 10, cy + 12, 2.5, 0, Math.PI * 2);
-      ictx.fill();
+      // Kein gebackener Catchlight: der transparente Cornea-Dome über der
+      // Iris liefert den echten, blickabhängigen Lichtreflex.
     }
     const eyeIrisTexture = new THREE.CanvasTexture(irisCanvas);
     eyeIrisTexture.colorSpace = THREE.SRGBColorSpace;
@@ -2011,8 +2004,18 @@ export function GardenCharacter3D() {
             </mesh>
           ))}
           <mesh position={[0, 0.312, 0.006]} rotation={[0.14, 0, 0]} geometry={geometries.collar} material={materials.blouse} castShadow />
-          {[0.092, 0.158, 0.222].map((by, idx) => (
-            <group key={`button-${idx}`} position={[0.052, by, 0.121]} rotation={[-0.08, 0.22, 0]}>
+          {/* Knopf-z je Höhe auf die Leistenfront abgestimmt (Front bei
+              y=0,092/0,158/0,222 ≈ z 0,120/0,127/0,119): Knopfrückseite
+              (z-0,002) sitzt ~0,5 mm in der Leiste, die Front steht vor.
+              Einheitlich z=0,121 versenkte den mittleren Knopf komplett. */}
+          {(
+            [
+              [0.092, 0.122],
+              [0.158, 0.1285],
+              [0.222, 0.121],
+            ] as const
+          ).map(([by, bz], idx) => (
+            <group key={`button-${idx}`} position={[0.052, by, bz]} rotation={[-0.08, 0.22, 0]}>
               <mesh geometry={geometries.button} material={materials.leatherDark} castShadow />
               <mesh position={[0, 0, 0.003]} rotation={[0, 0, 0.78]} material={materials.blouse}>
                 <boxGeometry args={[0.0046, 0.0014, 0.0012]} />

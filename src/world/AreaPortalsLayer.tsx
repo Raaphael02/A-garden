@@ -36,6 +36,9 @@ function PortalArchMesh({
   const veilMatRef = useRef<THREE.MeshBasicMaterial>(null);
 
   const y = getAreaHeight(portal.fromArea, portal.position[0], portal.position[1]);
+  // Skulptierter Efeu-Sprig (+ Blüten-Variante) statt generischem
+  // Busch-Blob: ersetzt auch die Blattdichte-Anhebung des anderen
+  // Passes (leafCount) durch zweckgebaute Portal-Geometrie.
   const vineGeo = useMemo(() => createSculptedIvySprigGeometry(5, 0.22), []);
   const vineBlossomGeo = useMemo(
     () =>
