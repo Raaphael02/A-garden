@@ -4,6 +4,7 @@ import { LanternGlassMaterial, PropMaterial } from './PropMaterials';
 import {
   createLavenderClusterGeometry,
   createLeafBladeGeometry,
+  createMossCushionGeometry,
   createOrganicFernGeometry,
   createOrganicShrubGeometry,
   createTaperedBranchGeometry,
@@ -770,6 +771,7 @@ export function ShoreBasinModel({
   const isMoon = kind === 'moon-fountain';
   const rimR = isMoon ? 0.42 : 0.38;
   const wallH = isMoon ? 0.24 : 0.15;
+  const mossGeo = useGeo(() => createMossCushionGeometry(17));
   return (
     <group>
       {/* Beckenwand als Ring aus Steinsegmenten */}
@@ -844,11 +846,13 @@ export function ShoreBasinModel({
         [0.4, 2.2, 4.1].map((a, i) => (
           <mesh
             key={`basin-moss-${i}`}
-            position={[Math.cos(a) * (rimR + 0.05), 0.05, Math.sin(a) * (rimR + 0.05)]}
-            scale={[1.3, 0.42, 1]}
+            geometry={mossGeo}
+            position={[Math.cos(a) * (rimR + 0.05), 0.02, Math.sin(a) * (rimR + 0.05)]}
+            rotation={[0, a + 0.6, 0]}
+            scale={[0.45, 0.7, 0.38]}
+            receiveShadow
           >
-            <sphereGeometry args={[0.1, 10, 7]} />
-            <PropMaterial surface="moss" color="#5d7d4a" roughness={0.96} sizeM={[0.3, 0.3]} />
+            <PropMaterial surface="moss" color="#5d7d4a" roughness={0.96} vertexColors sizeM={[0.3, 0.3]} />
           </mesh>
         ))
       )}

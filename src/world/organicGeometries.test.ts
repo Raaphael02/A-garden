@@ -199,7 +199,10 @@ describe('tree species growth forms', () => {
     );
     expect(shell.attributes.color).toBeDefined();
 
-    const crownPlain = createSculptedTreeCrownGeometry(3, 1, 1, { species: 'oak' });
+    const crownPlain = createSculptedTreeCrownGeometry(3, 1, 1, {
+      species: 'oak',
+      leafCount: 0,
+    });
     const crownLeaves = createSculptedTreeCrownGeometry(3, 1, 1, {
       species: 'oak',
       leafCount: 60,

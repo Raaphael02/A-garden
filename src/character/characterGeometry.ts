@@ -285,18 +285,27 @@ export function createPalmGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-/** Finger als verjüngtes Profil mit gerundeter Kuppe, -Y ab Ursprung. */
+/** Finger als leicht gekrümmtes, verjüngtes Profil mit gerundeter Kuppe, -Y ab Ursprung. */
 export function createFingerGeometry(
   length: number,
   radius: number,
 ): THREE.BufferGeometry {
-  return createTaperedLimbGeometry(
+  const geo = createTaperedLimbGeometry(
     length,
     radius,
     radius * 0.92,
     radius * 0.72,
     0.92,
   );
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    const t = Math.min(1, Math.max(0, -y / Math.max(0.001, length)));
+    // Natürliche Entspannungskrümmung zur Handinnenfläche (+Z).
+    pos.setZ(i, pos.getZ(i) + t * t * length * 0.18);
+  }
+  geo.computeVertexNormals();
+  return geo;
 }
 
 /** Gerundete Box (Sohle/Tasche) aus Extrude mit Bevel. */
@@ -898,10 +907,21 @@ export function createEyeScleraGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-/** Iris als flache Scheibe mit leicht gewölbter Front. */
+/** Iris als leicht gewölbte Scheibe mit zentrierten Polar-UVs (0..1) für die Iris-Textur. */
 export function createIrisGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(FACE.irisRadius, 24, 16);
-  geo.scale(1, 1, 0.42);
+  const geo = new THREE.SphereGeometry(FACE.irisRadius, 28, 18);
+  geo.scale(1, 1, 0.34);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    uv.setXY(
+      i,
+      0.5 + (x / (FACE.irisRadius * 2)) * 0.96,
+      0.5 + (y / (FACE.irisRadius * 2)) * 0.96,
+    );
+  }
   geo.computeVertexNormals();
   return geo;
 }
@@ -1212,6 +1232,227 @@ export function createSkirtWaistbandGeometry(): THREE.BufferGeometry {
   const geo = new THREE.LatheGeometry(pts, 40);
   applyArcLengthLatheUvs(geo, pts);
   geo.scale(1.04, 1, 0.9);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/* ------------------------------------------------------------------ */
+/* Detail-Upgrade: Stiefel, Auge, Kleidung, Haar (Meister-Pass)       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Durchgehender Lederstiefel-Oberschuh (Schaft + Spann + Zehenkappe +
+ * Fersenkappe als ein Loft) ohne abgesetzte Kugeln und Zylinder-Naht.
+ * Ursprung = Fußgelenkpivot; Unterkante liegt bei y = -0,019 (bündig
+ * auf der Sohle bei y = -0,0265).
+ */
+export function createBootUpperGeometry(): THREE.BufferGeometry {
+  const stations: LoftStation[] = [
+    { x: 0, y: 0.098, z: -0.004, rx: 0.0445, rz: 0.045 },
+    { x: 0, y: 0.072, z: -0.004, rx: 0.043, rz: 0.0435 },
+    { x: 0, y: 0.04, z: -0.002, rx: 0.0415, rz: 0.043 },
+    { x: 0, y: 0.014, z: 0.008, rx: 0.041, rz: 0.056 },
+    { x: 0, y: -0.004, z: 0.02, rx: 0.04, rz: 0.068 },
+    { x: 0, y: -0.016, z: 0.026, rx: 0.039, rz: 0.074 },
+    { x: 0, y: -0.02, z: 0.026, rx: 0.0365, rz: 0.071 },
+    { x: 0, y: -0.0215, z: 0.026, rx: 0.003, rz: 0.003 },
+  ];
+  return createLoftGeometry(stations, 28, (angle, t) => {
+    const sin = Math.sin(angle);
+    const cos = Math.cos(angle);
+    const front = Math.max(0, sin);
+    const back = Math.max(0, -sin);
+    // Zehenbox vorn im Fußbereich etwas schmaler (natürliche Leistenform),
+    // Ferse hinten gerundet, Mittelfuß-Taille leicht eingezogen.
+    const footBlend = smoothstep(0.42, 0.9, t);
+    const toeTaper = 1 - Math.abs(cos) * 0.14 * front * footBlend;
+    const heelCup = 1 + back * back * 0.06 * footBlend * (1 - smoothstep(0.82, 1, t));
+    const instep = 1 + front * 0.08 * Math.exp(-Math.pow((t - 0.58) * 6.5, 2));
+    const ankleIndent = 1 - Math.abs(cos) * 0.04 * Math.exp(-Math.pow((t - 0.36) * 7, 2));
+    return toeTaper * heelCup * instep * ankleIndent;
+  });
+}
+
+/** Weich umgeschlagener Stiefelkragen am Schaftabschluss. */
+export function createBootCuffGeometry(): THREE.BufferGeometry {
+  const pts = [
+    new THREE.Vector2(0.042, -0.012),
+    new THREE.Vector2(0.049, -0.004),
+    new THREE.Vector2(0.05, 0.009),
+    new THREE.Vector2(0.046, 0.018),
+    new THREE.Vector2(0.041, 0.012),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 28);
+  applyArcLengthLatheUvs(geo, pts);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    // Vorn leichte Zungenkerbe, hinten etwas tiefer.
+    const r = Math.hypot(x, z) || 1;
+    const dip = (z / r) * 0.004;
+    pos.setY(i, y + dip);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Konturierte Strickjacken-Knopfleiste entlang der Torso-Wölbung
+ * (ersetzt die geraden Kapseln an den Brustkanten).
+ */
+export function createCardiganPlacketGeometry(
+  side: 1 | -1,
+): THREE.BufferGeometry {
+  const s = side;
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(s * 0.044, 0.258, 0.089),
+    new THREE.Vector3(s * 0.051, 0.215, 0.114),
+    new THREE.Vector3(s * 0.052, 0.158, 0.119),
+    new THREE.Vector3(s * 0.051, 0.1, 0.113),
+    new THREE.Vector3(s * 0.053, 0.056, 0.112),
+  ]);
+  const geo = new THREE.TubeGeometry(curve, 24, 0.0125, 10, false);
+  taperTube(geo, curve, 0.92, 0.72, 0.65);
+  orientTubeUvsAlongLength(geo, 3, 1);
+  return geo;
+}
+
+/** Geraffter Schleifen-Mittelknoten mit Faltenkerbe statt Kugel. */
+export function createRibbonKnotGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(0.014, 18, 14);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const nx = x / 0.014;
+    const ny = y / 0.014;
+    // Leichte mittige Raffung durch das Band.
+    const pinch = 1 - 0.16 * Math.exp(-nx * nx * 6);
+    const crease = 1 + 0.08 * Math.sin(ny * 8);
+    pos.setXYZ(i, x * 0.84, y * 1.04 * pinch * crease, z * 0.72 * pinch);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Gedrehter Zopfkranz um den Haardutt statt starrer Torus-Ringe. */
+export function createHairBunBraidGeometry(
+  ringRadius: number,
+  tubeRadius: number,
+): THREE.BufferGeometry {
+  const pts: THREE.Vector3[] = [];
+  const N = 40;
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * Math.PI * 2;
+    const wave = Math.sin(a * 6) * 0.0038;
+    const zWave = Math.cos(a * 6) * 0.0028;
+    pts.push(
+      new THREE.Vector3(
+        Math.cos(a) * (ringRadius + wave),
+        Math.sin(a) * (ringRadius - wave * 0.5),
+        zWave,
+      ),
+    );
+  }
+  const curve = new THREE.CatmullRomCurve3(pts, true);
+  const geo = new THREE.TubeGeometry(curve, 44, tubeRadius, 9, true);
+  orientTubeUvsAlongLength(geo, 5, 1);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Feine Schläfensträhne vor dem Ohr für weichere Haar-Rahmung. */
+export function createTempleCurlGeometry(side: 1 | -1): THREE.BufferGeometry {
+  const s = side;
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(s * 0.104, 0.172, 0.056),
+    new THREE.Vector3(s * 0.116, 0.132, 0.042),
+    new THREE.Vector3(s * 0.118, 0.095, 0.036),
+    new THREE.Vector3(s * 0.108, 0.068, 0.044),
+  ]);
+  const geo = new THREE.TubeGeometry(curve, 20, 0.009, 8, false);
+  taperTube(geo, curve, 0.25, 0.75, 0.7);
+  orientTubeUvsAlongLength(geo, 1.5, 1);
+  return geo;
+}
+
+/** Transparente Hornhaut-Linse über der Iris für natürliche Lichtreflexe. */
+export function createCorneaDomeGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(FACE.irisRadius * 1.12, 24, 16);
+  geo.scale(1, 1, 0.44);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Zarte untere Lidkante für warmen Augenabschluss (kein starrer Blick). */
+export function createLowerEyelashGeometry(): THREE.BufferGeometry {
+  const w = FACE.eyeWidth * 0.45;
+  const pts: THREE.Vector3[] = [];
+  const N = 6;
+  for (let i = 0; i <= N; i++) {
+    const u = (i / N) * 2 - 1;
+    const arc = 1 - u * u;
+    pts.push(
+      new THREE.Vector3(
+        u * w,
+        -FACE.eyeHeight * 0.44 * arc - 0.0008,
+        arc * 0.0038 + 0.0012,
+      ),
+    );
+  }
+  const curve = new THREE.CatmullRomCurve3(pts);
+  const geo = new THREE.TubeGeometry(curve, 16, 0.0009, 6, false);
+  taperTube(geo, curve, 0.3, 0.3, 0.7);
+  return geo;
+}
+
+/** Leicht gewölbtes Wangenröte-Patch statt kugelförmiger Wangen-Kapsel. */
+export function createCheekBlushGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.PlaneGeometry(0.044, 0.025, 6, 4);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const distSq = (x / 0.022) ** 2 + (y / 0.0125) ** 2;
+    pos.setZ(i, -distSq * 0.0022);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Gewölbter Holz-/Hornknopf für die Strickjacke statt Zylinder+Kugel. */
+export function createButtonGeometry(): THREE.BufferGeometry {
+  const pts = [
+    new THREE.Vector2(0.0, -0.002),
+    new THREE.Vector2(0.011, -0.002),
+    new THREE.Vector2(0.0112, 0.0018),
+    new THREE.Vector2(0.0082, 0.0034),
+    new THREE.Vector2(0.004, 0.0026),
+    new THREE.Vector2(0.0, 0.0028),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 18);
+  geo.rotateX(Math.PI / 2);
+  applyArcLengthLatheUvs(geo, pts);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Handgebackener Keks mit unregelmäßigem Rand für Backgenuss-Animation. */
+export function createCookieGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.CylinderGeometry(0.026, 0.027, 0.011, 20, 2);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const a = Math.atan2(z, x);
+    const rim = 1 + 0.07 * Math.sin(a * 5 + 0.4) + 0.04 * Math.cos(a * 7);
+    const dome = y > 0 ? Math.max(0, 1 - Math.hypot(x, z) / 0.03) * 0.004 : 0;
+    pos.setXYZ(i, x * rim, y + dome, z * rim);
+  }
   geo.computeVertexNormals();
   return geo;
 }

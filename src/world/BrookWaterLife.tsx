@@ -101,23 +101,63 @@ function createFishTailGeometry(): THREE.BufferGeometry {
   return geom;
 }
 
+function createFishPectoralFinGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0.005);
+  shape.bezierCurveTo(0.014, 0.014, 0.036, 0.01, 0.04, -0.004);
+  shape.bezierCurveTo(0.03, -0.015, 0.01, -0.012, 0, -0.005);
+  shape.closePath();
+  const geom = new THREE.ShapeGeometry(shape, 7);
+  normalizeShapeUvs(geom, 0.08);
+  geom.rotateX(-Math.PI / 2);
+  geom.computeVertexNormals();
+  return geom;
+}
+
+function createFishDorsalFinGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0.028, 0);
+  shape.quadraticCurveTo(0.012, 0.024, -0.016, 0.026);
+  shape.quadraticCurveTo(-0.028, 0.012, -0.034, 0);
+  shape.closePath();
+  const geom = new THREE.ShapeGeometry(shape, 7);
+  normalizeShapeUvs(geom, 0.08);
+  geom.rotateY(Math.PI / 2);
+  geom.computeVertexNormals();
+  return geom;
+}
+
 function createTadpoleGeometry(): THREE.BufferGeometry {
-  const head = new THREE.SphereGeometry(0.026, 10, 8);
-  head.scale(0.85, 0.62, 1.15);
-  head.translate(0, 0, 0.02);
+  // Continuous sculpted teardrop head tapering smoothly into tail base
+  const pts = [
+    new THREE.Vector2(0.0, -0.025),
+    new THREE.Vector2(0.006, -0.015),
+    new THREE.Vector2(0.017, 0.005),
+    new THREE.Vector2(0.023, 0.026),
+    new THREE.Vector2(0.02, 0.044),
+    new THREE.Vector2(0.01, 0.055),
+    new THREE.Vector2(0.0, 0.058),
+  ];
+  const body = new THREE.LatheGeometry(pts, 12);
+  applyArcLengthLatheUvs(body, pts);
+  body.scale(0.92, 1.0, 0.72);
+  body.rotateX(Math.PI / 2);
+
   const tailShape = new THREE.Shape();
-  tailShape.moveTo(0, 0.012);
-  tailShape.quadraticCurveTo(0.008, -0.04, 0, -0.085);
-  tailShape.quadraticCurveTo(-0.008, -0.04, 0, 0.012);
-  const tail = new THREE.ShapeGeometry(tailShape, 6);
+  tailShape.moveTo(0, 0.009);
+  tailShape.quadraticCurveTo(-0.045, 0.014, -0.095, 0.0);
+  tailShape.quadraticCurveTo(-0.045, -0.012, 0, -0.008);
+  tailShape.closePath();
+  const tail = new THREE.ShapeGeometry(tailShape, 8);
   normalizeShapeUvs(tail, 0.09);
-  tail.rotateX(-Math.PI / 2);
-  tail.translate(0, 0, -0.01);
+  tail.rotateY(Math.PI / 2);
+  tail.translate(0, 0, -0.016);
+
   const merged = mergeGeometries(
-    [head.toNonIndexed(), tail.toNonIndexed()],
+    [body.toNonIndexed(), tail.toNonIndexed()],
     false,
   );
-  head.dispose();
+  body.dispose();
   tail.dispose();
   merged.computeVertexNormals();
   return merged;
@@ -125,17 +165,42 @@ function createTadpoleGeometry(): THREE.BufferGeometry {
 
 function createStriderGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const body = new THREE.SphereGeometry(0.02, 8, 6);
-  body.scale(0.55, 0.45, 1.9);
+  // Segmented slender head + thorax + abdomen Lathe body
+  const pts = [
+    new THREE.Vector2(0.0, -0.036),
+    new THREE.Vector2(0.0045, -0.028),
+    new THREE.Vector2(0.006, -0.01),
+    new THREE.Vector2(0.0042, 0.004),
+    new THREE.Vector2(0.0085, 0.016),
+    new THREE.Vector2(0.007, 0.026),
+    new THREE.Vector2(0.0038, 0.032),
+    new THREE.Vector2(0.0055, 0.038),
+    new THREE.Vector2(0.0, 0.043),
+  ];
+  const body = new THREE.LatheGeometry(pts, 10);
+  applyArcLengthLatheUvs(body, pts);
+  body.rotateX(Math.PI / 2);
   parts.push(body.toNonIndexed());
   body.dispose();
-  // Four long skating legs splayed on the surface film.
+
+  // Six articulated bent skating legs (short forelegs + swept mid/hind legs)
+  const legSpecs: Array<{
+    attachZ: number;
+    knee: [number, number, number];
+    foot: [number, number, number];
+  }> = [
+    { attachZ: 0.022, knee: [0.016, 0.009, 0.032], foot: [0.026, -0.006, 0.042] },
+    { attachZ: 0.012, knee: [0.032, 0.014, 0.022], foot: [0.072, -0.007, 0.036] },
+    { attachZ: -0.006, knee: [0.028, 0.013, -0.026], foot: [0.064, -0.007, -0.056] },
+  ];
   for (const side of [-1, 1]) {
-    for (const legZ of [0.018, -0.02]) {
-      const leg = new THREE.CylinderGeometry(0.0016, 0.0016, 0.13, 4);
-      leg.rotateZ(side * (Math.PI / 2 - 0.18));
-      leg.rotateY(side * (legZ > 0 ? -0.5 : 0.55));
-      leg.translate(side * 0.055, -0.006, legZ);
+    for (const spec of legSpecs) {
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.005, 0.001, spec.attachZ),
+        new THREE.Vector3(side * spec.knee[0], spec.knee[1], spec.knee[2]),
+        new THREE.Vector3(side * spec.foot[0], spec.foot[1], spec.foot[2]),
+      ]);
+      const leg = new THREE.TubeGeometry(curve, 6, 0.0014, 5, false);
       parts.push(leg.toNonIndexed());
       leg.dispose();
     }
@@ -149,6 +214,8 @@ function createStriderGeometry(): THREE.BufferGeometry {
 export function BrookWaterLife() {
   const fishBodyGeo = useMemo(() => createFishBodyGeometry(), []);
   const fishTailGeo = useMemo(() => createFishTailGeometry(), []);
+  const fishPectoralGeo = useMemo(() => createFishPectoralFinGeometry(), []);
+  const fishDorsalGeo = useMemo(() => createFishDorsalFinGeometry(), []);
   const tadpoleGeo = useMemo(() => createTadpoleGeometry(), []);
   const striderGeo = useMemo(() => createStriderGeometry(), []);
 
@@ -172,10 +239,12 @@ export function BrookWaterLife() {
     return () => {
       fishBodyGeo.dispose();
       fishTailGeo.dispose();
+      fishPectoralGeo.dispose();
+      fishDorsalGeo.dispose();
       tadpoleGeo.dispose();
       striderGeo.dispose();
     };
-  }, [fishBodyGeo, fishTailGeo, tadpoleGeo, striderGeo]);
+  }, [fishBodyGeo, fishTailGeo, fishPectoralGeo, fishDorsalGeo, tadpoleGeo, striderGeo]);
 
   useFrame(({ clock }, rawDelta) => {
     const delta = Math.min(rawDelta, 0.08);
@@ -259,6 +328,38 @@ export function BrookWaterLife() {
                   clearcoatRoughness={0.25}
                 />
               </mesh>
+              <mesh geometry={fishDorsalGeo} position={[0, 0.025, 0.005]}>
+                <meshPhysicalMaterial
+                  {...finTex}
+                  color={creatureIndividualTint(seed.color, 200 + idx)}
+                  side={THREE.DoubleSide}
+                  transparent
+                  opacity={0.88}
+                  iridescence={0.28}
+                />
+              </mesh>
+              {[-1, 1].map((side) => (
+                <group key={side}>
+                  <mesh
+                    geometry={fishPectoralGeo}
+                    position={[side * 0.017, -0.007, 0.026]}
+                    scale={[side, 1, 1]}
+                    rotation={[0, side * -0.35, side * -0.15]}
+                  >
+                    <meshPhysicalMaterial
+                      {...finTex}
+                      color={creatureIndividualTint(seed.color, 200 + idx)}
+                      side={THREE.DoubleSide}
+                      transparent
+                      opacity={0.85}
+                    />
+                  </mesh>
+                  <mesh position={[side * 0.013, 0.008, 0.082]}>
+                    <sphereGeometry args={[0.0042, 8, 6]} />
+                    <meshPhysicalMaterial color="#1a1714" roughness={0.15} clearcoat={0.9} />
+                  </mesh>
+                </group>
+              ))}
               <mesh
                 geometry={fishTailGeo}
                 ref={(el) => {

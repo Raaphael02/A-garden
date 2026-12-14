@@ -207,24 +207,23 @@ export function applyFoliageShader(
         /* glsl */ `
         #include <color_fragment>
         {
-          // Zwei weiche, nicht-periodisch wirkende Skalen (goldener
-          // Winkel-Versatz) als Warm/Kühl- und Hell/Dunkel-Nuance.
+          // Mehrfrequente räumliche Farb- und Helligkeitsnuance gegen Kachelung
           float foliageMacro = sin(vFoliageWorldPos.x * 0.31
               + vFoliageWorldPos.z * 0.47 + vFoliageWorldPos.y * 0.53)
-            * 0.6
+            * 0.58
             + sin(vFoliageWorldPos.x * 1.13 - vFoliageWorldPos.z * 0.71
-              + vFoliageWorldPos.y * 1.71) * 0.4;
+              + vFoliageWorldPos.y * 1.71) * 0.42;
           float foliageNuance = foliageMacro * ${hueVariation.toFixed(4)};
-          diffuseColor.rgb *= 1.0 + foliageNuance * 0.055;
+          diffuseColor.rgb *= 1.0 + foliageNuance * 0.085;
           diffuseColor.rgb = mix(
             diffuseColor.rgb,
-            diffuseColor.rgb * vec3(1.09, 1.03, 0.86),
-            clamp(foliageNuance, 0.0, 1.0) * 0.55
+            diffuseColor.rgb * vec3(1.12, 1.06, 0.84),
+            clamp(foliageNuance, 0.0, 1.0) * 0.62
           );
           diffuseColor.rgb = mix(
             diffuseColor.rgb,
-            diffuseColor.rgb * vec3(0.9, 1.0, 1.08),
-            clamp(-foliageNuance, 0.0, 1.0) * 0.55
+            diffuseColor.rgb * vec3(0.88, 1.02, 1.1),
+            clamp(-foliageNuance, 0.0, 1.0) * 0.62
           );
         }
         `,
@@ -237,21 +236,27 @@ export function applyFoliageShader(
       #include <emissivemap_fragment>
       {
         vec3 foliageViewDir = normalize(vViewPosition);
+        vec3 foliageNView = normalize(vFoliageNormalView);
         float foliageBacklight = pow(
           clamp(dot(foliageViewDir, -vFoliageSunView) * 0.5 + 0.5, 0.0, 1.0),
-          3.0
+          2.6
         );
         float foliageWrap = clamp(
-          dot(normalize(vFoliageNormalView), vFoliageSunView) * 0.5 + 0.5,
+          dot(foliageNView, vFoliageSunView) * 0.5 + 0.5,
           0.0, 1.0
         );
-        // Durchscheinendes Blattlicht ist wärmer/gelbgrüner als die
-        // Auflichtfarbe (Chlorophyll absorbiert Blau/Rot stärker).
+        // Durchscheinendes Blattlicht (warm-gelbgrün) + weiches Himmels-Streulicht
+        // gegen schwarze Schatten in Kronen-Unterseiten und bei Nacht.
         vec3 foliageTransmitted = diffuseColor.rgb
-          * vec3(1.18, 1.08, 0.58);
+          * vec3(1.24, 1.14, 0.56);
+        float sunOrMoon = max(0.14, uSunIntensity);
         totalEmissiveRadiance += foliageTransmitted
           * foliageBacklight * ${translucency.toFixed(4)}
-          * uSunIntensity * (0.35 + 0.65 * foliageWrap);
+          * sunOrMoon * (0.4 + 0.6 * foliageWrap);
+        float skyBounce = clamp(foliageNView.y * 0.35 + 0.65, 0.35, 1.0);
+        totalEmissiveRadiance += diffuseColor.rgb
+          * (0.04 + 0.055 * uSunIntensity)
+          * skyBounce * ${Math.min(1, translucency * 1.45).toFixed(4)};
       }
       `,
     );
@@ -260,6 +265,90 @@ export function applyFoliageShader(
   // eigenen Cache-Key würde Three das erste Programm für alle nehmen.
   material.customProgramCacheKey = () =>
     `foliage-${amplitude}-${heightMin}-${heightMax}-${flutter}-${translucency}-${hueVariation}`;
+}
+
+/**
+ * Schatten-Tiefenmaterial mit synchronem Wind-Vertexshader und Alpha-Cutout,
+ * damit bewegte Blattzweige realistisches, gesprenkeltes Licht auf den Boden werfen.
+ */
+export function createFoliageDepthMaterial(
+  map: THREE.Texture | null,
+  alphaTest = 0.42,
+  options: Pick<
+    FoliageShaderOptions,
+    'windAmplitude' | 'windHeightMin' | 'windHeightMax' | 'flutterAmplitude'
+  > = {},
+): THREE.MeshDepthMaterial {
+  const amplitude = options.windAmplitude ?? 0.04;
+  const heightMin = options.windHeightMin ?? 0;
+  const heightMax = Math.max(heightMin + 0.001, options.windHeightMax ?? 1);
+  const flutter = options.flutterAmplitude ?? 0.008;
+
+  const mat = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.RGBADepthPacking,
+    map: map ?? undefined,
+    alphaTest,
+    side: THREE.DoubleSide,
+  });
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uFoliageTime = sharedUniforms.uFoliageTime;
+    shader.uniforms.uWindSway = sharedUniforms.uWindSway;
+    shader.uniforms.uWindDir = sharedUniforms.uWindDir;
+
+    shader.vertexShader =
+      [
+        'uniform float uFoliageTime;',
+        'uniform float uWindSway;',
+        'uniform vec2 uWindDir;',
+      ].join('\n') +
+      '\n' +
+      shader.vertexShader;
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      /* glsl */ `
+      #include <begin_vertex>
+      {
+        float foliageWeight = smoothstep(${heightMin.toFixed(4)}, ${heightMax.toFixed(4)}, position.y);
+        vec4 foliageWorld = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          foliageWorld = instanceMatrix * foliageWorld;
+        #endif
+        foliageWorld = modelMatrix * foliageWorld;
+        float foliagePhase = foliageWorld.x * 0.55 + foliageWorld.z * 0.42
+          + position.x * 1.7 + position.y * 1.3 + position.z * 1.1;
+        float foliageGust = 0.72
+          + 0.38 * sin(uFoliageTime * 0.45 + foliageWorld.x * 0.16 + foliageWorld.z * 0.11)
+          + 0.16 * sin(uFoliageTime * 1.07 + foliageWorld.z * 0.23);
+        float foliageSway = sin(uFoliageTime * 1.5 + foliagePhase)
+          * ${amplitude.toFixed(4)} * foliageGust * uWindSway;
+        float foliageCross = cos(uFoliageTime * 1.13 + foliagePhase * 0.83)
+          * ${amplitude.toFixed(4)} * 0.45 * uWindSway;
+        vec3 foliageWindWorld = vec3(uWindDir.x, 0.0, uWindDir.y);
+        #ifdef USE_INSTANCING
+          vec2 foliageWindLocal = vec2(
+            dot(foliageWindWorld, normalize(instanceMatrix[0].xyz)),
+            dot(foliageWindWorld, normalize(instanceMatrix[2].xyz))
+          );
+        #else
+          vec2 foliageWindLocal = uWindDir;
+        #endif
+        transformed.x += (foliageSway * foliageWindLocal.x
+          - foliageCross * foliageWindLocal.y) * foliageWeight;
+        transformed.z += (foliageSway * foliageWindLocal.y
+          + foliageCross * foliageWindLocal.x) * foliageWeight;
+        transformed.y -= abs(foliageSway) * 0.32 * foliageWeight;
+        transformed += normalize(position + vec3(0.0001, 0.001, 0.0001))
+          * sin(uFoliageTime * 2.6 + foliagePhase * 3.1 + position.y * 6.0)
+          * ${flutter.toFixed(4)} * foliageWeight * uWindSway;
+      }
+      `,
+    );
+  };
+  mat.customProgramCacheKey = () =>
+    `foliage-depth-${amplitude}-${heightMin}-${heightMax}-${flutter}-${alphaTest}`;
+  return mat;
 }
 
 /**

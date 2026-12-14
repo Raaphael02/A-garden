@@ -10,11 +10,19 @@ import {
   getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
 } from './atmosphereCatalog';
-import { getSoftGlowHaloTexture } from './organicGeometries';
+import {
+  createAquaticRibbonPlantGeometry,
+  createMossCushionGeometry,
+  getSoftGlowHaloTexture,
+} from './organicGeometries';
 import {
   creatureIndividualTint,
   creatureSurfaceProps,
 } from './creatureTextures';
+import {
+  applyArcLengthLatheUvs,
+  normalizeShapeUvs,
+} from './creatureUvs';
 import {
   applyImpulse,
   createPhysicsBody,
@@ -67,6 +75,200 @@ const SPIRIT_HOMES: Record<string, { x: number; z: number; radius: number }> = {
   'star-moth:evening-field': { x: 0, z: -4.5, radius: 6.5 },
 };
 
+function createFoxSpiritBodyGeometry(): THREE.BufferGeometry {
+  const pts = [
+    new THREE.Vector2(0.0, -0.25),
+    new THREE.Vector2(0.11, -0.21),
+    new THREE.Vector2(0.17, -0.09),
+    new THREE.Vector2(0.145, 0.04),
+    new THREE.Vector2(0.165, 0.14),
+    new THREE.Vector2(0.115, 0.22),
+    new THREE.Vector2(0.0, 0.24),
+  ];
+  const g = new THREE.LatheGeometry(pts, 20);
+  applyArcLengthLatheUvs(g, pts);
+  g.scale(0.86, 1.0, 0.94);
+  g.rotateX(Math.PI * 0.44);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createFoxSpiritHeadGeometry(): THREE.BufferGeometry {
+  // Smooth tapered fox skull -> slender muzzle (no bare sphere + snout sphere seam)
+  const pts = [
+    new THREE.Vector2(0.0, -0.11),
+    new THREE.Vector2(0.125, -0.07),
+    new THREE.Vector2(0.142, 0.0),
+    new THREE.Vector2(0.105, 0.08),
+    new THREE.Vector2(0.056, 0.16),
+    new THREE.Vector2(0.025, 0.22),
+    new THREE.Vector2(0.0, 0.24),
+  ];
+  const g = new THREE.LatheGeometry(pts, 20);
+  applyArcLengthLatheUvs(g, pts);
+  g.scale(1.04, 1.0, 0.84);
+  g.rotateX(Math.PI / 2 + 0.08);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createFoxSpiritEarGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.045, 0);
+  shape.quadraticCurveTo(-0.04, 0.09, 0, 0.19);
+  shape.quadraticCurveTo(0.04, 0.09, 0.045, 0);
+  shape.closePath();
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.018,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.006,
+    bevelSegments: 2,
+  });
+  normalizeShapeUvs(g, 0.15);
+  g.translate(0, 0, -0.009);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createFoxSpiritTailGeometry(): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, 0.05, -0.1),
+    new THREE.Vector3(0, 0.12, -0.22),
+    new THREE.Vector3(0, 0.18, -0.34),
+    new THREE.Vector3(0, 0.21, -0.44),
+  ]);
+  const g = new THREE.TubeGeometry(curve, 18, 1, 10, false);
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i <= 18; i++) {
+    const t = i / 18;
+    const c = curve.getPointAt(t);
+    const r = Math.sin(t * Math.PI * 0.88 + 0.2) * 0.088 + (1 - t) * 0.018;
+    for (let j = 0; j < 11; j++) {
+      const idx = i * 11 + j;
+      pos.setXYZ(
+        idx,
+        c.x + (pos.getX(idx) - c.x) * r,
+        c.y + (pos.getY(idx) - c.y) * r,
+        c.z + (pos.getZ(idx) - c.z) * r,
+      );
+    }
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createMossSpriteCloakGeometry(): THREE.BufferGeometry {
+  // Bell-like mossy woodland spirit tunic & body
+  const pts = [
+    new THREE.Vector2(0.0, -0.22),
+    new THREE.Vector2(0.185, -0.2),
+    new THREE.Vector2(0.17, -0.08),
+    new THREE.Vector2(0.145, 0.04),
+    new THREE.Vector2(0.125, 0.14),
+    new THREE.Vector2(0.135, 0.21),
+    new THREE.Vector2(0.105, 0.28),
+    new THREE.Vector2(0.0, 0.31),
+  ];
+  const g = new THREE.LatheGeometry(pts, 20);
+  applyArcLengthLatheUvs(g, pts);
+  const pos = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    if (y < -0.1) {
+      const ang = Math.atan2(z, x);
+      const wave = 1 + 0.08 * Math.sin(ang * 6);
+      pos.setXYZ(i, x * wave, y + 0.018 * Math.cos(ang * 6), z * wave);
+    }
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createSpriteLeafWingGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0.01);
+  shape.bezierCurveTo(0.09, 0.14, 0.24, 0.18, 0.31, 0.08);
+  shape.bezierCurveTo(0.28, -0.01, 0.18, -0.05, 0.06, -0.03);
+  shape.bezierCurveTo(0.14, -0.07, 0.15, -0.16, 0.06, -0.17);
+  shape.bezierCurveTo(0.02, -0.15, 0.01, -0.06, 0, -0.01);
+  shape.closePath();
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.008,
+    bevelEnabled: true,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
+    bevelSegments: 2,
+  });
+  normalizeShapeUvs(g, 0.22);
+  g.rotateX(-Math.PI * 0.22);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createStarMothBodyGeometry(): THREE.BufferGeometry {
+  // Plump fuzzy silkmoth abdomen -> thorax -> head
+  const pts = [
+    new THREE.Vector2(0.0, -0.22),
+    new THREE.Vector2(0.072, -0.18),
+    new THREE.Vector2(0.125, -0.09),
+    new THREE.Vector2(0.135, 0.01),
+    new THREE.Vector2(0.105, 0.09),
+    new THREE.Vector2(0.122, 0.15),
+    new THREE.Vector2(0.095, 0.21),
+    new THREE.Vector2(0.065, 0.25),
+    new THREE.Vector2(0.0, 0.27),
+  ];
+  const g = new THREE.LatheGeometry(pts, 18);
+  applyArcLengthLatheUvs(g, pts);
+  g.rotateX(Math.PI * 0.36);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createStarMothWingGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0.03);
+  shape.bezierCurveTo(0.14, 0.24, 0.38, 0.28, 0.44, 0.12);
+  shape.bezierCurveTo(0.41, 0.02, 0.28, -0.02, 0.19, -0.03);
+  shape.bezierCurveTo(0.28, -0.08, 0.29, -0.24, 0.17, -0.32);
+  shape.bezierCurveTo(0.12, -0.26, 0.08, -0.15, 0, -0.04);
+  shape.closePath();
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.008,
+    bevelEnabled: true,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
+    bevelSegments: 2,
+  });
+  normalizeShapeUvs(g, 0.28);
+  g.rotateX(-Math.PI * 0.38);
+  g.computeVertexNormals();
+  return g;
+}
+
+function createSpiritAntennaGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.008, 0);
+  shape.quadraticCurveTo(-0.025, 0.1, 0.012, 0.19);
+  shape.quadraticCurveTo(0.034, 0.14, 0.022, 0.08);
+  shape.quadraticCurveTo(0.014, 0.03, 0.008, 0);
+  shape.closePath();
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.006,
+    bevelEnabled: true,
+    bevelThickness: 0.002,
+    bevelSize: 0.002,
+    bevelSegments: 1,
+  });
+  normalizeShapeUvs(g, 0.12);
+  g.computeVertexNormals();
+  return g;
+}
+
 function NatureSpiritMesh({
   species,
   areaId,
@@ -86,8 +288,6 @@ function NatureSpiritMesh({
   const bodyMaterial = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
-        // Weiche Fell-/Moosmottlung mit Lichtpunkten statt glatter
-        // Leuchtkugel; Emission bewusst dezent (Paket E).
         ...creatureSurfaceProps('spirit', 3, 2),
         color: species.color,
         emissive: species.glowColor,
@@ -108,20 +308,65 @@ function NatureSpiritMesh({
   const eyeMaterial = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
-        color: '#22303a',
-        roughness: 0.3,
+        color: '#20303c',
+        emissive: species.glowColor,
+        emissiveIntensity: 0.22,
+        roughness: 0.2,
+        transparent: true,
+        opacity: 0,
+      }),
+    [species.glowColor],
+  );
+  const glintMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#fff7e6',
         transparent: true,
         opacity: 0,
       }),
     [],
   );
 
+  const spiritGeos = useMemo(() => {
+    if (species.id === 'dew-fox') {
+      return {
+        body: createFoxSpiritBodyGeometry(),
+        head: createFoxSpiritHeadGeometry(),
+        ear: createFoxSpiritEarGeometry(),
+        tail: createFoxSpiritTailGeometry(),
+        wing: null as THREE.BufferGeometry | null,
+      };
+    }
+    if (species.id === 'moss-sprite') {
+      return {
+        body: createMossSpriteCloakGeometry(),
+        head: null as THREE.BufferGeometry | null,
+        ear: createSpiritAntennaGeometry(),
+        tail: null as THREE.BufferGeometry | null,
+        wing: createSpriteLeafWingGeometry(),
+      };
+    }
+    return {
+      body: createStarMothBodyGeometry(),
+      head: null as THREE.BufferGeometry | null,
+      ear: createSpiritAntennaGeometry(),
+      tail: null as THREE.BufferGeometry | null,
+      wing: createStarMothWingGeometry(),
+    };
+  }, [species.id]);
+
   useEffect(
     () => () => {
       bodyMaterial.dispose();
       eyeMaterial.dispose();
+      glintMaterial.dispose();
+      spiritGeos.body.dispose();
+      spiritGeos.head?.dispose();
+      spiritGeos.ear.dispose();
+      spiritGeos.tail?.dispose();
+      spiritGeos.wing?.dispose();
     },
-    [bodyMaterial, eyeMaterial],
+    [bodyMaterial, eyeMaterial, glintMaterial, spiritGeos],
   );
 
   useFrame(({ clock }, rawDelta) => {
@@ -165,9 +410,10 @@ function NatureSpiritMesh({
     );
     group.rotation.y = spirit.yaw;
     group.scale.setScalar(species.scale * (0.55 + fade * 0.45));
-    bodyMaterial.opacity = fade * 0.82;
+    bodyMaterial.opacity = fade * 0.86;
     bodyMaterial.emissiveIntensity = 0.22 + fade * 0.34;
     eyeMaterial.opacity = fade;
+    glintMaterial.opacity = fade * 0.92;
     wingRefs.current.forEach((wing, i) => {
       if (wing) wing.rotation.z = (i === 0 ? 1 : -1) * (0.25 + Math.sin(t * 9) * 0.45);
     });
@@ -207,65 +453,121 @@ function NatureSpiritMesh({
           depthWrite={false}
         />
       </sprite>
-      {/* Körper + Kopf */}
-      <mesh material={bodyMaterial} scale={[0.92, 0.85, 1.15]}>
-        <sphereGeometry args={[0.21, 18, 14]} />
-      </mesh>
-      <mesh material={bodyMaterial} position={[0, 0.16, 0.17]}>
-        <sphereGeometry args={[0.155, 18, 14]} />
-      </mesh>
-      {/* Schnauze */}
-      <mesh material={bodyMaterial} position={[0, 0.1, 0.3]} scale={[0.7, 0.55, 0.9]}>
-        <sphereGeometry args={[0.09, 14, 10]} />
-      </mesh>
-      {/* Ohren / Fühler */}
-      {[-1, 1].map((side) => (
-        <mesh
-          key={side}
-          material={bodyMaterial}
-          position={[side * 0.09, 0.34, 0.13]}
-          rotation={[0, 0, side * -0.28]}
-        >
-          <coneGeometry args={[0.05, 0.19, 10]} />
-        </mesh>
-      ))}
-      {/* Augen */}
-      {[-1, 1].map((side) => (
-        <mesh key={side} material={eyeMaterial} position={[side * 0.065, 0.19, 0.3]}>
-          <sphereGeometry args={[0.026, 10, 8]} />
-        </mesh>
-      ))}
-      {/* Schweif */}
-      <group ref={tailRef} position={[0, 0.05, -0.2]}>
-        <mesh material={bodyMaterial} position={[0, 0.06, -0.16]} rotation={[1.15, 0, 0]}>
-          <capsuleGeometry args={[0.07, 0.24, 6, 12]} />
-        </mesh>
-      </group>
-      {/* Flügel (Sternenfalter) bzw. Blattflügel (Mooswichtel) */}
-      {species.id !== 'dew-fox' &&
-        [-1, 1].map((side, i) => (
-          <group
-            key={side}
-            ref={(el) => {
-              wingRefs.current[i] = el;
-            }}
-            position={[side * 0.12, 0.16, -0.02]}
-          >
+
+      {species.id === 'dew-fox' && (
+        <>
+          <mesh geometry={spiritGeos.body} material={bodyMaterial} />
+          {spiritGeos.head && (
+            <mesh geometry={spiritGeos.head} material={bodyMaterial} position={[0, 0.16, 0.16]} />
+          )}
+          {[-1, 1].map((side) => (
             <mesh
+              key={side}
+              geometry={spiritGeos.ear}
               material={bodyMaterial}
-              position={[side * 0.2, 0.05, 0]}
-              scale={[1.5, 0.14, 0.85]}
-            >
-              <sphereGeometry args={[0.16, 14, 10]} />
-            </mesh>
-          </group>
-        ))}
-      {/* Pfötchen */}
-      {[-1, 1].map((side) => (
-        <mesh key={side} material={bodyMaterial} position={[side * 0.11, -0.19, 0.1]}>
-          <sphereGeometry args={[0.06, 10, 8]} />
-        </mesh>
-      ))}
+              position={[side * 0.08, 0.25, 0.15]}
+              rotation={[-0.18, side * 0.25, side * -0.32]}
+            />
+          ))}
+          {[-1, 1].map((side) => (
+            <group key={side} position={[side * 0.056, 0.185, 0.29]}>
+              <mesh material={eyeMaterial}>
+                <sphereGeometry args={[0.022, 10, 8]} />
+              </mesh>
+              <mesh material={glintMaterial} position={[side * 0.007, 0.008, 0.017]}>
+                <sphereGeometry args={[0.007, 6, 6]} />
+              </mesh>
+            </group>
+          ))}
+          {spiritGeos.tail && (
+            <group ref={tailRef} position={[0, 0.04, -0.22]}>
+              <mesh geometry={spiritGeos.tail} material={bodyMaterial} />
+            </group>
+          )}
+        </>
+      )}
+
+      {species.id === 'moss-sprite' && (
+        <>
+          <mesh geometry={spiritGeos.body} material={bodyMaterial} />
+          {[-1, 1].map((side) => (
+            <mesh
+              key={side}
+              geometry={spiritGeos.ear}
+              material={bodyMaterial}
+              position={[side * 0.055, 0.27, 0.04]}
+              rotation={[0.28, side * 0.2, side * -0.34]}
+            />
+          ))}
+          {[-1, 1].map((side) => (
+            <group key={side} position={[side * 0.048, 0.18, 0.128]}>
+              <mesh material={eyeMaterial}>
+                <sphereGeometry args={[0.022, 10, 8]} />
+              </mesh>
+              <mesh material={glintMaterial} position={[side * 0.006, 0.007, 0.017]}>
+                <sphereGeometry args={[0.007, 6, 6]} />
+              </mesh>
+            </group>
+          ))}
+          {spiritGeos.wing &&
+            [-1, 1].map((side, i) => (
+              <group
+                key={side}
+                ref={(el) => {
+                  wingRefs.current[i] = el;
+                }}
+                position={[side * 0.095, 0.14, -0.05]}
+              >
+                <mesh
+                  geometry={spiritGeos.wing ?? undefined}
+                  material={bodyMaterial}
+                  scale={[side, 1, 1]}
+                />
+              </group>
+            ))}
+        </>
+      )}
+
+      {species.id === 'star-moth' && (
+        <>
+          <mesh geometry={spiritGeos.body} material={bodyMaterial} />
+          {[-1, 1].map((side) => (
+            <mesh
+              key={side}
+              geometry={spiritGeos.ear}
+              material={bodyMaterial}
+              position={[side * 0.042, 0.21, 0.14]}
+              rotation={[0.45, side * 0.35, side * -0.45]}
+            />
+          ))}
+          {[-1, 1].map((side) => (
+            <group key={side} position={[side * 0.042, 0.155, 0.195]}>
+              <mesh material={eyeMaterial}>
+                <sphereGeometry args={[0.021, 10, 8]} />
+              </mesh>
+              <mesh material={glintMaterial} position={[side * 0.006, 0.007, 0.016]}>
+                <sphereGeometry args={[0.007, 6, 6]} />
+              </mesh>
+            </group>
+          ))}
+          {spiritGeos.wing &&
+            [-1, 1].map((side, i) => (
+              <group
+                key={side}
+                ref={(el) => {
+                  wingRefs.current[i] = el;
+                }}
+                position={[side * 0.085, 0.12, 0.01]}
+              >
+                <mesh
+                  geometry={spiritGeos.wing ?? undefined}
+                  material={bodyMaterial}
+                  scale={[side, 1, 1]}
+                />
+              </group>
+            ))}
+        </>
+      )}
     </group>
   );
 }
@@ -521,14 +823,73 @@ function UnderwaterPond({ highQuality }: { highQuality: boolean }) {
     [],
   );
 
+  const aquaticPlantGeo = useMemo(
+    () => createAquaticRibbonPlantGeometry(0.42, 7),
+    [],
+  );
+  const pondFishBodyGeo = useMemo(() => {
+    const pts = [
+      new THREE.Vector2(0.0, -0.105),
+      new THREE.Vector2(0.013, -0.088),
+      new THREE.Vector2(0.029, -0.045),
+      new THREE.Vector2(0.04, 0.015),
+      new THREE.Vector2(0.036, 0.062),
+      new THREE.Vector2(0.02, 0.095),
+      new THREE.Vector2(0.0, 0.11),
+    ];
+    const g = new THREE.LatheGeometry(pts, 14);
+    applyArcLengthLatheUvs(g, pts);
+    g.scale(0.68, 1.0, 0.88);
+    g.rotateX(Math.PI / 2);
+    g.computeVertexNormals();
+    return g;
+  }, []);
+  const pondFishTailGeo = useMemo(() => {
+    const s = new THREE.Shape();
+    s.moveTo(0, 0.008);
+    s.bezierCurveTo(-0.025, 0.034, -0.072, 0.048, -0.092, 0.036);
+    s.bezierCurveTo(-0.065, 0.012, -0.05, 0.0, -0.092, -0.036);
+    s.bezierCurveTo(-0.072, -0.048, -0.025, -0.034, 0, -0.008);
+    s.closePath();
+    const g = new THREE.ShapeGeometry(s, 8);
+    normalizeShapeUvs(g, 0.09);
+    g.rotateY(Math.PI / 2);
+    g.computeVertexNormals();
+    return g;
+  }, []);
+  const pondFishFinGeo = useMemo(() => {
+    const s = new THREE.Shape();
+    s.moveTo(0, 0.004);
+    s.bezierCurveTo(0.016, 0.016, 0.04, 0.012, 0.044, -0.004);
+    s.bezierCurveTo(0.032, -0.018, 0.012, -0.014, 0, -0.006);
+    s.closePath();
+    const g = new THREE.ShapeGeometry(s, 7);
+    normalizeShapeUvs(g, 0.08);
+    g.rotateX(-Math.PI / 2);
+    g.computeVertexNormals();
+    return g;
+  }, []);
+
   useEffect(() => {
     return () => {
       setSharedUnderwaterImmersion(0);
+      aquaticPlantGeo.dispose();
+      pondFishBodyGeo.dispose();
+      pondFishTailGeo.dispose();
+      pondFishFinGeo.dispose();
       bubbleGeometry.dispose();
       bubbleMaterial.dispose();
       rayMaterial.dispose();
     };
-  }, [bubbleGeometry, bubbleMaterial, rayMaterial]);
+  }, [
+    aquaticPlantGeo,
+    pondFishBodyGeo,
+    pondFishTailGeo,
+    pondFishFinGeo,
+    bubbleGeometry,
+    bubbleMaterial,
+    rayMaterial,
+  ]);
 
   useFrame(({ camera, clock }, rawDelta) => {
     const delta = Math.min(rawDelta, 0.08);
@@ -588,22 +949,17 @@ function UnderwaterPond({ highQuality }: { highQuality: boolean }) {
             plantRefs.current[i] = el;
           }}
           position={[plant.x, plant.y, plant.z]}
+          rotation={[0, plant.phase, 0]}
         >
-          {[-0.09, 0, 0.09].map((offset, blade) => (
-            <mesh
-              key={blade}
-              position={[offset, plant.height / 2, offset * 0.6]}
-              rotation={[offset * 1.6, 0, offset * 2.2]}
-            >
-              <coneGeometry args={[0.035, plant.height, 7]} />
-              <meshStandardMaterial
-                color={plant.color}
-                roughness={0.65}
-                transparent
-                opacity={0.92}
-              />
-            </mesh>
-          ))}
+          <mesh geometry={aquaticPlantGeo} scale={[1, plant.height / 0.42, 1]}>
+            <meshPhysicalMaterial
+              vertexColors
+              color={plant.color}
+              roughness={0.58}
+              sheen={0.28}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
         </group>
       ))}
       {fishes.map((fish, i) => (
@@ -613,8 +969,7 @@ function UnderwaterPond({ highQuality }: { highQuality: boolean }) {
             fishRefs.current[i] = el;
           }}
         >
-          <mesh scale={[0.55, 0.7, 1.5]}>
-            <sphereGeometry args={[0.075, 14, 10]} />
+          <mesh geometry={pondFishBodyGeo}>
             <meshPhysicalMaterial
               {...creatureSurfaceProps('scale', 4, 3)}
               color={creatureIndividualTint(fish.color, 300 + i)}
@@ -625,17 +980,38 @@ function UnderwaterPond({ highQuality }: { highQuality: boolean }) {
               clearcoatRoughness={0.25}
             />
           </mesh>
-          <mesh position={[0, 0, -0.14]} rotation={[Math.PI / 2, 0, 0]} scale={[0.35, 1, 1]}>
-            <coneGeometry args={[0.07, 0.13, 8]} />
+          <mesh geometry={pondFishTailGeo} position={[0, 0, -0.098]}>
             <meshPhysicalMaterial
               {...creatureSurfaceProps('membrane', 2, 1)}
               color={creatureIndividualTint(fish.color, 300 + i)}
               transparent
-              opacity={0.92}
+              opacity={0.9}
               iridescence={0.3}
               side={THREE.DoubleSide}
             />
           </mesh>
+          {[-1, 1].map((side) => (
+            <group key={side}>
+              <mesh
+                geometry={pondFishFinGeo}
+                position={[side * 0.02, -0.008, 0.026]}
+                scale={[side, 1, 1]}
+                rotation={[0, side * -0.35, side * -0.15]}
+              >
+                <meshPhysicalMaterial
+                  {...creatureSurfaceProps('membrane', 2, 1)}
+                  color={creatureIndividualTint(fish.color, 300 + i)}
+                  transparent
+                  opacity={0.84}
+                  side={THREE.DoubleSide}
+                />
+              </mesh>
+              <mesh position={[side * 0.015, 0.008, 0.078]}>
+                <sphereGeometry args={[0.0046, 8, 6]} />
+                <meshPhysicalMaterial color="#191614" roughness={0.15} clearcoat={0.9} />
+              </mesh>
+            </group>
+          ))}
         </group>
       ))}
       {Array.from({ length: quality.lightRayCount }, (_, i) => {
@@ -766,6 +1142,36 @@ function RollingMossBall() {
   const bodyRef = useRef(
     createPhysicsBody(3.6, getAreaHeight('sunlit-glade', 3.6, 4.6) + ROLLING_BALL_RADIUS, 4.6),
   );
+  const { ballGeo, tuftGeo } = useMemo(() => {
+    const ball = new THREE.IcosahedronGeometry(ROLLING_BALL_RADIUS, 3);
+    const pos = ball.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const deep = new THREE.Color('#4f7b3e');
+    const lush = new THREE.Color('#7ca75e');
+    const tmp = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const n = Math.sin(x * 19 + y * 13) * Math.cos(z * 17 - x * 11);
+      const bump = 1 + n * 0.04;
+      pos.setXYZ(i, x * bump, y * bump, z * bump);
+      tmp.copy(deep).lerp(lush, 0.5 + 0.5 * n);
+      colors[i * 3] = tmp.r;
+      colors[i * 3 + 1] = tmp.g;
+      colors[i * 3 + 2] = tmp.b;
+    }
+    ball.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    ball.computeVertexNormals();
+    return { ballGeo: ball, tuftGeo: createMossCushionGeometry(37) };
+  }, []);
+  useEffect(
+    () => () => {
+      ballGeo.dispose();
+      tuftGeo.dispose();
+    },
+    [ballGeo, tuftGeo],
+  );
 
   useFrame((_, rawDelta) => {
     const body = bodyRef.current;
@@ -819,19 +1225,17 @@ function RollingMossBall() {
         document.body.style.cursor = 'auto';
       }}
     >
-      <mesh castShadow receiveShadow>
-        <sphereGeometry args={[ROLLING_BALL_RADIUS, 22, 16]} />
-        <PropMaterial surface="moss" color="#6f9a58" roughness={0.95} sizeM={[0.65, 0.65]} />
+      <mesh geometry={ballGeo} castShadow receiveShadow>
+        <PropMaterial surface="moss" color="#ffffff" vertexColors roughness={0.95} sizeM={[0.65, 0.65]} />
       </mesh>
       {[0, Math.PI / 2].map((rot) => (
-        <mesh key={rot} rotation={[rot, 0, 0]}>
-          <torusGeometry args={[ROLLING_BALL_RADIUS * 0.99, 0.028, 8, 28]} />
+        <mesh key={rot} rotation={[rot, 0.12, 0]}>
+          <torusGeometry args={[ROLLING_BALL_RADIUS * 0.99, 0.025, 8, 28]} />
           <PropMaterial surface="rope" color="#8a6a44" roughness={0.9} sizeM={[0.6, 0.15]} />
         </mesh>
       ))}
-      <mesh position={[0, ROLLING_BALL_RADIUS * 0.92, 0]} scale={[1, 0.5, 1]}>
-        <sphereGeometry args={[0.09, 12, 8]} />
-        <PropMaterial surface="moss" color="#a8c686" roughness={0.92} sizeM={[0.25, 0.25]} />
+      <mesh geometry={tuftGeo} position={[0, ROLLING_BALL_RADIUS * 0.92, 0]} scale={[0.38, 0.34, 0.38]} castShadow>
+        <PropMaterial surface="moss" color="#a8c686" vertexColors roughness={0.92} sizeM={[0.25, 0.25]} />
       </mesh>
     </group>
   );
@@ -843,6 +1247,45 @@ function FloatingCork() {
   const meshRef = useRef<THREE.Group>(null);
   const bodyRef = useRef(
     createPhysicsBody(POND_CENTER.x - 1.1, getPondWaterY() + 0.09, POND_CENTER.z + 0.8),
+  );
+  const { corkGeo, leafGeo } = useMemo(() => {
+    const pts = [
+      new THREE.Vector2(0.0, -0.145),
+      new THREE.Vector2(0.145, -0.142),
+      new THREE.Vector2(0.165, -0.115),
+      new THREE.Vector2(0.178, -0.02),
+      new THREE.Vector2(0.192, 0.085),
+      new THREE.Vector2(0.198, 0.135),
+      new THREE.Vector2(0.175, 0.158),
+      new THREE.Vector2(0.0, 0.16),
+    ];
+    const cork = new THREE.LatheGeometry(pts, 20);
+    applyArcLengthLatheUvs(cork, pts);
+    cork.computeVertexNormals();
+
+    const s = new THREE.Shape();
+    s.moveTo(0, 0);
+    s.bezierCurveTo(0.055, 0.04, 0.12, 0.055, 0.165, 0.02);
+    s.bezierCurveTo(0.13, -0.025, 0.06, -0.04, 0, 0);
+    s.closePath();
+    const leaf = new THREE.ExtrudeGeometry(s, {
+      depth: 0.008,
+      bevelEnabled: true,
+      bevelThickness: 0.003,
+      bevelSize: 0.003,
+      bevelSegments: 2,
+    });
+    normalizeShapeUvs(leaf, 0.18);
+    leaf.rotateX(-Math.PI * 0.35);
+    leaf.computeVertexNormals();
+    return { corkGeo: cork, leafGeo: leaf };
+  }, []);
+  useEffect(
+    () => () => {
+      corkGeo.dispose();
+      leafGeo.dispose();
+    },
+    [corkGeo, leafGeo],
   );
 
   useFrame(({ clock }, rawDelta) => {
@@ -890,13 +1333,19 @@ function FloatingCork() {
         document.body.style.cursor = 'auto';
       }}
     >
-      <mesh castShadow scale={[1, 0.82, 1]}>
-        <sphereGeometry args={[FLOATING_RADIUS, 18, 14]} />
+      <mesh geometry={corkGeo} castShadow receiveShadow>
         <PropMaterial surface="wood-weathered" color="#c8a06a" roughness={0.88} sizeM={[0.4, 0.4]} />
       </mesh>
-      <mesh position={[0, 0.17, 0]} rotation={[0.25, 0.4, 0.15]} scale={[1, 0.28, 0.62]}>
-        <sphereGeometry args={[0.13, 14, 10]} />
+      {/* Sprout stem & twin botanical leaves */}
+      <mesh position={[0, 0.175, 0]} castShadow>
+        <cylinderGeometry args={[0.008, 0.012, 0.065, 8]} />
+        <PropMaterial surface="foliage" color="#68984e" roughness={0.82} sizeM={[0.2, 0.2]} />
+      </mesh>
+      <mesh geometry={leafGeo} position={[0.005, 0.195, 0]} rotation={[0.15, 0.3, 0.15]} castShadow>
         <PropMaterial surface="foliage" color="#7fae62" roughness={0.82} sizeM={[0.3, 0.3]} />
+      </mesh>
+      <mesh geometry={leafGeo} position={[-0.005, 0.192, 0]} rotation={[0.15, Math.PI + 0.2, -0.2]} scale={0.82} castShadow>
+        <PropMaterial surface="foliage" color="#6d9c52" roughness={0.82} sizeM={[0.3, 0.3]} />
       </mesh>
     </group>
   );

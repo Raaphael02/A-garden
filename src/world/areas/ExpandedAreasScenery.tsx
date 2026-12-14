@@ -65,31 +65,37 @@ import {
   SunlitGladeScenery,
   WhisperingBrookScenery,
 } from './NewWorldRegionsScenery';
+import { getBotanicalLeafSprayTextureSet, cloneProceduralTextureSet, disposeProceduralTextureSet, getProceduralTextureSet } from '../proceduralTextures';
+import { createFoliageDepthMaterial } from '../foliageMaterial';
 import {
-  cloneProceduralTextureSet,
-  disposeProceduralTextureSet,
-  getProceduralTextureSet,
-} from '../proceduralTextures';
-import {
+  createCanopyMaterial,
+  createLeafSprayMaterial,
   createPetalMaterial,
   sharedBarkMaterial,
   sharedCanopyMaterial,
   sharedLeafBladeMaterial,
+  sharedLeafSprayDepthMaterial,
+  sharedLeafSprayMaterial,
 } from '../vegetationMaterials';
 import {
   createBrilliantCrystalGeometry,
+  createCrownLeafSprayShellGeometry,
   createLavenderClusterGeometry,
   createOrganicBoulderGeometry,
   createOrganicFernGeometry,
   createOrganicFoliageLobeGeometry,
   createOrganicPebbleGeometry,
   createOrganicShrubGeometry,
+  createSculptedIvySprigGeometry,
   createSculptedTreeCrownGeometry,
   createSculptedTreeTrunkGeometry,
   createTaperedBranchGeometry,
   getSoftGlowHaloTexture,
+  resolveCrownLobeLayout,
+  type CrownLobeSpec,
 } from '../organicGeometries';
 import { RockInstances } from '../props/RockInstances';
+import { createTurnedFinialGeometry } from '../props/detailGeometries';
 import {
   ForgedLanternProp,
   PergolaFrameProp,
@@ -114,7 +120,6 @@ import { BuildingMaterial, GlassMaterial } from '../buildingMaterials.tsx';
 const SHARED_BARK_N = new THREE.Vector2(0.88, 0.88);
 const SHARED_STONE_N = new THREE.Vector2(0.75, 0.75);
 const SHARED_WOOD_N = new THREE.Vector2(0.45, 0.45);
-const SHARED_FOLIAGE_N = new THREE.Vector2(0.48, 0.48);
 const SHARED_MOSS_N = new THREE.Vector2(0.65, 0.65);
 const SHARED_WATER_N = new THREE.Vector2(0.42, 0.42);
 
@@ -178,6 +183,26 @@ function MemoryForestScenery() {
   const treeTrunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(11), []);
   const treeCrownGeoA = useMemo(() => createSculptedTreeCrownGeometry(3, 1.05), []);
   const treeCrownGeoB = useMemo(() => createSculptedTreeCrownGeometry(9, 1.0), []);
+  const treeSprayGeoA = useMemo(
+    () =>
+      createCrownLeafSprayShellGeometry(
+        resolveCrownLobeLayout(3, 'generic', 1.05),
+        3,
+        46,
+        0.58,
+      ),
+    [],
+  );
+  const treeSprayGeoB = useMemo(
+    () =>
+      createCrownLeafSprayShellGeometry(
+        resolveCrownLobeLayout(9, 'generic', 1.0),
+        9,
+        44,
+        0.56,
+      ),
+    [],
+  );
   // Paket B: je Fels/Trittstein ein eigenes Sandstein-Modell.
   const boulderGeos = useMemo(
     () =>
@@ -243,9 +268,11 @@ function MemoryForestScenery() {
 
     return () => {
       fernGeo.dispose();
-        treeTrunkGeo.dispose();
+      treeTrunkGeo.dispose();
       treeCrownGeoA.dispose();
       treeCrownGeoB.dispose();
+      treeSprayGeoA.dispose();
+      treeSprayGeoB.dispose();
       boulderGeos.forEach((geo) => geo.dispose());
       mossCapGeos.forEach((geo) => geo.dispose());
       stepStoneGeos.forEach((geo) => geo.dispose());
@@ -256,6 +283,8 @@ function MemoryForestScenery() {
     treeTrunkGeo,
     treeCrownGeoA,
     treeCrownGeoB,
+    treeSprayGeoA,
+    treeSprayGeoB,
     boulderGeos,
     mossCapGeos,
     stepStoneGeos,
@@ -274,6 +303,13 @@ function MemoryForestScenery() {
           >
             <mesh geometry={treeTrunkGeo} material={sharedBarkMaterial('memory-forest', 'generic', '#7c6652')} castShadow receiveShadow />
             <mesh geometry={idx % 2 === 0 ? treeCrownGeoA : treeCrownGeoB} material={sharedCanopyMaterial('memory-forest', tree.canopyColor)} castShadow receiveShadow />
+            <mesh
+              geometry={idx % 2 === 0 ? treeSprayGeoA : treeSprayGeoB}
+              material={sharedLeafSprayMaterial('memory-forest', 'generic', tree.canopyColor)}
+              customDepthMaterial={sharedLeafSprayDepthMaterial('generic', 1.6, 4.6)}
+              castShadow
+              receiveShadow
+            />
           </group>
         );
         if (Math.hypot(tree.x, tree.z) > 22) {
@@ -380,10 +416,13 @@ function EveningFieldScenery() {
   const pergolaBaseY = Math.min(pergolaLeftY, pergolaRightY) - 0.04;
 
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 1, 1), []);
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
 
   const lavenderGeo = useMemo(() => createLavenderClusterGeometry(), []);
-  const vineFoliageGeo = useMemo(() => createOrganicFoliageLobeGeometry(4, 1, 2), []);
+  const vineIvyGeo = useMemo(() => createSculptedIvySprigGeometry(14, 0.24), []);
+  const vineBlossomGeo = useMemo(
+    () => createSculptedIvySprigGeometry(22, 0.2, '#f0b8c6'),
+    [],
+  );
   // Rankenstämme, die sich um die Pergola-Pfosten winden und über den
   // Sturz laufen — die Blattloben sitzen daran statt frei zu schweben.
   const vineStemGeos = useMemo(() => {
@@ -465,10 +504,11 @@ function EveningFieldScenery() {
     return () => {
       lavenderGeo.dispose();
       lavenderMat.dispose();
-      vineFoliageGeo.dispose();
+      vineIvyGeo.dispose();
+      vineBlossomGeo.dispose();
       vineStemGeos.forEach((g) => g.dispose());
     };
-  }, [lavenderGeo, lavenderMat, vineFoliageGeo, vineStemGeos]);
+  }, [lavenderGeo, lavenderMat, vineIvyGeo, vineBlossomGeo, vineStemGeos]);
 
   useFrame(() => {
     const elapsed = getAtmosphereElapsedSec();
@@ -517,29 +557,26 @@ function EveningFieldScenery() {
         ))}
         {/* Climbing Organic Blossom & Ivy Clusters along arch */}
         {[
-          [-1.72, 1.85, 0.12, '#648f55', 0.24],
-          [-1.55, 2.38, 0.08, '#eab2bd', 0.16],
-          [1.72, 1.92, -0.1, '#648f55', 0.22],
-          [1.55, 2.42, 0.1, '#eab2bd', 0.16],
-          [-0.45, 2.62, 0.14, '#709a5f', 0.22],
-          [0.52, 2.64, -0.12, '#f2c2cc', 0.17],
-        ].map(([cx, cy, cz, col, r], idx) => (
+          [-1.72, 1.85, 0.12, '#7da868', 1.1, false],
+          [-1.55, 2.38, 0.08, '#f2dfe6', 0.92, true],
+          [1.72, 1.92, -0.1, '#7da868', 1.04, false],
+          [1.55, 2.42, 0.1, '#f2dfe6', 0.92, true],
+          [-0.45, 2.62, 0.14, '#88b572', 1.04, false],
+          [0.52, 2.64, -0.12, '#f5e2e8', 0.95, true],
+        ].map(([cx, cy, cz, col, r, hasBlossom], idx) => (
           <mesh
             key={`vine-${idx}`}
-            geometry={vineFoliageGeo}
+            geometry={hasBlossom ? vineBlossomGeo : vineIvyGeo}
+            material={sharedCanopyMaterial('evening-field', col as string, {
+              windAmplitude: 0.014,
+              windHeightMin: 1.5,
+              windHeightMax: 2.8,
+            })}
             position={[cx as number, cy as number, cz as number]}
             scale={r as number}
             rotation={[0, idx * 0.9, 0]}
-          >
-            <meshPhysicalMaterial
-              color={col as string}
-              vertexColors
-              normalMap={foliageTex.normalMap}
-              normalScale={SHARED_FOLIAGE_N}
-              roughness={0.8}
-              sheen={0.28}
-            />
-          </mesh>
+            castShadow
+          />
         ))}
 
         {/* Two Hanging Pergola Lanterns (Paket D: geschmiedete Laterne
@@ -803,7 +840,6 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
   const pillarCount = 8;
   const radius = GREENHOUSE_RADIUS;
   const warmLightRef = useRef<THREE.PointLight>(null);
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
 
   const pillars = useMemo(() => {
     return Array.from({ length: pillarCount }, (_, idx) => {
@@ -818,6 +854,11 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
   }, [radius]);
 
   const potShrubGeo = useMemo(() => createOrganicShrubGeometry(9), []);
+  const hangingFernGeo = useMemo(() => createOrganicFernGeometry(7, 19), []);
+  const cupolaFinialGeo = useMemo(
+    () => createTurnedFinialGeometry(0.14, 0.36, 18),
+    [],
+  );
 
   // Sprossenpfosten zwischen den Säulen (Eingangsbucht bleibt frei),
   // segmentierte Kuppelrippen entlang der Ellipse und Fundamentsteine
@@ -900,8 +941,10 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
   useEffect(() => {
     return () => {
       potShrubGeo.dispose();
+      hangingFernGeo.dispose();
+      cupolaFinialGeo.dispose();
     };
-  }, [potShrubGeo]);
+  }, [potShrubGeo, hangingFernGeo, cupolaFinialGeo]);
 
   useFrame(({ clock }) => {
     if (warmLightRef.current) {
@@ -1093,27 +1136,52 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
 
       {/* Cupola Crown Finial & Warm Hanging Conservatory Lamp */}
       <mesh position={[0, 6.02, 0]} castShadow>
-        <cylinderGeometry args={[0.18, 0.55, 0.36, 12]} />
+        <cylinderGeometry args={[0.18, 0.55, 0.36, 14]} />
         <BuildingMaterial surface="metal" color="#364a42" size={[1.13, 0.36]} roughness={0.4} metalness={0.65} />
       </mesh>
-      <mesh position={[0, 6.32, 0]}>
-        <sphereGeometry args={[0.12, 14, 10]} />
-        <BuildingMaterial surface="metal" color="#d2ab67" size={[0.24, 0.24]} roughness={0.28} metalness={0.78} />
+      <mesh position={[0, 6.18, 0]} geometry={cupolaFinialGeo} castShadow>
+        <BuildingMaterial surface="metal" color="#d2ab67" size={[0.28, 0.36]} roughness={0.28} metalness={0.78} />
       </mesh>
 
       <mesh position={[0, 4.95, 0]}>
-        <cylinderGeometry args={[0.015, 0.015, 1.8, 6]} />
+        <cylinderGeometry args={[0.015, 0.015, 1.8, 8]} />
         <BuildingMaterial surface="metal" color="#364a42" size={[0.0942, 1.8]} roughness={0.45} metalness={0.6} />
       </mesh>
-      <mesh position={[0, 3.98, 0]}>
-        <sphereGeometry args={[0.2, 16, 12]} />
-        <meshStandardMaterial
-          color="#fff4d4"
-          emissive="#ffd68a"
-          emissiveIntensity={1.45}
-          roughness={0.2}
-        />
-      </mesh>
+      <group position={[0, 3.98, 0]}>
+        <mesh position={[0, 0.21, 0]}>
+          <cylinderGeometry args={[0.06, 0.22, 0.1, 8]} />
+          <BuildingMaterial surface="metal" color="#364a42" size={[0.5, 0.12]} roughness={0.4} metalness={0.68} />
+        </mesh>
+        <mesh position={[0, -0.2, 0]}>
+          <cylinderGeometry args={[0.16, 0.06, 0.06, 8]} />
+          <BuildingMaterial surface="metal" color="#364a42" size={[0.4, 0.08]} roughness={0.4} metalness={0.68} />
+        </mesh>
+        <mesh position={[0, -0.26, 0]} rotation={[Math.PI, 0, 0]} scale={0.42} geometry={cupolaFinialGeo}>
+          <BuildingMaterial surface="metal" color="#d2ab67" size={[0.2, 0.2]} roughness={0.3} metalness={0.76} />
+        </mesh>
+        {[0, 1, 2, 3, 4, 5].map((ri) => {
+          const ra = (ri / 6) * Math.PI * 2;
+          return (
+            <mesh
+              key={`gh-lamp-rib-${ri}`}
+              position={[Math.cos(ra) * 0.195, 0.01, Math.sin(ra) * 0.195]}
+              rotation={[0, -ra, 0]}
+            >
+              <boxGeometry args={[0.016, 0.36, 0.018]} />
+              <BuildingMaterial surface="metal" color="#364a42" size={[0.02, 0.36]} roughness={0.42} metalness={0.66} />
+            </mesh>
+          );
+        })}
+        <mesh>
+          <cylinderGeometry args={[0.155, 0.135, 0.32, 12]} />
+          <meshStandardMaterial
+            color="#fff4d4"
+            emissive="#ffd68a"
+            emissiveIntensity={1.45}
+            roughness={0.22}
+          />
+        </mesh>
+      </group>
       <pointLight
         ref={warmLightRef}
         position={[0, 3.85, 0]}
@@ -1139,17 +1207,13 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
                 <cylinderGeometry args={[0.3, 0.19, 0.26, 14]} />
                 <BuildingMaterial surface="terracotta" color="#a96a4c" size={[1.88, 0.26]} roughness={0.86} />
               </mesh>
-              <mesh position={[0, 2.98, 0]} geometry={potShrubGeo} scale={0.42} castShadow>
-                <meshPhysicalMaterial
-                  color="#63955a"
-                  vertexColors
-                  map={foliageTex.map}
-                  normalMap={foliageTex.normalMap}
-                  normalScale={SHARED_FOLIAGE_N}
-                  roughness={0.82}
-                  sheen={0.25}
-                />
-              </mesh>
+              <mesh
+                position={[0, 2.89, 0]}
+                geometry={hangingFernGeo}
+                material={sharedLeafBladeMaterial('greenhouse', '#72ad68')}
+                scale={[0.78, 0.72, 0.78]}
+                castShadow
+              />
             </group>
           );
         })}
@@ -1169,17 +1233,17 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
             <cylinderGeometry args={[0.34, 0.24, 0.48, 16]} />
             <BuildingMaterial surface="terracotta" color="#c27c5b" size={[2.14, 0.48]} roughness={0.84} />
           </mesh>
-          <mesh position={[0, 0.42, 0]} geometry={potShrubGeo} scale={0.58} castShadow>
-            <meshPhysicalMaterial
-              color="#5f9656"
-              vertexColors
-              map={foliageTex.map}
-              normalMap={foliageTex.normalMap}
-              normalScale={SHARED_FOLIAGE_N}
-              roughness={0.82}
-              sheen={0.25}
-            />
-          </mesh>
+          <mesh
+            position={[0, 0.42, 0]}
+            geometry={potShrubGeo}
+            material={sharedCanopyMaterial('greenhouse', '#68a460', {
+              windAmplitude: 0.008,
+              windHeightMin: 0.3,
+              windHeightMax: 1.2,
+            })}
+            scale={0.58}
+            castShadow
+          />
         </group>
       ))}
     </group>
@@ -1264,7 +1328,6 @@ function TreehouseScenery() {
   }, []);
   const atmosphereState = useMemo(() => createAtmosphereFrameState(), []);
   const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 1), []);
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
 
 
   const oakGroundY = getAreaHeight(
@@ -1277,14 +1340,84 @@ function TreehouseScenery() {
   const stairBottomStepY = stairFootTerrainY + 0.18;
   const stairTopStepY = deckY - 0.04;
 
+  const oakLobePlacements = useMemo(
+    () =>
+      [
+        [0.1, 6.2, 0.0, 2.35, 0.2, '#76a958'],
+        [2.1, 5.6, 2.0, 1.98, 0.55, '#88ba64'],
+        [-1.8, 5.7, 1.1, 1.82, 0.5, '#6d9e52'],
+        [0.7, 6.9, -0.8, 1.88, 0.85, '#95c66b'],
+        [3.1, 5.3, 3.2, 1.56, 0.95, '#8ebf64'],
+      ] as const,
+    [],
+  );
+
   const oakLobeGeos = useMemo(
-    () => [
-      createOrganicFoliageLobeGeometry(1, 2.65, 3),
-      createOrganicFoliageLobeGeometry(2, 2.2, 3),
-      createOrganicFoliageLobeGeometry(3, 2.0, 3),
-      createOrganicFoliageLobeGeometry(4, 2.05, 3),
-      createOrganicFoliageLobeGeometry(5, 1.72, 3),
-    ],
+    () =>
+      oakLobePlacements.map(([, , , radius], idx) =>
+        createOrganicFoliageLobeGeometry(idx + 1, radius, 3),
+      ),
+    [oakLobePlacements],
+  );
+
+  const oakSprayShellGeo = useMemo(() => {
+    const lobes: CrownLobeSpec[] = oakLobePlacements.map(
+      ([x, y, z, radius, depth], idx) => ({
+        pos: [x, y, z],
+        scale: [radius * 1.04, radius * 0.78, radius * 1.02],
+        depth,
+        tint: (idx * 0.23) % 1,
+      }),
+    );
+    return createCrownLeafSprayShellGeometry(lobes, 19, 88, 0.92);
+  }, [oakLobePlacements]);
+
+  const oakCanopyMats = useMemo(
+    () =>
+      oakLobePlacements.map(([, , , , , col]) =>
+        createCanopyMaterial({
+          areaId: 'treehouse',
+          color: col,
+          shader: {
+            windAmplitude: 0.03,
+            windHeightMin: 4.5,
+            windHeightMax: 8.5,
+            translucency: 0.48,
+          },
+        }),
+      ),
+    [oakLobePlacements],
+  );
+
+  const oakSprayMat = useMemo(
+    () =>
+      createLeafSprayMaterial({
+        areaId: 'treehouse',
+        species: 'oak',
+        color: '#88bc64',
+        shader: {
+          windAmplitude: 0.036,
+          windHeightMin: 4.5,
+          windHeightMax: 8.5,
+        },
+      }),
+    [],
+  );
+
+  const oakSprayDepthMat = useMemo(
+    () =>
+      createFoliageDepthMaterial(
+        typeof document !== 'undefined'
+          ? getBotanicalLeafSprayTextureSet('oak').map
+          : null,
+        0.42,
+        {
+          windAmplitude: 0.036,
+          windHeightMin: 4.5,
+          windHeightMax: 8.5,
+          flutterAmplitude: 0.014,
+        },
+      ),
     [],
   );
 
@@ -1336,10 +1469,23 @@ function TreehouseScenery() {
     return () => {
       hammockFabricGeo.dispose();
       oakLobeGeos.forEach((g) => g.dispose());
+      oakSprayShellGeo.dispose();
+      oakCanopyMats.forEach((m) => m.dispose());
+      oakSprayMat.dispose();
+      oakSprayDepthMat.dispose();
       oakTrunkGeo.dispose();
       oakBranchGeos.forEach((g) => g.dispose());
     };
-  }, [hammockFabricGeo, oakLobeGeos, oakTrunkGeo, oakBranchGeos]);
+  }, [
+    hammockFabricGeo,
+    oakLobeGeos,
+    oakSprayShellGeo,
+    oakCanopyMats,
+    oakSprayMat,
+    oakSprayDepthMat,
+    oakTrunkGeo,
+    oakBranchGeos,
+  ]);
 
   const plankAngles = useMemo(
     () => [-3.1, -2.5, -1.9, -1.3, -0.7, -0.1, 0.5, 1.1, 1.7, 2.3, 2.9],
@@ -1612,36 +1758,24 @@ function TreehouseScenery() {
           </mesh>
         ))}
 
-        {[
-          [0.1, 6.2, 0.0, '#6b984e'],
-          [2.1, 5.6, 2.0, '#7da857'],
-          [-1.8, 5.7, 1.1, '#628b47'],
-          [0.7, 6.9, -0.8, '#8ab45e'],
-          [3.1, 5.3, 3.2, '#84ac58'],
-        ].map(([cx, cy, cz, col], idx) => (
+        {oakLobePlacements.map(([cx, cy, cz], idx) => (
           <mesh
             key={`oak-leaf-${idx}`}
             geometry={oakLobeGeos[idx]}
-            position={[cx as number, cy as number, cz as number]}
-            scale={[1.15, 0.85, 1.12]}
+            material={oakCanopyMats[idx]}
+            position={[cx, cy, cz]}
+            scale={[1.04, 0.78, 1.02]}
             castShadow
             receiveShadow
-          >
-            <meshPhysicalMaterial
-              color={col as string}
-              vertexColors
-              map={foliageTex.map}
-              normalMap={foliageTex.normalMap}
-              normalScale={SHARED_FOLIAGE_N}
-              roughnessMap={foliageTex.roughnessMap}
-              aoMap={foliageTex.aoMap}
-              aoMapIntensity={0.45}
-              roughness={1.15}
-              sheen={0.3}
-              sheenColor="#cbe89b"
-            />
-          </mesh>
+          />
         ))}
+        <mesh
+          geometry={oakSprayShellGeo}
+          material={oakSprayMat}
+          customDepthMaterial={oakSprayDepthMat}
+          castShadow
+          receiveShadow
+        />
       </group>
 
       {/* Structural Ground Support Pilings, Exact Vector Knee-Braces & Oak Cradle Struts */}
@@ -2266,7 +2400,34 @@ function SecretGroveScenery() {
   );
   const shrineCrystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.24, 0.56), []);
   const groveTrunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(17), []);
-  const groveCrownGeo = useMemo(() => createSculptedTreeCrownGeometry(19, 1.0), []);
+  const groveCrownBlossomGeo = useMemo(
+    () => createSculptedTreeCrownGeometry(19, 1.0, 2, { species: 'blossom' }),
+    [],
+  );
+  const groveCrownOakGeo = useMemo(
+    () => createSculptedTreeCrownGeometry(23, 1.04, 2, { species: 'oak' }),
+    [],
+  );
+  const groveSprayBlossomGeo = useMemo(
+    () =>
+      createCrownLeafSprayShellGeometry(
+        resolveCrownLobeLayout(19, 'blossom', 1.0),
+        19,
+        48,
+        0.6,
+      ),
+    [],
+  );
+  const groveSprayOakGeo = useMemo(
+    () =>
+      createCrownLeafSprayShellGeometry(
+        resolveCrownLobeLayout(23, 'oak', 1.04),
+        23,
+        46,
+        0.6,
+      ),
+    [],
+  );
 
   const springGroundY = getAreaHeight(
     'secret-grove',
@@ -2340,7 +2501,10 @@ function SecretGroveScenery() {
       springStoneGeos.forEach((geo) => geo.dispose());
       shrineCrystalGeo.dispose();
       groveTrunkGeo.dispose();
-      groveCrownGeo.dispose();
+      groveCrownBlossomGeo.dispose();
+      groveCrownOakGeo.dispose();
+      groveSprayBlossomGeo.dispose();
+      groveSprayOakGeo.dispose();
       disposeProceduralTextureSet(waterTex);
     };
   }, [
@@ -2349,7 +2513,10 @@ function SecretGroveScenery() {
     springStoneGeos,
     shrineCrystalGeo,
     groveTrunkGeo,
-    groveCrownGeo,
+    groveCrownBlossomGeo,
+    groveCrownOakGeo,
+    groveSprayBlossomGeo,
+    groveSprayOakGeo,
     waterTex,
   ]);
 
@@ -2548,18 +2715,29 @@ function SecretGroveScenery() {
         />
       </group>
 
-      {/* Sculpted Cherry Blossom & Willow Perimeter Trees */}
-      {blossomTrees.map((tree, idx) => (
-        <group
-          key={`grove-tree-${idx}`}
-          position={[tree.x, tree.y, tree.z]}
-          rotation={[0, tree.rotY, 0]}
-          scale={tree.scale}
-        >
-          <mesh geometry={groveTrunkGeo} material={sharedBarkMaterial('secret-grove', 'generic', '#7a5e4e')} castShadow receiveShadow />
-          <mesh geometry={groveCrownGeo} material={sharedCanopyMaterial('secret-grove', tree.canopyColor)} castShadow receiveShadow />
-        </group>
-      ))}
+      {/* Sculpted Cherry Blossom & Oak Perimeter Trees */}
+      {blossomTrees.map((tree, idx) => {
+        const isOak = idx === 3 || idx === 4;
+        const species = isOak ? 'oak' : 'blossom';
+        return (
+          <group
+            key={`grove-tree-${idx}`}
+            position={[tree.x, tree.y, tree.z]}
+            rotation={[0, tree.rotY, 0]}
+            scale={tree.scale}
+          >
+            <mesh geometry={groveTrunkGeo} material={sharedBarkMaterial('secret-grove', species, isOak ? '#745a46' : '#7a5e4e')} castShadow receiveShadow />
+            <mesh geometry={isOak ? groveCrownOakGeo : groveCrownBlossomGeo} material={sharedCanopyMaterial('secret-grove', tree.canopyColor)} castShadow receiveShadow />
+            <mesh
+              geometry={isOak ? groveSprayOakGeo : groveSprayBlossomGeo}
+              material={sharedLeafSprayMaterial('secret-grove', species, tree.canopyColor)}
+              customDepthMaterial={sharedLeafSprayDepthMaterial(species, 1.6, 4.6)}
+              castShadow
+              receiveShadow
+            />
+          </group>
+        );
+      })}
 
       {/* Gentle Golden Fireflies */}
       <instancedMesh

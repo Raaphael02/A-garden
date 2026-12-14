@@ -153,9 +153,12 @@ describe('areaGroundProfile uniqueness + shader (Paket A)', () => {
     expect(chunks.fragmentColor).toContain('dampHollow');
     expect(chunks.fragmentRoughness).toContain('roughnessFactor');
     expect(chunks.fragmentRoughness).toContain('dampHollow');
+    expect(chunks.fragmentNormal).toContain('USE_NORMALMAP_TANGENTSPACE');
+    expect(chunks.fragmentNormal).toContain('detailUvA');
     // Weltfarben sind eingebettet, nicht global konstant.
     const star = buildTerrainShaderChunks(AREA_GROUND_PROFILES['star-garden']);
     expect(star.fragmentColor).not.toBe(chunks.fragmentColor);
+    expect(star.fragmentNormal).not.toBe(chunks.fragmentNormal);
   });
 });
 

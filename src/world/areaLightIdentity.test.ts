@@ -104,7 +104,7 @@ describe('area fog distances', () => {
   });
 
   it('keeps the star-garden caps and weather ordering', () => {
-    expect(getAreaFogDistances('clear', 'star-garden')).toEqual({ near: 16, far: 64 });
+    expect(getAreaFogDistances('clear', 'star-garden')).toEqual({ near: 20, far: 74 });
     expect(getAreaFogDistances('foggy', 'memory-forest').far).toBeLessThan(
       getAreaFogDistances('clear', 'memory-forest').far,
     );

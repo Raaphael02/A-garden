@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGameStore } from '../../state/useGameStore';
@@ -10,6 +10,11 @@ import {
 } from '../petCatalog';
 import { getAreaHeight } from '../terrainMath';
 import { createPebbleVariantGeometries } from '../rockGeometries';
+import { createMossCushionGeometry } from '../organicGeometries';
+import {
+  createKibbleMoundGeometry,
+  createTuftedCushionGeometry,
+} from './detailGeometries';
 import { PropMaterial } from './PropMaterials';
 
 
@@ -24,6 +29,18 @@ function HabitatShelterMesh({
     () => createPebbleVariantGeometries(3, 6.2, 0.095, 2, { kind: 'granite' }),
     [],
   );
+  const mossMoundGeo = useMemo(() => createMossCushionGeometry(11), []);
+  const leafBedGeo = useMemo(() => createMossCushionGeometry(23), []);
+  const cushionGeo = useMemo(() => createTuftedCushionGeometry(0.34, 0.13), []);
+
+  useEffect(() => {
+    return () => {
+      archStoneGeos.forEach((g) => g.dispose());
+      mossMoundGeo.dispose();
+      leafBedGeo.dispose();
+      cushionGeo.dispose();
+    };
+  }, [archStoneGeos, mossMoundGeo, leafBedGeo, cushionGeo]);
 
   const y = useMemo(
     () => getAreaHeight(areaId, habitat.x, habitat.z),
@@ -33,15 +50,20 @@ function HabitatShelterMesh({
   if (habitat.kind === 'burrow') {
     return (
       <group position={[habitat.x, y - 0.02, habitat.z]} rotation={[0, habitat.rotY, 0]}>
-        {/* Earth & moss mound */}
-        <mesh position={[0, 0.14, -0.05]} scale={[1.25, 0.72, 1.05]} castShadow receiveShadow>
-          <sphereGeometry args={[0.52, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58]} />
-          <PropMaterial surface="moss" color="#587043" roughness={0.94} sizeM={[0.7, 0.7]} weathering={0.5} />
+        {/* Sculpted earth & moss mound */}
+        <mesh
+          geometry={mossMoundGeo}
+          position={[0, 0.0, -0.06]}
+          scale={[1.85, 5.2, 1.85]}
+          castShadow
+          receiveShadow
+        >
+          <PropMaterial surface="moss" color="#587043" roughness={0.94} vertexColors sizeM={[0.7, 0.7]} weathering={0.5} />
         </mesh>
-        {/* Warm stone arch stones & dark burrow entrance */}
-        <mesh position={[0, 0.13, 0.34]} scale={[1.05, 0.85, 0.65]}>
-          <sphereGeometry args={[0.19, 12, 10]} />
-          <PropMaterial surface="earth" color="#231c17" roughness={0.98} sizeM={[0.3, 0.3]} />
+        {/* Stone-framed recessed burrow entrance */}
+        <mesh position={[0, 0.14, 0.34]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.175, 0.195, 0.22, 14]} />
+          <PropMaterial surface="earth" color="#1b1511" roughness={0.98} sizeM={[0.3, 0.3]} />
         </mesh>
         {[-0.2, 0, 0.2].map((sx, idx) => (
           <mesh
@@ -102,28 +124,25 @@ function HabitatShelterMesh({
           <PropMaterial surface="bark" color="#5c422c" roughness={0.92} side={THREE.DoubleSide} sizeM={[0.7, 0.7]} weathering={0.5} />
         </mesh>
         {/* Warm autumn leaf bedding inside hollow */}
-        <mesh position={[0, 0.03, 0.05]} scale={[1.1, 0.25, 1.0]} receiveShadow>
-          <sphereGeometry args={[0.26, 12, 8]} />
-          <PropMaterial surface="terracotta" color="#b87644" roughness={0.94} sizeM={[0.3, 0.3]} />
+        <mesh geometry={leafBedGeo} position={[0, 0.008, 0.05]} scale={[0.82, 0.9, 0.86]} receiveShadow>
+          <PropMaterial surface="terracotta" color="#b87644" roughness={0.94} vertexColors sizeM={[0.3, 0.3]} />
         </mesh>
-        {/* Moss cap */}
-        <mesh position={[0.06, 0.36, -0.04]} scale={[1.35, 0.35, 0.95]}>
-          <sphereGeometry args={[0.2, 10, 8]} />
-          <PropMaterial surface="moss" color="#4f743b" roughness={0.92} sizeM={[0.7, 0.7]} weathering={0.5} />
+        {/* Sculpted moss cap */}
+        <mesh geometry={mossMoundGeo} position={[0.04, 0.34, -0.04]} scale={[0.75, 0.95, 0.64]} castShadow>
+          <PropMaterial surface="moss" color="#4f743b" roughness={0.92} vertexColors sizeM={[0.7, 0.7]} weathering={0.5} />
         </mesh>
       </group>
     );
   }
 
-  // 'cushion-nook': cozy woven willow basket & quilted linen cushion
+  // 'cushion-nook': cozy woven willow basket & quilted tufted linen cushion
   return (
     <group position={[habitat.x, y - 0.01, habitat.z]} rotation={[0, habitat.rotY, 0]}>
       <mesh position={[0, 0.075, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow receiveShadow>
         <torusGeometry args={[0.38, 0.075, 10, 22]} />
         <PropMaterial surface="wicker" color="#9b7549" roughness={0.88} sizeM={[0.7, 0.7]} weathering={0.5} />
       </mesh>
-      <mesh position={[0, 0.055, 0]} scale={[1, 0.38, 1]} receiveShadow castShadow>
-        <sphereGeometry args={[0.34, 16, 10]} />
+      <mesh geometry={cushionGeo} position={[0, 0.065, 0]} receiveShadow castShadow>
         <PropMaterial surface="fabric" color="#e8dcc4" roughness={0.86} sizeM={[0.3, 0.3]} />
       </mesh>
     </group>
@@ -150,6 +169,8 @@ export function PetHabitatsAndBowls({ areaId }: { areaId: AreaId }) {
   );
 
   const waterSurfaceRef = useRef<THREE.Mesh>(null);
+  const kibbleGeo = useMemo(() => createKibbleMoundGeometry(0.148, 0.075), []);
+  useEffect(() => () => kibbleGeo.dispose(), [kibbleGeo]);
 
   useFrame(({ clock }) => {
     if (!waterSurfaceRef.current) return;
@@ -230,12 +251,12 @@ export function PetHabitatsAndBowls({ areaId }: { areaId: AreaId }) {
         {/* Dynamic grain / herb / berry food level */}
         {foodFill > 0.04 && (
           <mesh
-            position={[0, 0.042 + foodFill * 0.022, 0]}
-            scale={[0.92, 0.35 + foodFill * 0.45, 0.92]}
+            geometry={kibbleGeo}
+            position={[0, 0.042, 0]}
+            scale={[0.96, 0.35 + foodFill * 0.72, 0.96]}
             castShadow
           >
-            <sphereGeometry args={[0.155, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55]} />
-            <PropMaterial surface="wood-oak" color="#cfa056" roughness={0.88} sizeM={[0.3, 0.3]} />
+            <PropMaterial surface="wood-oak" color="#e8d6bc" roughness={0.88} vertexColors sizeM={[0.3, 0.3]} />
           </mesh>
         )}
       </group>

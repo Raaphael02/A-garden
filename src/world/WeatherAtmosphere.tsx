@@ -178,28 +178,102 @@ export function WeatherAtmosphere() {
     });
   }, []);
 
-  const moteGeometry = useMemo(() => new THREE.SphereGeometry(0.038, 8, 6), []);
+  const moteGeometry = useMemo(() => new THREE.SphereGeometry(0.042, 8, 6), []);
   const moteMaterial = useMemo(() => {
-    return new THREE.MeshBasicMaterial({
-      color: '#fff3af',
+    return new THREE.ShaderMaterial({
       transparent: true,
-      opacity: 0.65,
       depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uColor: { value: new THREE.Color('#ffefa8') },
+        uOpacity: { value: 0.65 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vNormalView;
+        varying vec3 vViewPos;
+        void main() {
+          vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+          vNormalView = normalize(normalMatrix * mat3(instanceMatrix) * normal);
+          vViewPos = -mvPos.xyz;
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec3 vNormalView;
+        varying vec3 vViewPos;
+        void main() {
+          float fresnel = clamp(dot(normalize(vNormalView), normalize(vViewPos)), 0.0, 1.0);
+          float alpha = pow(fresnel, 2.0) * uOpacity;
+          gl_FragColor = vec4(uColor * (0.85 + 0.35 * fresnel), alpha);
+        }
+      `,
     });
   }, []);
 
-  const snowGeometry = useMemo(() => new THREE.SphereGeometry(0.04, 6, 5), []);
+  const snowGeometry = useMemo(() => new THREE.SphereGeometry(0.046, 7, 5), []);
   const snowMaterial = useMemo(
     () =>
-      new THREE.MeshBasicMaterial({
-        color: '#ffffff',
+      new THREE.ShaderMaterial({
         transparent: true,
-        opacity: 0,
         depthWrite: false,
+        uniforms: {
+          uColor: { value: new THREE.Color('#ffffff') },
+          uOpacity: { value: 0 },
+        },
+        vertexShader: /* glsl */ `
+          varying vec3 vNormalView;
+          varying vec3 vViewPos;
+          void main() {
+            vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+            vNormalView = normalize(normalMatrix * mat3(instanceMatrix) * normal);
+            vViewPos = -mvPos.xyz;
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uColor;
+          uniform float uOpacity;
+          varying vec3 vNormalView;
+          varying vec3 vViewPos;
+          void main() {
+            float fresnel = clamp(dot(normalize(vNormalView), normalize(vViewPos)), 0.0, 1.0);
+            float alpha = smoothstep(0.05, 0.72, fresnel) * uOpacity;
+            gl_FragColor = vec4(uColor, alpha);
+          }
+        `,
       }),
     [],
   );
-  const leafGeometry = useMemo(() => new THREE.PlaneGeometry(0.16, 0.11), []);
+  const leafGeometry = useMemo(() => {
+    // Sculpted ovate autumn leaf with natural midrib fold & tapered tip
+    const geo = new THREE.BufferGeometry();
+    const positions = new Float32Array([
+      0.0, 0.0, -0.095, // petiole stem base (0)
+      -0.046, 0.009, -0.032, // lower-left lobe (1)
+      0.0, -0.005, -0.032, // midrib lower (2)
+      0.046, 0.009, -0.032, // lower-right lobe (3)
+      -0.052, 0.012, 0.025, // upper-left lobe (4)
+      0.0, -0.004, 0.025, // midrib upper (5)
+      0.052, 0.012, 0.025, // upper-right lobe (6)
+      0.0, 0.006, 0.095, // pointed leaf apex (7)
+    ]);
+    const indices = [
+      0, 1, 2,
+      0, 2, 3,
+      1, 4, 5,
+      1, 5, 2,
+      2, 5, 6,
+      2, 6, 3,
+      4, 7, 5,
+      5, 7, 6,
+    ];
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  }, []);
   const leafMaterial = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
@@ -213,16 +287,45 @@ export function WeatherAtmosphere() {
   );
 
   const groundFogGeometry = useMemo(
-    () => new THREE.SphereGeometry(1, 12, 8),
+    () => new THREE.SphereGeometry(1, 14, 10),
     [],
   );
   const groundFogMaterial = useMemo(
     () =>
-      new THREE.MeshBasicMaterial({
-        color: '#c2d2d4',
+      new THREE.ShaderMaterial({
         transparent: true,
-        opacity: 0,
         depthWrite: false,
+        uniforms: {
+          uColor: { value: new THREE.Color('#c2d2d4') },
+          uOpacity: { value: 0 },
+        },
+        vertexShader: /* glsl */ `
+          varying vec3 vNormalView;
+          varying vec3 vViewPos;
+          varying float vLocalY;
+          void main() {
+            vLocalY = position.y;
+            vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+            vNormalView = normalize(normalMatrix * mat3(instanceMatrix) * normal);
+            vViewPos = -mvPos.xyz;
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uColor;
+          uniform float uOpacity;
+          varying vec3 vNormalView;
+          varying vec3 vViewPos;
+          varying float vLocalY;
+          void main() {
+            float viewDot = abs(dot(normalize(vNormalView), normalize(vViewPos)));
+            float edgeFade = pow(clamp(viewDot, 0.0, 1.0), 1.85);
+            float vertFade = smoothstep(-0.85, 0.08, vLocalY) * (1.0 - smoothstep(0.18, 0.94, vLocalY));
+            float alpha = edgeFade * vertFade * uOpacity;
+            if (alpha < 0.002) discard;
+            gl_FragColor = vec4(uColor, alpha);
+          }
+        `,
       }),
     [],
   );
@@ -573,7 +676,7 @@ export function WeatherAtmosphere() {
         );
         snowMesh.visible = activeFlakes > 0;
         snowMesh.count = activeFlakes;
-        snowMaterial.opacity = 0.88 * snowFade;
+        snowMaterial.uniforms.uOpacity.value = 0.88 * snowFade;
         const snowWind = getSharedWindState(resolvedWeather, atmosphereElapsed);
         const centerX = characterMotionState.x;
         const centerZ = characterMotionState.z;
@@ -691,8 +794,8 @@ export function WeatherAtmosphere() {
       fogMesh.visible = activePuffs > 0;
       if (activePuffs > 0) {
         fogMesh.count = activePuffs;
-        groundFogMaterial.opacity = getGroundFogOpacity(fogFade);
-        groundFogMaterial.color.copy(atmosphereTarget.groundHazeColor);
+        groundFogMaterial.uniforms.uOpacity.value = getGroundFogOpacity(fogFade);
+        groundFogMaterial.uniforms.uColor.value.copy(atmosphereTarget.groundHazeColor);
         const fogWind = getSharedWindState(
           resolvedWeather,
           atmosphereElapsed,
@@ -742,8 +845,8 @@ export function WeatherAtmosphere() {
 
       const activeMotes = Math.floor(48 * densityFactor);
       moteMeshRef.current.count = activeMotes;
-      moteMaterial.color.set('#ffefa8');
-      moteMaterial.opacity = pollenFade * 0.55;
+      moteMaterial.uniforms.uColor.value.set('#ffefa8');
+      moteMaterial.uniforms.uOpacity.value = pollenFade * 0.7;
 
       for (let i = 0; i < activeMotes; i++) {
         const m = motes[i];

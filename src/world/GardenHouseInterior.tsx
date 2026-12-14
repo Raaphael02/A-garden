@@ -37,6 +37,17 @@ import {
   VoussoirArch,
   type BoxTransform,
 } from './architectureDetail';
+import {
+  createMeadowFlowerClusterGeometry,
+  createOrganicFernGeometry,
+} from './organicGeometries';
+import { WateringCanModel } from './props/ObjectAuditModels';
+import {
+  createKettleBodyGeometry,
+  createPendantShadeGeometry,
+  createTurnedFinialGeometry,
+  createTurnedKnobGeometry,
+} from './props/detailGeometries';
 
 const BOOK_COLORS = [
   '#8b5d4e',
@@ -133,11 +144,32 @@ export function GardenHouseInterior() {
     return items;
   }, []);
 
+  const bouquetGeo = useMemo(
+    () => createMeadowFlowerClusterGeometry(21, '#f2b2c4', 0.088),
+    [],
+  );
+  const interiorCraftGeos = useMemo(
+    () => ({
+      halfWallFinial: createTurnedFinialGeometry(0.06, 0.14),
+      bedPostFinial: createTurnedFinialGeometry(0.048, 0.115),
+      drawerKnob: createTurnedKnobGeometry(0.019, 0.03),
+      andironFinial: createTurnedFinialGeometry(0.025, 0.068),
+      terracottaFern: createOrganicFernGeometry(6, 17),
+      ceramicBloomPot: createMeadowFlowerClusterGeometry(19, '#f2b8c9', 0.125),
+      westShade: createPendantShadeGeometry(0.175, 0.16),
+      eastShade: createPendantShadeGeometry(0.165, 0.15),
+      kettleBody: createKettleBodyGeometry(0.09, 0.14),
+    }),
+    [],
+  );
+
   useEffect(() => {
     return () => {
       document.body.style.cursor = 'auto';
+      bouquetGeo.dispose();
+      Object.values(interiorCraftGeos).forEach((g) => g.dispose());
     };
-  }, []);
+  }, [bouquetGeo, interiorCraftGeos]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -296,9 +328,8 @@ export function GardenHouseInterior() {
           <boxGeometry args={[0.11, 1.16, 0.15]} />
           <BuildingMaterial surface="timber-vertical" color="#533722" size={[0.11, 1.16]} roughness={0.8} />
         </mesh>
-        <mesh position={[-0.62, 1.2, 0]} castShadow>
-          <sphereGeometry args={[0.065, 12, 9]} />
-          <BuildingMaterial surface="timber-vertical" color="#533722" size={[0.13, 0.13]} roughness={0.8} />
+        <mesh position={[-0.62, 1.15, 0]} geometry={interiorCraftGeos.halfWallFinial} castShadow>
+          <BuildingMaterial surface="timber-vertical" color="#533722" size={[0.13, 0.14]} roughness={0.8} />
         </mesh>
       </group>
 
@@ -336,9 +367,8 @@ export function GardenHouseInterior() {
                 <boxGeometry args={[0.07, 0.84, 0.07]} />
                 <BuildingMaterial surface="timber-vertical" color="#533722" size={[0.07, 0.84]} roughness={0.8} />
               </mesh>
-              <mesh position={[0, 0.88, 0]} castShadow>
-                <sphereGeometry args={[0.05, 12, 9]} />
-                <BuildingMaterial surface="timber-vertical" color="#533722" size={[0.1, 0.1]} roughness={0.8} />
+              <mesh position={[0, 0.84, 0]} geometry={interiorCraftGeos.bedPostFinial} castShadow>
+                <BuildingMaterial surface="timber-vertical" color="#533722" size={[0.1, 0.12]} roughness={0.8} />
               </mesh>
             </group>
           )),
@@ -381,8 +411,7 @@ export function GardenHouseInterior() {
           <boxGeometry args={[0.28, 0.18, 0.025]} />
           <BuildingMaterial surface="timber" color="#7a5638" size={[0.28, 0.18]} roughness={0.8} />
         </mesh>
-        <mesh position={[0, 0.36, 0.21]}>
-          <sphereGeometry args={[0.02, 10, 8]} />
+        <mesh position={[0, 0.36, 0.197]} geometry={interiorCraftGeos.drawerKnob}>
           <BuildingMaterial surface="metal" color="#cca252" size={[0.28, 0.18]} roughness={0.28} metalness={0.84} />
         </mesh>
         <mesh position={[0, 0.66, 0]} castShadow>
@@ -453,9 +482,8 @@ export function GardenHouseInterior() {
               <cylinderGeometry args={[0.014, 0.014, 0.18, 8]} />
               <BuildingMaterial surface="metal" color="#2c2f33" size={[0.088, 0.18]} roughness={0.4} metalness={0.85} />
             </mesh>
-            <mesh position={[0, 0.2, 0]}>
-              <sphereGeometry args={[0.026, 10, 8]} />
-              <BuildingMaterial surface="metal" color="#8a6f3f" size={[0.052, 0.052]} roughness={0.3} metalness={0.85} />
+            <mesh position={[0, 0.175, 0]} geometry={interiorCraftGeos.andironFinial} castShadow>
+              <BuildingMaterial surface="metal" color="#8a6f3f" size={[0.06, 0.07]} roughness={0.3} metalness={0.85} />
             </mesh>
           </group>
         ))}
@@ -555,9 +583,8 @@ export function GardenHouseInterior() {
               <cylinderGeometry args={[0.045, 0.036, 0.14, 10]} />
               <BuildingMaterial surface="ceramic" color="#e6ded0" size={[0.283, 0.14]} roughness={0.5} />
             </mesh>
-            <mesh position={[0, 0.17, 0]} castShadow>
-              <sphereGeometry args={[0.075, 8, 6]} />
-              <meshStandardMaterial color="#f2b2c4" roughness={0.6} />
+            <mesh position={[0, 0.135, 0]} geometry={bouquetGeo} castShadow>
+              <meshStandardMaterial vertexColors roughness={0.68} />
             </mesh>
           </group>
         )}
@@ -726,8 +753,7 @@ export function GardenHouseInterior() {
             <BuildingMaterial surface="timber" color="#7a5337" size={[0.6, 0.12]} roughness={0.72} />
           </mesh>
           {/* Brass drawer pull */}
-          <mesh position={[0, 0, 0.365]}>
-            <sphereGeometry args={[0.022, 10, 8]} />
+          <mesh position={[0, 0, 0.354]} geometry={interiorCraftGeos.drawerKnob}>
             <BuildingMaterial surface="metal" color="#cca252" size={[0.6, 0.12]} roughness={0.28} metalness={0.84} />
           </mesh>
           {/* Pressed clover letter tucked inside drawer */}
@@ -893,75 +919,41 @@ export function GardenHouseInterior() {
         {/* Terracotta Fern */}
         <group position={[-0.44, 0.41, 0.02]}>
           <mesh position={[0, 0.09, 0]} castShadow>
-            <cylinderGeometry args={[0.11, 0.08, 0.18, 12]} />
+            <cylinderGeometry args={[0.11, 0.08, 0.18, 14]} />
             <BuildingMaterial surface="terracotta" color="#bc7353" size={[0.691, 0.18]} roughness={0.82} />
           </mesh>
-          {[0, 1.2, 2.4, 3.6, 4.8].map((angle, idx) => (
-            <mesh
-              key={idx}
-              position={[Math.cos(angle) * 0.08, 0.24, Math.sin(angle) * 0.08]}
-              rotation={[Math.sin(angle) * 0.45, angle, Math.cos(angle) * 0.45]}
-              scale={[0.8, 1.35, 0.4]}
-              castShadow
-            >
-              <sphereGeometry args={[0.09, 8, 6]} />
-              <meshStandardMaterial color="#588d4f" roughness={0.78} />
-            </mesh>
-          ))}
+          <mesh position={[0, 0.172, 0]} geometry={interiorCraftGeos.terracottaFern} castShadow>
+            <meshStandardMaterial vertexColors roughness={0.76} />
+          </mesh>
         </group>
 
         {/* Cream Ceramic Flowering Pot */}
         <group position={[-0.04, 0.41, -0.04]}>
           <mesh position={[0, 0.11, 0]} castShadow>
-            <cylinderGeometry args={[0.1, 0.075, 0.22, 12]} />
-            <BuildingMaterial surface="ceramic" color="#e6ded0" size={[0.628, 0.22]} roughness={0.62} />
+            <cylinderGeometry args={[0.1, 0.075, 0.22, 14]} />
+            <BuildingMaterial surface="ceramic" color="#e6ded0" size={[0.628, 0.22]} roughness={0.58} />
           </mesh>
-          <mesh position={[0, 0.27, 0]} castShadow>
-            <sphereGeometry args={[0.13, 10, 8]} />
-            <meshStandardMaterial color="#679b58" roughness={0.8} />
+          <mesh position={[0, 0.212, 0]} geometry={interiorCraftGeos.ceramicBloomPot} castShadow>
+            <meshStandardMaterial vertexColors roughness={0.74} />
           </mesh>
-          {[
-            [-0.06, 0.37, 0.04],
-            [0.05, 0.38, -0.03],
-            [0.01, 0.4, 0.06],
-          ].map(([bx, by, bz], idx) => (
-            <mesh key={idx} position={[bx, by, bz]} castShadow>
-              <sphereGeometry args={[0.045, 8, 6]} />
-              <meshStandardMaterial color="#f2b8c9" roughness={0.55} />
-            </mesh>
-          ))}
         </group>
 
         {/* Optional Fresh Sunroom Vase Bouquet */}
         {houseInterior.freshBouquets && (
           <group position={[0.28, 0.41, -0.03]}>
             <mesh position={[0, 0.1, 0]} castShadow>
-              <cylinderGeometry args={[0.07, 0.055, 0.2, 10]} />
+              <cylinderGeometry args={[0.07, 0.055, 0.2, 14]} />
               <BuildingMaterial surface="ceramic" color="#87a9a5" size={[0.44, 0.2]} roughness={0.32} />
             </mesh>
-            {[
-              [-0.04, 0.25, 0.02, '#fff1b8'],
-              [0.04, 0.26, -0.02, '#e8a8be'],
-              [0, 0.28, 0.04, '#b8c8f2'],
-            ].map(([fx, fy, fz, fcol], idx) => (
-              <mesh key={idx} position={[fx as number, fy as number, fz as number]} castShadow>
-                <sphereGeometry args={[0.052, 8, 6]} />
-                <meshStandardMaterial color={fcol as string} roughness={0.55} />
-              </mesh>
-            ))}
+            <mesh position={[0, 0.195, 0]} geometry={bouquetGeo} castShadow>
+              <meshStandardMaterial vertexColors roughness={0.7} />
+            </mesh>
           </group>
         )}
 
         {/* Brass Indoor Watering Can */}
-        <group position={[0.5, 0.41, 0.06]} rotation={[0, -0.5, 0]}>
-          <mesh position={[0, 0.09, 0]} castShadow>
-            <cylinderGeometry args={[0.07, 0.085, 0.18, 10]} />
-            <BuildingMaterial surface="metal" color="#c99f57" size={[0.44, 0.18]} roughness={0.34} metalness={0.78} />
-          </mesh>
-          <mesh position={[-0.1, 0.14, 0]} rotation={[0, 0, 0.6]} castShadow>
-            <cylinderGeometry args={[0.012, 0.02, 0.16, 8]} />
-            <BuildingMaterial surface="metal" color="#c99f57" size={[0.0754, 0.16]} roughness={0.34} metalness={0.78} />
-          </mesh>
+        <group position={[0.5, 0.41, 0.06]} rotation={[0, -0.5, 0]} scale={0.76}>
+          <WateringCanModel color="#c99f57" />
         </group>
       </group>
 
@@ -1084,11 +1076,11 @@ export function GardenHouseInterior() {
               position={[
                 -sd * (APOTHECARY_CABINET.doorPanelWidth - 0.045),
                 0,
-                0.032,
+                0.017,
               ]}
+              geometry={interiorCraftGeos.drawerKnob}
               castShadow
             >
-              <sphereGeometry args={[0.016, 8, 8]} />
               <BuildingMaterial surface="metal" color="#cca252" size={[0.19, 0.62]} roughness={0.3} metalness={0.82} />
             </mesh>
           </group>
@@ -1201,15 +1193,14 @@ export function GardenHouseInterior() {
       {/* Pendelleuchte über dem Teetisch, am Deckenbalken verankert */}
       <group position={[-1.18, 0, 0.12]}>
         <mesh position={[0, 1.88, 0]}>
-          <cylinderGeometry args={[0.008, 0.008, 0.38, 6]} />
+          <cylinderGeometry args={[0.008, 0.008, 0.38, 8]} />
           <BuildingMaterial surface="metal" color="#3a3d40" size={[0.0503, 0.38]} roughness={0.45} metalness={0.7} />
         </mesh>
-        <mesh position={[0, 1.66, 0]} castShadow>
-          <coneGeometry args={[0.17, 0.16, 16, 1, true]} />
-          <BuildingMaterial surface="metal" color="#7d5a3d" size={[1.07, 0.16]} roughness={0.48} metalness={0.55} side={THREE.DoubleSide} />
+        <mesh position={[0, 1.71, 0]} geometry={interiorCraftGeos.westShade} castShadow>
+          <BuildingMaterial surface="metal" color="#7d5a3d" size={[1.07, 0.16]} roughness={0.44} metalness={0.58} side={THREE.DoubleSide} />
         </mesh>
         <mesh position={[0, 1.6, 0]}>
-          <sphereGeometry args={[0.045, 10, 8]} />
+          <sphereGeometry args={[0.045, 12, 10]} />
           <meshStandardMaterial color="#fff3d1" emissive={lampEmissive} emissiveIntensity={1.2} roughness={0.3} />
         </mesh>
         <pointLight position={[0, 1.52, 0]} color={lampEmissive} intensity={0.4} distance={3.2} decay={1.9} />
@@ -1219,15 +1210,14 @@ export function GardenHouseInterior() {
           am Deckenbalken verankert wie die West-Pendelleuchte */}
       <group position={[1.18, 0, 0.05]}>
         <mesh position={[0, 1.9, 0]}>
-          <cylinderGeometry args={[0.008, 0.008, 0.34, 6]} />
+          <cylinderGeometry args={[0.008, 0.008, 0.34, 8]} />
           <BuildingMaterial surface="metal" color="#3a3d40" size={[0.0503, 0.34]} roughness={0.45} metalness={0.7} />
         </mesh>
-        <mesh position={[0, 1.68, 0]} castShadow>
-          <coneGeometry args={[0.16, 0.15, 16, 1, true]} />
-          <BuildingMaterial surface="metal" color="#5f6f5a" size={[1.01, 0.15]} roughness={0.46} metalness={0.55} side={THREE.DoubleSide} />
+        <mesh position={[0, 1.73, 0]} geometry={interiorCraftGeos.eastShade} castShadow>
+          <BuildingMaterial surface="metal" color="#5f6f5a" size={[1.01, 0.15]} roughness={0.44} metalness={0.58} side={THREE.DoubleSide} />
         </mesh>
         <mesh position={[0, 1.62, 0]}>
-          <sphereGeometry args={[0.042, 10, 8]} />
+          <sphereGeometry args={[0.042, 12, 10]} />
           <meshStandardMaterial color="#fff3d1" emissive={lampEmissive} emissiveIntensity={1.15} roughness={0.3} />
         </mesh>
         <pointLight position={[0, 1.54, 0]} color={lampEmissive} intensity={0.36} distance={3.0} decay={1.9} />
@@ -1263,16 +1253,15 @@ export function GardenHouseInterior() {
 
       {/* Messingkessel auf der Herdplatte */}
       <group position={[-0.44, 0.185, -1.52]}>
-        <mesh position={[0, 0.07, 0]} scale={[1, 0.82, 1]} castShadow>
-          <sphereGeometry args={[0.085, 14, 10]} />
-          <BuildingMaterial surface="metal" color="#b08d4f" size={[0.17, 0.17]} roughness={0.32} metalness={0.85} />
+        <mesh geometry={interiorCraftGeos.kettleBody} castShadow>
+          <BuildingMaterial surface="metal" color="#b08d4f" size={[0.18, 0.18]} roughness={0.3} metalness={0.86} />
         </mesh>
-        <mesh position={[0.09, 0.09, 0]} rotation={[0, 0, -0.7]} castShadow>
-          <cylinderGeometry args={[0.014, 0.02, 0.1, 8]} />
-          <BuildingMaterial surface="metal" color="#8a6f3f" size={[0.088, 0.1]} roughness={0.35} metalness={0.85} />
+        <mesh position={[0.092, 0.088, 0]} rotation={[0, 0, -0.72]} castShadow>
+          <cylinderGeometry args={[0.012, 0.022, 0.105, 10]} />
+          <BuildingMaterial surface="metal" color="#967740" size={[0.088, 0.105]} roughness={0.32} metalness={0.86} />
         </mesh>
-        <mesh position={[0, 0.15, 0]} rotation={[0, 0, 0]}>
-          <torusGeometry args={[0.055, 0.009, 6, 14, Math.PI]} />
+        <mesh position={[0, 0.145, 0]}>
+          <torusGeometry args={[0.058, 0.0085, 8, 18, Math.PI]} />
           <BuildingMaterial surface="metal" color="#3a3d40" size={[0.346, 0.018]} roughness={0.42} metalness={0.8} />
         </mesh>
       </group>

@@ -11,14 +11,25 @@ import {
   getProceduralTextureSet,
 } from '../proceduralTextures';
 import {
+  createBotanicalLotusFlowerGeometry,
   createBrilliantCrystalGeometry,
+  createMossCushionGeometry,
   createOrganicBoulderGeometry,
+  createSculptedIvySprigGeometry,
   getSoftGlowHaloTexture,
 } from '../organicGeometries';
 import {
   createFlatSlabGeometry,
   rockKindForArea,
 } from '../rockGeometries';
+import {
+  createCarvedSteleReliefGeometry,
+  createHarvestFruitGeometry,
+  createPressedFlowerGeometry,
+  createTeardropGeometry,
+  createToadstoolSeatCapGeometry,
+  createToadstoolSeatStemGeometry,
+} from './detailGeometries';
 import {
   getCrystalTogglePresentation,
   INTERACTIVE_GATHER_SPOTS,
@@ -173,6 +184,8 @@ function InteractiveLightProp({ def }: { def: InteractiveLightDef }) {
   );
   const toggleWorldLight = useGameStore((s) => s.toggleWorldLight);
   const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
+  const flameGeo = useMemo(() => createTeardropGeometry(0.095, 0.24, 14), []);
+  useEffect(() => () => flameGeo.dispose(), [flameGeo]);
   const flameRef = useRef<THREE.Mesh>(null);
   const y = useMemo(
     () =>
@@ -224,8 +237,7 @@ function InteractiveLightProp({ def }: { def: InteractiveLightDef }) {
           </mesh>
           {isOn && (
             <>
-              <mesh ref={flameRef} position={[0, 0.58, 0]}>
-                <coneGeometry args={[0.11, 0.24, 8]} />
+              <mesh ref={flameRef} geometry={flameGeo} position={[0, 0.59, 0]}>
                 <meshBasicMaterial color="#ffb454" transparent opacity={0.88} />
               </mesh>
               <sprite position={[0, 0.62, 0]} scale={[1.25, 1.25, 1]}>
@@ -343,6 +355,8 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
   const lidRef = useRef<THREE.Group>(null);
   const drawerRef = useRef<THREE.Group>(null);
   const ventArmRef = useRef<THREE.Mesh>(null);
+  const mossGeo = useMemo(() => createMossCushionGeometry(13), []);
+  useEffect(() => () => mossGeo.dispose(), [mossGeo]);
   const y = useMemo(
     () =>
       resolvePropWorldY(def.areaId, def.x, def.z, {
@@ -431,9 +445,8 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
             <coneGeometry args={[0.115, 0.13, 4]} />
             <PropMaterial surface="wood-oak" color={postColor} roughness={0.8} sizeM={[1.1, 1.1]} />
           </mesh>
-          <mesh position={[0.1, 0.03, 0.08]} scale={[1.3, 0.4, 1]}>
-            <sphereGeometry args={[0.09, 10, 7]} />
-            <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
+          <mesh position={[0.1, 0.012, 0.08]} scale={[0.92, 0.88, 0.72]} geometry={mossGeo}>
+            <PropMaterial surface="foliage" color="#688d52" roughness={0.94} sizeM={[0.9, 0.9]} />
           </mesh>
         </group>
 
@@ -450,9 +463,8 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
             <coneGeometry args={[0.115, 0.13, 4]} />
             <PropMaterial surface="wood-oak" color={postColor} roughness={0.8} sizeM={[1.1, 1.1]} />
           </mesh>
-          <mesh position={[-0.1, 0.03, -0.07]} scale={[1.3, 0.4, 1]}>
-            <sphereGeometry args={[0.09, 10, 7]} />
-            <PropMaterial surface="foliage" color="#52703f" roughness={0.96} sizeM={[0.9, 0.9]} />
+          <mesh position={[-0.1, 0.012, -0.07]} rotation={[0, 1.9, 0]} scale={[0.92, 0.85, 0.72]} geometry={mossGeo}>
+            <PropMaterial surface="foliage" color="#5c8248" roughness={0.94} sizeM={[0.9, 0.9]} />
           </mesh>
         </group>
         {/* Abgetretener Steinplatten-Weg unter dem Tor */}
@@ -574,11 +586,12 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
             {[-0.36, 0.3].map((mx, i) => (
               <mesh
                 key={`chest-plinth-moss-${i}`}
-                position={[mx, 0.03, i === 0 ? 0.27 : -0.26]}
-                scale={[1.4, 0.35, 0.9]}
+                position={[mx, 0.015, i === 0 ? 0.27 : -0.26]}
+                rotation={[0, i * 2.1, 0]}
+                scale={[0.82, 0.78, 0.62]}
+                geometry={mossGeo}
               >
-                <sphereGeometry args={[0.07, 10, 7]} />
-                <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
+                <PropMaterial surface="foliage" color="#678d52" roughness={0.94} sizeM={[0.9, 0.9]} />
               </mesh>
             ))}
           </>
@@ -848,6 +861,10 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
     [],
   );
   const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
+  const mechMossGeo = useMemo(() => createMossCushionGeometry(23), []);
+  const mechIvyGeo = useMemo(() => createSculptedIvySprigGeometry(17, 0.14), []);
+  const harvestFruitGeo = useMemo(() => createHarvestFruitGeometry(0.056, 0.1, 6), []);
+  const waterDropGeo = useMemo(() => createTeardropGeometry(0.036, 0.095, 10), []);
   const animGroupRef = useRef<THREE.Group>(null);
   const wheelRef = useRef<THREE.Group>(null);
   const pulleyBasketRef = useRef<THREE.Group>(null);
@@ -942,9 +959,13 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
       springJetGeo.dispose();
       springRockGeos.forEach((geo) => geo.dispose());
       runeSlabGeos.forEach((geo) => geo.dispose());
+      mechMossGeo.dispose();
+      mechIvyGeo.dispose();
+      harvestFruitGeo.dispose();
+      waterDropGeo.dispose();
       disposeProceduralTextureSet(waterTex);
     };
-  }, [crystalGeo, spoutGeo, spillArcGeo, springJetGeo, springRockGeos, runeSlabGeos, waterTex]);
+  }, [crystalGeo, spoutGeo, spillArcGeo, springJetGeo, springRockGeos, runeSlabGeos, mechMossGeo, mechIvyGeo, harvestFruitGeo, waterDropGeo, waterTex]);
 
   useFrame(({ clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.08);
@@ -1262,13 +1283,18 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
             <PropMaterial surface="wood-oak" color="#7a5638" roughness={0.84} sizeM={[1.1, 1.1]} />
           </mesh>
           {[
-            [-0.07, 0.1, 0.03, '#b5533c'],
-            [0.06, 0.11, -0.04, '#c96f4a'],
-            [0.01, 0.13, 0.08, '#8a9a5b'],
-          ].map(([px, py, pz, col], i) => (
-            <mesh key={`basket-load-${i}`} position={[px as number, py as number, pz as number]} castShadow>
-              <sphereGeometry args={[0.055, 10, 8]} />
-              <PropMaterial surface="ceramic" color={col as string} roughness={0.7} sizeM={[0.4, 0.4]} />
+            [-0.07, 0.1, 0.03, '#b5533c', 0.2],
+            [0.06, 0.11, -0.04, '#c96f4a', -0.35],
+            [0.01, 0.13, 0.08, '#8a9a5b', 0.5],
+          ].map(([px, py, pz, col, ry], i) => (
+            <mesh
+              key={`basket-load-${i}`}
+              geometry={harvestFruitGeo}
+              position={[px as number, py as number, pz as number]}
+              rotation={[0.14 * (i - 1), ry as number, 0.12]}
+              castShadow
+            >
+              <PropMaterial surface="ceramic" color={col as string} roughness={0.68} sizeM={[0.35, 0.35]} />
             </mesh>
           ))}
         </group>
@@ -1489,9 +1515,8 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
               <PropMaterial surface="foliage" color="#565c55" roughness={0.95} sizeM={[0.9, 0.9]} />
             </mesh>
           ))}
-          <mesh position={[-0.32, flumeStartY * 0.3, -0.22]} scale={[1.4, 0.7, 0.4]}>
-            <sphereGeometry args={[0.14, 10, 7]} />
-            <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
+          <mesh position={[-0.32, flumeStartY * 0.3, -0.215]} rotation={[-Math.PI / 2, 0.3, 0]} scale={[1.35, 0.72, 1.05]} geometry={mechMossGeo}>
+            <PropMaterial surface="foliage" color="#668b50" roughness={0.94} sizeM={[0.9, 0.9]} />
           </mesh>
           <mesh position={[0, flumeStartY + 0.04, -0.02]} rotation={[-Math.PI / 2, 0, 0]}>
             <circleGeometry args={[0.28, 16]} />
@@ -1684,8 +1709,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         {/* Falling Water Droplet Cascade along the Descending Rim */}
         <group ref={waterSpillRef} position={[0, waterLocalY, -1.72]}>
           {[0, 1, 2, 3, 4].map((dIdx) => (
-            <mesh key={`spill-drop-${dIdx}`} position={[0.76, 0.3, (dIdx - 2) * 0.09]}>
-              <sphereGeometry args={[0.042, 6, 6]} />
+            <mesh key={`spill-drop-${dIdx}`} geometry={waterDropGeo} position={[0.76, 0.3, (dIdx - 2) * 0.09]}>
               <meshBasicMaterial
                 color="#e4faff"
                 transparent
@@ -1719,8 +1743,13 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
             />
           </mesh>
           {[-0.28, 0.14, 0.58].map((sx, idx) => (
-            <mesh key={`splash-${idx}`} position={[sx, 0.08, idx % 2 === 0 ? 0.22 : -0.22]}>
-              <sphereGeometry args={[0.05, 6, 6]} />
+            <mesh
+              key={`splash-${idx}`}
+              geometry={waterDropGeo}
+              position={[sx, 0.075, idx % 2 === 0 ? 0.22 : -0.22]}
+              rotation={[0.3 * (idx - 1), idx * 0.9, 0.2]}
+              scale={1.15}
+            >
               <meshBasicMaterial
                 color="#e8faff"
                 transparent
@@ -1897,9 +1926,8 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
           <cylinderGeometry args={[0.34, 0.4, 0.07, 9]} />
           <PropMaterial surface="stone" color="#828884" roughness={0.9} sizeM={[1.6, 1.6]} />
         </mesh>
-        <mesh position={[0.3, 0.05, 0.18]} scale={[1.3, 0.4, 1]}>
-          <sphereGeometry args={[0.1, 10, 7]} />
-          <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
+        <mesh position={[0.3, 0.025, 0.18]} rotation={[0, 0.4, 0]} scale={[1.0, 0.9, 0.78]} geometry={mechMossGeo}>
+          <PropMaterial surface="foliage" color="#678c52" roughness={0.94} sizeM={[0.9, 0.9]} />
         </mesh>
         <mesh position={[0, 0.34, 0]} castShadow receiveShadow>
           <cylinderGeometry args={[0.24, 0.32, 0.68, 7]} />
@@ -1957,13 +1985,11 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
           <PropMaterial surface="stone" color="#828884" roughness={0.9} sizeM={[1.6, 1.6]} />
         </mesh>
         {/* Moos und Efeu am Sockel */}
-        <mesh position={[-0.24, 0.12, 0.2]} scale={[1.3, 0.45, 1]}>
-          <sphereGeometry args={[0.11, 9, 7]} />
-          <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
+        <mesh position={[-0.24, 0.095, 0.2]} rotation={[0, -0.5, 0]} scale={[1.05, 0.92, 0.8]} geometry={mechMossGeo}>
+          <PropMaterial surface="foliage" color="#678c52" roughness={0.94} sizeM={[0.9, 0.9]} />
         </mesh>
-        <mesh position={[0.26, 0.55, -0.18]} scale={[0.7, 1.2, 0.7]}>
-          <sphereGeometry args={[0.12, 9, 7]} />
-          <PropMaterial surface="foliage" color="#4d6e42" roughness={0.96} sizeM={[0.9, 0.9]} />
+        <mesh position={[0.27, 0.54, -0.18]} rotation={[0.15, -Math.PI * 0.4, 0.1]} geometry={mechIvyGeo}>
+          <meshStandardMaterial vertexColors roughness={0.78} side={THREE.DoubleSide} />
         </mesh>
         {/* Ruinen-Siegel: Ring + drehbare Scheibe mit Runenspeichen */}
         <mesh position={[0, 0.5, 0.225]}>
@@ -2101,6 +2127,17 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
   const sitOnTarget = useGameStore((s) => s.sitOnTarget);
   const boatRef = useRef<THREE.Group>(null);
 
+  const seatMossGeo = useMemo(() => createMossCushionGeometry(29), []);
+  const toadstoolStemGeo = useMemo(() => createToadstoolSeatStemGeometry(), []);
+  const toadstoolCapGeo = useMemo(() => createToadstoolSeatCapGeometry(), []);
+  useEffect(() => {
+    return () => {
+      seatMossGeo.dispose();
+      toadstoolStemGeo.dispose();
+      toadstoolCapGeo.dispose();
+    };
+  }, [seatMossGeo, toadstoolStemGeo, toadstoolCapGeo]);
+
   const y = useMemo(
     () => resolvePropWorldY(def.areaId, def.seatX, def.seatZ, { absoluteY: def.absoluteY }),
     [def],
@@ -2184,28 +2221,37 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
   if (def.kind === 'toadstool-seat') {
     return (
       <group position={[def.seatX, y, def.seatZ]} onClick={handleSit} {...POINTER_HANDLERS}>
-        <mesh position={[0, 0.18, 0]} castShadow receiveShadow>
-          <cylinderGeometry args={[0.16, 0.22, 0.36, 12]} />
+        <mesh geometry={toadstoolStemGeo} castShadow receiveShadow>
           <PropMaterial surface="parchment" color="#ece1ce" roughness={0.88} sizeM={[0.6, 0.6]} />
         </mesh>
-        <mesh position={[0, 0.38, 0]} scale={[1.1, 0.55, 1.1]} castShadow>
-          <sphereGeometry args={[0.42, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52]} />
-          <PropMaterial surface="ceramic" color="#c65864" roughness={0.62} sizeM={[0.4, 0.4]} />
+        {/* Stielring */}
+        <mesh position={[0.015, 0.255, 0]} rotation={[Math.PI / 2, 0.08, 0]}>
+          <torusGeometry args={[0.175, 0.018, 7, 20]} />
+          <PropMaterial surface="parchment" color="#e3d5bc" roughness={0.9} sizeM={[0.5, 0.5]} />
         </mesh>
-        {/* Lamellen, Hutpunkte und Moos am Stiel */}
-        <mesh position={[0, 0.37, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.34, 0.035, 8, 24]} />
+        <mesh geometry={toadstoolCapGeo} castShadow receiveShadow>
+          <PropMaterial surface="ceramic" color="#c65864" roughness={0.62} sizeM={[0.45, 0.45]} />
+        </mesh>
+        {/* Lamellen-Kranz unter dem Hutrand */}
+        <mesh position={[0, 0.372, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.31, 0.028, 8, 24]} />
           <PropMaterial surface="parchment" color="#e3d5bc" roughness={0.9} sizeM={[0.6, 0.6]} />
         </mesh>
-        {[[0.16, 0.56, 0.1], [-0.2, 0.52, -0.06], [0.02, 0.6, -0.18], [-0.08, 0.55, 0.22]].map(([px, py, pz], i) => (
-          <mesh key={`spot-${i}`} position={[px, py, pz]} scale={[1, 0.35, 1]}>
-            <sphereGeometry args={[0.055, 10, 7]} />
+        {(
+          [
+            [0.16, 0.556, 0.1, [-0.14, 0, -0.34], 0.055],
+            [-0.2, 0.522, -0.06, [0.12, 0, 0.42], 0.048],
+            [0.02, 0.552, -0.18, [0.36, 0, -0.04], 0.046],
+            [-0.08, 0.532, 0.22, [-0.42, 0, 0.16], 0.052],
+          ] as Array<[number, number, number, [number, number, number], number]>
+        ).map(([px, py, pz, rot, r], i) => (
+          <mesh key={`spot-${i}`} position={[px, py, pz]} rotation={rot}>
+            <cylinderGeometry args={[r, r * 1.12, 0.012, 12]} />
             <PropMaterial surface="parchment" color="#f0e7d6" roughness={0.85} sizeM={[0.6, 0.6]} />
           </mesh>
         ))}
-        <mesh position={[0.18, 0.03, 0.12]} scale={[1.3, 0.4, 1]}>
-          <sphereGeometry args={[0.11, 10, 7]} />
-          <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
+        <mesh position={[0.18, 0.012, 0.12]} rotation={[0, 0.8, 0]} scale={[1.05, 0.9, 0.8]} geometry={seatMossGeo}>
+          <PropMaterial surface="foliage" color="#688d52" roughness={0.94} sizeM={[0.9, 0.9]} />
         </mesh>
       </group>
     );
@@ -2223,9 +2269,8 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
           <cylinderGeometry args={[0.22, 0.26, 1.52, 14]} />
           <PropMaterial surface="bark" color="#5c4632" roughness={0.92} sizeM={[0.9, 0.9]} />
         </mesh>
-        <mesh position={[-0.25, 0.39, 0]} scale={[1.2, 0.35, 0.85]}>
-          <sphereGeometry args={[0.24, 10, 8]} />
-          <PropMaterial surface="foliage" color="#58844c" roughness={0.94} sizeM={[0.9, 0.9]} />
+        <mesh position={[-0.25, 0.37, 0]} rotation={[0, 0.3, 0]} scale={[2.1, 1.15, 1.3]} geometry={seatMossGeo}>
+          <PropMaterial surface="foliage" color="#669454" roughness={0.92} sizeM={[0.9, 0.9]} />
         </mesh>
         {/* Jahrringe an den Schnittflächen + weitere Moospolster */}
         {[-0.77, 0.77].map((ex, i) => (
@@ -2242,9 +2287,8 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
             ))}
           </group>
         ))}
-        <mesh position={[0.34, 0.4, 0.06]} scale={[1.1, 0.32, 0.8]}>
-          <sphereGeometry args={[0.19, 10, 8]} />
-          <PropMaterial surface="foliage" color="#4c7a42" roughness={0.94} sizeM={[0.9, 0.9]} />
+        <mesh position={[0.34, 0.38, 0.06]} rotation={[0, -0.6, 0]} scale={[1.55, 1.0, 1.1]} geometry={seatMossGeo}>
+          <PropMaterial surface="foliage" color="#5a884c" roughness={0.92} sizeM={[0.9, 0.9]} />
         </mesh>
       </group>
     );
@@ -2271,9 +2315,8 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
               <PropMaterial surface="stone" color={i === 1 ? '#98a2ae' : '#8a94a0'} roughness={0.9} sizeM={[1.6, 1.6]} />
             </mesh>
           ))}
-          <mesh position={[-0.2, 0.3, 0.16]} scale={[1.4, 0.35, 0.8]}>
-            <sphereGeometry args={[0.1, 10, 7]} />
-            <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
+          <mesh position={[-0.2, 0.275, 0.16]} rotation={[0, 0.5, 0]} scale={[1.05, 0.85, 0.72]} geometry={seatMossGeo}>
+            <PropMaterial surface="foliage" color="#688d52" roughness={0.94} sizeM={[0.9, 0.9]} />
           </mesh>
         </>
       ) : (
@@ -2417,14 +2460,30 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
   );
   const detailTier = useMemo(() => currentArchitectureDetailTier(), []);
   const crystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.11, 0.34), []);
+  const inspectMossGeo = useMemo(() => createMossCushionGeometry(37), []);
+  const orchidBloomGeo = useMemo(
+    () => createBotanicalLotusFlowerGeometry('#e7b8ff', '#ffdf88', 0.092),
+    [],
+  );
+  const roseSprigGeo = useMemo(
+    () => createSculptedIvySprigGeometry(41, 0.12, '#e492b0'),
+    [],
+  );
+  const steleReliefGeo = useMemo(() => createCarvedSteleReliefGeometry(), []);
+  const pressedFlowerGeo = useMemo(() => createPressedFlowerGeometry(0.048), []);
 
   useEffect(() => {
     return () => {
       rockGeo.dispose();
       thresholdGeos.forEach((geo) => geo.dispose());
       crystalGeo.dispose();
+      inspectMossGeo.dispose();
+      orchidBloomGeo.dispose();
+      roseSprigGeo.dispose();
+      steleReliefGeo.dispose();
+      pressedFlowerGeo.dispose();
     };
-  }, [rockGeo, thresholdGeos, crystalGeo]);
+  }, [rockGeo, thresholdGeos, crystalGeo, inspectMossGeo, orchidBloomGeo, roseSprigGeo, steleReliefGeo, pressedFlowerGeo]);
 
   const y = useMemo(
     () =>
@@ -2493,9 +2552,8 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
             </mesh>
           );
         })}
-        <mesh position={[0.22, 0.03, 0.16]} scale={[1.3, 0.4, 1]}>
-          <sphereGeometry args={[0.09, 10, 7]} />
-          <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
+        <mesh position={[0.22, 0.012, 0.16]} rotation={[0, 1.1, 0]} scale={[0.95, 0.88, 0.72]} geometry={inspectMossGeo}>
+          <PropMaterial surface="foliage" color="#688d52" roughness={0.94} sizeM={[0.9, 0.9]} />
         </mesh>
       </group>
     );
@@ -2765,9 +2823,16 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
           <cylinderGeometry args={[0.26, 0.3, 0.68, 14]} />
           <PropMaterial surface="wood-oak" color="#684a33" roughness={0.8} sizeM={[1.1, 1.1]} />
         </mesh>
-        <mesh position={[0, 0.82, 0]}>
-          <sphereGeometry args={[0.08, 10, 8]} />
-          <PropMaterial surface="crystal" color="#e7b8ff" emissive="#c980ff" emissiveIntensity={1.25} glowKind="magic-rune" />
+        <mesh position={[0, 0.82, 0]} geometry={orchidBloomGeo}>
+          <meshPhysicalMaterial
+            vertexColors
+            emissive="#c980ff"
+            emissiveIntensity={0.85}
+            roughness={0.32}
+            sheen={0.5}
+            sheenColor="#f4dcff"
+            side={THREE.DoubleSide}
+          />
         </mesh>
         {/* Tablett, Erde, Stängel und Glasknopf der Cloche */}
         <mesh position={[0, 0.7, 0]} castShadow>
@@ -2821,9 +2886,8 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
             <PropMaterial surface="stone" color={isWood ? '#9a8a74' : '#9aa29a'} roughness={0.9} vertexColors sizeM={[1.6, 1.6]} />
           </mesh>
         ))}
-        <mesh position={[-0.42, 0.62, 0.3]} scale={[1.2, 0.5, 0.8]}>
-          <sphereGeometry args={[0.16, 10, 7]} />
-          <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
+        <mesh position={[-0.42, 0.58, 0.3]} rotation={[0.18, -0.4, 0.15]} scale={[1.4, 1.15, 1.0]} geometry={inspectMossGeo}>
+          <PropMaterial surface="foliage" color="#688d52" roughness={0.94} sizeM={[0.9, 0.9]} />
         </mesh>
         <mesh position={[0.18, 0.45, 0.14]} geometry={crystalGeo}>
           <PropMaterial surface="crystal" color={isWood ? '#ffdf94' : '#8ce3ff'} roughness={0.14} emissive={isWood ? '#ffb95e' : '#56ccf2'} emissiveIntensity={1.15} glowKind="magic-rune" />
@@ -2960,10 +3024,29 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
             );
           })}
         {baseKind === 'earth-mound' && (
-          <mesh position={[0, -0.04, 0]} scale={[1.25, 0.32, 1]} receiveShadow>
-            <sphereGeometry args={[0.72, 14, 9]} />
-            <PropMaterial surface="moss" color="#5d6e52" roughness={0.98} sizeM={[1.2, 0.8]} />
-          </mesh>
+          <group>
+            <mesh
+              position={[0, -0.015, 0]}
+              scale={[2.25, 1.35, 1.85]}
+              geometry={inspectMossGeo}
+              receiveShadow
+            >
+              <PropMaterial surface="moss" color="#5b6e4e" roughness={0.98} sizeM={[1.2, 0.8]} />
+            </mesh>
+            {[0, 1].map((idx) => (
+              <mesh
+                key={`mound-pebble-${idx}`}
+                geometry={thresholdGeos[idx % thresholdGeos.length]}
+                position={[idx === 0 ? -0.44 : 0.42, 0.015, idx === 0 ? 0.24 : -0.22]}
+                rotation={[0.05, idx * 1.9, 0]}
+                scale={[0.85, 0.48, 0.72]}
+                receiveShadow
+                castShadow
+              >
+                <PropMaterial surface="stone" color="#8c9288" roughness={0.94} vertexColors sizeM={[1.4, 1.4]} />
+              </mesh>
+            ))}
+          </group>
         )}
         {baseKind === 'wood-deck' &&
           [-0.24, -0.08, 0.08, 0.24].map((px, i) => (
@@ -3033,16 +3116,15 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
               [-0.05, 0.45, -0.2],
               [0.28, 0.55, -0.18],
             ].map(([vx, vy, vz], i) => (
-              <group key={i} position={[vx, vy, vz]}>
-                <mesh scale={[1, 0.75, 1]}>
-                  <sphereGeometry args={[0.09, 8, 6]} />
-                  <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.95} sizeM={[0.9, 0.9]} />
-                </mesh>
-                <mesh position={[0.05, 0.05, 0.05]}>
-                  <sphereGeometry args={[0.032, 8, 6]} />
-                  <PropMaterial surface="ceramic" color="#d98aa6" roughness={0.7} sizeM={[0.4, 0.4]} />
-                </mesh>
-              </group>
+              <mesh
+                key={i}
+                position={[vx, vy, vz]}
+                rotation={[0.2, i * 1.4, (i % 2 === 0 ? 1 : -1) * 0.25]}
+                geometry={roseSprigGeo}
+                castShadow
+              >
+                <meshStandardMaterial vertexColors roughness={0.76} side={THREE.DoubleSide} />
+              </mesh>
             ))}
           </group>
         )}
@@ -3062,21 +3144,10 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
               <cylinderGeometry args={[0.23, 0.23, 0.2, 14, 1, false, 0, Math.PI]} />
               {stoneMat}
             </mesh>
-            {/* Relief-Figur: Kopf, Körper, Arme zur Schale */}
-            <mesh position={[0, 0.92, 0.08]} scale={[1, 1.1, 0.45]} castShadow>
-              <sphereGeometry args={[0.09, 12, 10]} />
+            {/* Gemeißeltes Wächter-Relief: Nischenbogen, gefalteter Mantel und Arme zur Schale */}
+            <mesh geometry={steleReliefGeo} castShadow receiveShadow>
               {darkMat}
             </mesh>
-            <mesh position={[0, 0.62, 0.08]} scale={[1, 1.4, 0.4]} castShadow>
-              <sphereGeometry args={[0.13, 12, 10]} />
-              {darkMat}
-            </mesh>
-            {[-1, 1].map((sd) => (
-              <mesh key={sd} position={[sd * 0.14, 0.58, 0.1]} rotation={[0, 0, sd * 0.7]} castShadow>
-                <cylinderGeometry args={[0.03, 0.035, 0.3, 8]} />
-                {darkMat}
-              </mesh>
-            ))}
             {/* Opferschale auf Konsolstein, nie ganz leer */}
             <mesh position={[0, 0.34, 0.16]} castShadow>
               <boxGeometry args={[0.3, 0.08, 0.24]} />
@@ -3228,19 +3299,9 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
                 </mesh>
               ))}
               {/* Gepresster Blütenabdruck */}
-              {[0, 1, 2, 3, 4].map((i) => {
-                const a = (i / 5) * Math.PI * 2;
-                return (
-                  <mesh
-                    key={i}
-                    position={[0.13 + Math.cos(a) * 0.035, 0.021, -0.09 + Math.sin(a) * 0.035]}
-                    scale={[1, 0.4, 1]}
-                  >
-                    <sphereGeometry args={[0.02, 7, 5]} />
-                    <PropMaterial surface="ceramic" color="#d98aa6" roughness={0.85} sizeM={[0.4, 0.4]} />
-                  </mesh>
-                );
-              })}
+              <mesh geometry={pressedFlowerGeo} position={[0.125, 0.019, -0.092]} rotation={[0, -0.25, 0]}>
+                <PropMaterial surface="ceramic" color="#d98aa6" roughness={0.85} sizeM={[0.4, 0.4]} />
+              </mesh>
             </group>
             <mesh position={[0, 0.4, 0.19]} castShadow>
               <boxGeometry args={[0.44, 0.035, 0.05]} />
@@ -3325,9 +3386,8 @@ function InteractiveInspectableProp({ def }: { def: InteractiveInspectableDef })
           <PropMaterial surface="stone" color="#8d897e" roughness={0.92} sizeM={[1.6, 1.6]} />
         </mesh>
       ))}
-      <mesh position={[0.16, 0.03, 0.1]} scale={[1.3, 0.4, 1]}>
-        <sphereGeometry args={[0.08, 10, 7]} />
-        <PropMaterial surface="foliage" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
+      <mesh position={[0.16, 0.012, 0.1]} rotation={[0, 0.7, 0]} scale={[0.88, 0.85, 0.68]} geometry={inspectMossGeo}>
+        <PropMaterial surface="foliage" color="#688d52" roughness={0.94} sizeM={[0.9, 0.9]} />
       </mesh>
     </group>
   );

@@ -1115,58 +1115,61 @@ function generateSurfaceBuffersBase(
       sinA: number;
     }
     const leafSpots: LeafSpot[] = [];
-    // Zwei Blattschichten: große Blätter unten, kleinere oben —
-    // Tiefenstaffelung statt einer gleichmäßigen Blatt-Ebene.
-    for (let k = 0; k < 96; k++) {
+    // Drei gestaffelte Blattschichten mit klaren Adern für Tiefenwirkung ohne dunkle Masse.
+    for (let k = 0; k < 132; k++) {
       const angle = rand() * Math.PI;
-      const upper = k >= 56;
+      const upper = k >= 68;
       leafSpots.push({
         x: rand(),
         y: rand(),
-        r: upper ? 0.04 + rand() * 0.04 : 0.06 + rand() * 0.055,
-        tone: (upper ? 1.0 : 0.84) + rand() * 0.24,
+        r: upper ? 0.036 + rand() * 0.038 : 0.055 + rand() * 0.05,
+        tone: (upper ? 1.04 : 0.9) + rand() * 0.22,
         cosA: Math.cos(angle),
         sinA: Math.sin(angle),
       });
     }
     const leafRelief = new Float32Array(size * size);
-    const leafTone = new Float32Array(size * size).fill(0.8);
+    const leafTone = new Float32Array(size * size).fill(0.9);
     const leafVein = new Float32Array(size * size);
     splatSpots(size, leafSpots, (s, dx, dy, i) => {
       const along = dx * s.cosA + dy * s.sinA;
       const across = -dx * s.sinA + dy * s.cosA;
-      const dist = Math.hypot(along, across * 2.3);
+      const serration = 1 + 0.08 * Math.sin((along / Math.max(0.01, s.r)) * 18);
+      const dist = Math.hypot(along, across * 2.25) / serration;
       if (dist < s.r) {
         const w = 1 - dist / s.r;
         if (w >= leafRelief[i]) {
           leafRelief[i] = w;
           leafTone[i] = s.tone;
-          leafVein[i] = Math.exp(-Math.abs(across) * 260) * w;
+          const midVein = Math.exp(-Math.abs(across) * 240);
+          const sideVein = Math.exp(
+            -Math.abs((Math.abs(across) * 1.6 - (along + s.r * 0.5) * 0.65) % 0.022 - 0.011) * 320,
+          ) * 0.45;
+          leafVein[i] = Math.min(1, midVein + sideVein) * w;
         }
       }
     });
     for (let i = 0; i < size * size; i++) {
       const h = THREE.MathUtils.clamp(
-        0.3 * macro[i] + 0.22 * fine[i] + 0.48 * leafRelief[i] -
-          leafVein[i] * 0.08,
+        0.26 * macro[i] + 0.2 * fine[i] + 0.54 * leafRelief[i] -
+          leafVein[i] * 0.06,
         0,
         1,
       );
-      // Blattzwischenräume deutlich dunkler (Schatten im Inneren).
-      const gapShade = 0.58 + leafRelief[i] * 0.42;
+      // Helle, farbkräftige Tiefenstaffelung ohne schwarze Zwischenräume.
+      const gapShade = 0.78 + leafRelief[i] * 0.24;
       const shade =
-        THREE.MathUtils.lerp(0.8, leafTone[i], 0.65) *
-        (0.82 + h * 0.28) *
-        (1 - leafVein[i] * 0.16) *
+        THREE.MathUtils.lerp(0.88, leafTone[i], 0.72) *
+        (0.86 + h * 0.26) *
+        (1 + leafVein[i] * 0.1) *
         gapShade;
       height[i] = h;
-      // Wachsschicht: obere Blätter glatter (leichter Glanz).
-      rough[i] = 0.58 + (1 - h) * 0.32;
-      r[i] = shade * 0.97;
-      g[i] = shade;
-      b[i] = shade * 0.93;
+      rough[i] = 0.52 + (1 - h) * 0.34;
+      r[i] = Math.min(1, shade * 0.96);
+      g[i] = Math.min(1, shade * 1.01);
+      b[i] = Math.min(1, shade * 0.9);
     }
-    return finish(acc, 3.28, 0.52, 0.9);
+    return finish(acc, 3.28, 0.48, 0.86);
   }
 
   if (kind === 'fur') {
@@ -1645,39 +1648,118 @@ function generateSurfaceBuffersBase(
     return finish(acc, 3.6, 0.66, 0.99);
   }
 
-  // 'meadow': üppige Wiese mit Halmrelief, Klee, Erdstellen und
-  // vereinzelten Klee-/Gänseblümchen-Punkten.
+  // 'meadow': organische Wiese mit gekrümmten Grashalm-Büscheln,
+  // Klee-Kleeblättern und feinen Humusstellen statt Diagonalwellen.
   const macro = createTileableField(size, 1511, 5, 4);
   const fine = createTileableField(size, 1607, 22, 4);
   const clover = createTileableField(size, 1669, 11, 3);
+  const rand = createPrng(1721);
+
+  const tuftRelief = new Float32Array(size * size);
+  const tuftShade = new Float32Array(size * size).fill(1);
+  const tuftWarmth = new Float32Array(size * size);
+  const tufts: Array<{
+    x: number;
+    y: number;
+    r: number;
+    ang: number;
+    bend: number;
+    tint: number;
+  }> = [];
+  for (let k = 0; k < 260; k++) {
+    tufts.push({
+      x: rand(),
+      y: rand(),
+      r: 0.022 + rand() * 0.024,
+      ang: rand() * Math.PI * 2,
+      bend: (rand() - 0.5) * 1.4,
+      tint: (rand() - 0.5) * 0.14,
+    });
+  }
+  splatSpots(size, tufts, (tuft, dx, dy, i) => {
+    const ca = Math.cos(tuft.ang);
+    const sa = Math.sin(tuft.ang);
+    const u = dx * ca + dy * sa;
+    const v = -dx * sa + dy * ca;
+    const radial = Math.hypot(dx, dy) / tuft.r;
+    if (radial > 1) return;
+    // Drei gekrümmte Halme pro Büschel (Mitte + zwei Seitenhalme).
+    const curve = u * u * tuft.bend * 12;
+    const blade1 = Math.exp(-Math.pow((v - curve) / (tuft.r * 0.19), 2));
+    const blade2 = Math.exp(-Math.pow((v + tuft.r * 0.28 - curve * 0.8) / (tuft.r * 0.17), 2));
+    const blade3 = Math.exp(-Math.pow((v - tuft.r * 0.28 - curve * 1.1) / (tuft.r * 0.17), 2));
+    const taper = Math.max(0, 1 - radial);
+    const blades = Math.max(blade1, Math.max(blade2, blade3) * 0.88) * taper;
+    const rootShadow = (1 - radial) * 0.28 * (1 - blades * 0.7);
+    if (blades > tuftRelief[i]) {
+      tuftRelief[i] = blades;
+      tuftWarmth[i] = tuft.tint;
+    }
+    tuftShade[i] = Math.min(tuftShade[i], 1 - rootShadow);
+  });
+
+  const cloverMask = new Float32Array(size * size);
+  const cloverPts: Array<{ x: number; y: number; r: number; rot: number }> = [];
+  for (let k = 0; k < 56; k++) {
+    cloverPts.push({
+      x: rand(),
+      y: rand(),
+      r: 0.018 + rand() * 0.018,
+      rot: rand() * Math.PI * 2,
+    });
+  }
+  splatSpots(size, cloverPts, (c, dx, dy, i) => {
+    const d = Math.hypot(dx, dy);
+    if (d > c.r) return;
+    const a = Math.atan2(dy, dx) + c.rot;
+    const lobe = 0.56 + 0.44 * Math.cos(a * 3);
+    const leaf = THREE.MathUtils.smoothstep(c.r * lobe - d, 0, c.r * 0.26);
+    if (leaf > cloverMask[i]) cloverMask[i] = leaf;
+  });
+
   for (let y = 0; y < size; y++) {
-    const v = y / size;
     for (let x = 0; x < size; x++) {
-      const u = x / size;
       const i = y * size + x;
-      const bladeA =
-        Math.sin((u * 28 + v * 16 + fine[i] * 2.8) * Math.PI * 2) * 0.5 + 0.5;
-      const bladeB =
-        Math.sin((u * 14 - v * 32 + macro[i] * 2.2) * Math.PI * 2) * 0.5 + 0.5;
+      const blade = tuftRelief[i];
+      const clov = cloverMask[i];
       const h = THREE.MathUtils.clamp(
-        macro[i] * 0.35 + fine[i] * 0.3 + bladeA * 0.2 + bladeB * 0.15,
+        0.24 * macro[i] +
+          0.26 * fine[i] +
+          0.38 * blade +
+          0.16 * clov -
+          (1 - tuftShade[i]) * 0.22,
         0,
         1,
       );
-      const soilSpot = macro[i] < 0.22 ? (0.22 - macro[i]) * 1.1 : 0;
-      const cloverSpot = clover[i] > 0.72 ? (clover[i] - 0.72) * 0.8 : 0;
-      // Blütenpunkte nur in Klee-Flecken, sehr sparsam.
+      const soilSpot = macro[i] < 0.22 ? (0.22 - macro[i]) * 1.15 : 0;
+      const cloverSpot = Math.max(
+        clov * 0.72,
+        clover[i] > 0.74 ? (clover[i] - 0.74) * 0.65 : 0,
+      );
+      // Feine Blütenpunkte sehr sparsam in Kleenestern.
       const blossom =
-        cloverSpot > 0.08 && pixelGrain(x, y, 1693) > 0.992 ? 0.3 : 0;
-      const shade = 0.79 + h * 0.3;
+        cloverSpot > 0.22 && pixelGrain(x, y, 1693) > 0.993 ? 0.28 : 0;
+      const shade = (0.76 + h * 0.34) * tuftShade[i];
       height[i] = h;
-      rough[i] = 0.82 + (1 - h) * 0.16;
-      r[i] = shade * (0.97 + soilSpot * 0.14 - cloverSpot * 0.1) + blossom;
-      g[i] = shade * (1.01 - soilSpot * 0.14 + cloverSpot * 0.09) + blossom * 0.92;
-      b[i] = shade * (0.93 - soilSpot * 0.08 - cloverSpot * 0.04) + blossom * 0.78;
+      rough[i] = THREE.MathUtils.clamp(0.84 - blade * 0.22 - clov * 0.12 + (1 - h) * 0.16, 0, 1);
+      r[i] = THREE.MathUtils.clamp(
+        shade * (0.96 + soilSpot * 0.15 - cloverSpot * 0.09 + tuftWarmth[i]) + blossom,
+        0,
+        1,
+      );
+      g[i] = THREE.MathUtils.clamp(
+        shade * (1.02 - soilSpot * 0.15 + cloverSpot * 0.08 + tuftWarmth[i] * 0.5) + blossom * 0.93,
+        0,
+        1,
+      );
+      b[i] = THREE.MathUtils.clamp(
+        shade * (0.91 - soilSpot * 0.09 - cloverSpot * 0.04) + blossom * 0.8,
+        0,
+        1,
+      );
     }
   }
-  return finish(acc, 3.4, 0.78, 0.98);
+  return finish(acc, 3.5, 0.76, 0.98);
 }
 
 const MACRO_SEED: Record<ProceduralSurfaceKind, number> = {
@@ -2092,3 +2174,242 @@ export function disposeProceduralTextureSet(set: ProceduralTextureSet): void {
   ]);
   for (const tex of unique) tex.dispose();
 }
+
+export type LeafSpraySpecies = 'generic' | 'oak' | 'birch' | 'blossom';
+
+export interface BotanicalLeafSprayTextureSet {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+}
+
+const LEAF_SPRAY_CACHE = new Map<string, BotanicalLeafSprayTextureSet>();
+
+/**
+ * Mipmap-sichere Alpha-Cutout-Blattzweig-Textur für Baumkronen & Büsche:
+ * Zeichnet 13–17 gezähnte bzw. gelappte Einzelblätter mit Mittelrippe
+ * und Zwischenräumen auf einen neutralen, alpha-gebleedeten Canvas (kein
+ * schwarzer Mipmap-Saum), sodass Sonnenlicht durch echte Lücken fällt.
+ */
+export function getBotanicalLeafSprayTextureSet(
+  species: LeafSpraySpecies = 'generic',
+): BotanicalLeafSprayTextureSet {
+  const caps = getGraphicsCapabilities();
+  const size = caps.isMobile || caps.isSoftwareGl ? 256 : 512;
+  const key = `${species}:${size}`;
+  const cached = LEAF_SPRAY_CACHE.get(key);
+  if (cached) return cached;
+
+  const aniso = resolveProceduralTextureAnisotropy(caps);
+  const rand = createPrng(
+    species === 'oak' ? 911 : species === 'birch' ? 1723 : species === 'blossom' ? 2539 : 409,
+  );
+
+  const heightBuf = new Float32Array(size * size).fill(0.35);
+  const alphaBuf = new Float32Array(size * size);
+  const toneBuf = new Float32Array(size * size).fill(0.95);
+  const veinBuf = new Float32Array(size * size);
+  const warmBuf = new Float32Array(size * size);
+
+  interface SprigLeaf {
+    cx: number;
+    cy: number;
+    angle: number;
+    len: number;
+    width: number;
+    tone: number;
+    warm: number;
+    layer: number;
+  }
+
+  const leaves: SprigLeaf[] = [];
+  const count = species === 'birch' ? 16 : species === 'blossom' ? 15 : 13;
+  for (let k = 0; k < count; k++) {
+    // Kranz + Seitenzweige mit luftigen Lichtlücken in der Mitte und am Rand
+    const t = k / count;
+    const ring = k < 4 ? 0.14 : k < 10 ? 0.26 : 0.34;
+    const ang = t * Math.PI * 2 + (rand() - 0.5) * 0.42;
+    const cx = 0.5 + Math.cos(ang) * ring * (0.85 + rand() * 0.3);
+    const cy = 0.52 + Math.sin(ang) * ring * (0.85 + rand() * 0.3) - (1 - t) * 0.04;
+    const leafAng = ang + (rand() - 0.5) * 0.65;
+    const len =
+      species === 'oak'
+        ? 0.21 + rand() * 0.08
+        : species === 'birch'
+          ? 0.15 + rand() * 0.06
+          : species === 'blossom'
+            ? 0.16 + rand() * 0.06
+            : 0.18 + rand() * 0.07;
+    const width =
+      species === 'oak'
+        ? len * 0.54
+        : species === 'birch'
+          ? len * 0.62
+          : species === 'blossom'
+            ? len * 0.56
+            : len * 0.52;
+    leaves.push({
+      cx,
+      cy,
+      angle: leafAng,
+      len,
+      width,
+      tone: 0.88 + rand() * 0.24,
+      warm: (rand() - 0.35) * 0.22,
+      layer: k / count,
+    });
+  }
+
+  for (const leaf of leaves) {
+    const cosA = Math.cos(leaf.angle);
+    const sinA = Math.sin(leaf.angle);
+    const bound = Math.ceil((leaf.len * 0.72 + leaf.width * 0.6) * size);
+    const minX = Math.max(0, Math.floor(leaf.cx * size) - bound);
+    const maxX = Math.min(size - 1, Math.floor(leaf.cx * size) + bound);
+    const minY = Math.max(0, Math.floor(leaf.cy * size) - bound);
+    const maxY = Math.min(size - 1, Math.floor(leaf.cy * size) + bound);
+
+    for (let y = minY; y <= maxY; y++) {
+      const py = y / size - leaf.cy;
+      for (let x = minX; x <= maxX; x++) {
+        const px = x / size - leaf.cx;
+        // Lokales Blattkoordinatensystem: u entlang Mittelrippe (-0.5..0.5), v quer
+        const u = px * cosA + py * sinA;
+        const v = -px * sinA + py * cosA;
+        const un = u / leaf.len + 0.5;
+        if (un < -0.04 || un > 1.04) continue;
+
+        const baseEnv = Math.sin(Math.pow(THREE.MathUtils.clamp(un, 0, 1), 0.74) * Math.PI);
+        let profile = baseEnv;
+        if (species === 'oak') {
+          // Charakteristische tiefe Eichenlappen
+          profile *= 0.8 + 0.24 * Math.cos(un * Math.PI * 7.0);
+        } else if (species === 'birch') {
+          // Fein doppelt gesägter Rand
+          profile *= 0.92 + 0.1 * Math.sin(un * Math.PI * 16.0);
+        } else {
+          profile *= 0.94 + 0.08 * Math.sin(un * Math.PI * 12.0);
+        }
+        const halfW = Math.max(0.002, leaf.width * 0.5 * profile);
+        const normDist = Math.abs(v) / halfW;
+        if (normDist > 1.0) continue;
+
+        const i = y * size + x;
+        const edgeFade = THREE.MathUtils.smoothstep(1.0, 0.84, normDist);
+        const cup = 1.0 - normDist * normDist;
+        const midrib = Math.exp(-Math.abs(v) / (leaf.width * 0.045));
+        const lateralPhase = Math.abs(
+          ((un * 6.5 - Math.abs(v) / Math.max(0.004, leaf.width * 0.36)) % 1 + 1) % 1 - 0.5,
+        );
+        const lateralVein =
+          Math.exp(-lateralPhase * 14.0) * (1 - normDist * 0.65) * 0.45;
+        const vein = Math.min(1, midrib * 0.85 + lateralVein);
+        const h = THREE.MathUtils.clamp(
+          0.42 + leaf.layer * 0.24 + cup * 0.24 + vein * 0.1,
+          0,
+          1,
+        );
+        // Obere Blattschichten überdecken untere sauber
+        const newAlpha = Math.max(alphaBuf[i], edgeFade);
+        if (h >= heightBuf[i] - 0.12 || alphaBuf[i] < 0.25) {
+          heightBuf[i] = h;
+          alphaBuf[i] = newAlpha;
+          toneBuf[i] = leaf.tone * (0.9 + un * 0.16);
+          veinBuf[i] = vein;
+          warmBuf[i] = leaf.warm + un * 0.08;
+        } else {
+          alphaBuf[i] = newAlpha;
+        }
+      }
+    }
+  }
+
+  // Alpha-Bleed-sicherer Color-Canvas (Hintergrund in mittlerer Blattfarbe mit Alpha=0)
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const colorCtx = colorCanvas.getContext('2d');
+  if (colorCtx) {
+    const img = colorCtx.createImageData(size, size);
+    const d = img.data;
+    for (let i = 0; i < size * size; i++) {
+      const a = alphaBuf[i];
+      const shade = THREE.MathUtils.clamp(
+        toneBuf[i] * (0.9 + heightBuf[i] * 0.16) + veinBuf[i] * 0.08,
+        0.72,
+        1.0,
+      );
+      const warm = warmBuf[i];
+      const r = a > 0.02 ? THREE.MathUtils.clamp(shade * (0.96 + warm * 0.14), 0, 1) : 0.9;
+      const g = a > 0.02 ? THREE.MathUtils.clamp(shade * 1.02, 0, 1) : 0.94;
+      const b = a > 0.02 ? THREE.MathUtils.clamp(shade * (0.88 - warm * 0.12), 0, 1) : 0.84;
+      const idx = i * 4;
+      d[idx] = Math.round(r * 255);
+      d[idx + 1] = Math.round(g * 255);
+      d[idx + 2] = Math.round(b * 255);
+      d[idx + 3] = Math.round(THREE.MathUtils.clamp(a, 0, 1) * 255);
+    }
+    colorCtx.putImageData(img, 0, 0);
+  }
+  const map = new THREE.CanvasTexture(colorCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.ClampToEdgeWrapping;
+  map.wrapT = THREE.ClampToEdgeWrapping;
+  applyTextureSampling(map, aniso);
+  map.needsUpdate = true;
+
+  const normals = computeNormalField(heightBuf, size, 2.8 * (size / 512));
+  const normalCanvas = document.createElement('canvas');
+  normalCanvas.width = size;
+  normalCanvas.height = size;
+  const normalCtx = normalCanvas.getContext('2d');
+  if (normalCtx) {
+    const img = normalCtx.createImageData(size, size);
+    const d = img.data;
+    for (let i = 0; i < size * size; i++) {
+      const idx = i * 4;
+      d[idx] = Math.round((normals[i * 3] * 0.5 + 0.5) * 255);
+      d[idx + 1] = Math.round((normals[i * 3 + 1] * 0.5 + 0.5) * 255);
+      d[idx + 2] = Math.round((normals[i * 3 + 2] * 0.5 + 0.5) * 255);
+      d[idx + 3] = 255;
+    }
+    normalCtx.putImageData(img, 0, 0);
+  }
+  const normalMap = new THREE.CanvasTexture(normalCanvas);
+  normalMap.colorSpace = THREE.NoColorSpace;
+  normalMap.wrapS = THREE.ClampToEdgeWrapping;
+  normalMap.wrapT = THREE.ClampToEdgeWrapping;
+  applyTextureSampling(normalMap, aniso);
+  normalMap.needsUpdate = true;
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const roughCtx = roughCanvas.getContext('2d');
+  if (roughCtx) {
+    const img = roughCtx.createImageData(size, size);
+    const d = img.data;
+    for (let i = 0; i < size * size; i++) {
+      const val = Math.round(
+        THREE.MathUtils.clamp(0.46 + (1 - heightBuf[i]) * 0.34, 0, 1) * 255,
+      );
+      const idx = i * 4;
+      d[idx] = val;
+      d[idx + 1] = val;
+      d[idx + 2] = val;
+      d[idx + 3] = 255;
+    }
+    roughCtx.putImageData(img, 0, 0);
+  }
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.colorSpace = THREE.NoColorSpace;
+  roughnessMap.wrapS = THREE.ClampToEdgeWrapping;
+  roughnessMap.wrapT = THREE.ClampToEdgeWrapping;
+  applyTextureSampling(roughnessMap, aniso);
+  roughnessMap.needsUpdate = true;
+
+  const set: BotanicalLeafSprayTextureSet = { map, normalMap, roughnessMap };
+  LEAF_SPRAY_CACHE.set(key, set);
+  return set;
+}
+

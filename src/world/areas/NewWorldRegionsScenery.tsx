@@ -53,21 +53,29 @@ import {
   disposeProceduralTextureSet,
   getProceduralTextureSet,
 } from '../proceduralTextures';
-import { sharedBarkMaterial, sharedCanopyMaterial } from '../vegetationMaterials';
 import {
+  sharedBarkMaterial,
+  sharedCanopyMaterial,
+  sharedLeafSprayDepthMaterial,
+  sharedLeafSprayMaterial,
+  sharedPetalMaterial,
+} from '../vegetationMaterials';
+import {
+  createCrownLeafSprayShellGeometry,
   createOrganicBoulderGeometry,
   createSculptedTreeCrownGeometry,
   createSculptedTreeTrunkGeometry,
   createWildflowerSprayGeometry,
+  resolveCrownLobeLayout,
 } from '../organicGeometries';
 import { RockInstances } from '../props/RockInstances';
+import { createTeardropGeometry } from '../props/detailGeometries';
 import {
   InstancedBoxes,
   type BoxTransform,
 } from '../architectureDetail';
 import { BuildingMaterial } from '../buildingMaterials.tsx';
 
-const SHARED_FOLIAGE_N = new THREE.Vector2(0.48, 0.48);
 const SHARED_WOOD_N = new THREE.Vector2(0.45, 0.45);
 const SHARED_STONE_N = new THREE.Vector2(0.75, 0.75);
 const SHARED_WATER_N = new THREE.Vector2(0.5, 0.5);
@@ -99,7 +107,6 @@ export function SunlitGladeScenery() {
     [],
   );
 
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 2, 2), []);
 
   const flowerGeo = useMemo(() => createWildflowerSprayGeometry(), []);
@@ -111,18 +118,18 @@ export function SunlitGladeScenery() {
     () => createSculptedTreeCrownGeometry(29, 0.98, 2, { species: 'birch' }),
     [],
   );
-
-  const flowerMat = useMemo(
+  const birchSprayGeo = useMemo(
     () =>
-      new THREE.MeshPhysicalMaterial({
-        color: '#f2efe8',
-        normalMap: foliageTex.normalMap,
-        normalScale: SHARED_FOLIAGE_N,
-        roughness: 0.64,
-        sheen: 0.25,
-      }),
-    [foliageTex],
+      createCrownLeafSprayShellGeometry(
+        resolveCrownLobeLayout(29, 'birch', 0.98),
+        29,
+        46,
+        0.56,
+      ),
+    [],
   );
+
+  const flowerMat = sharedPetalMaterial('sunlit-glade', '#f2efe8');
 
   useEffect(() => {
     const mesh = flowerMeshRef.current;
@@ -157,11 +164,11 @@ export function SunlitGladeScenery() {
 
     return () => {
       flowerGeo.dispose();
-      flowerMat.dispose();
       birchTrunkGeo.dispose();
       birchCrownGeo.dispose();
+      birchSprayGeo.dispose();
     };
-  }, [flowerGeo, flowerMat, birchTrunkGeo, birchCrownGeo]);
+  }, [flowerGeo, birchTrunkGeo, birchCrownGeo, birchSprayGeo]);
 
   useFrame(() => {
     const elapsed = getAtmosphereElapsedSec();
@@ -244,6 +251,13 @@ export function SunlitGladeScenery() {
           >
             <mesh geometry={birchTrunkGeo} material={sharedBarkMaterial('sunlit-glade', 'birch', '#e4dbc6')} castShadow receiveShadow />
             <mesh geometry={birchCrownGeo} material={sharedCanopyMaterial('sunlit-glade', tree.canopyColor)} castShadow receiveShadow />
+            <mesh
+              geometry={birchSprayGeo}
+              material={sharedLeafSprayMaterial('sunlit-glade', 'birch', tree.canopyColor)}
+              customDepthMaterial={sharedLeafSprayDepthMaterial('birch', 1.6, 4.6)}
+              castShadow
+              receiveShadow
+            />
           </group>
         );
 
@@ -369,16 +383,43 @@ export function SunlitGladeScenery() {
               </mesh>
             </group>
           ))}
-          <mesh position={[1.9, 1.18, 1.9]}>
-            <cylinderGeometry args={[0.08, 0.06, 0.18, 6]} />
-            <meshStandardMaterial
-              ref={lanternMatRef}
-              color="#fff4d5"
-              emissive="#ffca6d"
-              emissiveIntensity={1.1}
-              roughness={0.25}
-            />
-          </mesh>
+          <group position={[1.9, 1.18, 1.9]}>
+            <mesh position={[0, -0.095, 0]} castShadow>
+              <cylinderGeometry args={[0.072, 0.088, 0.024, 8]} />
+              <BuildingMaterial surface="metal" color="#2e3136" size={[0.2, 0.025]} roughness={0.42} metalness={0.82} />
+            </mesh>
+            {[0, 1, 2, 3].map((li) => {
+              const la = (li / 4) * Math.PI * 2 + Math.PI / 4;
+              return (
+                <mesh
+                  key={`glade-lantern-bar-${li}`}
+                  position={[Math.cos(la) * 0.074, 0, Math.sin(la) * 0.074]}
+                  castShadow
+                >
+                  <boxGeometry args={[0.012, 0.19, 0.012]} />
+                  <BuildingMaterial surface="metal" color="#2e3136" size={[0.02, 0.19]} roughness={0.42} metalness={0.82} />
+                </mesh>
+              );
+            })}
+            <mesh>
+              <cylinderGeometry args={[0.068, 0.052, 0.175, 8]} />
+              <meshStandardMaterial
+                ref={lanternMatRef}
+                color="#fff4d5"
+                emissive="#ffca6d"
+                emissiveIntensity={1.1}
+                roughness={0.25}
+              />
+            </mesh>
+            <mesh position={[0, 0.115, 0]} castShadow>
+              <coneGeometry args={[0.105, 0.07, 8]} />
+              <BuildingMaterial surface="metal" color="#2e3136" size={[0.24, 0.07]} roughness={0.4} metalness={0.84} />
+            </mesh>
+            <mesh position={[0, 0.165, 0]}>
+              <torusGeometry args={[0.022, 0.005, 6, 12]} />
+              <BuildingMaterial surface="metal" color="#8c6e3b" size={[0.08, 0.02]} roughness={0.35} metalness={0.84} />
+            </mesh>
+          </group>
           <pointLight
             ref={lanternLightRef}
             position={[1.7, 1.35, 1.7]}
@@ -455,7 +496,16 @@ export function WhisperingBrookScenery() {
   const splashBoundsReadyRef = useRef(false);
   const mistBoundsReadyRef = useRef(false);
   const splashDummy = useMemo(() => new THREE.Object3D(), []);
-  const lanternMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const bridgeLanternMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#fff2ce',
+        emissive: '#ffb852',
+        emissiveIntensity: 1.4,
+        roughness: 0.2,
+      }),
+    [],
+  );
   const heldPaperBoatId = useGameStore((state) => state.heldPaperBoatId);
   const launchHeldPaperBoatAt = useGameStore(
     (state) => state.launchHeldPaperBoatAt,
@@ -1043,8 +1093,18 @@ export function WhisperingBrookScenery() {
       })),
     [],
   );
-  const valleyTrunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(31), []);
-  const valleyCrownGeo = useMemo(() => createSculptedTreeCrownGeometry(37, 1.02), []);
+  const valleyTrunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(31, { species: 'oak' }), []);
+  const valleyCrownGeo = useMemo(() => createSculptedTreeCrownGeometry(37, 1.02, 2, { species: 'oak' }), []);
+  const valleySprayGeo = useMemo(
+    () =>
+      createCrownLeafSprayShellGeometry(
+        resolveCrownLobeLayout(37, 'oak', 1.02),
+        37,
+        48,
+        0.62,
+      ),
+    [],
+  );
 
 
   const waterfallCurtainMat = useMemo(() => {
@@ -1318,7 +1378,7 @@ diffuseColor.a *= clamp(radialMask * (0.28 + 0.68 * foamMix), 0.0, 0.92);`,
   );
 
   // Ballistic water droplet & rising spray mist particles
-  const dropletGeo = useMemo(() => new THREE.IcosahedronGeometry(0.044, 0), []);
+  const dropletGeo = useMemo(() => createTeardropGeometry(0.032, 0.078, 8), []);
   const dropletMat = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
@@ -1541,10 +1601,12 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
       dropletMat.dispose();
       mistPuffGeo.dispose();
       mistPuffMat.dispose();
+      bridgeLanternMat.dispose();
       cliffBoulderGeos.forEach((geo) => geo.dispose());
       cliffBoulderGeosLarge.forEach((geo) => geo.dispose());
       valleyTrunkGeo.dispose();
       valleyCrownGeo.dispose();
+      valleySprayGeo.dispose();
       springRivuletGeos.main.dispose();
       springRivuletGeos.trickle.dispose();
       disposeProceduralTextureSet(brookWaterTex);
@@ -1570,10 +1632,12 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
     dropletMat,
     mistPuffGeo,
     mistPuffMat,
+    bridgeLanternMat,
     cliffBoulderGeos,
     cliffBoulderGeosLarge,
     valleyTrunkGeo,
     valleyCrownGeo,
+    valleySprayGeo,
     springRivuletGeos,
     brookWaterTex,
     poolWaterTex,
@@ -1731,7 +1795,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
     );
     resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, atmosphereElapsed, atmosphereState);
     const glow = Math.max(0.3, atmosphereState.lanternGlowFactor);
-    if (lanternMatRef.current) lanternMatRef.current.emissiveIntensity = scaledLanternEmissive(1.6, glow);
+    bridgeLanternMat.emissiveIntensity = scaledLanternEmissive(1.6, glow);
   });
 
   return (
@@ -1927,23 +1991,34 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
                     {isCorner && (
                       <group position={[0, postH / 2 - 0.12, (sideIdx === 0 ? -1 : 1) * 0.16]}>
                         <mesh rotation={[0, 0, Math.PI / 2]}>
-                          <cylinderGeometry args={[0.015, 0.015, 0.22, 6]} />
+                          <cylinderGeometry args={[0.015, 0.015, 0.22, 8]} />
                           <BuildingMaterial surface="metal" color="#2c2e32" size={[0.0942, 0.22]} roughness={0.4} metalness={0.85} />
                         </mesh>
-                        <mesh position={[0, -0.15, 0]}>
-                          <cylinderGeometry args={[0.065, 0.045, 0.15, 6]} />
-                          {/* Laternenglas: Basis-Material mit Ref, weil
-                              useFrame die Emissive-Intensität animiert
-                              (PropMaterial leitet keine Ref weiter und
-                              wood-weathered wäre hier falsch). */}
-                          <meshStandardMaterial
-                            ref={lanternMatRef}
-                            color="#fff2ce"
-                            emissive="#ffb852"
-                            emissiveIntensity={1.4}
-                            roughness={0.2}
-                          />
-                        </mesh>
+                        <group position={[0, -0.15, 0]}>
+                          <mesh position={[0, 0.092, 0]}>
+                            <coneGeometry args={[0.085, 0.055, 6]} />
+                            <BuildingMaterial surface="metal" color="#2c2e32" size={[0.2, 0.06]} roughness={0.4} metalness={0.85} />
+                          </mesh>
+                          <mesh position={[0, -0.082, 0]}>
+                            <cylinderGeometry args={[0.056, 0.036, 0.022, 6]} />
+                            <BuildingMaterial surface="metal" color="#2c2e32" size={[0.16, 0.025]} roughness={0.4} metalness={0.85} />
+                          </mesh>
+                          {[0, 1, 2, 3].map((bi) => {
+                            const ba = (bi / 4) * Math.PI * 2 + Math.PI / 4;
+                            return (
+                              <mesh
+                                key={`bridge-lbar-${bi}`}
+                                position={[Math.cos(ba) * 0.058, 0, Math.sin(ba) * 0.058]}
+                              >
+                                <boxGeometry args={[0.01, 0.15, 0.01]} />
+                                <BuildingMaterial surface="metal" color="#2c2e32" size={[0.02, 0.15]} roughness={0.4} metalness={0.85} />
+                              </mesh>
+                            );
+                          })}
+                          <mesh material={bridgeLanternMat}>
+                            <cylinderGeometry args={[0.056, 0.04, 0.145, 6]} />
+                          </mesh>
+                        </group>
                       </group>
                     )}
                   </group>
@@ -2509,8 +2584,15 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
             rotation={[0, tree.rotY, 0]}
             scale={tree.scale}
           >
-            <mesh geometry={valleyTrunkGeo} material={sharedBarkMaterial('whispering-brook', 'generic', '#765a45')} castShadow receiveShadow />
+            <mesh geometry={valleyTrunkGeo} material={sharedBarkMaterial('whispering-brook', 'oak', '#765a45')} castShadow receiveShadow />
             <mesh geometry={valleyCrownGeo} material={sharedCanopyMaterial('whispering-brook', tree.canopy)} castShadow receiveShadow />
+            <mesh
+              geometry={valleySprayGeo}
+              material={sharedLeafSprayMaterial('whispering-brook', 'oak', tree.canopy)}
+              customDepthMaterial={sharedLeafSprayDepthMaterial('oak', 1.6, 4.6)}
+              castShadow
+              receiveShadow
+            />
           </group>
         );
         if (Math.hypot(tree.x, tree.z) > 21) {

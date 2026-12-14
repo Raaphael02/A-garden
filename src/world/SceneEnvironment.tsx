@@ -2,7 +2,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { characterMotionState } from '../character/characterState';
 import { getHerbEffectStrength, useGameStore } from '../state/useGameStore';
 import {
@@ -28,6 +27,93 @@ const WARMTH_MOONLIGHT_TINT = new THREE.Color('#c8dcff');
 const WARMTH_ROSE_TINT = new THREE.Color('#f7d0df');
 const WARMTH_EMERALD_TINT = new THREE.Color('#c8eedc');
 
+/**
+ * Generates an organic outdoor Sky + Meadow-Bounce environment scene for PMREM
+ * instead of Three.js's studio white-box RoomEnvironment. Keeps foliage, glass,
+ * water, ceramics, and metals reflecting true sky gradients and warm/cool sun lobes
+ * without washing shadows out in flat gray-white studio panels.
+ */
+function buildOutdoorEnvTarget(
+  pmremGenerator: THREE.PMREMGenerator,
+  mode: 'day' | 'night',
+): THREE.WebGLRenderTarget {
+  const envScene = new THREE.Scene();
+
+  const domeGeo = new THREE.SphereGeometry(20, 24, 16);
+  const pos = domeGeo.attributes.position as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  const cZenith = new THREE.Color(mode === 'day' ? '#4a8fd4' : '#0b1830');
+  const cMid = new THREE.Color(mode === 'day' ? '#8ac2e8' : '#182c4b');
+  const cHorizon = new THREE.Color(mode === 'day' ? '#cfe6db' : '#243a58');
+  const cGround = new THREE.Color(mode === 'day' ? '#587446' : '#1a2822');
+  const cDeepGround = new THREE.Color(mode === 'day' ? '#3d5232' : '#111b17');
+  const tmp = new THREE.Color();
+
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i) / 20;
+    if (y >= 0.32) {
+      tmp.copy(cMid).lerp(cZenith, (y - 0.32) / 0.68);
+    } else if (y >= 0) {
+      tmp.copy(cHorizon).lerp(cMid, y / 0.32);
+    } else if (y >= -0.35) {
+      tmp.copy(cHorizon).lerp(cGround, (-y) / 0.35);
+    } else {
+      tmp.copy(cGround).lerp(cDeepGround, Math.min(1, (-y - 0.35) / 0.65));
+    }
+    colors[i * 3] = tmp.r;
+    colors[i * 3 + 1] = tmp.g;
+    colors[i * 3 + 2] = tmp.b;
+  }
+  domeGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  const domeMat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    side: THREE.BackSide,
+  });
+  const domeMesh = new THREE.Mesh(domeGeo, domeMat);
+  envScene.add(domeMesh);
+
+  // Primary sky bounce / key lobe (solar warmth by day, cool silver moon by night)
+  const keyLobeGeo = new THREE.SphereGeometry(3.8, 12, 8);
+  const keyLobeMat = new THREE.MeshBasicMaterial({
+    color: mode === 'day' ? '#fff2d2' : '#aac8fa',
+  });
+  const keyLobe = new THREE.Mesh(keyLobeGeo, keyLobeMat);
+  keyLobe.position.set(11, 14, 9);
+  envScene.add(keyLobe);
+
+  // Secondary cool zenith fill lobe on opposite sky quadrant
+  const fillLobeGeo = new THREE.SphereGeometry(4.5, 12, 8);
+  const fillLobeMat = new THREE.MeshBasicMaterial({
+    color: mode === 'day' ? '#9fd1f5' : '#4a6ca4',
+  });
+  const fillLobe = new THREE.Mesh(fillLobeGeo, fillLobeMat);
+  fillLobe.position.set(-10, 9, -11);
+  envScene.add(fillLobe);
+
+  // Soft horizon meadow bounce ring so undersides of foliage/props stay colored
+  const bounceGeo = new THREE.SphereGeometry(5.5, 12, 8);
+  const bounceMat = new THREE.MeshBasicMaterial({
+    color: mode === 'day' ? '#6d8a55' : '#23362e',
+  });
+  const bounceMesh = new THREE.Mesh(bounceGeo, bounceMat);
+  bounceMesh.position.set(0, -14, 0);
+  envScene.add(bounceMesh);
+
+  const target = pmremGenerator.fromScene(envScene, 0.045);
+
+  domeGeo.dispose();
+  domeMat.dispose();
+  keyLobeGeo.dispose();
+  keyLobeMat.dispose();
+  fillLobeGeo.dispose();
+  fillLobeMat.dispose();
+  bounceGeo.dispose();
+  bounceMat.dispose();
+
+  return target;
+}
+
 interface SceneEnvironmentProps {
   shadowsEnabled: boolean;
   shadowMapSize?: number;
@@ -52,29 +138,32 @@ export function SceneEnvironment({
   const hemiRef = useRef<THREE.HemisphereLight>(null);
   const keyLightRef = useRef<THREE.DirectionalLight>(null);
   const rimLightRef = useRef<THREE.DirectionalLight>(null);
+  const envTargetsRef = useRef<{
+    day: THREE.WebGLRenderTarget;
+    night: THREE.WebGLRenderTarget;
+    activeMode: 'day' | 'night';
+  } | null>(null);
   // Geglätteter Sonnen-Offset (wie früher die Positions-Lerp), damit
   // manuelle Tageszeitwechsel die Lichtrichtung nicht springen lassen.
   const sunOffsetRef = useRef(new THREE.Vector3(14, 20, 12));
 
   useEffect(() => {
     const pmremGenerator = new THREE.PMREMGenerator(gl);
-    const roomEnv = new RoomEnvironment();
-    const envTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+    const dayEnv = buildOutdoorEnvTarget(pmremGenerator, 'day');
+    const nightEnv = buildOutdoorEnvTarget(pmremGenerator, 'night');
     const previousEnv = scene.environment;
 
-    scene.environment = envTarget.texture;
-    // Startwert = Tag-Preset; useFrame lerpt danach pro Tageszeit.
-    // RoomEnvironment ist ein heller Studio-Raum – zu hohe Env-
-    // Intensität lässt weiße/glatte Flächen unnatürlich aufleuchten
-    // (lightingCalibration.ts).
-    scene.environmentIntensity = 0.46;
+    envTargetsRef.current = { day: dayEnv, night: nightEnv, activeMode: 'day' };
+    scene.environment = dayEnv.texture;
+    scene.environmentIntensity = 0.42;
 
-    roomEnv.dispose();
     pmremGenerator.dispose();
 
     return () => {
+      envTargetsRef.current = null;
       scene.environment = previousEnv;
-      envTarget.dispose();
+      dayEnv.dispose();
+      nightEnv.dispose();
     };
   }, [gl, scene]);
 
@@ -146,6 +235,21 @@ export function SceneEnvironment({
     targetRef.hemiIntensity *= ambientBrightnessScale;
     targetRef.sunIntensity *= ambientBrightnessScale;
     targetRef.envIntensity *= outdoorBrightnessEnvScale(rawBrightness);
+
+    const targets = envTargetsRef.current;
+    if (targets) {
+      const desiredEnvMode: 'day' | 'night' =
+        targetRef.starIntensity >= 0.55 || storeState.currentArea === 'star-garden'
+          ? 'night'
+          : 'day';
+      if (targets.activeMode !== desiredEnvMode) {
+        targets.activeMode = desiredEnvMode;
+        scene.environment =
+          desiredEnvMode === 'night'
+            ? targets.night.texture
+            : targets.day.texture;
+      }
+    }
 
     if (bgColorRef.current) {
       bgColorRef.current.lerp(targetRef.horizonColor, blend);
@@ -242,7 +346,7 @@ export function SceneEnvironment({
       <color ref={bgColorRef} attach="background" args={[SKY_HORIZON_HEX]} />
       {/* Startwerte = klares Wetter (atmosphereCatalog), damit der
           erste Frame nicht unter dem alten 32/86-Schleier startet. */}
-      <fog ref={fogRef} attach="fog" args={[SKY_HORIZON_HEX, 55, 115]} />
+      <fog ref={fogRef} attach="fog" args={[SKY_HORIZON_HEX, 60, 122]} />
 
       {/* Sky / earth hemisphere fill */}
       <hemisphereLight ref={hemiRef} args={['#dff0ff', '#7b8c6b', 0.78]} />
@@ -263,7 +367,7 @@ export function SceneEnvironment({
         shadow-camera-right={shadowCameraExtent}
         shadow-camera-top={shadowCameraExtent}
         shadow-camera-bottom={-shadowCameraExtent}
-        shadow-bias={-0.00025}
+        shadow-bias={-0.00018}
         shadow-normalBias={shadowNormalBias}
       />
 

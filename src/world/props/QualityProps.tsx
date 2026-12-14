@@ -23,6 +23,10 @@ import {
   currentArchitectureDetailTier,
 } from '../architectureDetail';
 import {
+  createTeardropGeometry,
+  createTurnedFinialGeometry,
+} from './detailGeometries';
+import {
   AMPHORA_PROFILE,
   CATTAIL_HEAD_PROFILE,
   HANGING_BASKET_PROFILE,
@@ -604,6 +608,40 @@ export function OwlTotemProp() {
   );
   const bodyGeo = useGeo(() => lathe(OWL_BODY_PROFILE, 22));
   const mossGeo = useGeo(() => createMossCushionGeometry(17));
+  const wingGeo = useGeo(() => {
+    const s = new THREE.Shape();
+    s.moveTo(0, 0.11);
+    s.bezierCurveTo(0.055, 0.085, 0.065, -0.04, 0.025, -0.145);
+    s.quadraticCurveTo(0, -0.16, -0.018, -0.125);
+    s.quadraticCurveTo(-0.024, 0.0, 0, 0.11);
+    s.closePath();
+    const g = new THREE.ExtrudeGeometry(s, {
+      depth: 0.026,
+      bevelEnabled: true,
+      bevelThickness: 0.01,
+      bevelSize: 0.008,
+      bevelSegments: 2,
+    });
+    g.rotateY(Math.PI / 2);
+    g.translate(-0.013, 0, 0);
+    g.computeVertexNormals();
+    return g;
+  });
+  const headGeo = useGeo(() => {
+    const pts = [
+      new THREE.Vector2(0.0, -0.088),
+      new THREE.Vector2(0.112, -0.065),
+      new THREE.Vector2(0.128, 0.0),
+      new THREE.Vector2(0.116, 0.058),
+      new THREE.Vector2(0.072, 0.095),
+      new THREE.Vector2(0.0, 0.105),
+    ];
+    const g = new THREE.LatheGeometry(pts, 20);
+    g.scale(1.04, 1.0, 0.88);
+    g.computeVertexNormals();
+    return g;
+  });
+
   return (
     <group>
       <mesh geometry={postGeo} castShadow receiveShadow>
@@ -619,17 +657,12 @@ export function OwlTotemProp() {
       <mesh geometry={mossGeo} position={[0.09, 0.005, 0.07]} scale={0.55} receiveShadow>
         <PropMaterial surface="moss" color="#5d894f" vertexColors roughness={0.95} sizeM={[0.4, 0.4]} />
       </mesh>
-      {/* Geschnitzte Eule auf dem Pfosten (alt: nur der Pfosten) */}
+      {/* Geschnitzte Eule auf dem Pfosten */}
       <group position={[0, 0.55, 0]}>
         <mesh geometry={bodyGeo} scale={[1, 1, 0.85]} castShadow receiveShadow>
           <WoodMat color="#8a6544" />
         </mesh>
-        <mesh position={[0, 0.155, 0.085]} scale={[0.62, 0.85, 0.4]} castShadow>
-          <sphereGeometry args={[0.13, 14, 10]} />
-          <WoodMat color="#c8a878" />
-        </mesh>
-        <mesh position={[0, 0.3, 0.01]} scale={[1.05, 0.85, 0.85]} castShadow>
-          <sphereGeometry args={[0.125, 16, 12]} />
+        <mesh geometry={headGeo} position={[0, 0.3, 0.008]} castShadow>
           <WoodMat color="#93704c" />
         </mesh>
         {[-1, 1].map((side) => (
@@ -657,19 +690,29 @@ export function OwlTotemProp() {
               <sphereGeometry args={[0.013, 8, 8]} />
               <PropMaterial surface="glass" color="#2a1e12" roughness={0.15} opacity={0.95} />
             </mesh>
+            <mesh position={[side * 0.056, 0.317, 0.122]}>
+              <sphereGeometry args={[0.0045, 6, 6]} />
+              <meshBasicMaterial color="#fff3d8" />
+            </mesh>
             <mesh
-              position={[side * 0.132, 0.16, -0.01]}
-              rotation={[0.1, 0, side * 0.28]}
-              scale={[0.34, 1, 0.55]}
+              geometry={wingGeo}
+              position={[side * 0.125, 0.16, -0.005]}
+              rotation={[0.08, side * 0.12, side * 0.16]}
               castShadow
             >
-              <sphereGeometry args={[0.13, 12, 10]} />
               <WoodMat color="#755334" />
             </mesh>
-            <mesh position={[side * 0.055, 0.015, 0.085]} castShadow>
-              <boxGeometry args={[0.05, 0.03, 0.07]} />
-              <WoodMat color="#c9973f" roughness={0.6} />
-            </mesh>
+            {[-0.012, 0, 0.012].map((toeOff) => (
+              <mesh
+                key={toeOff}
+                position={[side * 0.055 + toeOff, 0.016, 0.086]}
+                rotation={[Math.PI / 2 + 0.2, toeOff * 6, 0]}
+                castShadow
+              >
+                <capsuleGeometry args={[0.008, 0.032, 4, 6]} />
+                <WoodMat color="#c9973f" roughness={0.6} />
+              </mesh>
+            ))}
           </group>
         ))}
         {/* Brauenbogen + Schnabel */}
@@ -784,12 +827,12 @@ export function CattailField({
 export function MushroomProp({ scale = 1 }: { scale?: number }) {
   const stemGeo = useGeo(() => lathe(MUSHROOM_STEM_PROFILE, 16));
   const capGeo = useGeo(() => lathe(MUSHROOM_CAP_PROFILE, 20));
-  const spots: Array<[number, number, number, number]> = [
-    [0.03, 0.182, 0.02, 0.016],
-    [-0.045, 0.172, 0.03, 0.013],
-    [0.055, 0.162, -0.035, 0.012],
-    [-0.02, 0.18, -0.045, 0.011],
-    [0.005, 0.186, 0.055, 0.01],
+  const spots: Array<[number, number, number, number, [number, number, number]]> = [
+    [0.032, 0.178, 0.022, 0.016, [-0.26, 0, -0.34]],
+    [-0.048, 0.168, 0.032, 0.013, [-0.36, 0, 0.48]],
+    [0.056, 0.158, -0.036, 0.012, [0.42, 0, -0.52]],
+    [-0.022, 0.176, -0.048, 0.011, [0.48, 0, 0.24]],
+    [0.006, 0.182, 0.056, 0.011, [-0.52, 0, -0.08]],
   ];
   return (
     <group scale={scale}>
@@ -804,9 +847,9 @@ export function MushroomProp({ scale = 1 }: { scale?: number }) {
       <mesh geometry={capGeo} castShadow>
         <TerracottaMat color="#a85f4a" />
       </mesh>
-      {spots.map(([x, y, z, r], i) => (
-        <mesh key={i} position={[x, y, z]} scale={[1, 0.35, 1]}>
-          <sphereGeometry args={[r, 8, 6]} />
+      {spots.map(([x, y, z, r, rot], i) => (
+        <mesh key={i} position={[x, y, z]} rotation={rot}>
+          <cylinderGeometry args={[r, r * 1.12, 0.005, 10]} />
           <PropMaterial surface="parchment" color="#f2e8d2" roughness={0.85} sizeM={[0.08, 0.08]} />
         </mesh>
       ))}
@@ -827,6 +870,8 @@ export function ForgedLanternProp({
 }) {
   const capGeo = useGeo(() => lathe(LANTERN_CAP_PROFILE, 18));
   const glassGeo = useGeo(() => lathe(LANTERN_GLASS_PROFILE, 18));
+  const flameGeo = useGeo(() => createTeardropGeometry(0.012, 0.044, 12));
+  const finialGeo = useGeo(() => createTurnedFinialGeometry(0.018, 0.042, 12));
   const framePosts = useMemo(
     () =>
       [0, 1, 2, 3].map((i) => {
@@ -878,8 +923,7 @@ export function ForgedLanternProp({
         <cylinderGeometry args={[0.021, 0.024, 0.065, 10]} />
         <PropMaterial surface="ceramic" color="#f2e6cc" roughness={0.55} cylinderM={{ radius: 0.024, height: 0.07 }} />
       </mesh>
-      <mesh position={[0, -0.022, 0]} scale={[0.7, 1.5, 0.7]}>
-        <sphereGeometry args={[0.014, 8, 8]} />
+      <mesh geometry={flameGeo} position={[0, -0.02, 0]}>
         {/* Flamme im Budget (≤1,1 statt 2,0 = weißer Bloom-Klecks) */}
         <meshStandardMaterial
           color="#ffdca8"
@@ -888,14 +932,13 @@ export function ForgedLanternProp({
           roughness={0.3}
         />
       </mesh>
-      {/* Schmiedeeiserner Rahmen: Eckpfosten + Bodenplatte + Knopf */}
+      {/* Schmiedeeiserner Rahmen: Eckpfosten + Bodenplatte + gedrechselter Abschluss */}
       <InstancedBoxes items={framePosts} surface="metal" tint="#8a8a8a" roughness={0.48} metalness={0.78} />
       <mesh position={[0, -0.118, 0]} castShadow>
         <cylinderGeometry args={[0.088, 0.068, 0.03, 16]} />
         <IronMat color="#4a3b2c" />
       </mesh>
-      <mesh position={[0, -0.148, 0]}>
-        <sphereGeometry args={[0.019, 10, 8]} />
+      <mesh geometry={finialGeo} position={[0, -0.132, 0]} rotation={[Math.PI, 0, 0]}>
         <IronMat />
       </mesh>
       {children}

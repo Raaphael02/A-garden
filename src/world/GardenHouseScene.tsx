@@ -62,6 +62,15 @@ import {
 import { getFirstMeadowHeight } from './terrainMath';
 import { playGentleSurpriseSound } from '../audio/gentleSounds';
 import { TelescopeProp } from './props/TelescopeProp';
+import {
+  createMeadowFlowerClusterGeometry,
+  createMossCushionGeometry,
+} from './organicGeometries';
+import {
+  createDriedHerbBundleGeometry,
+  createTeardropGeometry,
+  createTurnedFinialGeometry,
+} from './props/detailGeometries';
 
 const WALL_THEME_COLORS: Record<
   HouseWallTheme,
@@ -468,7 +477,15 @@ export function GardenHouseScene() {
     }
 
     if (indoorLightRef.current) {
-      const targetIntensity = inside ? lightPalette.baseIntensity : 0.65;
+      const distFromHouse = Math.hypot(
+        characterMotionState.x - GARDEN_HOUSE_CENTER.x,
+        characterMotionState.z - GARDEN_HOUSE_CENTER.z,
+      );
+      const targetIntensity = inside
+        ? lightPalette.baseIntensity
+        : distFromHouse < 9.5
+          ? 0.32
+          : 0;
       indoorLightRef.current.intensity = THREE.MathUtils.damp(
         indoorLightRef.current.intensity,
         targetIntensity,
@@ -478,10 +495,16 @@ export function GardenHouseScene() {
     }
 
     if (atticLightRef.current) {
+      const distFromHouse = Math.hypot(
+        characterMotionState.x - GARDEN_HOUSE_CENTER.x,
+        characterMotionState.z - GARDEN_HOUSE_CENTER.z,
+      );
       const targetAtticIntensity =
         inside && state.gardenHouseFloor === 'attic'
           ? lightPalette.baseIntensity * 0.95
-          : 0.35;
+          : distFromHouse < 9.5
+            ? 0.22
+            : 0;
       atticLightRef.current.intensity = THREE.MathUtils.damp(
         atticLightRef.current.intensity,
         targetAtticIntensity,
@@ -624,6 +647,26 @@ export function GardenHouseScene() {
       wallSpecs.southEastWallInt.dispose();
     };
   }, [wallSpecs]);
+
+  const botanicalDecorGeos = useMemo(
+    () => ({
+      porchPlant: createMeadowFlowerClusterGeometry(7, '#f09db6', 0.14),
+      windowBoxPink: createMeadowFlowerClusterGeometry(11, '#f3b7c8', 0.105),
+      windowBoxCream: createMeadowFlowerClusterGeometry(15, '#fff0b8', 0.1),
+      chimneyMoss: createMossCushionGeometry(19),
+      curtainFinial: createTurnedFinialGeometry(0.025, 0.055, 14),
+      gableFinial: createTurnedFinialGeometry(0.068, 0.26, 18),
+      herbBundle: createDriedHerbBundleGeometry(0.068, 0.24),
+      atticFlame: createTeardropGeometry(0.016, 0.044, 10),
+    }),
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      Object.values(botanicalDecorGeos).forEach((g) => g.dispose());
+    };
+  }, [botanicalDecorGeos]);
 
   const roofSpecs = useMemo(() => {
     const halfW = GARDEN_HOUSE_HALF_W;
@@ -1016,9 +1059,8 @@ export function GardenHouseScene() {
           <cylinderGeometry args={[0.12, 0.09, 0.22, 10]} />
           <BuildingMaterial surface="terracotta" color="#b97252" size={[0.754, 0.22]} roughness={0.84} />
         </mesh>
-        <mesh position={[0, 0.26, 0]} castShadow>
-          <sphereGeometry args={[0.14, 10, 8]} />
-          <meshStandardMaterial color="#5e9152" roughness={0.78} />
+        <mesh position={[0, 0.21, 0]} geometry={botanicalDecorGeos.porchPlant} castShadow>
+          <meshStandardMaterial vertexColors roughness={0.76} />
         </mesh>
       </group>
 
@@ -1377,11 +1419,12 @@ export function GardenHouseScene() {
           {[-1, 1].map((sd) => (
             <group key={`curtain-rod-end-${sd}`}>
               <mesh
-                position={[sd * (SOUTH_WINDOW_CURTAIN.rodLength / 2 + 0.02), 0, 0]}
+                position={[sd * (SOUTH_WINDOW_CURTAIN.rodLength / 2), 0, 0]}
+                rotation={[0, 0, -sd * Math.PI / 2]}
+                geometry={botanicalDecorGeos.curtainFinial}
                 castShadow
               >
-                <sphereGeometry args={[0.028, 10, 8]} />
-                <BuildingMaterial surface="metal" color="#6e5a33" size={[0.056, 0.056]} roughness={0.36} metalness={0.84} />
+                <BuildingMaterial surface="metal" color="#6e5a33" size={[0.056, 0.056]} roughness={0.34} metalness={0.86} />
               </mesh>
               <mesh
                 position={[sd * 0.68, 0, 0.045]}
@@ -1425,12 +1468,18 @@ export function GardenHouseScene() {
           </group>
         ))}
         {[-0.48, -0.24, 0, 0.24, 0.48].map((fx, i) => (
-          <mesh key={i} position={[fx, 0.15, 0]} castShadow>
-            <sphereGeometry args={[0.075, 8, 6]} />
-            <meshStandardMaterial
-              color={i % 2 === 0 ? '#f3b7c8' : '#fff5d4'}
-              roughness={0.65}
-            />
+          <mesh
+            key={i}
+            position={[fx, 0.115, 0]}
+            rotation={[0, i * 1.25, 0]}
+            geometry={
+              i % 2 === 0
+                ? botanicalDecorGeos.windowBoxPink
+                : botanicalDecorGeos.windowBoxCream
+            }
+            castShadow
+          >
+            <meshStandardMaterial vertexColors roughness={0.74} />
           </mesh>
         ))}
       </group>
@@ -1483,6 +1532,17 @@ export function GardenHouseScene() {
             <cylinderGeometry args={[0.012, 0.012, 0.98, 8]} />
             <BuildingMaterial surface="metal" color="#6e5a33" size={[0.0754, 0.98]} roughness={0.36} metalness={0.84} />
           </mesh>
+          {[-1, 1].map((sd) => (
+            <mesh
+              key={`curtain-e-finial-${sd}`}
+              position={[-0.16, 0.47, sd * 0.49]}
+              rotation={[sd * Math.PI / 2, 0, 0]}
+              geometry={botanicalDecorGeos.curtainFinial}
+              castShadow
+            >
+              <BuildingMaterial surface="metal" color="#6e5a33" size={[0.056, 0.056]} roughness={0.34} metalness={0.86} />
+            </mesh>
+          ))}
         </group>
       ))}
 
@@ -1529,6 +1589,17 @@ export function GardenHouseScene() {
           <cylinderGeometry args={[0.012, 0.012, 0.92, 8]} />
           <BuildingMaterial surface="metal" color="#6e5a33" size={[0.0754, 0.92]} roughness={0.36} metalness={0.84} />
         </mesh>
+        {[-1, 1].map((sd) => (
+          <mesh
+            key={`curtain-w-finial-${sd}`}
+            position={[0.16, 0.45, sd * 0.46]}
+            rotation={[sd * Math.PI / 2, 0, 0]}
+            geometry={botanicalDecorGeos.curtainFinial}
+            castShadow
+          >
+            <BuildingMaterial surface="metal" color="#6e5a33" size={[0.056, 0.056]} roughness={0.34} metalness={0.86} />
+          </mesh>
+        ))}
       </group>
 
       {/* Soft Warm Ground-Floor Indoor Lighting */}
@@ -1748,15 +1819,47 @@ export function GardenHouseScene() {
             <boxGeometry args={[0.22, 0.045, 0.17]} />
             <BuildingMaterial surface="book-cloth" color="#5c7a62" size={[0.22, 0.17]} roughness={0.88} />
           </mesh>
-          <mesh position={[0.32, 0.14, -0.08]} castShadow>
-            <cylinderGeometry args={[0.08, 0.09, 0.22, 8]} />
-            <meshStandardMaterial
-              color="#ffdf9a"
-              emissive={lightPalette.emissive}
-              emissiveIntensity={0.85}
-              roughness={0.3}
-            />
-          </mesh>
+          <group position={[0.32, 0.01, -0.08]}>
+            <mesh position={[0, 0.016, 0]} castShadow receiveShadow>
+              <cylinderGeometry args={[0.082, 0.092, 0.032, 12]} />
+              <BuildingMaterial surface="metal" color="#35373b" size={[0.25, 0.032]} roughness={0.46} metalness={0.78} />
+            </mesh>
+            {[0, 1, 2, 3].map((ci) => {
+              const ca = (ci / 4) * Math.PI * 2 + Math.PI / 4;
+              return (
+                <mesh
+                  key={`attic-lantern-bar-${ci}`}
+                  position={[Math.cos(ca) * 0.07, 0.125, Math.sin(ca) * 0.07]}
+                  castShadow
+                >
+                  <boxGeometry args={[0.012, 0.19, 0.012]} />
+                  <BuildingMaterial surface="metal" color="#35373b" size={[0.02, 0.19]} roughness={0.46} metalness={0.78} />
+                </mesh>
+              );
+            })}
+            <mesh position={[0, 0.125, 0]}>
+              <cylinderGeometry args={[0.058, 0.062, 0.165, 10]} />
+              <meshStandardMaterial
+                color="#ffdf9a"
+                emissive={lightPalette.emissive}
+                emissiveIntensity={0.85}
+                transparent
+                opacity={0.78}
+                roughness={0.25}
+              />
+            </mesh>
+            <mesh position={[0, 0.12, 0]} geometry={botanicalDecorGeos.atticFlame}>
+              <meshBasicMaterial color="#fff3cf" />
+            </mesh>
+            <mesh position={[0, 0.23, 0]} castShadow>
+              <coneGeometry args={[0.092, 0.058, 8]} />
+              <BuildingMaterial surface="metal" color="#35373b" size={[0.25, 0.06]} roughness={0.44} metalness={0.78} />
+            </mesh>
+            <mesh position={[0, 0.275, 0]}>
+              <torusGeometry args={[0.024, 0.0055, 6, 14]} />
+              <BuildingMaterial surface="metal" color="#8c6e3b" size={[0.1, 0.02]} roughness={0.35} metalness={0.82} />
+            </mesh>
+          </group>
         </group>
 
         {/* Warm Attic Fairy-Light Garland pinned cleanly to South Gable Wall Pegs */}
@@ -1798,10 +1901,10 @@ export function GardenHouseScene() {
               <cylinderGeometry args={[0.008, 0.008, 0.08, 6]} />
               <BuildingMaterial surface="rope" color="#8d7252" size={[0.05, 0.08]} roughness={0.92} />
             </mesh>
-            <mesh rotation={[0, 0, 0.1]} castShadow>
-              <coneGeometry args={[0.065, 0.22, 7]} />
+            <mesh rotation={[0, idx * 0.85, 0.08]} geometry={botanicalDecorGeos.herbBundle} castShadow>
               <meshStandardMaterial
-                color={idx === 1 ? '#b894b9' : '#6c8759'}
+                color={idx === 1 ? '#c79ec8' : '#789660'}
+                vertexColors
                 roughness={0.86}
               />
             </mesh>
@@ -2033,16 +2136,14 @@ export function GardenHouseScene() {
         ))}
         {/* First-Endstücke (gedrechselte Spitzen an beiden Giebeln) */}
         {[-1, 1].map((sz) => (
-          <group key={`finial-${sz}`} position={[0, roofSpecs.peakTopY + 0.1, sz * (roofSpecs.roofLengthZ / 2 - 0.02)]}>
-            <mesh castShadow>
-              <sphereGeometry args={[0.055, 12, 9]} />
-              <BuildingMaterial surface="timber" color="#4a3121" size={[0.11, 0.11]} roughness={0.78} />
-            </mesh>
-            <mesh position={[0, 0.11, 0]} castShadow>
-              <coneGeometry args={[0.04, 0.16, 10]} />
-              <BuildingMaterial surface="timber" color="#4a3121" size={[0.251, 0.16]} roughness={0.78} />
-            </mesh>
-          </group>
+          <mesh
+            key={`finial-${sz}`}
+            position={[0, roofSpecs.peakTopY + 0.02, sz * (roofSpecs.roofLengthZ / 2 - 0.02)]}
+            geometry={botanicalDecorGeos.gableFinial}
+            castShadow
+          >
+            <BuildingMaterial surface="timber" color="#4a3121" size={[0.14, 0.26]} roughness={0.78} />
+          </mesh>
         ))}
 
         {/* Ridge Beam */}
@@ -2088,9 +2189,13 @@ export function GardenHouseScene() {
               <BuildingMaterial surface="limestone" color="#6b675f" size={[0.5, 0.045]} roughness={0.88} />
             </mesh>
           ))}
-          <mesh position={[0.08, 2.05, -0.245]} scale={[1, 1.6, 0.35]}>
-            <sphereGeometry args={[0.11, 10, 8]} />
-            <meshStandardMaterial color="#5d7d4a" roughness={0.96} />
+          <mesh
+            position={[0.08, 2.05, -0.242]}
+            rotation={[-Math.PI / 2, 0.2, 0]}
+            scale={[0.92, 0.85, 1.45]}
+            geometry={botanicalDecorGeos.chimneyMoss}
+          >
+            <meshStandardMaterial color="#678c52" roughness={0.95} />
           </mesh>
         </group>
       </group>

@@ -45,16 +45,18 @@ import {
   getExpandedBenchReturnPosition,
 } from './expandedAreaPropLayout';
 import {
+  createMossCushionGeometry,
   createOrganicGrassClusterGeometry,
   createOrganicMushroomGeometry,
-  createOrganicPebbleGeometry,
   createOrganicShrubGeometry,
   createRiverSteppingStoneGeometry,
+  createShrubAccentClusterGeometry,
   createWildflowerSprayGeometry,
 } from '../organicGeometries';
 import {
   createMushroomCapMaterial,
   resolveVegetationStyle,
+  sharedCanopyMaterial,
   sharedLeafBladeMaterial,
   sharedMossMaterial,
   sharedPetalMaterial,
@@ -77,6 +79,15 @@ import {
   footingForGroundRelY,
   localToWorldXZ,
 } from '../props/objectAuditSpecs';
+import {
+  createBirdhousePerchGeometry,
+  createChamferedFencePostGeometry,
+  createCottageBirdhouseBodyGeometry,
+  createCottageBirdhouseRoofGeometry,
+  createFlaredTerracottaPotGeometry,
+  createLanternCageAssemblyGeometry,
+  createLanternPedestalGeometry,
+} from '../props/detailGeometries';
 
 
 function seededRand(seedStart: number) {
@@ -156,8 +167,9 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
   );
   const mushroomGeo = useMemo(() => createOrganicMushroomGeometry(), []);
   const flowerGeo = useMemo(() => createWildflowerSprayGeometry(), []);
-  const mossGeo = useMemo(() => createOrganicPebbleGeometry(9, 0.24), []);
+  const mossGeo = useMemo(() => createMossCushionGeometry(9), []);
   const shrubGeo = useMemo(() => createOrganicShrubGeometry(7), []);
+  const shrubBloomGeo = useMemo(() => createShrubAccentClusterGeometry(11), []);
   // Paket B: drei unterschiedliche Trittstein-Modelle statt A/B-Wechsel.
   const brookStepGeos = useMemo(
     () => [5, 11, 23].map((seed) => createRiverSteppingStoneGeometry(seed)),
@@ -179,11 +191,11 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
   const mossMat = sharedMossMaterial(areaId, '#f2efe8');
 
   const sharedPropResources = useMemo(() => {
-    const lanternPedestalGeo = new THREE.CylinderGeometry(0.13, 0.17, 0.14, 12);
-    const lanternPostGeo = new THREE.CylinderGeometry(0.046, 0.062, 1.04, 10);
-    const lanternCollarGeo = new THREE.TorusGeometry(0.078, 0.015, 6, 12);
+    const lanternPedestalGeo = createLanternPedestalGeometry(0.12, 0.175, 0.15);
+    const lanternPostGeo = new THREE.CylinderGeometry(0.044, 0.062, 1.04, 10);
+    const lanternCollarGeo = new THREE.TorusGeometry(0.072, 0.015, 6, 12);
     const lanternGlassGeo = new THREE.CylinderGeometry(0.095, 0.075, 0.23, 10);
-    const lanternCapGeo = new THREE.ConeGeometry(0.145, 0.12, 10);
+    const lanternCageGeo = createLanternCageAssemblyGeometry(0.095, 0.23);
     const lanternStoneMat = createPropMaterial(worldStyle.stoneSurface, {
       color: worldStyle.stoneColor,
       roughness: 0.9,
@@ -210,9 +222,11 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     });
 
     const bhPostGeo = new THREE.CylinderGeometry(0.042, 0.054, 1.3, 10);
-    const bhBodyGeo = new THREE.BoxGeometry(0.26, 0.24, 0.24);
-    const bhRoofGeo = new THREE.ConeGeometry(0.24, 0.17, 4);
+    const bhBodyGeo = createCottageBirdhouseBodyGeometry();
+    const bhRoofGeo = createCottageBirdhouseRoofGeometry();
     const bhHoleGeo = new THREE.CylinderGeometry(0.032, 0.032, 0.02, 12);
+    const bhHoleRimGeo = new THREE.TorusGeometry(0.036, 0.008, 6, 14);
+    const bhPerchGeo = createBirdhousePerchGeometry();
     const bhPostMat = createPropMaterial('wood-weathered', {
       color: '#6e4e38',
       roughness: 0.88,
@@ -225,7 +239,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     });
     const bhHoleMat = createPropMaterial('earth', { color: '#211914', roughness: 0.97, sizeM: [0.12, 0.12] });
 
-    const fencePostGeo = new THREE.CylinderGeometry(0.055, 0.068, 0.74, 10);
+    const fencePostGeo = createChamferedFencePostGeometry(0.062, 0.74);
     const fenceTopRailGeo = new THREE.BoxGeometry(1.68, 0.06, 0.055);
     const fenceLowRailGeo = new THREE.BoxGeometry(1.68, 0.055, 0.05);
     const fencePostMat = createPropMaterial('wood-weathered', {
@@ -247,12 +261,14 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       sizeM: [1.68, 0.12],
     });
 
+    const greenhousePotGeo = createFlaredTerracottaPotGeometry(0.122, 0.084, 0.2);
+
     return {
       lanternPedestalGeo,
       lanternPostGeo,
       lanternCollarGeo,
       lanternGlassGeo,
-      lanternCapGeo,
+      lanternCageGeo,
       lanternStoneMat,
       lanternWoodMat,
       lanternIronMat,
@@ -261,6 +277,8 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       bhBodyGeo,
       bhRoofGeo,
       bhHoleGeo,
+      bhHoleRimGeo,
+      bhPerchGeo,
       bhPostMat,
       bhRoofMat,
       bhHoleMat,
@@ -270,6 +288,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       fencePostMat,
       fenceTopRailMat,
       fenceLowRailMat,
+      greenhousePotGeo,
     };
   }, [worldStyle]);
 
@@ -650,7 +669,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     mossSpots.forEach((m, idx) => {
       dummy.position.set(m.x, m.y, m.z);
       dummy.rotation.set(0, m.rotY, 0);
-      dummy.scale.set(m.scale, m.scale * 0.28, m.scale * 0.9 * m.squash);
+      dummy.scale.set(m.scale, m.scale * 0.85, m.scale * 0.9 * m.squash);
       dummy.updateMatrix();
       mesh.setMatrixAt(idx, dummy.matrix);
       color.set(m.color);
@@ -668,6 +687,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       flowerGeo.dispose();
       mossGeo.dispose();
       shrubGeo.dispose();
+      shrubBloomGeo.dispose();
       brookStepGeos.forEach((geo) => geo.dispose());
       mushroomMat.dispose();
       Object.values(sharedPropResources).forEach((res) => res.dispose());
@@ -678,6 +698,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     flowerGeo,
     mossGeo,
     shrubGeo,
+    shrubBloomGeo,
     brookStepGeos,
     grassMat,
     mushroomMat,
@@ -692,7 +713,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       useGameStore.getState(),
       elapsed,
     );
-    resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, elapsed, atmosphereState);
+    resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, elapsed, atmosphereState, areaId);
     const glow = Math.max(0.28, atmosphereState.lanternGlowFactor);
     sharedPropResources.lanternGlassMat.emissiveIntensity = lanternEmissiveIntensity(glow);
   });
@@ -774,19 +795,22 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
             rotation={[0, sh.rotY, 0]}
             scale={sh.scale}
           >
-            <mesh geometry={shrubGeo} castShadow receiveShadow>
-              <PropMaterial surface="foliage" color={sh.tint} roughness={0.82} vertexColors sizeM={[0.9, 0.9]} />
-            </mesh>
-            {[
-              [0.08, 0.56, 0.14, '#f5cfe0'],
-              [-0.22, 0.45, 0.2, '#fae49e'],
-              [0.24, 0.42, -0.16, '#f6d8e6'],
-            ].map(([fx, fy, fz, col], bIdx) => (
-              <mesh key={`sh-fl-${bIdx}`} position={[fx as number, fy as number, fz as number]}>
-                <sphereGeometry args={[0.062, 10, 8]} />
-                <PropMaterial surface="ceramic" color={col as string} roughness={0.55} sizeM={[0.4, 0.4]} />
-              </mesh>
-            ))}
+            <mesh
+              geometry={shrubGeo}
+              material={sharedCanopyMaterial(areaId, sh.tint, {
+                windAmplitude: 0.015,
+                windHeightMin: 0.05,
+                windHeightMax: 0.85,
+              })}
+              castShadow
+              receiveShadow
+            />
+            <mesh
+              geometry={shrubBloomGeo}
+              material={sharedPetalMaterial(areaId, '#f6dce4')}
+              scale={0.92}
+              castShadow
+            />
           </group>
         );
       })}
@@ -823,7 +847,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
               </mesh>
             )}
             <mesh
-              position={[0, 0.07, 0]}
+              position={[0, 0, 0]}
               geometry={sharedPropResources.lanternPedestalGeo}
               material={sharedPropResources.lanternStoneMat}
               castShadow
@@ -848,8 +872,8 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
               material={sharedPropResources.lanternGlassMat}
             />
             <mesh
-              position={[0, 1.44, 0]}
-              geometry={sharedPropResources.lanternCapGeo}
+              position={[0, 1.155, 0]}
+              geometry={sharedPropResources.lanternCageGeo}
               material={sharedPropResources.lanternIronMat}
               castShadow
             />
@@ -870,7 +894,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
               receiveShadow
             />
             <mesh
-              position={[0, 1.38, 0]}
+              position={[0, 1.4, 0]}
               geometry={sharedPropResources.bhBodyGeo}
               castShadow
               receiveShadow
@@ -878,16 +902,28 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
               <PropMaterial surface="ceramic" color={bh.tint} roughness={0.76} sizeM={[0.4, 0.4]} />
             </mesh>
             <mesh
-              position={[0, 1.56, 0]}
-              rotation={[0, Math.PI / 4, 0]}
+              position={[0, 1.4, 0]}
               geometry={sharedPropResources.bhRoofGeo}
               material={sharedPropResources.bhRoofMat}
               castShadow
+              receiveShadow
             />
             <mesh
-              position={[0, 1.38, 0.125]}
+              position={[0, 1.41, 0.118]}
+              rotation={[Math.PI / 2, 0, 0]}
               geometry={sharedPropResources.bhHoleGeo}
               material={sharedPropResources.bhHoleMat}
+            />
+            <mesh
+              position={[0, 1.41, 0.123]}
+              geometry={sharedPropResources.bhHoleRimGeo}
+              material={sharedPropResources.bhRoofMat}
+            />
+            <mesh
+              position={[0, 1.33, 0.12]}
+              geometry={sharedPropResources.bhPerchGeo}
+              material={sharedPropResources.bhPostMat}
+              castShadow
             />
           </group>
         );
@@ -1157,44 +1193,75 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
               {(idx === 0 || idx === WHISPERING_BROOK_STEPPING_STONES.length - 1) && (
                 <mesh
                   geometry={mossGeo}
+                  material={sharedMossMaterial('whispering-brook', '#689658')}
                   position={[
                     stone.x + (idx === 0 ? -0.34 : 0.34),
                     stone.terrainY - 0.015,
                     stone.z + (idx === 0 ? -0.22 : 0.22),
                   ]}
                   rotation={[0, stone.rotY + 0.6, 0]}
-                  scale={[0.92, 0.42, 0.78]}
+                  scale={[0.92, 0.85, 0.78]}
                   receiveShadow
-                >
-                  <PropMaterial surface="moss" color="#628a53" roughness={0.93} sizeM={[0.8, 0.8]} />
-                </mesh>
+                />
               )}
             </group>
           ))}
         </>
       )}
 
-      {/* Interior Conservatory Herb Table & Sculpted Herb Pots inside Greenhouse */}
+      {/* Interior Conservatory Potting Table & Sculpted Flared Herb Pots inside Greenhouse */}
       {areaId === 'greenhouse' && (
         <group position={[0, 0, -5.8]}>
-          <mesh position={[0, 0.42, 0]} castShadow receiveShadow>
-            <boxGeometry args={[1.6, 0.84, 0.64]} />
-            <PropMaterial surface="wood-oak" color="#7d593c" roughness={0.84} sizeM={[1.1, 1.1]} />
+          {/* Framed Tabletop */}
+          <mesh position={[0, 0.815, 0]} castShadow receiveShadow>
+            <boxGeometry args={[1.64, 0.05, 0.68]} />
+            <PropMaterial surface="wood-oak" color="#886142" roughness={0.78} sizeM={[1.2, 1.2]} />
           </mesh>
+          {/* Side & Front Apron Rails */}
+          <mesh position={[0, 0.745, 0]} castShadow receiveShadow>
+            <boxGeometry args={[1.52, 0.09, 0.56]} />
+            <PropMaterial surface="wood-oak" color="#6e4d34" roughness={0.85} sizeM={[1.2, 1.2]} />
+          </mesh>
+          {/* Lower Slatted Storage Shelf */}
+          {[-0.17, 0, 0.17].map((sz, sIdx) => (
+            <mesh key={`gh-shelf-${sIdx}`} position={[0, 0.24, sz]} castShadow receiveShadow>
+              <boxGeometry args={[1.48, 0.028, 0.11]} />
+              <PropMaterial surface="wood-oak" color="#785439" roughness={0.86} sizeM={[1.0, 0.4]} />
+            </mesh>
+          ))}
+          {/* 4 Tapered Timber Legs */}
+          {[
+            [-0.72, -0.25],
+            [0.72, -0.25],
+            [-0.72, 0.25],
+            [0.72, 0.25],
+          ].map(([lx, lz], lIdx) => (
+            <mesh key={`gh-leg-${lIdx}`} position={[lx, 0.395, lz]} castShadow receiveShadow>
+              <cylinderGeometry args={[0.036, 0.028, 0.79, 8]} />
+              <PropMaterial surface="wood-oak" color="#684931" roughness={0.86} cylinderM={{ radius: 0.034, height: 0.79 }} />
+            </mesh>
+          ))}
           {[-0.45, 0, 0.45].map((px, idx) => (
             <group key={`gh-herb-${idx}`} position={[px, 0.84, 0]}>
-              <mesh position={[0, 0.1, 0]} castShadow>
-                <cylinderGeometry args={[0.12, 0.09, 0.2, 12]} />
+              <mesh
+                position={[0, 0, 0]}
+                geometry={sharedPropResources.greenhousePotGeo}
+                castShadow
+                receiveShadow
+              >
                 <PropMaterial surface="terracotta" color="#bc7352" roughness={0.8} sizeM={[0.55, 0.55]} />
               </mesh>
               <mesh
-                position={[0, 0.18, 0]}
+                position={[0, 0.17, 0]}
                 geometry={shrubGeo}
+                material={sharedCanopyMaterial('greenhouse', idx === 1 ? '#87b86f' : '#64a25e', {
+                  windAmplitude: 0.008,
+                  windHeightMin: 0.05,
+                  windHeightMax: 0.5,
+                })}
                 scale={0.28}
                 castShadow
-              >
-                <PropMaterial surface="foliage" color={idx === 1 ? '#87b86f' : '#5e9656'} roughness={0.82} vertexColors sizeM={[0.9, 0.9]} />
-              </mesh>
+              />
             </group>
           ))}
         </group>

@@ -7,6 +7,7 @@ import {
   resolveGraphicsQualityProfile,
 } from '../../core/graphics';
 import {
+  createCrownLeafSprayShellGeometry,
   createLeafShellGeometry,
   createMossCushionGeometry,
   createOrganicFoliageLobeGeometry,
@@ -14,11 +15,16 @@ import {
   smoothVertexNormals,
   type CrownLobeSpec,
 } from '../organicGeometries';
-import { refreshSharedFoliageUniforms } from '../foliageMaterial';
+import {
+  createFoliageDepthMaterial,
+  refreshSharedFoliageUniforms,
+} from '../foliageMaterial';
+import { getBotanicalLeafSprayTextureSet } from '../proceduralTextures';
 import {
   createBarkMaterial,
   createCanopyMaterial,
   createLeafBladeMaterial,
+  createLeafSprayMaterial,
   createMossMaterial,
 } from '../vegetationMaterials';
 import { getFirstMeadowHeight } from '../terrainMath';
@@ -37,26 +43,26 @@ const TREE_Z = MEADOW_HERO_TREE_POS.z;
  * dasselbe Layout, Einzelblätter sitzen also auf den Clustern.
  */
 const HERO_LOBES: CrownLobeSpec[] = [
-  { pos: [0.0, 4.2, 0.0], scale: [1.42, 1.1, 1.38], depth: 0.05, tint: 0.2 },
-  { pos: [0.3, 4.55, -0.3], scale: [1.1, 0.88, 1.05], depth: 0.3, tint: 0.7 },
-  { pos: [-1.02, 3.88, 0.52], scale: [1.08, 0.9, 1.04], depth: 0.55, tint: 0.45 },
-  { pos: [1.22, 3.9, 0.62], scale: [1.22, 0.94, 1.14], depth: 0.6, tint: 0.85 },
-  { pos: [0.25, 3.95, -1.02], scale: [1.24, 0.98, 1.1], depth: 0.5, tint: 0.1 },
-  { pos: [-0.85, 3.7, -0.68], scale: [0.96, 0.82, 0.92], depth: 0.55, tint: 0.6 },
-  { pos: [1.05, 3.58, -0.55], scale: [1.04, 0.82, 0.98], depth: 0.65, tint: 0.3 },
-  { pos: [0.12, 4.95, 0.12], scale: [1.12, 0.88, 1.06], depth: 0.85, tint: 0.55 },
-  { pos: [-0.62, 4.62, 0.45], scale: [0.9, 0.76, 0.88], depth: 0.9, tint: 0.9 },
-  { pos: [0.88, 4.48, 0.42], scale: [0.94, 0.78, 0.9], depth: 0.95, tint: 0.4 },
-  { pos: [-1.45, 3.45, 0.15], scale: [0.78, 0.66, 0.76], depth: 1, tint: 0.75 },
-  { pos: [1.68, 3.42, 0.18], scale: [0.86, 0.7, 0.84], depth: 1, tint: 0.15 },
-  { pos: [-0.35, 3.35, 0.95], scale: [0.8, 0.62, 0.78], depth: 0.92, tint: 0.5 },
-  { pos: [0.55, 3.3, -1.15], scale: [0.82, 0.64, 0.8], depth: 0.9, tint: 0.65 },
+  { pos: [0.0, 4.24, 0.0], scale: [1.22, 0.94, 1.18], depth: 0.08, tint: 0.2 },
+  { pos: [0.3, 4.58, -0.3], scale: [0.96, 0.78, 0.92], depth: 0.34, tint: 0.7 },
+  { pos: [-1.04, 3.88, 0.52], scale: [0.95, 0.8, 0.92], depth: 0.58, tint: 0.45 },
+  { pos: [1.24, 3.9, 0.62], scale: [1.06, 0.84, 1.0], depth: 0.64, tint: 0.85 },
+  { pos: [0.25, 3.95, -1.04], scale: [1.08, 0.86, 0.96], depth: 0.54, tint: 0.1 },
+  { pos: [-0.88, 3.7, -0.68], scale: [0.84, 0.72, 0.82], depth: 0.6, tint: 0.6 },
+  { pos: [1.08, 3.58, -0.55], scale: [0.92, 0.72, 0.86], depth: 0.68, tint: 0.3 },
+  { pos: [0.12, 4.98, 0.12], scale: [0.98, 0.78, 0.94], depth: 0.86, tint: 0.55 },
+  { pos: [-0.64, 4.62, 0.45], scale: [0.8, 0.68, 0.78], depth: 0.92, tint: 0.9 },
+  { pos: [0.9, 4.48, 0.42], scale: [0.82, 0.7, 0.8], depth: 0.95, tint: 0.4 },
+  { pos: [-1.48, 3.45, 0.15], scale: [0.7, 0.58, 0.68], depth: 1, tint: 0.75 },
+  { pos: [1.7, 3.42, 0.18], scale: [0.76, 0.62, 0.74], depth: 1, tint: 0.15 },
+  { pos: [-0.35, 3.35, 0.96], scale: [0.72, 0.56, 0.7], depth: 0.92, tint: 0.5 },
+  { pos: [0.55, 3.3, -1.16], scale: [0.74, 0.58, 0.72], depth: 0.9, tint: 0.65 },
 ];
 
-/** Cluster-Farben: innen tiefgrün, außen gelbgrün aufgehellt. */
+/** Cluster-Farben: innen sattgrün, außen leuchtend frühlingsgrün aufgehellt. */
 const LOBE_COLORS = HERO_LOBES.map((lobe) => {
-  const inner = new THREE.Color('#4c7a3e');
-  const outer = new THREE.Color('#7fb45c');
+  const inner = new THREE.Color('#5b9448');
+  const outer = new THREE.Color('#95ca6e');
   return inner.lerp(outer, lobe.depth);
 });
 
@@ -243,6 +249,16 @@ export function MeadowTree() {
       ),
     [tier],
   );
+  const sprayShellGeo = useMemo(
+    () =>
+      createCrownLeafSprayShellGeometry(
+        HERO_LOBES,
+        7.3,
+        tier === 'high' ? 88 : tier === 'medium' ? 54 : 30,
+        0.74,
+      ),
+    [tier],
+  );
 
   const lobeMaterial = useMemo(
     () =>
@@ -255,7 +271,7 @@ export function MeadowTree() {
           windHeightMin: 3.1,
           windHeightMax: 5.2,
           flutterAmplitude: 0.008,
-          translucency: 0.34,
+          translucency: 0.42,
         },
       }),
     [],
@@ -265,15 +281,48 @@ export function MeadowTree() {
     () =>
       createLeafBladeMaterial({
         areaId: 'first-meadow',
-        color: '#6da352',
+        color: '#82bc60',
         shader: {
           windAmplitude: 0.05,
           windHeightMin: 3.0,
           windHeightMax: 5.2,
           flutterAmplitude: 0.014,
-          translucency: 0.52,
+          translucency: 0.56,
         },
       }),
+    [],
+  );
+
+  const sprayMaterial = useMemo(
+    () =>
+      createLeafSprayMaterial({
+        areaId: 'first-meadow',
+        species: 'oak',
+        color: '#88c066',
+        shader: {
+          windAmplitude: 0.048,
+          windHeightMin: 3.0,
+          windHeightMax: 5.2,
+          flutterAmplitude: 0.015,
+          translucency: 0.62,
+        },
+      }),
+    [],
+  );
+  const sprayDepthMaterial = useMemo(
+    () =>
+      createFoliageDepthMaterial(
+        typeof document !== 'undefined'
+          ? getBotanicalLeafSprayTextureSet('oak').map
+          : null,
+        0.42,
+        {
+          windAmplitude: 0.048,
+          windHeightMin: 3.0,
+          windHeightMax: 5.2,
+          flutterAmplitude: 0.015,
+        },
+      ),
     [],
   );
 
@@ -316,17 +365,27 @@ export function MeadowTree() {
     return () => {
       lobeGeos.forEach((geo) => geo.dispose());
       leafShellGeo.dispose();
+      sprayShellGeo.dispose();
     };
-  }, [lobeGeos, leafShellGeo]);
+  }, [lobeGeos, leafShellGeo, sprayShellGeo]);
 
   useEffect(() => {
     return () => {
       lobeMaterial.dispose();
       leafMaterial.dispose();
+      sprayMaterial.dispose();
+      sprayDepthMaterial.dispose();
       barkMaterial.dispose();
       mossMaterial.dispose();
     };
-  }, [lobeMaterial, leafMaterial, barkMaterial, mossMaterial]);
+  }, [
+    lobeMaterial,
+    leafMaterial,
+    sprayMaterial,
+    sprayDepthMaterial,
+    barkMaterial,
+    mossMaterial,
+  ]);
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
@@ -392,6 +451,13 @@ export function MeadowTree() {
           />
         ))}
         <mesh geometry={leafShellGeo} material={leafMaterial} receiveShadow />
+        <mesh
+          geometry={sprayShellGeo}
+          material={sprayMaterial}
+          customDepthMaterial={sprayDepthMaterial}
+          castShadow
+          receiveShadow
+        />
       </group>
     </group>
   );

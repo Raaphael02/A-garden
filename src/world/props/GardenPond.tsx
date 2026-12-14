@@ -27,6 +27,7 @@ import {
   POND_WATER_Y,
 } from '../terrainMath';
 import { createPondWaterGeometry } from './pondWaterGeometry';
+import { createBotanicalLotusFlowerGeometry } from '../organicGeometries';
 
 function createLilyPadGeometry(): THREE.BufferGeometry {
   const shape = new THREE.Shape();
@@ -122,6 +123,34 @@ function createKoiPectoralFinGeometry(): THREE.BufferGeometry {
   return geom;
 }
 
+function createKoiDorsalFinGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0.036, 0);
+  shape.bezierCurveTo(0.024, 0.026, -0.012, 0.03, -0.042, 0.018);
+  shape.quadraticCurveTo(-0.048, 0.008, -0.044, 0);
+  shape.closePath();
+  const geom = new THREE.ShapeGeometry(shape, 8);
+  geom.rotateY(Math.PI / 2);
+  geom.computeVertexNormals();
+  return geom;
+}
+
+function createKoiSaddleGeometry(): THREE.BufferGeometry {
+  // Smooth dorsal saddle hugging the upper koi Lathe contour instead of a protruding sphere
+  const pts = [
+    new THREE.Vector2(0.023, -0.064),
+    new THREE.Vector2(0.0375, -0.018),
+    new THREE.Vector2(0.0462, 0.025),
+    new THREE.Vector2(0.0432, 0.065),
+    new THREE.Vector2(0.031, 0.092),
+  ];
+  const geom = new THREE.LatheGeometry(pts, 14, -Math.PI * 0.36, Math.PI * 0.72);
+  geom.scale(0.84, 1.0, 1.08);
+  geom.rotateX(Math.PI / 2);
+  geom.computeVertexNormals();
+  return geom;
+}
+
 function createFrogBodyGeometry(): THREE.BufferGeometry {
   const pts = [
     new THREE.Vector2(0.0, -0.05),
@@ -135,6 +164,43 @@ function createFrogBodyGeometry(): THREE.BufferGeometry {
   const geom = new THREE.LatheGeometry(pts, 14);
   geom.scale(1.06, 1.0, 0.72);
   geom.rotateX(Math.PI / 2 - 0.22);
+  geom.computeVertexNormals();
+  return geom;
+}
+
+function createFrogBellyGeometry(): THREE.BufferGeometry {
+  // Flush lower ventral shell matching frog torso underside
+  const pts = [
+    new THREE.Vector2(0.0, -0.045),
+    new THREE.Vector2(0.025, -0.036),
+    new THREE.Vector2(0.043, -0.012),
+    new THREE.Vector2(0.0445, 0.014),
+    new THREE.Vector2(0.036, 0.035),
+    new THREE.Vector2(0.0, 0.048),
+  ];
+  const geom = new THREE.LatheGeometry(pts, 12, Math.PI * 0.62, Math.PI * 0.76);
+  geom.scale(1.05, 1.0, 0.74);
+  geom.rotateX(Math.PI / 2 - 0.22);
+  geom.computeVertexNormals();
+  return geom;
+}
+
+function createFrogWebFootGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
+  shape.lineTo(-0.014, 0.018);
+  shape.quadraticCurveTo(-0.006, 0.014, 0, 0.022);
+  shape.quadraticCurveTo(0.006, 0.014, 0.014, 0.018);
+  shape.lineTo(0, 0);
+  shape.closePath();
+  const geom = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.0025,
+    bevelEnabled: true,
+    bevelThickness: 0.001,
+    bevelSize: 0.001,
+    bevelSegments: 1,
+  });
+  geom.rotateX(-Math.PI / 2);
   geom.computeVertexNormals();
   return geom;
 }
@@ -226,6 +292,212 @@ const POND_FROGS: ReadonlyArray<{
   { x: -1.08, z: -0.52, rotY: 0.8, color: '#6b9d58', phase: 3.1 },
 ];
 
+function KoiFishMesh({
+  koi,
+  koiBodyGeometry,
+  koiTailGeometry,
+  koiFinGeometry,
+  koiDorsalGeometry,
+  koiSaddleGeometry,
+  groupRef,
+  tailRef,
+}: {
+  koi: PondKoiConfig;
+  koiBodyGeometry: THREE.BufferGeometry;
+  koiTailGeometry: THREE.BufferGeometry;
+  koiFinGeometry: THREE.BufferGeometry;
+  koiDorsalGeometry: THREE.BufferGeometry;
+  koiSaddleGeometry: THREE.BufferGeometry;
+  groupRef: (el: THREE.Group | null) => void;
+  tailRef: (el: THREE.Mesh | null) => void;
+}) {
+  return (
+    <group
+      ref={groupRef}
+      position={[POND_CENTER.x, POND_WATER_Y - 0.13, POND_CENTER.z]}
+      scale={koi.scale}
+    >
+      <mesh geometry={koiBodyGeometry}>
+        <meshPhysicalMaterial
+          color={koi.bodyColor}
+          roughness={0.28}
+          clearcoat={0.6}
+          clearcoatRoughness={0.22}
+        />
+      </mesh>
+      {/* Conformal dorsal saddle pattern (replaces protruding ball) */}
+      <mesh geometry={koiSaddleGeometry}>
+        <meshPhysicalMaterial color={koi.accentColor} roughness={0.3} clearcoat={0.55} />
+      </mesh>
+      {/* Flowing dorsal ridge fin */}
+      <mesh geometry={koiDorsalGeometry} position={[0, 0.036, 0.01]}>
+        <meshStandardMaterial
+          color={koi.accentColor}
+          transparent
+          opacity={0.82}
+          roughness={0.38}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+      {/* Gold-ringed koi eyes with glossy pupil & specular catchlight */}
+      {[-1, 1].map((side) => (
+        <group key={side}>
+          <group position={[side * 0.019, 0.01, 0.088]}>
+            <mesh scale={[0.85, 1, 1]}>
+              <sphereGeometry args={[0.0062, 8, 8]} />
+              <meshPhysicalMaterial color="#dfb863" roughness={0.25} clearcoat={0.7} />
+            </mesh>
+            <mesh position={[side * 0.0022, 0.0005, 0.002]}>
+              <sphereGeometry args={[0.0042, 8, 8]} />
+              <meshPhysicalMaterial color="#181310" roughness={0.12} clearcoat={0.9} />
+            </mesh>
+            <mesh position={[side * 0.0038, 0.0022, 0.0032]}>
+              <sphereGeometry args={[0.0014, 6, 6]} />
+              <meshBasicMaterial color="#fff7e2" />
+            </mesh>
+          </group>
+          {/* Sensory barbels near mouth */}
+          <mesh
+            position={[side * 0.011, -0.004, 0.114]}
+            rotation={[0.45, side * 0.45, side * -0.4]}
+          >
+            <capsuleGeometry args={[0.0011, 0.012, 3, 6]} />
+            <meshStandardMaterial color={koi.accentColor} roughness={0.45} />
+          </mesh>
+        </group>
+      ))}
+      {/* Pectoral fins */}
+      <mesh geometry={koiFinGeometry} position={[0.026, -0.008, 0.032]} rotation={[0, -0.35, -0.15]}>
+        <meshStandardMaterial
+          color={koi.accentColor}
+          transparent
+          opacity={0.78}
+          roughness={0.4}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+      <mesh
+        geometry={koiFinGeometry}
+        position={[-0.026, -0.008, 0.032]}
+        scale={[-1, 1, 1]}
+        rotation={[0, 0.35, 0.15]}
+      >
+        <meshStandardMaterial
+          color={koi.accentColor}
+          transparent
+          opacity={0.78}
+          roughness={0.4}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+      {/* Flowing forked veil tail */}
+      <mesh
+        ref={tailRef}
+        geometry={koiTailGeometry}
+        position={[0, 0, -0.112]}
+      >
+        <meshStandardMaterial
+          color={koi.accentColor}
+          transparent
+          opacity={0.82}
+          roughness={0.38}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+    </group>
+  );
+}
+
+function PondFrogMesh({
+  frog,
+  frogBodyGeometry,
+  frogLegGeometry,
+  frogBellyGeometry,
+  frogWebFootGeometry,
+  groupRef,
+  throatRef,
+}: {
+  frog: (typeof POND_FROGS)[number];
+  frogBodyGeometry: THREE.BufferGeometry;
+  frogLegGeometry: THREE.BufferGeometry;
+  frogBellyGeometry: THREE.BufferGeometry;
+  frogWebFootGeometry: THREE.BufferGeometry;
+  groupRef: (el: THREE.Group | null) => void;
+  throatRef: (el: THREE.Mesh | null) => void;
+}) {
+  return (
+    <group
+      ref={groupRef}
+      position={[POND_CENTER.x + frog.x, POND_WATER_Y + 0.022, POND_CENTER.z + frog.z]}
+      rotation={[0, frog.rotY, 0]}
+    >
+      {/* Contoured frog torso & snout */}
+      <mesh geometry={frogBodyGeometry} position={[0, 0.026, 0]} castShadow>
+        <meshPhysicalMaterial
+          color={frog.color}
+          roughness={0.34}
+          clearcoat={0.45}
+          clearcoatRoughness={0.28}
+        />
+      </mesh>
+      {/* Contoured flush ventral underbelly */}
+      <mesh geometry={frogBellyGeometry} position={[0, 0.025, 0]}>
+        <meshPhysicalMaterial color="#b9d193" roughness={0.42} clearcoat={0.3} />
+      </mesh>
+      {/* Bent hind thighs, calves & webbed hind feet */}
+      <mesh geometry={frogLegGeometry} position={[0.012, 0.004, -0.005]} castShadow>
+        <meshPhysicalMaterial color="#4e7f42" roughness={0.38} clearcoat={0.35} />
+      </mesh>
+      <mesh geometry={frogLegGeometry} position={[-0.012, 0.004, -0.005]} scale={[-1, 1, 1]} castShadow>
+        <meshPhysicalMaterial color="#4e7f42" roughness={0.38} clearcoat={0.35} />
+      </mesh>
+      <mesh geometry={frogWebFootGeometry} position={[0.05, 0.001, 0.002]} rotation={[0, -0.35, 0]}>
+        <meshPhysicalMaterial color="#4e7f42" roughness={0.4} clearcoat={0.3} />
+      </mesh>
+      <mesh geometry={frogWebFootGeometry} position={[-0.05, 0.001, 0.002]} rotation={[0, 0.35, 0]}>
+        <meshPhysicalMaterial color="#4e7f42" roughness={0.4} clearcoat={0.3} />
+      </mesh>
+      {/* Braced front forelegs & webbed toe pads */}
+      {[-1, 1].map((side) => (
+        <group key={side}>
+          <mesh position={[side * 0.028, 0.014, 0.032]} rotation={[0.42, 0, side * 0.18]} castShadow>
+            <capsuleGeometry args={[0.0075, 0.024, 6, 8]} />
+            <meshPhysicalMaterial color={frog.color} roughness={0.38} clearcoat={0.35} />
+          </mesh>
+          <mesh geometry={frogWebFootGeometry} position={[side * 0.025, 0.001, 0.042]} scale={0.72} rotation={[0, side * -0.25, 0]}>
+            <meshPhysicalMaterial color={frog.color} roughness={0.4} clearcoat={0.3} />
+          </mesh>
+        </group>
+      ))}
+      {/* Throat pouch (animated croak scale) */}
+      <mesh
+        ref={throatRef}
+        position={[0, 0.021, 0.038]}
+      >
+        <sphereGeometry args={[0.019, 12, 10]} />
+        <meshPhysicalMaterial color="#cee0a6" roughness={0.42} clearcoat={0.25} />
+      </mesh>
+      {/* Golden-rimmed raised eyes with horizontal pupil & catchlight */}
+      {[-1, 1].map((side) => (
+        <group key={side} position={[side * 0.018, 0.052, 0.028]}>
+          <mesh>
+            <sphereGeometry args={[0.0115, 10, 10]} />
+            <meshPhysicalMaterial color="#dec85a" roughness={0.22} clearcoat={0.7} />
+          </mesh>
+          <mesh position={[0, 0.003, 0.008]} scale={[1.15, 0.65, 0.68]}>
+            <sphereGeometry args={[0.0065, 8, 8]} />
+            <meshPhysicalMaterial color="#181412" roughness={0.12} clearcoat={0.9} />
+          </mesh>
+          <mesh position={[side * 0.003, 0.006, 0.011]}>
+            <sphereGeometry args={[0.0022, 6, 6]} />
+            <meshBasicMaterial color="#fff6df" />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+}
+
 export function GardenPond() {
   const reedsRef = useRef<THREE.InstancedMesh>(null);
   const lilyGroupRefs = useRef<Array<THREE.Group | null>>([]);
@@ -264,9 +536,17 @@ export function GardenPond() {
   const koiBodyGeometry = useMemo(() => createKoiBodyGeometry(), []);
   const koiTailGeometry = useMemo(() => createKoiTailGeometry(), []);
   const koiFinGeometry = useMemo(() => createKoiPectoralFinGeometry(), []);
+  const koiDorsalGeometry = useMemo(() => createKoiDorsalFinGeometry(), []);
+  const koiSaddleGeometry = useMemo(() => createKoiSaddleGeometry(), []);
   const frogBodyGeometry = useMemo(() => createFrogBodyGeometry(), []);
+  const frogBellyGeometry = useMemo(() => createFrogBellyGeometry(), []);
+  const frogWebFootGeometry = useMemo(() => createFrogWebFootGeometry(), []);
   const frogLegGeometry = useMemo(() => createFrogLegGeometry(), []);
   const rippleGeometry = useMemo(() => new THREE.RingGeometry(0.11, 0.135, 28), []);
+  const lotusFlowerGeometry = useMemo(
+    () => createBotanicalLotusFlowerGeometry('#f6d5df', '#f4ca64', 0.088),
+    [],
+  );
 
   const waterMaterial = useMemo(() => {
     const mat = new THREE.MeshPhysicalMaterial({
@@ -500,9 +780,14 @@ export function GardenPond() {
       koiBodyGeometry.dispose();
       koiTailGeometry.dispose();
       koiFinGeometry.dispose();
+      koiDorsalGeometry.dispose();
+      koiSaddleGeometry.dispose();
       frogBodyGeometry.dispose();
+      frogBellyGeometry.dispose();
+      frogWebFootGeometry.dispose();
       frogLegGeometry.dispose();
       rippleGeometry.dispose();
+      lotusFlowerGeometry.dispose();
       disposeProceduralTextureSet(waterTex);
     };
   }, [
@@ -513,9 +798,14 @@ export function GardenPond() {
     koiBodyGeometry,
     koiTailGeometry,
     koiFinGeometry,
+    koiDorsalGeometry,
+    koiSaddleGeometry,
     frogBodyGeometry,
+    frogBellyGeometry,
+    frogWebFootGeometry,
     frogLegGeometry,
     rippleGeometry,
+    lotusFlowerGeometry,
     waterTex,
   ]);
 
@@ -768,173 +1058,54 @@ export function GardenPond() {
           </mesh>
 
           {pad.hasFlower && (
-            <group position={[0.02, 0.016, 0.02]}>
-              {[0, 1, 2, 3, 4, 5].map((petal) => {
-                const angle = (petal / 6) * Math.PI * 2;
-                return (
-                  <mesh
-                    key={petal}
-                    position={[Math.cos(angle) * 0.028, 0.022, Math.sin(angle) * 0.028]}
-                    rotation={[0.45, -angle, 0]}
-                    scale={[0.55, 1.15, 0.35]}
-                  >
-                    <sphereGeometry args={[0.035, 12, 10]} />
-                    <meshPhysicalMaterial color="#f6d5df" roughness={0.4} sheen={0.4} />
-                  </mesh>
-                );
-              })}
-              <mesh position={[0, 0.028, 0]}>
-                <sphereGeometry args={[0.022, 12, 10]} />
-                <meshStandardMaterial color="#f4ca64" roughness={0.45} />
-              </mesh>
-            </group>
+            <mesh position={[0.02, 0.014, 0.02]} geometry={lotusFlowerGeometry} castShadow>
+              <meshPhysicalMaterial
+                vertexColors
+                roughness={0.38}
+                sheen={0.45}
+                sheenColor="#ffe9f0"
+                side={THREE.DoubleSide}
+              />
+            </mesh>
           )}
         </group>
       ))}
 
       {/* Sculpted Swimming Koi Fish below the water surface */}
       {POND_KOI.map((koi, idx) => (
-        <group
+        <KoiFishMesh
           key={`koi-${idx}`}
-          ref={(el) => {
+          koi={koi}
+          koiBodyGeometry={koiBodyGeometry}
+          koiTailGeometry={koiTailGeometry}
+          koiFinGeometry={koiFinGeometry}
+          koiDorsalGeometry={koiDorsalGeometry}
+          koiSaddleGeometry={koiSaddleGeometry}
+          groupRef={(el) => {
             koiGroupRefs.current[idx] = el;
           }}
-          position={[POND_CENTER.x, POND_WATER_Y - 0.13, POND_CENTER.z]}
-          scale={koi.scale}
-        >
-          <mesh geometry={koiBodyGeometry}>
-            <meshPhysicalMaterial
-              color={koi.bodyColor}
-              roughness={0.28}
-              clearcoat={0.6}
-              clearcoatRoughness={0.22}
-            />
-          </mesh>
-          {/* Saddle dorsal marking */}
-          <mesh position={[0, 0.018, 0.015]} scale={[0.78, 0.56, 1.1]}>
-            <sphereGeometry args={[0.028, 12, 10]} />
-            <meshPhysicalMaterial color={koi.accentColor} roughness={0.32} clearcoat={0.5} />
-          </mesh>
-          {/* Eyes */}
-          <mesh position={[-0.019, 0.01, 0.088]}>
-            <sphereGeometry args={[0.0055, 8, 8]} />
-            <meshStandardMaterial color="#1d1815" roughness={0.18} />
-          </mesh>
-          <mesh position={[0.019, 0.01, 0.088]}>
-            <sphereGeometry args={[0.0055, 8, 8]} />
-            <meshStandardMaterial color="#1d1815" roughness={0.18} />
-          </mesh>
-          {/* Pectoral fins */}
-          <mesh geometry={koiFinGeometry} position={[0.026, -0.008, 0.032]} rotation={[0, -0.35, -0.15]}>
-            <meshStandardMaterial
-              color={koi.accentColor}
-              transparent
-              opacity={0.78}
-              roughness={0.4}
-              side={THREE.DoubleSide}
-            />
-          </mesh>
-          <mesh
-            geometry={koiFinGeometry}
-            position={[-0.026, -0.008, 0.032]}
-            scale={[-1, 1, 1]}
-            rotation={[0, 0.35, 0.15]}
-          >
-            <meshStandardMaterial
-              color={koi.accentColor}
-              transparent
-              opacity={0.78}
-              roughness={0.4}
-              side={THREE.DoubleSide}
-            />
-          </mesh>
-          {/* Flowing forked veil tail */}
-          <mesh
-            ref={(el) => {
-              koiTailRefs.current[idx] = el;
-            }}
-            geometry={koiTailGeometry}
-            position={[0, 0, -0.112]}
-          >
-            <meshStandardMaterial
-              color={koi.accentColor}
-              transparent
-              opacity={0.82}
-              roughness={0.38}
-              side={THREE.DoubleSide}
-            />
-          </mesh>
-        </group>
+          tailRef={(el) => {
+            koiTailRefs.current[idx] = el;
+          }}
+        />
       ))}
 
       {/* Anatomically Sculpted Pond Frogs resting on lily pads */}
       {POND_FROGS.map((frog, idx) => (
-        <group
+        <PondFrogMesh
           key={`pond-frog-${idx}`}
-          ref={(el) => {
+          frog={frog}
+          frogBodyGeometry={frogBodyGeometry}
+          frogLegGeometry={frogLegGeometry}
+          frogBellyGeometry={frogBellyGeometry}
+          frogWebFootGeometry={frogWebFootGeometry}
+          groupRef={(el) => {
             frogGroupRefs.current[idx] = el;
           }}
-          position={[POND_CENTER.x + frog.x, POND_WATER_Y + 0.022, POND_CENTER.z + frog.z]}
-          rotation={[0, frog.rotY, 0]}
-        >
-          {/* Contoured frog torso & snout */}
-          <mesh geometry={frogBodyGeometry} position={[0, 0.026, 0]} castShadow>
-            <meshPhysicalMaterial
-              color={frog.color}
-              roughness={0.34}
-              clearcoat={0.45}
-              clearcoatRoughness={0.28}
-            />
-          </mesh>
-          {/* Lighter underbelly */}
-          <mesh position={[0, 0.014, 0.008]} scale={[0.85, 0.55, 1.0]}>
-            <sphereGeometry args={[0.034, 12, 10]} />
-            <meshPhysicalMaterial color="#b9d193" roughness={0.42} clearcoat={0.3} />
-          </mesh>
-          {/* Bent hind thighs, calves & feet */}
-          <mesh geometry={frogLegGeometry} position={[0.012, 0.004, -0.005]} castShadow>
-            <meshPhysicalMaterial color="#4e7f42" roughness={0.38} clearcoat={0.35} />
-          </mesh>
-          <mesh geometry={frogLegGeometry} position={[-0.012, 0.004, -0.005]} scale={[-1, 1, 1]} castShadow>
-            <meshPhysicalMaterial color="#4e7f42" roughness={0.38} clearcoat={0.35} />
-          </mesh>
-          {/* Braced front forelegs */}
-          <mesh position={[-0.028, 0.014, 0.032]} rotation={[0.42, 0, -0.18]} castShadow>
-            <capsuleGeometry args={[0.0075, 0.024, 6, 8]} />
-            <meshPhysicalMaterial color={frog.color} roughness={0.38} clearcoat={0.35} />
-          </mesh>
-          <mesh position={[0.028, 0.014, 0.032]} rotation={[0.42, 0, 0.18]} castShadow>
-            <capsuleGeometry args={[0.0075, 0.024, 6, 8]} />
-            <meshPhysicalMaterial color={frog.color} roughness={0.38} clearcoat={0.35} />
-          </mesh>
-          {/* Throat pouch */}
-          <mesh
-            ref={(el) => {
-              frogThroatRefs.current[idx] = el;
-            }}
-            position={[0, 0.021, 0.038]}
-          >
-            <sphereGeometry args={[0.02, 12, 10]} />
-            <meshPhysicalMaterial color="#cee0a6" roughness={0.42} clearcoat={0.25} />
-          </mesh>
-          {/* Golden-rimmed raised eyes with glossy pupils */}
-          <mesh position={[-0.018, 0.052, 0.028]}>
-            <sphereGeometry args={[0.0115, 10, 10]} />
-            <meshPhysicalMaterial color="#dec85a" roughness={0.22} clearcoat={0.7} />
-          </mesh>
-          <mesh position={[0.018, 0.052, 0.028]}>
-            <sphereGeometry args={[0.0115, 10, 10]} />
-            <meshPhysicalMaterial color="#dec85a" roughness={0.22} clearcoat={0.7} />
-          </mesh>
-          <mesh position={[-0.018, 0.055, 0.036]} scale={[1.1, 0.72, 0.7]}>
-            <sphereGeometry args={[0.0065, 8, 8]} />
-            <meshPhysicalMaterial color="#181412" roughness={0.12} clearcoat={0.9} />
-          </mesh>
-          <mesh position={[0.018, 0.055, 0.036]} scale={[1.1, 0.72, 0.7]}>
-            <sphereGeometry args={[0.0065, 8, 8]} />
-            <meshPhysicalMaterial color="#181412" roughness={0.12} clearcoat={0.9} />
-          </mesh>
-        </group>
+          throatRef={(el) => {
+            frogThroatRefs.current[idx] = el;
+          }}
+        />
       ))}
 
       {/* Subtle Expanding Water Surface Ripples */}

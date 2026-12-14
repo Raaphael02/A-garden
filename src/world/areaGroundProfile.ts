@@ -353,6 +353,7 @@ export interface TerrainShaderChunks {
   fragmentCommon: string;
   fragmentColor: string;
   fragmentRoughness: string;
+  fragmentNormal: string;
 }
 
 export function buildTerrainShaderChunks(
@@ -432,26 +433,26 @@ export function buildTerrainShaderChunks(
            float mossNoise = tFbm(tRot(wp, 0.7648, -0.6442) * 0.61 + vec2(13.7, -8.2));
            float bladeDetail = tSmoothNoise(tRot(wp, 0.4384, 0.8988) * 3.71 + vec2(macroPatch * 2.0));
            float dampHollow = smoothstep(0.08, -0.24, vTerrainWorldPos.y);
+           float shoreRim = smoothstep(0.24, 0.02, abs(vTerrainWorldPos.y + 0.03))
+             * smoothstep(0.25, 0.72, mossNoise);
            float slopeMask = smoothstep(0.92, 0.62, normalize(vTerrainWorldNormal).y);
-           // Anti-Kachelung (stochastisch): dieselbe Albedo zweimal
+           // Anti-Kachelung (stochastisch): dieselbe Albedo + NormalMap zweimal
            // unterschiedlich rotiert und in anderem Weltmaßstab
-           // abtasten und die beiden Abtastungen per Noise mischen;
-           // die Einblend-Maske kommt aus einem eigenen Noise-Feld,
-           // nicht mehr aus dem Makro-Fleck (sonst koppelt die Maske
-           // ans Kachelraster). Eine zusätzliche Texturabtastung.
+           // abtasten und per eigenem Noise-Feld mischen.
+           vec2 detailUvA = tRot(wp, ${f(cosD)}, ${f(sinD)}) / ${f(profile.detailTileMeters)};
+           vec2 detailUvB = tRot(wp, ${f(cosD2)}, ${f(sinD2)}) / ${f(profile.detailTileMeters * 0.63)};
+           float terrainDetailMix = smoothstep(0.35, 0.65, tSmoothNoise(wp * 0.23 + vec2(-4.7, 9.1)));
+           float terrainDetailMask = smoothstep(0.3, 0.75,
+             tFbm(tRot(wp, -0.2756, 0.9613) * ${f(detailMaskFreq)} + vec2(19.4, -6.2)))
+             * ${f(profile.detailBlend)};
            #ifdef USE_MAP
-             vec2 detailUvA = tRot(wp, ${f(cosD)}, ${f(sinD)}) / ${f(profile.detailTileMeters)};
-             vec2 detailUvB = tRot(wp, ${f(cosD2)}, ${f(sinD2)}) / ${f(profile.detailTileMeters * 0.63)};
              vec3 detailAlbedo = mix(
                texture2D(map, detailUvA).rgb,
                texture2D(map, detailUvB).rgb,
-               smoothstep(0.35, 0.65, tSmoothNoise(wp * 0.23 + vec2(-4.7, 9.1))));
-             float detailMask = smoothstep(0.3, 0.75,
-               tFbm(tRot(wp, -0.2756, 0.9613) * ${f(detailMaskFreq)} + vec2(19.4, -6.2)))
-               * ${f(profile.detailBlend)};
-             diffuseColor.rgb *= mix(vec3(1.0), detailAlbedo * ${f(detailGainFor(profile.textureKind))}, detailMask);
+               terrainDetailMix);
+             diffuseColor.rgb *= mix(vec3(1.0), detailAlbedo * ${f(detailGainFor(profile.textureKind))}, terrainDetailMask);
            #endif
-           float mossMask = clamp((mossNoise - 0.52) * 2.2 + dampHollow * 0.45, 0.0, 0.65);
+           float mossMask = clamp((mossNoise - 0.52) * 2.2 + dampHollow * 0.45 + shoreRim * 0.28, 0.0, 0.72);
            // Makro-Kontrast je Welt plus feines Halm-Detail: der Boden
            // bleibt auch bei schwachem Licht strukturiert statt flach.
            diffuseColor.rgb *= mix(${f(1 - profile.macroContrast / 2)}, ${f(1 + profile.macroContrast / 2)}, macroPatch);
@@ -461,24 +462,53 @@ export function buildTerrainShaderChunks(
            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * ${glslVec3(profile.cloverTint)} * 1.16, cloverMask * 0.35 * ${f(profile.cloverAccent)});
            float earthMask = smoothstep(0.74, 0.92, tSmoothNoise(tRot(wp, 0.6691, -0.7431) * 0.89 + vec2(4.4, 2.2))) * (1.0 - dampHollow * 0.5);
            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * ${glslVec3(profile.earthTint)} * 1.24, earthMask * 0.38 * ${f(profile.earthAccent)});
+           // Ufersaum: subtiler Übergang aus feuchter Mineral-/Mooszone.
+           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * ${glslVec3(profile.earthTint)} * 1.08, shoreRim * 0.24 * ${f(profile.earthAccent)});
            // Hänge: Gras/Moos hält sich nicht an steilen Stellen —
            // Richtung Fels/Erde tönen statt begrünter Steilwand.
            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * ${glslVec3(profile.slopeTint)} * 1.3, slopeMask * ${f(profile.slopeStrength)});
            // Feuchte Senken dunkler (nasser Boden).
-           diffuseColor.rgb *= 1.0 - dampHollow * 0.16 * ${f(profile.wetGloss)};
+           diffuseColor.rgb *= 1.0 - dampHollow * 0.18 * ${f(profile.wetGloss)};
            // Albedo-Lift (Nacht-Lesbarkeit): Schatten/Mitten stärker
            // anheben als Lichter, damit Wege/Übergänge bei schwachem
            // Licht erkennbar bleiben, ohne Tages-Weiß auszubrennen.
            diffuseColor.rgb = diffuseColor.rgb * ${f(1 + profile.albedoLift)}
              - diffuseColor.rgb * diffuseColor.rgb * ${f(profile.albedoLift * 0.55)};`,
     fragmentRoughness: `#include <roughnessmap_fragment>
-           // Nässe glänzt: Senken + Moostaschen senken die Roughness,
+           // Nässe glänzt: Senken + Ufersaum + Moostaschen senken die Roughness,
            // trockene Hangstellen bleiben matt.
            roughnessFactor = clamp(
              roughnessFactor
-               - dampHollow * 0.34 * ${f(profile.wetGloss)}
+               - dampHollow * 0.36 * ${f(profile.wetGloss)}
+               - shoreRim * 0.14 * ${f(profile.wetGloss)}
                - mossMask * 0.12 * ${f(profile.wetGloss)}
                + slopeMask * 0.05,
              0.08, 1.0);`,
+    fragmentNormal: `#ifdef USE_NORMALMAP_OBJECTSPACE
+           normal = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+           #ifdef FLIP_SIDED
+             normal = - normal;
+           #endif
+           #ifdef DOUBLE_SIDED
+             normal = normal * faceDirection;
+           #endif
+           normal = normalize( normalMatrix * normal );
+         #elif defined( USE_NORMALMAP_TANGENTSPACE )
+           vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+           vec3 detailNA = texture2D( normalMap, detailUvA ).xyz * 2.0 - 1.0;
+           vec3 detailNB = texture2D( normalMap, detailUvB ).xyz * 2.0 - 1.0;
+           // Tangenten-XY gemäß UV-Rotation zurückdrehen, damit Reliefschatten konsistent bleiben.
+           detailNA.xy = tRot(detailNA.xy, ${f(cosD)}, ${f(-sinD)});
+           detailNB.xy = tRot(detailNB.xy, ${f(cosD2)}, ${f(-sinD2)});
+           vec3 detailN = normalize(mix(detailNA, detailNB, terrainDetailMix));
+           mapN = normalize(mix(mapN, detailN, terrainDetailMask * 0.52));
+           #if defined( USE_PACKED_NORMALMAP )
+             mapN = vec3( mapN.xy, sqrt( saturate( 1.0 - dot( mapN.xy, mapN.xy ) ) ) );
+           #endif
+           mapN.xy *= normalScale;
+           normal = normalize( tbn * mapN );
+         #elif defined( USE_BUMPMAP )
+           normal = perturbNormalArb( - vViewPosition, normal, dHdxy_fwd(), faceDirection );
+         #endif`,
   };
 }

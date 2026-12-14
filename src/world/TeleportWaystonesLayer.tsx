@@ -10,6 +10,7 @@ import {
   createRockMaterial,
   rockKindForArea,
 } from './rockGeometries';
+import { createCompassMedallionGeometry } from './props/detailGeometries';
 
 function WaystoneMarker({
   waypoint,
@@ -35,6 +36,7 @@ function WaystoneMarker({
       ),
     [waypoint.areaId, waypoint.position],
   );
+  const medallionGeo = useMemo(() => createCompassMedallionGeometry(0.245), []);
   const slabMat = useMemo(
     () =>
       createRockMaterial(rockKindForArea(waypoint.areaId), {
@@ -45,9 +47,10 @@ function WaystoneMarker({
   useEffect(
     () => () => {
       slabGeo.dispose();
+      medallionGeo.dispose();
       slabMat.dispose();
     },
-    [slabGeo, slabMat],
+    [slabGeo, medallionGeo, slabMat],
   );
 
   useEffect(() => {
@@ -91,20 +94,22 @@ function WaystoneMarker({
         position={[0, 0.015, 0]}
         receiveShadow
       />
-      {/* Inner carved compass inlay */}
-      <mesh position={[0, 0.033, 0]} receiveShadow>
-        <cylinderGeometry args={[0.24, 0.25, 0.01, 12]} />
-        <PropMaterial surface="limestone" color="#b4ad9a" roughness={0.82} cylinderM={{ radius: 0.25, height: 0.03 }} weathering={0.4} />
+      {/* Carved Compass Medallion Inlay */}
+      <mesh geometry={medallionGeo} position={[0, 0.032, 0]} receiveShadow castShadow>
+        <PropMaterial surface="limestone" color="#b4ad9a" roughness={0.82} sizeM={[0.5, 0.5]} weathering={0.4} />
       </mesh>
-      {/* Gentle warm shimmer ring */}
-      <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.26, 0.31, 24]} />
+      {/* Gentle warm shimmer ring (polygonOffset avoids Z-fighting at grazing camera angles) */}
+      <mesh position={[0, 0.056, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[0.255, 0.305, 24]} />
         <meshBasicMaterial
           ref={ringMatRef}
           color="#d9f0c7"
           transparent
           opacity={0.22}
           depthWrite={false}
+          polygonOffset
+          polygonOffsetFactor={-2}
+          polygonOffsetUnits={-2}
         />
       </mesh>
     </group>

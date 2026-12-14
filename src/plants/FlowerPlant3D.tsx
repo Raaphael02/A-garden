@@ -14,6 +14,7 @@ import {
   refreshSharedFoliageUniforms,
   softenBrightColor,
 } from '../world/foliageMaterial';
+import { getSoftGlowHaloTexture } from '../world/organicGeometries';
 import {
   createLeafBladeMaterial,
   createPetalMaterial,
@@ -234,8 +235,8 @@ function BlossomHead({
       <group scale={bloomScale}>
         {FORGET_CLUSTER_OFFSETS.map(([ox, oy, oz, s], cIdx) => (
           <group key={cIdx} position={[ox, oy, oz]} scale={s} rotation={[0.12 * cIdx, cIdx * 0.9, 0]}>
-            <mesh material={sharedMats.simpleSecondaryMat}>
-              <sphereGeometry args={[0.012, 8, 6]} />
+            <mesh position={[0, 0.002, 0]} material={sharedMats.simpleSecondaryMat}>
+              <cylinderGeometry args={[0.011, 0.007, 0.009, 7]} />
             </mesh>
             {FORGET_PETALS.map((angle, pIdx) => (
               <mesh
@@ -272,8 +273,8 @@ function BlossomHead({
                 emissiveIntensity={glowIntensity}
               />
             </mesh>
-            <mesh position={[0, -0.036, 0]}>
-              <sphereGeometry args={[0.014, 8, 6]} />
+            <mesh position={[0, -0.034, 0]}>
+              <coneGeometry args={[0.012, 0.022, 6]} />
               <meshStandardMaterial
                 color={secondaryColor}
                 roughness={0.35}
@@ -292,8 +293,8 @@ function BlossomHead({
     const innerSpread = THREE.MathUtils.lerp(0.75, 0.24, openAmount);
     return (
       <group>
-        <mesh position={[0, 0.018, 0]}>
-          <sphereGeometry args={[0.022, 10, 8]} />
+        <mesh position={[0, 0.02, 0]}>
+          <cylinderGeometry args={[0.018, 0.01, 0.02, 7]} />
           <meshStandardMaterial
             color={secondaryColor}
             roughness={0.34}
@@ -924,15 +925,19 @@ export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
                   openAmount={bloomFactor}
                 />
                 {glowIntensity >= 0.1 && (
-                  <mesh position={[0, 0.03, 0]}>
-                    <sphereGeometry args={[0.135, 12, 10]} />
-                    <meshBasicMaterial
+                  <sprite
+                    position={[0, 0.03, 0]}
+                    scale={[0.34 * bloomFactor, 0.34 * bloomFactor, 1]}
+                  >
+                    <spriteMaterial
+                      map={getSoftGlowHaloTexture()}
                       color={petalColor}
                       transparent
-                      opacity={Math.min(0.22, glowIntensity * 0.65 * bloomFactor)}
+                      opacity={Math.min(0.28, glowIntensity * 0.72 * bloomFactor)}
+                      blending={THREE.AdditiveBlending}
                       depthWrite={false}
                     />
-                  </mesh>
+                  </sprite>
                 )}
                 {(species.isMagical || glowIntensity >= 0.22) && (
                   <group ref={magicHaloRef}>
@@ -959,8 +964,8 @@ export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
                 )}
               </group>
               <group ref={lodBloomRef} visible={false}>
-                <mesh scale={[1.15, 0.72, 1.15]}>
-                  <icosahedronGeometry args={[0.075, 0]} />
+                <mesh position={[0, 0.012, 0]} rotation={[0, 0.3, 0]}>
+                  <cylinderGeometry args={[0.082, 0.026, 0.038, 5]} />
                   <meshStandardMaterial
                     color={petalColor}
                     map={foliageTex.map}
@@ -969,14 +974,14 @@ export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
                     roughnessMap={foliageTex.roughnessMap}
                     aoMap={foliageTex.aoMap}
                     aoMapIntensity={0.45}
-                    roughness={0.7}
+                    roughness={0.62}
                     emissive={petalColor}
                     emissiveIntensity={glowIntensity * 0.85}
                   />
                 </mesh>
-                <mesh position={[0, 0.025, 0]}>
-                  <icosahedronGeometry args={[0.032, 0]} />
-                  <meshStandardMaterial color={secondaryColor} roughness={0.5} />
+                <mesh position={[0, 0.032, 0]}>
+                  <cylinderGeometry args={[0.028, 0.018, 0.018, 6]} />
+                  <meshStandardMaterial color={secondaryColor} roughness={0.48} />
                 </mesh>
               </group>
             </group>

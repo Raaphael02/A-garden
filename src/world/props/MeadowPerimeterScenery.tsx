@@ -15,6 +15,8 @@ import {
   createMushroomCapMaterial,
   createMushroomStemMaterial,
   createPetalMaterial,
+  sharedLeafSprayDepthMaterial,
+  sharedLeafSprayMaterial,
 } from '../vegetationMaterials';
 import {
   createAtmosphereFrameState,
@@ -42,6 +44,7 @@ import {
 } from './ObjectAuditModels';
 import { scaledLanternEmissive } from '../lightingCalibration';
 import {
+  createCrownLeafSprayShellGeometry,
   createFirewoodStackGeometry,
   createMeadowBirdNestGeometry,
   createMeadowEggGeometry,
@@ -55,6 +58,7 @@ import {
   createSculptedTreeTrunkGeometry,
   createShrubAccentClusterGeometry,
   createTerracottaPotGeometry,
+  resolveCrownLobeLayout,
   type TreeSpeciesKind,
 } from '../organicGeometries';
 import { getProceduralTextureSet } from '../proceduralTextures';
@@ -80,12 +84,12 @@ function getTreeColors(kind: MeadowTreeKind): { trunk: string; crown: string } {
   switch (kind) {
     case 'birch':
       // Warmes Off-White statt Reinweiß, sonst brennt die Rinde aus
-      return { trunk: '#e2d8c4', crown: '#84b95e' };
+      return { trunk: '#e2d8c4', crown: '#91c668' };
     case 'blossom':
-      return { trunk: '#63463c', crown: '#efaec2' };
+      return { trunk: '#6b4d42', crown: '#f4b9cd' };
     case 'oak':
     default:
-      return { trunk: '#6a4e3a', crown: '#5e914a' };
+      return { trunk: '#725640', crown: '#6da555' };
   }
 }
 
@@ -190,6 +194,7 @@ function createWatertightBirdhouseGeometries(): {
 export function MeadowPerimeterScenery() {
   const trunkRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const crownRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const sprayRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const bushRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const bushDotRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const mushroomStemRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
@@ -215,16 +220,23 @@ export function MeadowPerimeterScenery() {
     () =>
       treeBuckets.map((bucket, idx) => {
         const species: TreeSpeciesKind = bucket.kind;
+        const crownSeed = 2.3 + idx * 5.1;
         return {
           trunk: createSculptedTreeTrunkGeometry(1.7 + idx * 6.3, {
             species,
             detail: tier === 'low' ? 1 : 2,
           }),
-          crown: createSculptedTreeCrownGeometry(2.3 + idx * 5.1, 1.0, tier === 'low' ? 1 : 2, {
+          crown: createSculptedTreeCrownGeometry(crownSeed, 1.0, tier === 'low' ? 1 : 2, {
             species,
             leafCount: tier === 'high' ? 150 : tier === 'medium' ? 85 : 40,
             leafLength: bucket.kind === 'birch' ? 0.16 : 0.19,
           }),
+          spray: createCrownLeafSprayShellGeometry(
+            resolveCrownLobeLayout(crownSeed, species, 1.0),
+            crownSeed,
+            tier === 'high' ? 60 : tier === 'medium' ? 38 : 22,
+            species === 'birch' ? 0.56 : 0.64,
+          ),
         };
       }),
     [treeBuckets, tier],
@@ -541,7 +553,8 @@ export function MeadowPerimeterScenery() {
     treeBuckets.forEach((bucket, bucketIdx) => {
       const trunks = trunkRefs.current[bucketIdx];
       const crowns = crownRefs.current[bucketIdx];
-      if (!trunks || !crowns) return;
+      const sprays = sprayRefs.current[bucketIdx];
+      if (!trunks || !crowns || !sprays) return;
       const palette = getTreeColors(bucket.kind);
       bucket.trees.forEach((tree, idx) => {
         const variation = placementVariation(tree.id);
@@ -564,13 +577,20 @@ export function MeadowPerimeterScenery() {
         color.set(palette.crown);
         color.offsetHSL(variation.hueShift, 0.02, variation.lightShift);
         crowns.setColorAt(idx, color);
+
+        sprays.setMatrixAt(idx, dummy.matrix);
+        color.offsetHSL(0, 0.02, 0.04);
+        sprays.setColorAt(idx, color);
       });
       trunks.instanceMatrix.needsUpdate = true;
       crowns.instanceMatrix.needsUpdate = true;
+      sprays.instanceMatrix.needsUpdate = true;
       if (trunks.instanceColor) trunks.instanceColor.needsUpdate = true;
       if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
+      if (sprays.instanceColor) sprays.instanceColor.needsUpdate = true;
       trunks.computeBoundingSphere();
       crowns.computeBoundingSphere();
+      sprays.computeBoundingSphere();
     });
   }, [treeBuckets, treeGeos]);
 
@@ -684,6 +704,7 @@ export function MeadowPerimeterScenery() {
       treeGeos.forEach((geos) => {
         geos.trunk.dispose();
         geos.crown.dispose();
+        geos.spray.dispose();
       });
       bushGeos.forEach((geo) => geo.dispose());
     };
@@ -775,6 +796,19 @@ export function MeadowPerimeterScenery() {
               crownRefs.current[bucketIdx] = el;
             }}
             args={[treeGeos[bucketIdx].crown, crownMaterial, bucket.trees.length]}
+            castShadow
+            receiveShadow
+          />
+          <instancedMesh
+            ref={(el) => {
+              sprayRefs.current[bucketIdx] = el;
+            }}
+            args={[
+              treeGeos[bucketIdx].spray,
+              sharedLeafSprayMaterial('first-meadow', bucket.kind, '#ffffff'),
+              bucket.trees.length,
+            ]}
+            customDepthMaterial={sharedLeafSprayDepthMaterial(bucket.kind, 2.3, 4.6)}
             castShadow
             receiveShadow
           />

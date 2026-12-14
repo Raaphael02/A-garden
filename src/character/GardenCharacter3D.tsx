@@ -91,16 +91,24 @@ import {
   FOREARM_LENGTH,
   UPPER_ARM_LENGTH,
   createBlouseFrontGeometry,
+  createBootCuffGeometry,
   createBootSoleGeometry,
+  createBootUpperGeometry,
   createBrowGeometry,
+  createButtonGeometry,
   createCalfGeometry,
+  createCardiganPlacketGeometry,
+  createCheekBlushGeometry,
   createCollarGeometry,
+  createCookieGeometry,
+  createCorneaDomeGeometry,
   createEarGeometry,
   createEyeScleraGeometry,
   createEyelidGeometry,
   createFingerGeometry,
   createForearmSleeveGeometry,
   createFringeLockGeometry,
+  createHairBunBraidGeometry,
   createHairBunGeometry,
   createHairCapGeometry,
   createHairStrandGeometry,
@@ -110,11 +118,13 @@ import {
   createHeadGeometry,
   createIrisGeometry,
   createLipGeometry,
+  createLowerEyelashGeometry,
   createMouthLineGeometry,
   createNeckGeometry,
   createNoseGeometry,
   createPalmGeometry,
   createPetalGeometry,
+  createRibbonKnotGeometry,
   createRibbonLoopGeometry,
   createRibbonTailGeometry,
   createRoundedBoxGeometry,
@@ -123,6 +133,7 @@ import {
   createSkirtWaistbandGeometry,
   createSleeveCuffGeometry,
   createTaperedLimbGeometry,
+  createTempleCurlGeometry,
   createTorsoGeometry,
   createUpperArmSleeveGeometry,
   createWristGeometry,
@@ -307,6 +318,20 @@ export function GardenCharacter3D() {
       fingers: FINGER_SPECS.map((f) => createFingerGeometry(f.length, 0.0072)),
       thumb: createFingerGeometry(0.04, 0.0085),
       bootSole: createBootSoleGeometry(),
+      bootUpper: createBootUpperGeometry(),
+      bootCuff: createBootCuffGeometry(),
+      placketL: createCardiganPlacketGeometry(-1),
+      placketR: createCardiganPlacketGeometry(1),
+      button: createButtonGeometry(),
+      ribbonKnot: createRibbonKnotGeometry(),
+      bunBraid1: createHairBunBraidGeometry(0.05, 0.014),
+      bunBraid2: createHairBunBraidGeometry(0.046, 0.0125),
+      templeCurlL: createTempleCurlGeometry(-1),
+      templeCurlR: createTempleCurlGeometry(1),
+      cornea: createCorneaDomeGeometry(),
+      lowerLash: createLowerEyelashGeometry(),
+      cheekBlush: createCheekBlushGeometry(),
+      cookie: createCookieGeometry(),
       satchel: createRoundedBoxGeometry(0.075, 0.15, 0.16, 0.022),
       satchelFlap: createRoundedBoxGeometry(0.082, 0.072, 0.165, 0.02),
       buckle: createRoundedBoxGeometry(0.042, 0.036, 0.014, 0.006),
@@ -319,6 +344,104 @@ export function GardenCharacter3D() {
       browR: createBrowGeometry(1),
       ribbonTail: createRibbonTailGeometry(),
     };
+  }, []);
+
+  const faceTextures = useMemo(() => {
+    const irisCanvas = document.createElement('canvas');
+    irisCanvas.width = 128;
+    irisCanvas.height = 128;
+    const ictx = irisCanvas.getContext('2d');
+    if (ictx) {
+      const cx = 64;
+      const cy = 64;
+      const R = 60;
+      ictx.fillStyle = '#243621';
+      ictx.fillRect(0, 0, 128, 128);
+
+      const baseGrad = ictx.createRadialGradient(cx, cy, 12, cx, cy, R);
+      baseGrad.addColorStop(0, '#6a7f4a');
+      baseGrad.addColorStop(0.38, '#54784d');
+      baseGrad.addColorStop(0.76, '#395738');
+      baseGrad.addColorStop(0.92, '#223520');
+      baseGrad.addColorStop(1, '#1a2919');
+      ictx.fillStyle = baseGrad;
+      ictx.beginPath();
+      ictx.arc(cx, cy, R, 0, Math.PI * 2);
+      ictx.fill();
+
+      // Radiale Iris-Fasern und warmer Hasel-Kranz um die Pupille
+      for (let i = 0; i < 64; i++) {
+        const ang = (i / 64) * Math.PI * 2;
+        const innerR = 16 + (i % 3) * 2;
+        const outerR = 51 - ((i * 7) % 6);
+        ictx.strokeStyle =
+          i % 2 === 0
+            ? 'rgba(134, 169, 108, 0.34)'
+            : 'rgba(42, 68, 42, 0.38)';
+        ictx.lineWidth = i % 3 === 0 ? 2 : 1.2;
+        ictx.beginPath();
+        ictx.moveTo(cx + Math.cos(ang) * innerR, cy + Math.sin(ang) * innerR);
+        ictx.lineTo(cx + Math.cos(ang) * outerR, cy + Math.sin(ang) * outerR);
+        ictx.stroke();
+      }
+
+      const collarette = ictx.createRadialGradient(cx, cy, 14, cx, cy, 31);
+      collarette.addColorStop(0, 'rgba(181, 139, 73, 0.52)');
+      collarette.addColorStop(0.6, 'rgba(155, 118, 58, 0.25)');
+      collarette.addColorStop(1, 'rgba(155, 118, 58, 0)');
+      ictx.fillStyle = collarette;
+      ictx.beginPath();
+      ictx.arc(cx, cy, 31, 0, Math.PI * 2);
+      ictx.fill();
+
+      // Pupille
+      const pupilGrad = ictx.createRadialGradient(cx, cy, 4, cx, cy, 19);
+      pupilGrad.addColorStop(0, '#120e0c');
+      pupilGrad.addColorStop(0.84, '#1b1512');
+      pupilGrad.addColorStop(1, 'rgba(27, 21, 18, 0.05)');
+      ictx.fillStyle = pupilGrad;
+      ictx.beginPath();
+      ictx.arc(cx, cy, 19, 0, Math.PI * 2);
+      ictx.fill();
+
+      // Sanfter Lidschatten oben für natürliche Augentiefe
+      const lidShadow = ictx.createLinearGradient(0, 4, 0, 56);
+      lidShadow.addColorStop(0, 'rgba(18, 14, 12, 0.45)');
+      lidShadow.addColorStop(0.65, 'rgba(18, 14, 12, 0.14)');
+      lidShadow.addColorStop(1, 'rgba(18, 14, 12, 0)');
+      ictx.fillStyle = lidShadow;
+      ictx.fillRect(0, 0, 128, 60);
+
+      // Dezenter Lichtreflex in der Iris (ohne hervortretende Kugeln)
+      ictx.fillStyle = 'rgba(255, 248, 232, 0.72)';
+      ictx.beginPath();
+      ictx.ellipse(cx + 12, cy - 13, 5.2, 3.8, -0.45, 0, Math.PI * 2);
+      ictx.fill();
+      ictx.fillStyle = 'rgba(255, 240, 210, 0.38)';
+      ictx.beginPath();
+      ictx.arc(cx - 10, cy + 12, 2.5, 0, Math.PI * 2);
+      ictx.fill();
+    }
+    const eyeIrisTexture = new THREE.CanvasTexture(irisCanvas);
+    eyeIrisTexture.colorSpace = THREE.SRGBColorSpace;
+    eyeIrisTexture.anisotropy = 4;
+
+    const blushCanvas = document.createElement('canvas');
+    blushCanvas.width = 64;
+    blushCanvas.height = 64;
+    const bctx = blushCanvas.getContext('2d');
+    if (bctx) {
+      const grad = bctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+      grad.addColorStop(0, 'rgba(226, 128, 122, 0.48)');
+      grad.addColorStop(0.55, 'rgba(228, 140, 134, 0.22)');
+      grad.addColorStop(1, 'rgba(228, 140, 134, 0)');
+      bctx.fillStyle = grad;
+      bctx.fillRect(0, 0, 64, 64);
+    }
+    const cheekBlushTexture = new THREE.CanvasTexture(blushCanvas);
+    cheekBlushTexture.colorSpace = THREE.SRGBColorSpace;
+
+    return { eyeIrisTexture, cheekBlushTexture };
   }, []);
 
   const materials = useMemo(() => {
@@ -353,11 +476,13 @@ export function GardenCharacter3D() {
       clearcoatRoughness: 0.8,
     });
     const cheekBlush = new THREE.MeshStandardMaterial({
-      color: '#e8a09a',
-      roughness: 0.85,
+      map: faceTextures.cheekBlushTexture,
+      roughness: 0.9,
       transparent: true,
-      opacity: 0.3,
+      opacity: 0.85,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
     });
     // Strickjacke: echte V-Maschen (Normal/AO aus der Stricktextur),
     // Woll-Sheen statt glatter Fläche.
@@ -492,28 +617,24 @@ export function GardenCharacter3D() {
       clearcoatRoughness: 0.25,
     });
     const iris = new THREE.MeshPhysicalMaterial({
-      color: '#4f7350',
-      roughness: 0.15,
-      clearcoat: 0.9,
-      clearcoatRoughness: 0.12,
-      iridescence: 0.18,
-      iridescenceIOR: 1.3,
+      map: faceTextures.eyeIrisTexture,
+      color: '#ffffff',
+      roughness: 0.22,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.16,
+      iridescence: 0.14,
+      iridescenceIOR: 1.32,
     });
-    const irisRing = new THREE.MeshStandardMaterial({
-      color: '#2c422a',
-      roughness: 0.3,
-    });
-    const pupil = new THREE.MeshPhysicalMaterial({
-      color: '#1d1714',
-      roughness: 0.08,
+    const cornea = new THREE.MeshPhysicalMaterial({
+      color: '#ffffff',
+      roughness: 0.03,
+      metalness: 0,
       clearcoat: 1,
-      clearcoatRoughness: 0.05,
-    });
-    const catchlight = new THREE.MeshBasicMaterial({ color: '#fff6e2' });
-    const catchlightSoft = new THREE.MeshBasicMaterial({
-      color: '#ffe9c4',
+      clearcoatRoughness: 0.04,
       transparent: true,
-      opacity: 0.75,
+      opacity: 0.2,
+      depthWrite: false,
+      envMapIntensity: 1.45,
     });
     const lash = new THREE.MeshPhysicalMaterial({
       ...creatureSurfaceProps('hair', 2, 1),
@@ -651,10 +772,7 @@ export function GardenCharacter3D() {
       lipLine,
       sclera,
       iris,
-      irisRing,
-      pupil,
-      catchlight,
-      catchlightSoft,
+      cornea,
       lash,
       petal,
       petalCenter,
@@ -687,7 +805,7 @@ export function GardenCharacter3D() {
       herbAuraMote,
       heldPaperBoat,
     };
-  }, []);
+  }, [faceTextures]);
 
   useEffect(() => {
     const spec = heldPaperBoatId ? getPaperBoatSpec(heldPaperBoatId) : undefined;
@@ -705,8 +823,9 @@ export function GardenCharacter3D() {
         else g.dispose();
       });
       Object.values(materials).forEach((m) => m.dispose());
+      Object.values(faceTextures).forEach((tex) => tex.dispose());
     };
-  }, [geometries, materials]);
+  }, [faceTextures, geometries, materials]);
 
   useEffect(() => {
     if (characterMotionState.areaId !== currentArea) {
@@ -1820,25 +1939,9 @@ export function GardenCharacter3D() {
                 ref={side < 0 ? leftAnkleRef : rightAnkleRef}
                 position={[0, -SHIN_LEN, 0]}
               >
-                {/* Stiefelschaft mit oberem Abschlussring */}
-                <mesh position={[0, 0.045, -0.004]} material={materials.leather} castShadow receiveShadow>
-                  <cylinderGeometry args={[0.047, 0.041, 0.105, 22]} />
-                </mesh>
-                <mesh position={[0, 0.096, -0.004]} rotation={[Math.PI / 2, 0, 0]} material={materials.leatherDark} castShadow>
-                  <torusGeometry args={[0.046, 0.006, 8, 24]} />
-                </mesh>
-                {/* Fußrücken/Zehenbox: geformt, vorn verjüngt */}
-                <mesh position={[0, -0.008, 0.032]} scale={[0.88, 0.62, 1.55]} material={materials.leather} castShadow receiveShadow>
-                  <sphereGeometry args={[0.042, 22, 16]} />
-                </mesh>
-                {/* Fersenkappe */}
-                <mesh position={[0, -0.006, -0.026]} scale={[0.9, 0.7, 0.9]} material={materials.leather} castShadow>
-                  <sphereGeometry args={[0.04, 18, 14]} />
-                </mesh>
-                {/* Zehennaht */}
-                <mesh position={[0, -0.004, 0.068]} rotation={[0.5, 0, 0]} material={materials.leatherDark}>
-                  <torusGeometry args={[0.033, 0.0026, 6, 22, Math.PI]} />
-                </mesh>
+                {/* Durchgehender Lederstiefel-Oberschuh (Schaft + Spann + Zehen-/Fersenkappe) */}
+                <mesh geometry={geometries.bootUpper} material={materials.leather} castShadow receiveShadow />
+                <mesh position={[0, 0.094, -0.004]} geometry={geometries.bootCuff} material={materials.leatherDark} castShadow />
                 {/* Sohle mit Zehenfeder; Unterkante exakt bei -ANKLE_Y */}
                 <mesh position={[0, -0.0265, 0.026]} geometry={geometries.bootSole} material={materials.bootSole} castShadow receiveShadow />
                 {/* Schnürsenkel-Kreuzung am Schaft */}
@@ -1891,17 +1994,8 @@ export function GardenCharacter3D() {
               Bluseneinsatz, Schalkragen, Saumbündchen, Knöpfe */}
           <mesh position={[0, 0.15, 0]} geometry={geometries.torso} material={materials.knit} castShadow receiveShadow />
           <mesh position={[0, 0.148, 0.094]} geometry={geometries.blouseFront} material={materials.blouse} castShadow />
-          {([-1, 1] as const).map((side) => (
-            <mesh
-              key={`cardigan-edge-${side}`}
-              position={[side * 0.052, 0.15, 0.112]}
-              rotation={[0.06, side * -0.18, side * 0.05]}
-              material={materials.knitDark}
-              castShadow
-            >
-              <capsuleGeometry args={[0.013, 0.19, 6, 12]} />
-            </mesh>
-          ))}
+          <mesh geometry={geometries.placketL} material={materials.knitDark} castShadow />
+          <mesh geometry={geometries.placketR} material={materials.knitDark} castShadow />
           <mesh position={[0, 0.045, 0]} scale={[1.05, 1, 0.87]} material={materials.knitDark} castShadow>
             <cylinderGeometry args={[0.128, 0.134, 0.045, 28]} />
           </mesh>
@@ -1917,13 +2011,14 @@ export function GardenCharacter3D() {
             </mesh>
           ))}
           <mesh position={[0, 0.312, 0.006]} rotation={[0.14, 0, 0]} geometry={geometries.collar} material={materials.blouse} castShadow />
-          {[0.09, 0.155, 0.22].map((by, idx) => (
-            <group key={`button-${idx}`} position={[0.052, by, 0.124]}>
-              <mesh rotation={[Math.PI / 2, 0, 0]} material={materials.leatherDark} castShadow>
-                <cylinderGeometry args={[0.011, 0.011, 0.006, 14]} />
+          {[0.092, 0.158, 0.222].map((by, idx) => (
+            <group key={`button-${idx}`} position={[0.052, by, 0.121]} rotation={[-0.08, 0.22, 0]}>
+              <mesh geometry={geometries.button} material={materials.leatherDark} castShadow />
+              <mesh position={[0, 0, 0.003]} rotation={[0, 0, 0.78]} material={materials.blouse}>
+                <boxGeometry args={[0.0046, 0.0014, 0.0012]} />
               </mesh>
-              <mesh position={[0, 0, 0.004]} material={materials.brass}>
-                <sphereGeometry args={[0.0035, 8, 8]} />
+              <mesh position={[0, 0, 0.003]} rotation={[0, 0, -0.78]} material={materials.blouse}>
+                <boxGeometry args={[0.0046, 0.0014, 0.0012]} />
               </mesh>
             </group>
           ))}
@@ -2063,14 +2158,12 @@ export function GardenCharacter3D() {
                         rotation={[0.35, 0.2, 0]}
                         visible={false}
                       >
-                        <mesh material={materials.herbCookie}>
-                          <cylinderGeometry args={[0.026, 0.026, 0.012, 18]} />
+                        <mesh geometry={geometries.cookie} material={materials.herbCookie} />
+                        <mesh position={[0.008, 0.0065, 0.006]} rotation={[0.4, 0.6, 0.2]} material={materials.hairDark}>
+                          <dodecahedronGeometry args={[0.0042, 0]} />
                         </mesh>
-                        <mesh position={[0.008, 0.006, 0.006]} material={materials.hairDark}>
-                          <sphereGeometry args={[0.005, 8, 8]} />
-                        </mesh>
-                        <mesh position={[-0.009, 0.006, -0.005]} material={materials.hairDark}>
-                          <sphereGeometry args={[0.0045, 8, 8]} />
+                        <mesh position={[-0.009, 0.0065, -0.005]} rotation={[0.2, 1.1, 0.5]} material={materials.hairDark}>
+                          <dodecahedronGeometry args={[0.0038, 0]} />
                         </mesh>
                       </group>
                     </>
@@ -2099,31 +2192,19 @@ export function GardenCharacter3D() {
               </group>
             ))}
 
-            {/* Nase als ein Loft (Rücken/Spitze/Flügel), dazu nur
-                noch flache Nasenloch-Schatten an der Basis */}
+            {/* Nase als ein Loft (Rücken/Spitze/Flügel) */}
             <mesh geometry={geometries.nose} material={materials.skin} castShadow />
-            {([-1, 1] as const).map((side) => (
-              <mesh
-                key={`nostril-${side}`}
-                position={[side * 0.0085, 0.0955, 0.133]}
-                scale={[1, 0.5, 0.6]}
-                material={materials.skinShadow}
-              >
-                <sphereGeometry args={[0.0042, 10, 8]} />
-              </mesh>
-            ))}
 
-            {/* Wangenröte, flach auf der Haut */}
+            {/* Wangenröte, flach und weich verblendet auf dem Wangenknochen */}
             {([-1, 1] as const).map((side) => (
               <mesh
                 key={`cheek-${side}`}
-                position={[side * 0.066, 0.09, 0.106]}
-                rotation={[0, side * 0.45, 0]}
-                scale={[1.25, 0.65, 0.25]}
+                position={[side * 0.068, 0.092, 0.111]}
+                rotation={[0.06, side * 0.48, 0]}
+                geometry={geometries.cheekBlush}
                 material={materials.cheekBlush}
-              >
-                <sphereGeometry args={[0.019, 16, 12]} />
-              </mesh>
+                renderOrder={2}
+              />
             ))}
 
             {/* Lippen als verjüngte Bögen entlang der Mundlinie,
@@ -2134,8 +2215,8 @@ export function GardenCharacter3D() {
               <mesh geometry={geometries.mouthLine} material={materials.lipLine} />
             </group>
 
-            {/* Augen: mandelförmig in flachen Höhlen, natürliche
-                Irisgröße; Lider senken sich beim Blinzeln */}
+            {/* Augen: mandelförmig in flachen Höhlen, texturierte Iris
+                mit glänzender Hornhaut-Linse; Lider senken sich beim Blinzeln */}
             {([-1, 1] as const).map((side) => (
               <group key={`eye-${side}`}>
                 <group
@@ -2144,23 +2225,13 @@ export function GardenCharacter3D() {
                   rotation={[0, side * 0.13, side * 0.05]}
                 >
                   <mesh geometry={geometries.eyeSclera} material={materials.sclera} />
-                  <mesh position={[0, 0, 0.0042]} geometry={geometries.iris} material={materials.iris} />
-                  <mesh position={[0, 0, 0.0072]} material={materials.irisRing}>
-                    <torusGeometry args={[FACE.irisRadius - 0.0004, 0.0011, 6, 28]} />
-                  </mesh>
-                  <mesh position={[0, 0, 0.0068]} scale={[1, 1, 0.45]} material={materials.pupil}>
-                    <sphereGeometry args={[FACE.pupilRadius, 18, 14]} />
-                  </mesh>
-                  <mesh position={[0.0032, 0.0038, 0.0095]} material={materials.catchlight}>
-                    <sphereGeometry args={[0.0022, 10, 8]} />
-                  </mesh>
-                  <mesh position={[-0.0026, -0.003, 0.009]} material={materials.catchlightSoft}>
-                    <sphereGeometry args={[0.0013, 8, 6]} />
-                  </mesh>
-                  {/* Oberer Wimpernkranz folgt der Mandelform */}
+                  <mesh position={[0, 0, 0.0044]} geometry={geometries.iris} material={materials.iris} />
+                  <mesh position={[0, 0, 0.0048]} geometry={geometries.cornea} material={materials.cornea} renderOrder={2} />
+                  {/* Oberer und zarter unterer Wimpernkranz */}
                   <mesh position={[0, 0.0022, 0.0055]} rotation={[0.25, 0, Math.PI * 0.06]} scale={[1.08, 0.62, 0.6]} material={materials.lash}>
-                    <torusGeometry args={[0.0175, 0.0021, 6, 26, Math.PI * 0.88]} />
+                    <torusGeometry args={[0.0175, 0.002, 6, 26, Math.PI * 0.88]} />
                   </mesh>
+                  <mesh position={[0, 0, 0.0055]} geometry={geometries.lowerLash} material={materials.lash} />
                 </group>
                 <mesh
                   ref={side < 0 ? leftEyelidRef : rightEyelidRef}
@@ -2192,18 +2263,14 @@ export function GardenCharacter3D() {
             <mesh geometry={geometries.hairStrandR} material={materials.hair} castShadow />
             <mesh geometry={geometries.hairStrand2L} material={materials.hairDark} castShadow />
             <mesh geometry={geometries.hairStrand2R} material={materials.hairDark} castShadow />
+            <mesh geometry={geometries.templeCurlL} material={materials.hairDark} castShadow />
+            <mesh geometry={geometries.templeCurlR} material={materials.hairDark} castShadow />
             <group ref={hairBunRef} position={[0, 0.1, -0.148]}>
               <mesh geometry={geometries.hairBun} material={materials.hairDark} castShadow />
-              <mesh position={[0, 0.012, -0.018]} rotation={[0.35, 0.4, 0]} material={materials.hair} castShadow>
-                <torusGeometry args={[0.05, 0.015, 10, 24]} />
-              </mesh>
-              <mesh position={[0, -0.014, -0.026]} rotation={[-0.3, -0.5, 0.3]} material={materials.hair} castShadow>
-                <torusGeometry args={[0.046, 0.013, 10, 24]} />
-              </mesh>
+              <mesh position={[0, 0.012, -0.018]} rotation={[0.35, 0.4, 0]} geometry={geometries.bunBraid1} material={materials.hair} castShadow />
+              <mesh position={[0, -0.014, -0.026]} rotation={[-0.3, -0.5, 0.3]} geometry={geometries.bunBraid2} material={materials.hair} castShadow />
               <group ref={ribbonRef} position={[0, 0.045, 0.012]}>
-                <mesh scale={[1, 0.85, 0.8]} material={materials.sageRibbon} castShadow>
-                  <sphereGeometry args={[0.014, 14, 10]} />
-                </mesh>
+                <mesh geometry={geometries.ribbonKnot} material={materials.sageRibbon} castShadow />
                 {([-1, 1] as const).map((side) => (
                   <mesh
                     key={`ribbon-loop-${side}`}

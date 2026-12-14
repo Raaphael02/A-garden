@@ -9,8 +9,18 @@ import {
 } from './areaConnections';
 import { evaluateAreaUnlock, getGardenArea } from './areasCatalog';
 import { getAreaHeight } from './terrainMath';
-import { createOrganicShrubGeometry } from './organicGeometries';
+import {
+  createSculptedIvySprigGeometry,
+  getSoftGlowHaloTexture,
+} from './organicGeometries';
 import { createFlatSlabGeometry, rockKindForArea } from './rockGeometries';
+import { sharedCanopyMaterial } from './vegetationMaterials';
+import {
+  createChamferedFencePostGeometry,
+  createDirectionalSignGeometry,
+  createLanternCageAssemblyGeometry,
+  createPortalCorbelGeometry,
+} from './props/detailGeometries';
 
 
 function PortalArchMesh({
@@ -26,7 +36,16 @@ function PortalArchMesh({
   const veilMatRef = useRef<THREE.MeshBasicMaterial>(null);
 
   const y = getAreaHeight(portal.fromArea, portal.position[0], portal.position[1]);
-  const vineGeo = useMemo(() => createOrganicShrubGeometry(5), []);
+  const vineGeo = useMemo(() => createSculptedIvySprigGeometry(5, 0.22), []);
+  const vineBlossomGeo = useMemo(
+    () =>
+      createSculptedIvySprigGeometry(
+        13,
+        0.21,
+        portal.style === 'moss-secret' ? '#f0b6c9' : undefined,
+      ),
+    [portal.style],
+  );
   const thresholdGeos = useMemo(
     () =>
       [3.4, 9.1].map((seed) =>
@@ -36,14 +55,24 @@ function PortalArchMesh({
       ),
     [portal.fromArea],
   );
+  const corbelGeo = useMemo(() => createPortalCorbelGeometry(), []);
+  const signBoardGeo = useMemo(() => createDirectionalSignGeometry(0.46, 0.16), []);
+  const lanternCageGeo = useMemo(() => createLanternCageAssemblyGeometry(0.075, 0.15), []);
+  const signPostGeo = useMemo(() => createChamferedFencePostGeometry(0.044, 0.84), []);
+  const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
 
   useEffect(() => {
     return () => {
       vineGeo.dispose();
+      vineBlossomGeo.dispose();
       thresholdGeos.forEach((geo) => geo.dispose());
+      corbelGeo.dispose();
+      signBoardGeo.dispose();
+      lanternCageGeo.dispose();
+      signPostGeo.dispose();
       document.body.style.cursor = 'auto';
     };
-  }, [vineGeo, thresholdGeos]);
+  }, [vineGeo, vineBlossomGeo, thresholdGeos, corbelGeo, signBoardGeo, lanternCageGeo, signPostGeo]);
 
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
@@ -132,45 +161,70 @@ function PortalArchMesh({
         <PropMaterial surface="limestone" color="#aca48e" roughness={0.9} vertexColors sizeM={[0.7, 0.7]} weathering={0.5} />
       </mesh>
 
-      {/* Left & Right Arch Posts */}
-      <mesh position={[-0.78, 0.95, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.16, 1.9, 0.16]} />
+      {/* Carved Plinth Footings & Left/Right Arch Posts */}
+      {[-0.78, 0.78].map((px) => (
+        <group key={`portal-post-${px}`} position={[px, 0, 0]}>
+          <mesh position={[0, 0.06, 0]} castShadow receiveShadow>
+            <boxGeometry args={[0.24, 0.12, 0.24]} />
+            <PropMaterial
+              surface="limestone"
+              color={pillarColor}
+              roughness={0.88}
+              weathering={0.5}
+              sizeM={[0.35, 0.24]}
+            />
+          </mesh>
+          <mesh position={[0, 0.96, 0]} castShadow receiveShadow>
+            <boxGeometry args={[0.16, 1.84, 0.16]} />
+            <PropMaterial
+              surface={
+                portal.style === 'star-arch'
+                  ? 'granite'
+                  : portal.style === 'glass-arch'
+                    ? 'steel'
+                    : portal.style === 'moss-secret'
+                      ? 'limestone'
+                      : 'wood-weathered'
+              }
+              color={pillarColor}
+              roughness={0.85}
+              weathering={portal.style === 'moss-secret' ? 0.8 : 0.4}
+              sizeM={[0.35, 1.9]}
+            />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Carved Knee-Brace Corbels connecting Posts to Lintel */}
+      <mesh
+        geometry={corbelGeo}
+        position={[-0.7, 1.85, 0]}
+        castShadow
+        receiveShadow
+      >
         <PropMaterial
-          surface={
-            portal.style === 'star-arch'
-              ? 'granite'
-              : portal.style === 'glass-arch'
-                ? 'steel'
-                : portal.style === 'moss-secret'
-                  ? 'limestone'
-                  : 'wood-weathered'
-          }
+          surface={portal.style === 'star-arch' ? 'granite' : portal.style === 'glass-arch' ? 'steel' : portal.style === 'moss-secret' ? 'limestone' : 'wood-weathered'}
           color={pillarColor}
           roughness={0.85}
-          weathering={portal.style === 'moss-secret' ? 0.8 : 0.4}
-          sizeM={[0.35, 1.9]}
+          sizeM={[0.35, 0.35]}
         />
       </mesh>
-      <mesh position={[0.78, 0.95, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.16, 1.9, 0.16]} />
+      <mesh
+        geometry={corbelGeo}
+        position={[0.7, 1.85, 0]}
+        scale={[-1, 1, 1]}
+        castShadow
+        receiveShadow
+      >
         <PropMaterial
-          surface={
-            portal.style === 'star-arch'
-              ? 'granite'
-              : portal.style === 'glass-arch'
-                ? 'steel'
-                : portal.style === 'moss-secret'
-                  ? 'limestone'
-                  : 'wood-weathered'
-          }
+          surface={portal.style === 'star-arch' ? 'granite' : portal.style === 'glass-arch' ? 'steel' : portal.style === 'moss-secret' ? 'limestone' : 'wood-weathered'}
           color={pillarColor}
           roughness={0.85}
-          weathering={portal.style === 'moss-secret' ? 0.8 : 0.4}
-          sizeM={[0.35, 1.9]}
+          sizeM={[0.35, 0.35]}
         />
       </mesh>
 
-      {/* Top Crossbeam / Archway */}
+      {/* Top Crossbeam / Stepped Lintel Cap */}
       <mesh position={[0, 1.92, 0]} castShadow receiveShadow>
         <boxGeometry args={[1.92, 0.14, 0.22]} />
         <PropMaterial
@@ -189,25 +243,49 @@ function PortalArchMesh({
           sizeM={[0.35, 1.9]}
         />
       </mesh>
+      <mesh position={[0, 2.01, 0]} castShadow receiveShadow>
+        <boxGeometry args={[2.04, 0.048, 0.27]} />
+        <PropMaterial
+          surface={
+            portal.style === 'star-arch'
+              ? 'granite'
+              : portal.style === 'glass-arch'
+                ? 'steel'
+                : portal.style === 'moss-secret'
+                  ? 'limestone'
+                  : 'wood-weathered'
+          }
+          color={pillarColor}
+          roughness={0.85}
+          weathering={0.45}
+          sizeM={[0.35, 1.9]}
+        />
+      </mesh>
 
       {/* Organic Decorative Vine & Blossom Crests */}
       <mesh
         geometry={vineGeo}
+        material={sharedCanopyMaterial(portal.fromArea, '#ffffff', {
+          windAmplitude: 0.012,
+          windHeightMin: 1.4,
+          windHeightMax: 2.1,
+        })}
         position={[-0.64, 1.78, 0.08]}
-        scale={0.32}
-      >
-        <PropMaterial surface="foliage" color="#5e8d52" roughness={0.82} vertexColors sizeM={[0.3, 0.3]} />
-      </mesh>
+        scale={1.05}
+      />
       <mesh
-        geometry={vineGeo}
+        geometry={vineBlossomGeo}
+        material={sharedCanopyMaterial(portal.fromArea, '#ffffff', {
+          windAmplitude: 0.012,
+          windHeightMin: 1.4,
+          windHeightMax: 2.1,
+        })}
         position={[0.64, 1.78, -0.06]}
         rotation={[0, 1.2, 0]}
-        scale={0.3}
-      >
-        <PropMaterial surface="foliage" color={portal.style === 'moss-secret' ? '#f0b6c9' : '#659457'} roughness={0.82} vertexColors sizeM={[0.3, 0.3]} />
-      </mesh>
+        scale={1.0}
+      />
 
-      {/* Hanging Guide Lantern */}
+      {/* Hanging Guide Lantern with Wrought-Iron Cage & Cap */}
       <group position={[0.56, 1.62, 0.14]}>
         <mesh position={[0, 0.14, 0]}>
           <cylinderGeometry args={[0.014, 0.014, 0.26, 6]} />
@@ -224,29 +302,31 @@ function PortalArchMesh({
             envMapIntensity={0.9}
           />
         </mesh>
+        <mesh position={[0, -0.095, 0]} geometry={lanternCageGeo} castShadow>
+          <PropMaterial surface="iron" color="#3c3732" roughness={0.45} sizeM={[0.3, 0.3]} />
+        </mesh>
       </group>
 
-      {/* Soft Translucent Path Veil */}
-      <mesh position={[0, 0.95, 0]}>
-        <planeGeometry args={[1.38, 1.78]} />
+      {/* Soft Feathered Path Veil (halo alpha map avoids hard rectangle seams) */}
+      <mesh position={[0, 0.96, 0]}>
+        <planeGeometry args={[1.4, 1.76]} />
         <meshBasicMaterial
           ref={veilMatRef}
+          map={haloTex}
           color={isUnlocked ? '#d9f0df' : canUnlockNow ? '#b5ecd0' : '#d5c1a3'}
           transparent
-          opacity={0.14}
+          opacity={0.18}
           side={THREE.DoubleSide}
           depthWrite={false}
         />
       </mesh>
 
-      {/* Wooden Signpost Marker */}
+      {/* Carved Wooden Directional Signpost Marker */}
       <group position={[-1.08, 0, 0.28]} rotation={[0, 0.24, 0]}>
-        <mesh position={[0, 0.42, 0]} castShadow>
-          <cylinderGeometry args={[0.04, 0.045, 0.84, 8]} />
+        <mesh geometry={signPostGeo} position={[0, 0.42, 0]} castShadow receiveShadow>
           <PropMaterial surface="wood-weathered" color="#6e4f36" roughness={0.88} cylinderM={{ radius: 0.045, height: 0.84 }} />
         </mesh>
-        <mesh position={[0.06, 0.72, 0]} castShadow>
-          <boxGeometry args={[0.42, 0.16, 0.05]} />
+        <mesh geometry={signBoardGeo} position={[0.06, 0.72, 0]} castShadow receiveShadow>
           <PropMaterial surface="wood-oak" color="#a67c52" roughness={0.82} sizeM={[0.45, 0.2]} />
         </mesh>
       </group>

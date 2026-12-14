@@ -292,10 +292,58 @@ export function GardenPetsLayer() {
 }
 
 
+function createOvoidEggGeometry(seed: number): THREE.BufferGeometry {
+  const pts = [
+    new THREE.Vector2(0.0, -0.105),
+    new THREE.Vector2(0.056, -0.095),
+    new THREE.Vector2(0.088, -0.052),
+    new THREE.Vector2(0.092, -0.005),
+    new THREE.Vector2(0.078, 0.048),
+    new THREE.Vector2(0.052, 0.092),
+    new THREE.Vector2(0.022, 0.118),
+    new THREE.Vector2(0.0, 0.126),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 20);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  const base = new THREE.Color('#f6efdc');
+  const speckle = new THREE.Color('#c9b084');
+  const shadow = new THREE.Color('#e2d5b7');
+  const tmp = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const n1 = Math.sin(x * 46 + y * 31 + seed * 1.7) * Math.cos(z * 52 - y * 27);
+    const n2 = Math.sin(x * 88 - z * 74 + seed * 3.1);
+    const tY = THREE.MathUtils.clamp((y + 0.105) / 0.231, 0, 1);
+    tmp.copy(base).lerp(shadow, (1 - tY) * 0.25);
+    if (n1 > 0.42 || n2 > 0.72) {
+      tmp.lerp(speckle, 0.65);
+    }
+    colors[i * 3] = tmp.r;
+    colors[i * 3 + 1] = tmp.g;
+    colors[i * 3 + 2] = tmp.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
 /** Entenei im Nest; wackelt kurz vor dem Schlüpfen. */
 function PetEgg3D({ egg }: { egg: PetEggRecord }) {
   const groupRef = useRef<THREE.Group>(null);
   const y = getAreaHeight(egg.areaId, egg.x, egg.z);
+  const eggSeed = useMemo(() => {
+    let h = 1;
+    for (let i = 0; i < egg.id.length; i++) {
+      h = (h * 31 + egg.id.charCodeAt(i)) % 997;
+    }
+    return h;
+  }, [egg.id]);
+  const eggGeo = useMemo(() => createOvoidEggGeometry(eggSeed), [eggSeed]);
+  useEffect(() => () => eggGeo.dispose(), [eggGeo]);
+
   useFrame((state) => {
     const group = groupRef.current;
     if (!group) return;
@@ -304,21 +352,16 @@ function PetEgg3D({ egg }: { egg: PetEggRecord }) {
     group.rotation.z = wobble;
   });
   return (
-    <group ref={groupRef} position={[egg.x, y + 0.09, egg.z]}>
-      <mesh scale={[0.82, 1.08, 0.82]} castShadow>
-        <sphereGeometry args={[0.11, 16, 14]} />
-        <meshPhysicalMaterial {...creatureSurfaceProps('egg', 3, 3)} color="#f6efdc" roughness={0.9} clearcoat={0.25} />
+    <group ref={groupRef} position={[egg.x, y + 0.095, egg.z]}>
+      <mesh geometry={eggGeo} castShadow receiveShadow>
+        <meshPhysicalMaterial
+          {...creatureSurfaceProps('egg', 3, 3)}
+          vertexColors
+          roughness={0.85}
+          clearcoat={0.28}
+          clearcoatRoughness={0.35}
+        />
       </mesh>
-      {[
-        [0.05, 0.05, 0.07],
-        [-0.06, 0.02, 0.06],
-        [0.01, 0.09, -0.06],
-      ].map(([x, yy, z], i) => (
-        <mesh key={i} position={[x, yy, z]} scale={[1, 0.6, 1]}>
-          <sphereGeometry args={[0.022, 8, 8]} />
-          <meshPhysicalMaterial {...creatureSurfaceProps('egg', 2, 2)} color="#cbb489" roughness={1.1} />
-        </mesh>
-      ))}
     </group>
   );
 }

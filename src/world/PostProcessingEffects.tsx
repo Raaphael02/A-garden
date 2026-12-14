@@ -271,8 +271,8 @@ export function PostProcessingEffects({
 
     composer.addPass(renderPass);
     if (bloom) composer.addPass(bloomPass);
-    if (smaaPass) composer.addPass(smaaPass);
     composer.addPass(outputPass);
+    if (smaaPass) composer.addPass(smaaPass);
     if (gradePass) composer.addPass(gradePass);
 
     return {

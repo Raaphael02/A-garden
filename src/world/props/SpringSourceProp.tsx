@@ -19,6 +19,8 @@ import {
   createPebbleGeometry,
   createRockGeometry,
 } from '../rockGeometries';
+import { createBotanicalLotusFlowerGeometry } from '../organicGeometries';
+import { createTeardropGeometry } from './detailGeometries';
 
 
 /**
@@ -113,14 +115,22 @@ export function SpringSourceProp({
     [jetCurve],
   );
 
+  const dropGeo = useMemo(() => createTeardropGeometry(0.022, 0.068, 12), []);
+  const lotusGeo = useMemo(
+    () => createBotanicalLotusFlowerGeometry('#f2c4d8', '#f7d774', 0.095),
+    [],
+  );
+
   useEffect(
     () => () => {
       jetGeo.dispose();
       jetCoreGeo.dispose();
+      dropGeo.dispose();
+      lotusGeo.dispose();
       springRockGeos.forEach((geo) => geo.dispose());
       disposeProceduralTextureSet(waterTex);
     },
-    [jetGeo, jetCoreGeo, springRockGeos, waterTex],
+    [jetGeo, jetCoreGeo, dropGeo, lotusGeo, springRockGeos, waterTex],
   );
 
   useFrame(({ clock }, rawDelta) => {
@@ -267,9 +277,8 @@ export function SpringSourceProp({
       {/* Tropfen entlang des Bogens */}
       <group ref={dropsRef}>
         {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
-          <mesh key={`spring-drop-${i}`}>
-            <sphereGeometry args={[0.028, 7, 6]} />
-            <meshBasicMaterial color="#dcf7ff" transparent opacity={0.8} depthWrite={false} />
+          <mesh key={`spring-drop-${i}`} geometry={dropGeo}>
+            <meshBasicMaterial color="#dcf7ff" transparent opacity={0.82} depthWrite={false} />
           </mesh>
         ))}
       </group>
@@ -306,27 +315,14 @@ export function SpringSourceProp({
               <circleGeometry args={[lr, 14, 0.35, Math.PI * 1.82]} />
               <PropMaterial surface="foliage" color="#4d7d4a" roughness={0.75} side={THREE.DoubleSide} sizeM={[0.9, 0.9]} />
             </mesh>
-            <group position={[0.04, 0.02, 0.03]}>
-              {[0, 1, 2, 3, 4].map((p) => (
-                <mesh
-                  key={p}
-                  position={[
-                    Math.cos((p / 5) * Math.PI * 2) * 0.035,
-                    0.015,
-                    Math.sin((p / 5) * Math.PI * 2) * 0.035,
-                  ]}
-                  rotation={[Math.sin((p / 5) * Math.PI * 2) * 0.55, 0, -Math.cos((p / 5) * Math.PI * 2) * 0.55]}
-                  scale={[0.7, 1, 0.45]}
-                >
-                  <sphereGeometry args={[0.032, 8, 6]} />
-                  <PropMaterial surface="ceramic" color="#f2c4d8" roughness={0.6} sizeM={[0.9, 0.9]} />
-                </mesh>
-              ))}
-              <mesh position={[0, 0.025, 0]}>
-                <sphereGeometry args={[0.02, 8, 6]} />
-                <PropMaterial surface="ceramic" color="#f7d774" roughness={0.55} sizeM={[0.9, 0.9]} />
-              </mesh>
-            </group>
+            <mesh
+              position={[0.04, 0.015, 0.03]}
+              rotation={[0, i * 1.1, 0]}
+              geometry={lotusGeo}
+              castShadow
+            >
+              <meshStandardMaterial vertexColors roughness={0.55} side={THREE.DoubleSide} />
+            </mesh>
           </group>
         ))}
       </group>

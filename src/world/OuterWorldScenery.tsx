@@ -13,16 +13,27 @@ import {
   sharedBarkMaterial,
   sharedCanopyMaterial,
   sharedLeafBladeMaterial,
+  sharedLeafSprayDepthMaterial,
+  sharedLeafSprayMaterial,
   sharedPetalMaterial,
 } from './vegetationMaterials';
 import {
   createBrilliantCrystalGeometry,
+  createCrownLeafSprayShellGeometry,
+  createMossCushionGeometry,
   createOrganicFernGeometry,
   createOrganicShrubGeometry,
   createSculptedTreeCrownGeometry,
   createSculptedTreeTrunkGeometry,
   createWildflowerSprayGeometry,
+  resolveCrownLobeLayout,
+  type TreeSpeciesKind,
 } from './organicGeometries';
+import {
+  createCarvedGuardianOwlGeometry,
+  createCarvedUrnGeometry,
+  createTurnedFinialGeometry,
+} from './props/detailGeometries';
 import {
   ColumnFluting,
   InstancedBoxes,
@@ -66,8 +77,8 @@ const BIOME_PALETTES: Record<AreaId, BiomePalette> = {
     seed: 1109,
     trunkA: '#6b4e38',
     trunkB: '#dcd4c2',
-    canopyColors: ['#5c8f49', '#6e9e54', '#7db05d', '#f0c4d0'],
-    shrubColors: ['#57874b', '#679855', '#76a45e'],
+    canopyColors: ['#6ba255', '#7cb35f', '#89be68', '#f3c7d4'],
+    shrubColors: ['#639753', '#73a65f', '#82b368'],
     flowerColors: ['#f8e08d', '#f5bfd0', '#f2efe8', '#bfd8f8'],
     stoneColors: ['#868c82', '#708469', '#94988d'],
     treeCount: 84,
@@ -78,10 +89,10 @@ const BIOME_PALETTES: Record<AreaId, BiomePalette> = {
   },
   'memory-forest': {
     seed: 2213,
-    trunkA: '#5f4938',
-    trunkB: '#735844',
-    canopyColors: ['#4a7845', '#5a8a4f', '#679759', '#77a461'],
-    shrubColors: ['#487243', '#56854d', '#638f58'],
+    trunkA: '#6b5340',
+    trunkB: '#7d624d',
+    canopyColors: ['#5b8e52', '#6a9d5c', '#77aa66', '#86b56f'],
+    shrubColors: ['#57874f', '#66985a', '#73a265'],
     flowerColors: ['#dce8cf', '#b7d4e6', '#ebd8a4'],
     stoneColors: ['#7f897d', '#647d5e', '#8e9489'],
     treeCount: 96,
@@ -94,8 +105,8 @@ const BIOME_PALETTES: Record<AreaId, BiomePalette> = {
     seed: 3329,
     trunkA: '#705540',
     trunkB: '#c5b8a4',
-    canopyColors: ['#6e8e4f', '#899f57', '#9aa65e', '#937bb8'],
-    shrubColors: ['#688855', '#7a945e', '#85789b'],
+    canopyColors: ['#7aa058', '#95ae60', '#a6b567', '#9f87c4'],
+    shrubColors: ['#74975d', '#86a267', '#9184a6'],
     flowerColors: ['#bfa6e6', '#e6b2c6', '#f7d58b'],
     stoneColors: ['#8f8786', '#7a757e', '#9c938a'],
     treeCount: 76,
@@ -106,10 +117,10 @@ const BIOME_PALETTES: Record<AreaId, BiomePalette> = {
   },
   'star-garden': {
     seed: 4441,
-    trunkA: '#585b6a',
-    trunkB: '#767a8c',
-    canopyColors: ['#45686b', '#527c7e', '#658894', '#7a7da8'],
-    shrubColors: ['#466668', '#52787a', '#64768d'],
+    trunkA: '#626778',
+    trunkB: '#7e8396',
+    canopyColors: ['#547c7f', '#628e91', '#739aa6', '#888cb5'],
+    shrubColors: ['#53787a', '#618a8d', '#73859d'],
     flowerColors: ['#a7d5f2', '#c8b8f5', '#f5e4b8'],
     stoneColors: ['#8c9ba5', '#6e7f8c', '#a2b0ba'],
     treeCount: 72,
@@ -591,7 +602,22 @@ function DistantMonument({
   const style = MONUMENT_STYLES[variant];
   const monumentScale = getMonumentScale(areaId);
   const crystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.14, 0.34), []);
-  useEffect(() => () => crystalGeo.dispose(), [crystalGeo]);
+  const bollardCapGeo = useMemo(() => createTurnedFinialGeometry(0.115, 0.19, 14), []);
+  const mossCushionGeo = useMemo(() => createMossCushionGeometry(47), []);
+  const carvedUrnGeo = useMemo(() => createCarvedUrnGeometry(0.24, 0.62), []);
+  const guardianOwlGeo = useMemo(
+    () => (variant === 'guardian-statue' ? createCarvedGuardianOwlGeometry() : null),
+    [variant],
+  );
+  useEffect(() => {
+    return () => {
+      crystalGeo.dispose();
+      bollardCapGeo.dispose();
+      mossCushionGeo.dispose();
+      carvedUrnGeo.dispose();
+      guardianOwlGeo?.dispose();
+    };
+  }, [crystalGeo, bollardCapGeo, mossCushionGeo, carvedUrnGeo, guardianOwlGeo]);
 
   // Alle Steinfarben der Bauform in ihr Materialprofil blenden
   // (Sandstein/Granit/Kalkstein/Marmor/Rotstein statt Einheitsgrau).
@@ -681,16 +707,15 @@ function DistantMonument({
               <PropMaterial surface="gold" color="#c9a24f" sizeM={[0.5, 0.4]} />
             </mesh>
             {crystal([0, 3.52, 0], 0.8)}
-            {/* Eckpoller mit Kugelkappen */}
+            {/* Eckpoller mit gemeißelten Steinköpfen */}
             {[-1.08, 1.08].map((px) =>
               [-1.08, 1.08].map((pz) => (
                 <group key={`${px}-${pz}`} position={[px, 0, pz]}>
                   <mesh position={[0, 0.28, 0]} castShadow receiveShadow>
-                    <cylinderGeometry args={[0.1, 0.13, 0.56, 10]} />
+                    <cylinderGeometry args={[0.1, 0.13, 0.56, 12]} />
                     {stoneMat('#8f8c82')}
                   </mesh>
-                  <mesh position={[0, 0.62, 0]} castShadow>
-                    <sphereGeometry args={[0.11, 10, 8]} />
+                  <mesh geometry={bollardCapGeo} position={[0, 0.55, 0]} castShadow>
                     {stoneMat('#a8a49a')}
                   </mesh>
                 </group>
@@ -724,8 +749,12 @@ function DistantMonument({
                     <boxGeometry args={[0.56, h, 0.34]} />
                     {stoneMat(idx % 2 === 0 ? '#8a8d84' : '#979a8e')}
                   </mesh>
-                  <mesh position={[0.05, h * 0.55, 0.18]} scale={[1.3, 0.7, 0.35]}>
-                    <sphereGeometry args={[0.16, 8, 6]} />
+                  <mesh
+                    geometry={mossCushionGeo}
+                    position={[0.04, h * 0.55, 0.16]}
+                    rotation={[Math.PI / 2, 0.3, 0]}
+                    scale={[0.72, 0.55, 0.52]}
+                  >
                     {mossMat}
                   </mesh>
                 </group>
@@ -769,27 +798,16 @@ function DistantMonument({
               <boxGeometry args={[1.04, 0.08, 1.04]} />
               {stoneMat('#a8a49a')}
             </mesh>
-            {/* Wächter-Eule: Körper, Kopf, Ohrbüschel, Flügel, Schwanz */}
-            <mesh position={[0, 1.55, 0]} scale={[0.85, 1.15, 0.78]} castShadow receiveShadow>
-              <sphereGeometry args={[0.46, 18, 14]} />
-              {stoneMat('#8d948a')}
-            </mesh>
-            <mesh position={[0, 1.42, 0.3]} scale={[0.62, 0.85, 0.4]} castShadow>
-              <sphereGeometry args={[0.4, 14, 10]} />
-              {stoneMat('#a9b0a2')}
-            </mesh>
-            <mesh position={[0, 2.18, 0.02]} castShadow receiveShadow>
-              <sphereGeometry args={[0.31, 18, 14]} />
-              {stoneMat('#939b8f')}
-            </mesh>
+            {/* Gemeißelte Wächter-Eule mit Gefiederschuppen, Brauenbögen & Schwingen */}
+            {guardianOwlGeo && (
+              <mesh geometry={guardianOwlGeo} castShadow receiveShadow>
+                {stoneMat('#8f968b')}
+              </mesh>
+            )}
             {[-1, 1].map((sd) => (
               <group key={sd}>
-                <mesh position={[sd * 0.2, 2.48, 0]} rotation={[0, 0, -sd * 0.35]} castShadow>
-                  <coneGeometry args={[0.09, 0.3, 8]} />
-                  {stoneMat('#7e877c')}
-                </mesh>
-                <mesh position={[sd * 0.13, 2.22, 0.28]}>
-                  <sphereGeometry args={[0.055, 10, 8]} />
+                <mesh position={[sd * 0.13, 2.19, 0.275]}>
+                  <sphereGeometry args={[0.052, 10, 8]} />
                   <PropMaterial
                     surface="crystal"
                     color="#fff2cb"
@@ -798,43 +816,24 @@ function DistantMonument({
                     glowKind="crystal"
                   />
                 </mesh>
-                <mesh
-                  position={[sd * 0.44, 1.5, -0.05]}
-                  rotation={[0.15, 0, sd * 0.5]}
-                  scale={[0.32, 1, 0.55]}
-                  castShadow
-                >
-                  <sphereGeometry args={[0.42, 12, 10]} />
-                  {stoneMat('#7e877c')}
-                </mesh>
                 <mesh position={[sd * 0.16, 1.12, 0.22]} castShadow>
                   <cylinderGeometry args={[0.05, 0.06, 0.1, 8]} />
                   <PropMaterial surface="bronze" color="#8a6f3f" sizeM={[0.5, 0.3]} />
                 </mesh>
               </group>
             ))}
-            <mesh position={[0, 2.1, 0.32]} rotation={[Math.PI / 2.4, 0, 0]} castShadow>
-              <coneGeometry args={[0.07, 0.16, 8]} />
+            <mesh position={[0, 2.09, 0.31]} rotation={[Math.PI / 2.4, 0, 0]} castShadow>
+              <coneGeometry args={[0.068, 0.15, 8]} />
               <PropMaterial surface="bronze" color="#8a6f3f" sizeM={[0.5, 0.3]} />
             </mesh>
-            <mesh position={[0, 1.22, -0.42]} rotation={[0.5, 0, 0]} castShadow>
-              <boxGeometry args={[0.34, 0.5, 0.09]} />
-              {stoneMat('#7e877c')}
-            </mesh>
             {crystal([0, 1.28, 0.42], 0.7)}
-            {/* Seitenurnen mit Moosbepflanzung */}
+            {/* Gerippte Seitenurnen mit Moospolster */}
             {[-1.18, 1.18].map((px) => (
               <group key={px} position={[px, 0, 0.38]}>
-                <mesh position={[0, 0.3, 0]} castShadow receiveShadow>
-                  <cylinderGeometry args={[0.24, 0.15, 0.6, 12]} />
-                  {stoneMat('#8f8c82')}
+                <mesh geometry={carvedUrnGeo} castShadow receiveShadow>
+                  {stoneMat('#959287')}
                 </mesh>
-                <mesh position={[0, 0.62, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-                  <torusGeometry args={[0.23, 0.04, 8, 18]} />
-                  {stoneMat('#a8a49a')}
-                </mesh>
-                <mesh position={[0, 0.72, 0]} scale={[1, 0.55, 1]}>
-                  <sphereGeometry args={[0.22, 10, 8]} />
+                <mesh geometry={mossCushionGeo} position={[0, 0.56, 0]} scale={[0.56, 1.1, 0.56]}>
                   {mossMat}
                 </mesh>
               </group>
@@ -952,8 +951,12 @@ function DistantMonument({
                   <boxGeometry args={[0.76, 0.14, 0.76]} />
                   {stoneMat('#a8a49a')}
                 </mesh>
-                <mesh position={[0.18, 0.55, 0.3]} scale={[1.1, 0.7, 0.4]}>
-                  <sphereGeometry args={[0.2, 8, 6]} />
+                <mesh
+                  geometry={mossCushionGeo}
+                  position={[0.16, 0.55, 0.28]}
+                  rotation={[Math.PI / 2, -0.4, 0]}
+                  scale={[0.7, 0.55, 0.55]}
+                >
                   {mossMat}
                 </mesh>
               </group>
@@ -1007,6 +1010,7 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
 
   const trunkRef = useRef<THREE.InstancedMesh>(null);
   const crownRef = useRef<THREE.InstancedMesh>(null);
+  const sprayRef = useRef<THREE.InstancedMesh>(null);
   const shrubRef = useRef<THREE.InstancedMesh>(null);
   const flowerRef = useRef<THREE.InstancedMesh>(null);
   const fernRef = useRef<THREE.InstancedMesh>(null);
@@ -1014,8 +1018,31 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
 
-  const trunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(41), []);
-  const crownGeo = useMemo(() => createSculptedTreeCrownGeometry(43, 1.05), []);
+  const treeSpecies: TreeSpeciesKind =
+    areaId === 'sunlit-glade'
+      ? 'birch'
+      : areaId === 'secret-grove'
+        ? 'blossom'
+        : 'generic';
+
+  const trunkGeo = useMemo(
+    () => createSculptedTreeTrunkGeometry(41, { species: treeSpecies }),
+    [treeSpecies],
+  );
+  const crownGeo = useMemo(
+    () => createSculptedTreeCrownGeometry(43, 1.05, 2, { species: treeSpecies, leafCount: 140 }),
+    [treeSpecies],
+  );
+  const sprayGeo = useMemo(
+    () =>
+      createCrownLeafSprayShellGeometry(
+        resolveCrownLobeLayout(43, treeSpecies, 1.05),
+        43,
+        44,
+        treeSpecies === 'birch' ? 0.56 : 0.64,
+      ),
+    [treeSpecies],
+  );
   const shrubGeo = useMemo(() => createOrganicShrubGeometry(47), []);
   const flowerGeo = useMemo(() => createWildflowerSprayGeometry(), []);
   const fernGeo = useMemo(() => createOrganicFernGeometry(), []);
@@ -1024,11 +1051,12 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
     return () => {
       trunkGeo.dispose();
       crownGeo.dispose();
+      sprayGeo.dispose();
       shrubGeo.dispose();
       flowerGeo.dispose();
       fernGeo.dispose();
     };
-  }, [trunkGeo, crownGeo, shrubGeo, flowerGeo, fernGeo]);
+  }, [trunkGeo, crownGeo, sprayGeo, shrubGeo, flowerGeo, fernGeo]);
 
   const outerData = useMemo(() => getOuterWorldPlacements(areaId), [areaId]);
   const landmarkSetup = useMemo(() => getOuterLandmarkSetup(areaId), [areaId]);
@@ -1037,7 +1065,7 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
 
-    if (trunkRef.current && crownRef.current) {
+    if (trunkRef.current && crownRef.current && sprayRef.current) {
       outerData.trees.forEach((t, i) => {
         dummy.position.set(t.x, t.y, t.z);
         dummy.rotation.set(0, t.rotY, 0);
@@ -1045,18 +1073,24 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         dummy.updateMatrix();
         trunkRef.current!.setMatrixAt(i, dummy.matrix);
         crownRef.current!.setMatrixAt(i, dummy.matrix);
+        sprayRef.current!.setMatrixAt(i, dummy.matrix);
 
         color.set(t.secondaryColor ?? palette.trunkA);
         trunkRef.current!.setColorAt(i, color);
         color.set(t.color);
         crownRef.current!.setColorAt(i, color);
+        color.offsetHSL(0, 0.02, 0.04);
+        sprayRef.current!.setColorAt(i, color);
       });
       trunkRef.current.instanceMatrix.needsUpdate = true;
       crownRef.current.instanceMatrix.needsUpdate = true;
+      sprayRef.current.instanceMatrix.needsUpdate = true;
       if (trunkRef.current.instanceColor) trunkRef.current.instanceColor.needsUpdate = true;
       if (crownRef.current.instanceColor) crownRef.current.instanceColor.needsUpdate = true;
+      if (sprayRef.current.instanceColor) sprayRef.current.instanceColor.needsUpdate = true;
       trunkRef.current.computeBoundingSphere();
       crownRef.current.computeBoundingSphere();
+      sprayRef.current.computeBoundingSphere();
     }
 
     if (shrubRef.current) {
@@ -1112,10 +1146,17 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
       {/* Distant Woodland Groves Framing the Open Horizon */}
       <instancedMesh
         ref={trunkRef}
-        args={[trunkGeo, sharedBarkMaterial(areaId, 'generic', '#ffffff'), outerData.trees.length]} castShadow receiveShadow />
+        args={[trunkGeo, sharedBarkMaterial(areaId, treeSpecies, '#ffffff'), outerData.trees.length]} castShadow receiveShadow />
       <instancedMesh
         ref={crownRef}
         args={[crownGeo, sharedCanopyMaterial(areaId, '#ffffff'), outerData.trees.length]} castShadow receiveShadow />
+      <instancedMesh
+        ref={sprayRef}
+        args={[sprayGeo, sharedLeafSprayMaterial(areaId, treeSpecies, '#ffffff'), outerData.trees.length]}
+        customDepthMaterial={sharedLeafSprayDepthMaterial(treeSpecies, 1.6, 4.6)}
+        castShadow
+        receiveShadow
+      />
 
       {/* Outer Shrubs, Wildflower Colonies, Ferns & Weathered Rocks */}
       <instancedMesh

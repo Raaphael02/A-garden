@@ -19,6 +19,13 @@ import {
   type PaperBoatRuntime,
 } from './paperBoatState';
 import { PropMaterial } from './PropMaterials';
+import {
+  createCloverLeafGeometry,
+  createGardenGnomeGeometry,
+  createMiniCarvedOwlGeometry,
+  createSleepingStoneFoxGeometry,
+  createWishJarGeometry,
+} from './detailGeometries';
 
 export interface HiddenEasterEggSpec {
   id: string;
@@ -185,13 +192,41 @@ function EasterEggMesh({
     () => (egg.kind === 'crystal' ? createBrilliantCrystalGeometry(0.14, 0.36) : null),
     [egg.kind],
   );
+  const cloverGeo = useMemo(
+    () => (egg.kind === 'clover' ? createCloverLeafGeometry(0.06) : null),
+    [egg.kind],
+  );
+  const gnomeGeo = useMemo(
+    () => (egg.kind === 'gnome' ? createGardenGnomeGeometry() : null),
+    [egg.kind],
+  );
+  const owlGeo = useMemo(
+    () => (egg.kind === 'owl' ? createMiniCarvedOwlGeometry() : null),
+    [egg.kind],
+  );
+  const foxGeo = useMemo(
+    () => (egg.kind === 'fox' ? createSleepingStoneFoxGeometry() : null),
+    [egg.kind],
+  );
+  const wishJarGeo = useMemo(
+    () =>
+      egg.kind === 'wishjar' || egg.kind === 'heart-lantern'
+        ? createWishJarGeometry(0.1, 0.24)
+        : null,
+    [egg.kind],
+  );
   const haloTex = useMemo(() => getSoftGlowHaloTexture(), []);
 
   useEffect(() => {
     return () => {
       crystalGeo?.dispose();
+      cloverGeo?.dispose();
+      gnomeGeo?.dispose();
+      owlGeo?.dispose();
+      foxGeo?.dispose();
+      wishJarGeo?.dispose();
     };
-  }, [crystalGeo]);
+  }, [crystalGeo, cloverGeo, gnomeGeo, owlGeo, foxGeo, wishJarGeo]);
 
   useFrame(({ clock }) => {
     const elapsed = clock.getElapsedTime();
@@ -229,116 +264,60 @@ function EasterEggMesh({
         />
       </mesh>
 
-      {egg.kind === 'gnome' && (
-        <group>
-          <mesh position={[0, 0.13, 0]} castShadow>
-            <cylinderGeometry args={[0.085, 0.115, 0.22, 14]} />
-            <PropMaterial surface="fabric" color="#587b9c" roughness={0.8} sizeM={[0.3, 0.3]} />
-          </mesh>
-          <mesh position={[0, 0.27, 0]} castShadow>
-            <sphereGeometry args={[0.075, 14, 10]} />
-            <PropMaterial surface="ceramic" color="#efd2ba" roughness={0.74} sizeM={[0.3, 0.3]} />
-          </mesh>
-          <mesh position={[0, 0.21, 0.068]} scale={[0.9, 1.15, 0.7]}>
-            <sphereGeometry args={[0.048, 10, 8]} />
-            <PropMaterial surface="fabric" color="#f5f1e8" roughness={0.88} sizeM={[0.3, 0.3]} />
-          </mesh>
-          <mesh position={[0, 0.34, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-            <torusGeometry args={[0.076, 0.016, 8, 16]} />
-            <PropMaterial surface="fabric" color="#b94f40" roughness={0.78} sizeM={[0.3, 0.3]} />
-          </mesh>
-          <mesh position={[0, 0.43, 0]} castShadow>
-            <coneGeometry args={[0.086, 0.22, 14]} />
-            <PropMaterial surface="fabric" color="#c95b4b" roughness={0.76} sizeM={[0.3, 0.3]} />
-          </mesh>
-        </group>
+      {egg.kind === 'gnome' && gnomeGeo && (
+        <mesh geometry={gnomeGeo} castShadow receiveShadow>
+          <PropMaterial surface="fabric" color="#ffffff" roughness={0.78} vertexColors sizeM={[0.3, 0.3]} />
+        </mesh>
       )}
 
-      {egg.kind === 'clover' && (
-        <group position={[0, 0.12, 0]}>
+      {egg.kind === 'clover' && cloverGeo && (
+        <group position={[0, 0.11, 0]}>
           <mesh position={[0, -0.04, 0]}>
-            <cylinderGeometry args={[0.012, 0.015, 0.14, 8]} />
+            <cylinderGeometry args={[0.011, 0.014, 0.14, 8]} />
             <PropMaterial surface="foliage" color="#5f8f4d" roughness={0.78} sizeM={[0.3, 0.3]} />
           </mesh>
-          {[0, Math.PI * 0.5, Math.PI, Math.PI * 1.5].map((a, idx) => (
-            <mesh
-              key={idx}
-              position={[Math.cos(a) * 0.055, 0.04, Math.sin(a) * 0.055]}
-              scale={[1, 0.35, 1]}
-            >
-              <sphereGeometry args={[0.05, 10, 8]} />
-              <PropMaterial surface="crystal" color="#e5cb62" roughness={0.32} emissive="#f5d96f" emissiveIntensity={found ? 0.3 : 0.85} glowKind="magic-rune" />
-            </mesh>
-          ))}
+          <mesh geometry={cloverGeo} position={[0, 0.032, 0]} castShadow>
+            <PropMaterial surface="crystal" color="#e5cb62" roughness={0.32} emissive="#f5d96f" emissiveIntensity={found ? 0.3 : 0.85} glowKind="magic-rune" />
+          </mesh>
         </group>
       )}
 
-      {egg.kind === 'owl' && (
+      {egg.kind === 'owl' && owlGeo && (
         <group>
-          <mesh position={[0, 0.16, 0]} castShadow>
-            <capsuleGeometry args={[0.1, 0.14, 10, 14]} />
-            <PropMaterial surface="wood-oak" color="#7d644c" roughness={0.88} sizeM={[0.35, 0.35]} />
+          <mesh geometry={owlGeo} castShadow receiveShadow>
+            <PropMaterial surface="wood-oak" color="#7d644c" roughness={0.86} sizeM={[0.35, 0.35]} />
           </mesh>
-          <mesh position={[-0.055, 0.31, 0.01]} rotation={[0, 0, 0.25]} castShadow>
-            <coneGeometry args={[0.025, 0.055, 8]} />
-            <PropMaterial surface="wood-oak" color="#6b533e" roughness={0.86} sizeM={[0.3, 0.3]} />
-          </mesh>
-          <mesh position={[0.055, 0.31, 0.01]} rotation={[0, 0, -0.25]} castShadow>
-            <coneGeometry args={[0.025, 0.055, 8]} />
-            <PropMaterial surface="wood-oak" color="#6b533e" roughness={0.86} sizeM={[0.3, 0.3]} />
-          </mesh>
-          <mesh position={[0, 0.21, 0.105]} rotation={[Math.PI * 0.55, 0, 0]}>
+          <mesh position={[0, 0.25, 0.095]} rotation={[Math.PI * 0.55, 0, 0]}>
             <coneGeometry args={[0.018, 0.035, 6]} />
             <PropMaterial surface="ceramic" color="#d8a24a" roughness={0.5} sizeM={[0.3, 0.3]} />
           </mesh>
-          <mesh position={[-0.04, 0.24, 0.092]}>
-            <sphereGeometry args={[0.026, 10, 8]} />
+          <mesh position={[-0.036, 0.28, 0.08]}>
+            <sphereGeometry args={[0.022, 10, 8]} />
             <PropMaterial surface="crystal" color="#f5d67a" emissive="#ffd966" emissiveIntensity={0.55} glowKind="magic-rune" />
           </mesh>
-          <mesh position={[0.04, 0.24, 0.092]}>
-            <sphereGeometry args={[0.026, 10, 8]} />
+          <mesh position={[0.036, 0.28, 0.08]}>
+            <sphereGeometry args={[0.022, 10, 8]} />
             <PropMaterial surface="crystal" color="#f5d67a" emissive="#ffd966" emissiveIntensity={0.55} glowKind="magic-rune" />
           </mesh>
         </group>
       )}
 
-      {(egg.kind === 'wishjar' || egg.kind === 'heart-lantern') && (
+      {(egg.kind === 'wishjar' || egg.kind === 'heart-lantern') && wishJarGeo && (
         <group>
-          <mesh position={[0, 0.16, 0]} castShadow>
-            <cylinderGeometry args={[0.09, 0.1, 0.24, 14]} />
-            <PropMaterial surface="lantern-glass" color={egg.kind === 'heart-lantern' ? '#ffd9d2' : '#dff5ff'} roughness={0.18} emissive={egg.kind === 'heart-lantern' ? '#ff9b8f' : '#ffe18c'} emissiveIntensity={1.15} glowKind="magic-rune" />
+          <mesh geometry={wishJarGeo} position={[0, 0.04, 0]} castShadow>
+            <PropMaterial surface="lantern-glass" color={egg.kind === 'heart-lantern' ? '#ffd9d2' : '#dff5ff'} roughness={0.16} emissive={egg.kind === 'heart-lantern' ? '#ff9b8f' : '#ffe18c'} emissiveIntensity={1.15} glowKind="magic-rune" />
           </mesh>
-          <mesh position={[0, 0.3, 0]}>
-            <cylinderGeometry args={[0.095, 0.095, 0.04, 14]} />
-            <PropMaterial surface="wood-dark" color="#78563a" roughness={0.75} cylinderM={{ radius: 0.095, height: 0.05 }} />
+          <mesh position={[0, 0.285, 0]} castShadow>
+            <cylinderGeometry args={[0.068, 0.062, 0.04, 14]} />
+            <PropMaterial surface="wood-dark" color="#78563a" roughness={0.78} cylinderM={{ radius: 0.068, height: 0.05 }} />
           </mesh>
         </group>
       )}
 
-      {egg.kind === 'fox' && (
-        <group>
-          {/* Curled sleeping stone fox */}
-          <mesh position={[0, 0.095, 0]} scale={[1.22, 0.72, 1.04]} castShadow>
-            <sphereGeometry args={[0.155, 16, 12]} />
-            <PropMaterial surface="sandstone" color="#b98b73" roughness={0.86} sizeM={[0.4, 0.4]} weathering={0.5} />
-          </mesh>
-          <mesh position={[-0.08, 0.09, 0.1]} rotation={[Math.PI / 2, 0, -0.55]} castShadow>
-            <capsuleGeometry args={[0.046, 0.13, 6, 10]} />
-            <PropMaterial surface="sandstone" color="#c89e88" roughness={0.86} sizeM={[0.4, 0.4]} weathering={0.5} />
-          </mesh>
-          <mesh position={[0.11, 0.17, 0.04]} castShadow>
-            <sphereGeometry args={[0.078, 14, 10]} />
-            <PropMaterial surface="sandstone" color="#c4947a" roughness={0.86} sizeM={[0.4, 0.4]} weathering={0.5} />
-          </mesh>
-          <mesh position={[0.1, 0.25, 0.0]} rotation={[0, 0, 0.18]} castShadow>
-            <coneGeometry args={[0.025, 0.06, 8]} />
-            <PropMaterial surface="sandstone" color="#b07f66" roughness={0.84} sizeM={[0.3, 0.3]} />
-          </mesh>
-          <mesh position={[0.14, 0.25, 0.07]} rotation={[0, 0, -0.18]} castShadow>
-            <coneGeometry args={[0.025, 0.06, 8]} />
-            <PropMaterial surface="sandstone" color="#b07f66" roughness={0.84} sizeM={[0.3, 0.3]} />
-          </mesh>
-        </group>
+      {egg.kind === 'fox' && foxGeo && (
+        <mesh geometry={foxGeo} castShadow receiveShadow>
+          <PropMaterial surface="sandstone" color="#be8f76" roughness={0.86} sizeM={[0.4, 0.4]} weathering={0.5} />
+        </mesh>
       )}
 
       {egg.kind === 'crystal' && crystalGeo && (

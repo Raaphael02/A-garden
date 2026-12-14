@@ -5,23 +5,34 @@ import {
   FACE,
   FOREARM_LENGTH,
   UPPER_ARM_LENGTH,
+  createBootCuffGeometry,
   createBootSoleGeometry,
+  createBootUpperGeometry,
+  createButtonGeometry,
   createCalfGeometry,
+  createCardiganPlacketGeometry,
+  createCheekBlushGeometry,
+  createCorneaDomeGeometry,
   createEyeScleraGeometry,
   createForearmSleeveGeometry,
   createFringeLockGeometry,
+  createHairBunBraidGeometry,
   createHairCapGeometry,
   createHairStrandGeometry,
   createHatBandGeometry,
   createHatBrimGeometry,
   createHeadGeometry,
+  createIrisGeometry,
   createLipGeometry,
+  createLowerEyelashGeometry,
   createNoseGeometry,
   createPalmGeometry,
   createPetalGeometry,
+  createRibbonKnotGeometry,
   createSkirtGeometry,
   createSleeveCuffGeometry,
   createTaperedLimbGeometry,
+  createTempleCurlGeometry,
   createTorsoGeometry,
   createUpperArmSleeveGeometry,
 } from './characterGeometry';
@@ -402,3 +413,70 @@ describe('Hut/Rock-Details (Paket A)', () => {
     expect(maxZ).toBeLessThan(maxX); // vorn/hinten flacher
   });
 });
+
+describe('Detail-Upgrade (Schritt 4: Stiefel, Auge, Kleidung, Haar)', () => {
+  it('Stiefel-Oberschuh ist ein zusammenhängendes Loft und bleibt über dem Boden', () => {
+    const upper = createBootUpperGeometry();
+    const b = bounds(upper);
+    // Unterkante bündig auf der Sohle (-0,0265 + 0,007), ragt nicht unter y = -0,025.
+    expect(b.min.y).toBeGreaterThan(-0.025);
+    expect(b.min.y).toBeLessThan(-0.015);
+    expect(b.max.y).toBeGreaterThan(0.09);
+    expect(b.max.z).toBeGreaterThan(0.09); // Zehenbox vorn
+    expect(b.min.z).toBeLessThan(-0.04); // Ferse hinten
+    const cuff = bounds(createBootCuffGeometry());
+    expect(cuff.max.x - cuff.min.x).toBeGreaterThan(0.09);
+  });
+
+  it('Iris hat zentrierte Polar-UVs und eine eigene Hornhaut-Linse', () => {
+    const iris = createIrisGeometry();
+    const uv = iris.attributes.uv as THREE.BufferAttribute;
+    let sumU = 0;
+    let sumV = 0;
+    for (let i = 0; i < uv.count; i++) {
+      const u = uv.getX(i);
+      const v = uv.getY(i);
+      expect(u).toBeGreaterThan(0);
+      expect(u).toBeLessThan(1);
+      expect(v).toBeGreaterThan(0);
+      expect(v).toBeLessThan(1);
+      sumU += u;
+      sumV += v;
+    }
+    expect(sumU / uv.count).toBeCloseTo(0.5, 1);
+    expect(sumV / uv.count).toBeCloseTo(0.5, 1);
+    const cornea = bounds(createCorneaDomeGeometry());
+    expect(cornea.max.x - cornea.min.x).toBeGreaterThan(FACE.irisRadius * 2);
+    const lowerLash = bounds(createLowerEyelashGeometry());
+    expect(lowerLash.min.y).toBeLessThan(0);
+  });
+
+  it('Strickjacken-Blende, Knopf, Wangen-Patch und Zopf-Elemente sind modelliert', () => {
+    for (const side of [-1, 1] as const) {
+      const placket = bounds(createCardiganPlacketGeometry(side));
+      expect(placket.max.y - placket.min.y).toBeGreaterThan(0.19);
+      const curl = bounds(createTempleCurlGeometry(side));
+      expect(curl.max.y - curl.min.y).toBeGreaterThan(0.09);
+    }
+    const button = bounds(createButtonGeometry());
+    expect(button.max.z - button.min.z).toBeLessThan(0.01);
+    const blush = bounds(createCheekBlushGeometry());
+    expect(blush.max.z - blush.min.z).toBeLessThan(0.008);
+    const braid = bounds(createHairBunBraidGeometry(0.05, 0.014));
+    expect(braid.max.x - braid.min.x).toBeGreaterThan(0.11);
+    const knot = bounds(createRibbonKnotGeometry());
+    expect(knot.max.x - knot.min.x).toBeLessThan(0.028);
+  });
+
+  it('keine alten Stiefel-/Augen-/Nasen-/Wangen-Kugeln mehr im JSX', () => {
+    const src = readFileSync('src/character/GardenCharacter3D.tsx', 'utf8');
+    expect(src).not.toContain('sphereGeometry args={[0.042, 22, 16]}');
+    expect(src).not.toContain('sphereGeometry args={[0.0042, 10, 8]}');
+    expect(src).not.toContain('sphereGeometry args={[0.019, 16, 12]}');
+    expect(src).not.toContain('sphereGeometry args={[0.0022, 10, 8]}');
+    expect(src).toContain('createBootUpperGeometry');
+    expect(src).toContain('createCorneaDomeGeometry');
+    expect(src).toContain('createCardiganPlacketGeometry');
+  });
+});
+

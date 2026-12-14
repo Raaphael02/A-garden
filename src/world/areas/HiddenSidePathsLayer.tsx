@@ -8,20 +8,27 @@ import {
   type HiddenSidePathSpec,
 } from '../hiddenSidePaths';
 import {
+  createCrownLeafSprayShellGeometry,
   createOrganicBoulderGeometry,
   createOrganicFernGeometry,
   createOrganicPebbleGeometry,
   createOrganicShrubGeometry,
   createSculptedTreeCrownGeometry,
   createSculptedTreeTrunkGeometry,
+  resolveCrownLobeLayout,
 } from '../organicGeometries';
 import { getProceduralTextureSet } from '../proceduralTextures';
-import { sharedBarkMaterial, sharedCanopyMaterial } from '../vegetationMaterials';
+import {
+  sharedBarkMaterial,
+  sharedCanopyMaterial,
+  sharedLeafBladeMaterial,
+  sharedLeafSprayDepthMaterial,
+  sharedLeafSprayMaterial,
+} from '../vegetationMaterials';
 import { rockKindForArea } from '../rockGeometries';
 import { getAreaHeight } from '../terrainMath';
 
 const STONE_N = new THREE.Vector2(0.7, 0.7);
-const FOLIAGE_N = new THREE.Vector2(0.45, 0.45);
 
 /**
  * Sichtbares Band entlang der Pfad-Polylinie aus der gemeinsamen Spec
@@ -182,73 +189,149 @@ function HiddenSidePath({ spec }: { spec: HiddenSidePathSpec }) {
       ),
     [spec.areaId],
   );
-  const trunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(31), []);
-  const crownGeo = useMemo(() => createSculptedTreeCrownGeometry(37, 0.9), []);
+  const trunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(31, { species: 'blossom' }), []);
+  const crownGeo = useMemo(
+    () => createSculptedTreeCrownGeometry(37, 0.9, 2, { species: 'blossom' }),
+    [],
+  );
+  const crownSprayGeo = useMemo(
+    () =>
+      createCrownLeafSprayShellGeometry(
+        resolveCrownLobeLayout(37, 'blossom', 0.9),
+        37,
+        46,
+        0.58,
+      ),
+    [],
+  );
 
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const gravelTex = useMemo(() => getProceduralTextureSet('gravel', 1, 1), []);
   const earthTex = useMemo(() => getProceduralTextureSet('earth', 1, 1), []);
-  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
+
+  const { ribbonMaterial, discMaterial } = useMemo(() => {
+    const createOrganicPathMaterial = (
+      tex: ReturnType<typeof getProceduralTextureSet>,
+      aoIntensity: number,
+      mossTintHex: string,
+      cacheKey: string,
+    ) => {
+      const mossColor = new THREE.Color(mossTintHex);
+      const mat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        map: tex.map,
+        normalMap: tex.normalMap,
+        normalScale: STONE_N,
+        roughnessMap: tex.roughnessMap,
+        aoMap: tex.aoMap,
+        aoMapIntensity: aoIntensity,
+        transparent: true,
+        depthWrite: false,
+        roughness: 1.0,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      mat.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+             varying vec3 vSidePathWorldPos;`,
+          )
+          .replace(
+            '#include <worldpos_vertex>',
+            `#include <worldpos_vertex>
+             vSidePathWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+          );
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+             varying vec3 vSidePathWorldPos;
+             float spHash(vec2 p) {
+               vec2 q = fract(p * vec2(127.1, 311.7));
+               q += dot(q, q + 34.12);
+               return fract(q.x * q.y);
+             }
+             float spNoise(vec2 p) {
+               vec2 i = floor(p);
+               vec2 fr = fract(p);
+               fr = fr * fr * (3.0 - 2.0 * fr);
+               return mix(
+                 mix(spHash(i), spHash(i + vec2(1.0, 0.0)), fr.x),
+                 mix(spHash(i + vec2(0.0, 1.0)), spHash(i + vec2(1.0, 1.0)), fr.x),
+                 fr.y
+               );
+             }`,
+          )
+          .replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+             float spMacro = spNoise(vSidePathWorldPos.xz * 1.45) * 0.65
+               + spNoise(vSidePathWorldPos.xz * 4.3) * 0.35;
+             float spBorderMoss = smoothstep(0.62, 0.14, diffuseColor.a) * (0.45 + spMacro * 0.55);
+             diffuseColor.rgb = mix(
+               diffuseColor.rgb * (0.9 + spMacro * 0.2),
+               vec3(${mossColor.r.toFixed(3)}, ${mossColor.g.toFixed(3)}, ${mossColor.b.toFixed(3)}),
+               spBorderMoss * 0.55
+             );
+             diffuseColor.a = smoothstep(0.1, 0.72, diffuseColor.a + (spMacro - 0.5) * 0.42);`,
+          );
+      };
+      mat.customProgramCacheKey = () => cacheKey;
+      return mat;
+    };
+
+    return {
+      ribbonMaterial: createOrganicPathMaterial(
+        gravelTex,
+        0.5,
+        spec.palette.foliage,
+        `hidden-side-ribbon-v1-${spec.id}`,
+      ),
+      discMaterial: createOrganicPathMaterial(
+        earthTex,
+        0.45,
+        spec.palette.foliage,
+        `hidden-side-disc-v1-${spec.id}`,
+      ),
+    };
+  }, [gravelTex, earthTex, spec.palette.foliage, spec.id]);
 
   useEffect(() => {
     return () => {
       ribbonGeometry.dispose();
       discGeometry.dispose();
+      ribbonMaterial.dispose();
+      discMaterial.dispose();
       rockGeos.forEach((geo) => geo.dispose());
       shrubGeo.dispose();
       fernGeo.dispose();
       stepStoneGeos.forEach((geo) => geo.dispose());
       trunkGeo.dispose();
       crownGeo.dispose();
+      crownSprayGeo.dispose();
     };
   }, [
     ribbonGeometry,
     discGeometry,
+    ribbonMaterial,
+    discMaterial,
     rockGeos,
     shrubGeo,
     fernGeo,
     stepStoneGeos,
     trunkGeo,
     crownGeo,
+    crownSprayGeo,
   ]);
 
   return (
     <group>
-      {/* Ausgetretener Pfad + Ziel-Lichtung, terrainfolgend */}
-      <mesh geometry={ribbonGeometry} receiveShadow>
-        <meshStandardMaterial
-          vertexColors
-          map={gravelTex.map}
-          normalMap={gravelTex.normalMap}
-          normalScale={STONE_N}
-          roughnessMap={gravelTex.roughnessMap}
-          aoMap={gravelTex.aoMap}
-          aoMapIntensity={0.5}
-          transparent
-          depthWrite={false}
-          roughness={1.0}
-          polygonOffset
-          polygonOffsetFactor={-1}
-          polygonOffsetUnits={-1}
-        />
-      </mesh>
-      <mesh geometry={discGeometry} receiveShadow>
-        <meshStandardMaterial
-          vertexColors
-          map={earthTex.map}
-          normalMap={earthTex.normalMap}
-          normalScale={STONE_N}
-          roughnessMap={earthTex.roughnessMap}
-          aoMap={earthTex.aoMap}
-          aoMapIntensity={0.45}
-          transparent
-          depthWrite={false}
-          roughness={1.0}
-          polygonOffset
-          polygonOffsetFactor={-1}
-          polygonOffsetUnits={-1}
-        />
-      </mesh>
+      {/* Ausgetretener Pfad + Ziel-Lichtung, terrainfolgend mit organisch aufgerautem Moosrand */}
+      <mesh geometry={ribbonGeometry} material={ribbonMaterial} receiveShadow />
+      <mesh geometry={discGeometry} material={discMaterial} receiveShadow />
 
       {/* Trittsteine auf der Mittellinie (flach, begehbar) */}
       {stones.map((stone, idx) => (
@@ -286,8 +369,15 @@ function HiddenSidePath({ spec }: { spec: HiddenSidePathSpec }) {
               rotation={[0, prop.rotY, 0]}
               scale={prop.scale}
             >
-              <mesh geometry={trunkGeo} material={sharedBarkMaterial(spec.areaId, 'generic', '#6d4e37')} castShadow receiveShadow />
+              <mesh geometry={trunkGeo} material={sharedBarkMaterial(spec.areaId, 'blossom', '#6d4e37')} castShadow receiveShadow />
               <mesh geometry={crownGeo} material={sharedCanopyMaterial(spec.areaId, spec.palette.accent)} castShadow receiveShadow />
+              <mesh
+                geometry={crownSprayGeo}
+                material={sharedLeafSprayMaterial(spec.areaId, 'blossom', spec.palette.accent)}
+                customDepthMaterial={sharedLeafSprayDepthMaterial('blossom', 1.4, 4.6)}
+                castShadow
+                receiveShadow
+              />
             </group>
           );
         }
@@ -343,45 +433,30 @@ function HiddenSidePath({ spec }: { spec: HiddenSidePathSpec }) {
             <mesh
               key={prop.id}
               geometry={shrubGeo}
+              material={sharedCanopyMaterial(spec.areaId, spec.palette.foliage, {
+                windAmplitude: 0.016,
+                windHeightMin: 0.06,
+                windHeightMax: 0.85,
+              })}
               position={[prop.x, y - 0.03, prop.z]}
               rotation={[0, prop.rotY, 0]}
               scale={prop.scale}
               castShadow
               receiveShadow
-            >
-              <meshPhysicalMaterial
-                color={spec.palette.foliage}
-                vertexColors
-                map={foliageTex.map}
-                normalMap={foliageTex.normalMap}
-                normalScale={FOLIAGE_N}
-                roughness={0.85}
-                sheen={0.2}
-              />
-            </mesh>
+            />
           );
         }
         return (
           <mesh
             key={prop.id}
             geometry={fernGeo}
+            material={sharedLeafBladeMaterial(spec.areaId, spec.palette.foliage)}
             position={[prop.x, y - 0.02, prop.z]}
             rotation={[0, prop.rotY, 0]}
             scale={prop.scale}
             castShadow
             receiveShadow
-          >
-            <meshPhysicalMaterial
-              color={spec.palette.foliage}
-              vertexColors
-              map={foliageTex.map}
-              normalMap={foliageTex.normalMap}
-              normalScale={FOLIAGE_N}
-              roughness={0.8}
-              sheen={0.2}
-              side={THREE.DoubleSide}
-            />
-          </mesh>
+          />
         );
       })}
     </group>

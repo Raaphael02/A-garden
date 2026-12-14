@@ -160,10 +160,10 @@ const WEATHER_FOG_DISTANCES: Record<
   'heavy-rain': { near: 24, far: 72 },
   rain: { near: 32, far: 88 },
   'light-rain': { near: 40, far: 98 },
-  snow: { near: 22, far: 70 },
-  cloudy: { near: 44, far: 104 },
-  clear: { near: 55, far: 115 },
-  auto: { near: 55, far: 115 },
+  snow: { near: 24, far: 74 },
+  cloudy: { near: 48, far: 110 },
+  clear: { near: 60, far: 122 },
+  auto: { near: 60, far: 122 },
 };
 
 /**
@@ -181,8 +181,7 @@ export function getWeatherFogDistances(weather: WeatherMode): {
  * Nebeldistanzen inkl. Welt-Identität (areaLightIdentity): Wald,
  * Bachtal und Gewächshaus sind geschlossener, Abendfeld und
  * Sonnenlichtung offener. Der Sternengarten behält seine Kappen
- * (16/64, Paket B: vorher 11/50 – Objekte in mittlerer Distanz
- * versanken dort zu fast 50 % im Dunst) aus der
+ * (20/74, vorher 16/64 – Objekte in mittlerer Distanz bleiben klar lesbar) aus der
  * Nacht-Sonderbehandlung.
  */
 export function getAreaFogDistances(
@@ -191,7 +190,7 @@ export function getAreaFogDistances(
 ): { near: number; far: number } {
   const base = getWeatherFogDistances(weather);
   if (areaId === 'star-garden') {
-    return { near: Math.min(base.near, 16), far: Math.min(base.far, 64) };
+    return { near: Math.min(base.near, 20), far: Math.min(base.far, 74) };
   }
   const identity = getAreaLightIdentity(areaId);
   return {
