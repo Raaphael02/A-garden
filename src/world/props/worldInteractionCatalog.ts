@@ -27,6 +27,7 @@ import {
   EASEL_POS,
   PULLEY_HOIST_POS,
 } from '../placementGeometry';
+import { ROWBOAT_SEAT_YAW } from './rowboatGeometry';
 
 export interface InteractiveLightDef {
   id: string;
@@ -912,7 +913,7 @@ export const INTERACTIVE_SEATS: InteractiveSeatDef[] = [
     // bed (-0.46): without this the hull was fully submerged and only
     // the pier post / vertical oar stuck out of the water like a stick.
     absoluteY: -0.18,
-    seatYaw: -1.55,
+    seatYaw: ROWBOAT_SEAT_YAW,
     returnX: 5.4,
     returnZ: WB_BOAT_STREAM_Z + 1.8,
     title: 'Vertäutes Holzruderboot',

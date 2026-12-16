@@ -23,7 +23,11 @@ import {
   MEADOW_GROUND_SCATTER_BUDGET,
   scatterGroundPoints,
 } from '../groundScatter';
-import { createRockMaterial } from '../rockGeometries';
+import {
+  createRockMaterial,
+  normalizeRockInstanceTint,
+  rockInstanceVariation,
+} from '../rockGeometries';
 import { refreshSharedFoliageUniforms } from '../foliageMaterial';
 import {
   createLeafBladeMaterial,
@@ -204,18 +208,36 @@ function createCattailHeadGeometry(): THREE.BufferGeometry {
  * einzelner, überall gleicher Kiesel. Vertexfarben der Pebble-
  * Geometrie tragen die Gesteinsfarbe, Instanzfarbe nuanciert.
  */
-function createPebbleClusterGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const stones: Array<[number, number, number, number]> = [
+function createPebbleClusterGeometry(variantSeed = 0): THREE.BufferGeometry {
+  // Drei Konstellationen statt einer: Vorher teilten sich alle 150
+  // Wiesen-Kiesel dieselbe Drei-Stein-Anordnung (nur rotiert/
+  // skaliert) – als Muster erkennbar. Anzahl, Größen und Abstände
+  // variieren jetzt je Variante, Instanzen spiegeln zusätzlich.
+  const constellations: Array<Array<[number, number, number, number]>> = [
     // seed, radius, offsetX, offsetZ
-    [17.3, 0.085, 0, 0],
-    [23.9, 0.058, 0.11, 0.05],
-    [31.7, 0.042, -0.08, 0.09],
+    [
+      [17.3, 0.085, 0, 0],
+      [23.9, 0.058, 0.11, 0.05],
+      [31.7, 0.042, -0.08, 0.09],
+    ],
+    [
+      [41.1, 0.072, -0.03, 0.02],
+      [47.7, 0.05, 0.09, -0.06],
+    ],
+    [
+      [53.9, 0.066, 0.02, -0.03],
+      [59.3, 0.047, -0.1, 0.04],
+      [67.1, 0.036, 0.07, 0.09],
+      [71.9, 0.028, -0.04, -0.1],
+    ],
   ];
+  const stones = constellations[variantSeed % constellations.length];
+  const parts: THREE.BufferGeometry[] = [];
   for (const [seed, radius, ox, oz] of stones) {
     const stone = createOrganicPebbleGeometry(seed, radius, 1, {
       kind: 'granite',
     });
+    stone.rotateY(seed * 1.37);
     stone.translate(ox, radius * 0.18, oz);
     parts.push(stone);
   }
@@ -340,6 +362,13 @@ interface Placement {
   variant?: number;
 }
 
+function splitBuckets<T>(items: T[]): T[][] {
+  return [
+    items.filter((_, idx) => idx % 2 === 0),
+    items.filter((_, idx) => idx % 2 === 1),
+  ];
+}
+
 export function MeadowFoliage() {
   const capabilities = useMemo(() => getGraphicsCapabilities(), []);
   const highQuality = useGameStore((state) => state.highQuality);
@@ -352,33 +381,48 @@ export function MeadowFoliage() {
   const stemRef = useRef<THREE.InstancedMesh>(null);
   const blossomRef = useRef<THREE.InstancedMesh>(null);
   const reedsRef = useRef<THREE.InstancedMesh>(null);
-  const mossRef = useRef<THREE.InstancedMesh>(null);
-  const leavesRef = useRef<THREE.InstancedMesh>(null);
-  const fernRef = useRef<THREE.InstancedMesh>(null);
-  const pebbleRef = useRef<THREE.InstancedMesh>(null);
+  const mossRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const leavesRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const fernRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const pebbleRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const cloverRef = useRef<THREE.InstancedMesh>(null);
 
-  // Zwei Gras-Formvarianten gegen sichtbare Wiederholung
+  // Drei Gras-Formvarianten gegen sichtbare Wiederholung
   const grassGeos = useMemo(
     () => [
       createOrganicGrassClusterGeometry(qualityProfile.grassBladesPerCluster, 3.1),
       createOrganicGrassClusterGeometry(qualityProfile.grassBladesPerCluster, 11.7),
+      createOrganicGrassClusterGeometry(qualityProfile.grassBladesPerCluster, 23.9),
     ],
     [qualityProfile.grassBladesPerCluster],
   );
   const stemGeo = useMemo(() => createWildflowerStemGeometry(), []);
   const blossomGeo = useMemo(() => createWildflowerBlossomGeometry(), []);
   const reedGeo = useMemo(() => createPondReedGeometry(), []);
-  const mossGeo = useMemo(() => createMossCushionGeometry(6.1), []);
-  const pebbleGeo = useMemo(() => createPebbleClusterGeometry(), []);
+  const mossGeos = useMemo(
+    () => [createMossCushionGeometry(6.1), createMossCushionGeometry(14.8)],
+    [],
+  );
+  const pebbleGeos = useMemo(
+    () => [0, 1, 2].map((variant) => createPebbleClusterGeometry(variant)),
+    [],
+  );
   const cloverGeo = useMemo(() => createCloverRosetteGeometry(), []);
-  const leafGeo = useMemo(() => createFallenLeafGeometry(8.3), []);
-  const fernGeo = useMemo(
-    () =>
+  const leafGeos = useMemo(
+    () => [createFallenLeafGeometry(8.3), createFallenLeafGeometry(17.6)],
+    [],
+  );
+  const fernGeos = useMemo(
+    () => [
       createOrganicFernGeometry(
         qualityProfile.tier === 'high' ? 9 : qualityProfile.tier === 'medium' ? 7 : 5,
         5.9,
       ),
+      createOrganicFernGeometry(
+        qualityProfile.tier === 'high' ? 8 : qualityProfile.tier === 'medium' ? 6 : 5,
+        15.2,
+      ),
+    ],
     [qualityProfile.tier],
   );
 
@@ -528,7 +572,7 @@ export function MeadowFoliage() {
       densityScaleMeters: 6.3,
       densityFloor: 0.14,
       densityPower: 1.7,
-      variantCount: 2,
+      variantCount: 3,
       paletteSize: tints.length,
       scaleMin: 0.62,
       scaleMax: 1.55,
@@ -566,10 +610,10 @@ export function MeadowFoliage() {
   }, []);
 
   const grassBuckets = useMemo(
-    () => [
-      grassPlacements.filter((g) => (g.variant ?? 0) === 0),
-      grassPlacements.filter((g) => (g.variant ?? 0) === 1),
-    ],
+    () =>
+      [0, 1, 2].map((variant) =>
+        grassPlacements.filter((g) => (g.variant ?? 0) === variant),
+      ),
     [grassPlacements],
   );
 
@@ -923,6 +967,13 @@ export function MeadowFoliage() {
     }));
   }, []);
 
+  // Zwei Formvarianten je Bodenvegetation, per Index-Parität
+  // verteilt (Platzierungen sind hash-sortiert, also räumlich
+  // gemischt statt in zwei Hälften getrennt).
+  const mossBuckets = useMemo(() => splitBuckets(mossPlacements), [mossPlacements]);
+  const leafBuckets = useMemo(() => splitBuckets(leafPlacements), [leafPlacements]);
+  const fernBuckets = useMemo(() => splitBuckets(fernPlacements), [fernPlacements]);
+
   useEffect(() => {
     const dummy = new THREE.Object3D();
     grassBuckets.forEach((bucket, bucketIdx) => {
@@ -999,88 +1050,101 @@ export function MeadowFoliage() {
   }, [pondReedPlacements]);
 
   useEffect(() => {
-    const moss = mossRef.current;
-    if (!moss || mossPlacements.length === 0) return;
     const dummy = new THREE.Object3D();
-    mossPlacements.forEach((m, idx) => {
-      dummy.position.set(m.x, m.y, m.z);
-      dummy.rotation.set(0, m.rotY, 0);
-      dummy.scale.set(m.scale, m.scale * m.scaleY, m.scale * m.scaleZ);
-      dummy.updateMatrix();
-      moss.setMatrixAt(idx, dummy.matrix);
-      moss.setColorAt(idx, m.color);
+    mossBuckets.forEach((bucket, bucketIdx) => {
+      const moss = mossRefs.current[bucketIdx];
+      if (!moss || bucket.length === 0) return;
+      bucket.forEach((m, idx) => {
+        dummy.position.set(m.x, m.y, m.z);
+        dummy.rotation.set(0, m.rotY, 0);
+        dummy.scale.set(m.scale, m.scale * m.scaleY, m.scale * m.scaleZ);
+        dummy.updateMatrix();
+        moss.setMatrixAt(idx, dummy.matrix);
+        moss.setColorAt(idx, m.color);
+      });
+      moss.count = groundScatterDrawCount(bucket.length, qualityProfile.vegetationDensityScale);
+      moss.instanceMatrix.needsUpdate = true;
+      if (moss.instanceColor) moss.instanceColor.needsUpdate = true;
+      moss.computeBoundingSphere();
     });
-    moss.count = groundScatterDrawCount(
-      mossPlacements.length,
-      qualityProfile.vegetationDensityScale,
-    );
-    moss.instanceMatrix.needsUpdate = true;
-    if (moss.instanceColor) moss.instanceColor.needsUpdate = true;
-    moss.computeBoundingSphere();
-  }, [mossPlacements, qualityProfile.vegetationDensityScale]);
+  }, [mossBuckets, qualityProfile.vegetationDensityScale]);
 
   useEffect(() => {
-    const leaves = leavesRef.current;
-    if (!leaves || leafPlacements.length === 0) return;
     const dummy = new THREE.Object3D();
-    leafPlacements.forEach((l, idx) => {
-      dummy.position.set(l.x, l.y, l.z);
-      dummy.rotation.set(0, l.rotY, 0);
-      dummy.scale.setScalar(l.scale);
-      dummy.updateMatrix();
-      leaves.setMatrixAt(idx, dummy.matrix);
-      leaves.setColorAt(idx, l.color);
+    leafBuckets.forEach((bucket, bucketIdx) => {
+      const leaves = leavesRefs.current[bucketIdx];
+      if (!leaves || bucket.length === 0) return;
+      bucket.forEach((l, idx) => {
+        dummy.position.set(l.x, l.y, l.z);
+        dummy.rotation.set(0, l.rotY, 0);
+        dummy.scale.set(l.scale, l.scale, l.scale * (l.squash ?? 1));
+        dummy.updateMatrix();
+        leaves.setMatrixAt(idx, dummy.matrix);
+        leaves.setColorAt(idx, l.color);
+      });
+      leaves.count = groundScatterDrawCount(bucket.length, qualityProfile.vegetationDensityScale);
+      leaves.instanceMatrix.needsUpdate = true;
+      if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
+      leaves.computeBoundingSphere();
     });
-    leaves.count = groundScatterDrawCount(
-      leafPlacements.length,
-      qualityProfile.vegetationDensityScale,
-    );
-    leaves.instanceMatrix.needsUpdate = true;
-    if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
-    leaves.computeBoundingSphere();
-  }, [leafPlacements, qualityProfile.vegetationDensityScale]);
+  }, [leafBuckets, qualityProfile.vegetationDensityScale]);
 
   useEffect(() => {
-    const ferns = fernRef.current;
-    if (!ferns || fernPlacements.length === 0) return;
     const dummy = new THREE.Object3D();
-    fernPlacements.forEach((f, idx) => {
-      dummy.position.set(f.x, f.y, f.z);
-      dummy.rotation.set(0, f.rotY, 0);
-      dummy.scale.setScalar(f.scale);
-      dummy.updateMatrix();
-      ferns.setMatrixAt(idx, dummy.matrix);
-      ferns.setColorAt(idx, f.color);
+    fernBuckets.forEach((bucket, bucketIdx) => {
+      const ferns = fernRefs.current[bucketIdx];
+      if (!ferns || bucket.length === 0) return;
+      bucket.forEach((f, idx) => {
+        dummy.position.set(f.x, f.y, f.z);
+        dummy.rotation.set(0, f.rotY, 0);
+        dummy.scale.set(f.scale, f.scale, f.scale * (f.squash ?? 1));
+        dummy.updateMatrix();
+        ferns.setMatrixAt(idx, dummy.matrix);
+        ferns.setColorAt(idx, f.color);
+      });
+      ferns.count = groundScatterDrawCount(bucket.length, qualityProfile.vegetationDensityScale);
+      ferns.instanceMatrix.needsUpdate = true;
+      if (ferns.instanceColor) ferns.instanceColor.needsUpdate = true;
+      ferns.computeBoundingSphere();
     });
-    ferns.count = groundScatterDrawCount(
-      fernPlacements.length,
-      qualityProfile.vegetationDensityScale,
-    );
-    ferns.instanceMatrix.needsUpdate = true;
-    if (ferns.instanceColor) ferns.instanceColor.needsUpdate = true;
-    ferns.computeBoundingSphere();
-  }, [fernPlacements, fernGeo, qualityProfile.vegetationDensityScale]);
+  }, [fernBuckets, fernGeos, qualityProfile.vegetationDensityScale]);
 
   useEffect(() => {
-    const pebbles = pebbleRef.current;
-    if (!pebbles || pebblePlacements.length === 0) return;
+    if (pebblePlacements.length === 0) return;
     const dummy = new THREE.Object3D();
-    pebblePlacements.forEach((pt, idx) => {
+    const tint = new THREE.Color();
+    const bucketCounts = pebbleGeos.map(() => 0);
+    pebblePlacements.forEach((pt) => {
+      const variant = Math.min(
+        pebbleGeos.length - 1,
+        Math.floor(groundHash2(pt.x, pt.z, 0x3f8d) * pebbleGeos.length),
+      );
+      const pebbles = pebbleRefs.current[variant];
+      if (!pebbles) return;
+      const idx = bucketCounts[variant]++;
+      const variation = rockInstanceVariation(pt.x, pt.z, 17.3);
       dummy.position.set(pt.x, pt.y, pt.z);
       dummy.rotation.set(pt.tiltX ?? 0, pt.rotY, pt.tiltZ ?? 0);
-      dummy.scale.set(pt.scale, pt.scale * 0.82, pt.scale * (pt.squash ?? 1));
+      dummy.scale.set(
+        pt.scale * (variation.mirrorX ? -1 : 1),
+        pt.scale * 0.82 * variation.scaleJitter[1],
+        pt.scale * (pt.squash ?? 1),
+      );
       dummy.updateMatrix();
       pebbles.setMatrixAt(idx, dummy.matrix);
-      pebbles.setColorAt(idx, pt.color);
+      pebbles.setColorAt(idx, normalizeRockInstanceTint(pt.color, tint));
     });
-    pebbles.count = groundScatterDrawCount(
-      pebblePlacements.length,
-      qualityProfile.vegetationDensityScale,
-    );
-    pebbles.instanceMatrix.needsUpdate = true;
-    if (pebbles.instanceColor) pebbles.instanceColor.needsUpdate = true;
-    pebbles.computeBoundingSphere();
-  }, [pebblePlacements, qualityProfile.vegetationDensityScale]);
+    pebbleRefs.current.forEach((pebbles, variant) => {
+      if (!pebbles) return;
+      pebbles.count = groundScatterDrawCount(
+        bucketCounts[variant],
+        qualityProfile.vegetationDensityScale,
+      );
+      pebbles.instanceMatrix.needsUpdate = true;
+      if (pebbles.instanceColor) pebbles.instanceColor.needsUpdate = true;
+      pebbles.computeBoundingSphere();
+    });
+  }, [pebblePlacements, pebbleGeos, qualityProfile.vegetationDensityScale]);
 
   useEffect(() => {
     const clover = cloverRef.current;
@@ -1106,18 +1170,18 @@ export function MeadowFoliage() {
   useEffect(() => {
     return () => {
       grassGeos.forEach((geo) => geo.dispose());
-      fernGeo.dispose();
+      fernGeos.forEach((geo) => geo.dispose());
     };
-  }, [grassGeos, fernGeo]);
+  }, [grassGeos, fernGeos]);
 
   useEffect(() => {
     return () => {
       stemGeo.dispose();
       blossomGeo.dispose();
       reedGeo.dispose();
-      mossGeo.dispose();
-      leafGeo.dispose();
-      pebbleGeo.dispose();
+      mossGeos.forEach((geo) => geo.dispose());
+      leafGeos.forEach((geo) => geo.dispose());
+      pebbleGeos.forEach((geo) => geo.dispose());
       cloverGeo.dispose();
       grassMaterial.dispose();
       stemMaterial.dispose();
@@ -1133,9 +1197,9 @@ export function MeadowFoliage() {
     stemGeo,
     blossomGeo,
     reedGeo,
-    mossGeo,
-    leafGeo,
-    pebbleGeo,
+    mossGeos,
+    leafGeos,
+    pebbleGeos,
     cloverGeo,
     grassMaterial,
     stemMaterial,
@@ -1154,7 +1218,7 @@ export function MeadowFoliage() {
 
   return (
     <group>
-      {/* Grasbüschel in zwei Formvarianten, Wind/Gegenlicht im Shader */}
+      {/* Grasbüschel in drei Formvarianten, Wind/Gegenlicht im Shader */}
       {grassBuckets.map((bucket, bucketIdx) => (
         <instancedMesh
           key={`grass-variant-${bucketIdx}`}
@@ -1184,31 +1248,45 @@ export function MeadowFoliage() {
       />
 
       {/* Farne im Schatten an Baum-Nordseiten und Teichrand */}
-      {fernPlacements.length > 0 && (
-        <instancedMesh
-          ref={fernRef}
-          args={[fernGeo, fernMaterial, fernPlacements.length]}
-          receiveShadow
-        />
+      {fernBuckets.map((bucket, idx) =>
+        bucket.length > 0 ? (
+          <instancedMesh
+            key={`fern-variant-${idx}`}
+            ref={(el) => {
+              fernRefs.current[idx] = el;
+            }}
+            args={[fernGeos[idx], fernMaterial, bucket.length]}
+            receiveShadow
+          />
+        ) : null,
       )}
 
       {/* Moos-Kissen an Nordseiten/Zäunen + flache Erdflächen (gleiches Mesh) */}
-      {mossPlacements.length > 0 && (
-        <instancedMesh
-          ref={mossRef}
-          args={[mossGeo, mossMaterial, mossPlacements.length]}
-          receiveShadow
-        />
+      {mossBuckets.map((bucket, idx) =>
+        bucket.length > 0 ? (
+          <instancedMesh
+            key={`moss-variant-${idx}`}
+            ref={(el) => {
+              mossRefs.current[idx] = el;
+            }}
+            args={[mossGeos[idx], mossMaterial, bucket.length]}
+            receiveShadow
+          />
+        ) : null,
       )}
 
-      {/* Kleine Steine in der Wiese */}
-      {pebblePlacements.length > 0 && (
-        <instancedMesh
-          ref={pebbleRef}
-          args={[pebbleGeo, pebbleMaterial, pebblePlacements.length]}
-          receiveShadow
-        />
-      )}
+      {/* Kleine Steine in der Wiese (drei Cluster-Varianten) */}
+      {pebblePlacements.length > 0 &&
+        pebbleGeos.map((geo, variant) => (
+          <instancedMesh
+            key={`meadow-pebble-${variant}`}
+            ref={(el) => {
+              pebbleRefs.current[variant] = el;
+            }}
+            args={[geo, pebbleMaterial, pebblePlacements.length]}
+            receiveShadow
+          />
+        ))}
 
       {/* Klee-/Niederpflanzen-Rosetten zwischen den Gras-Horsten */}
       {cloverPlacements.length > 0 && (
@@ -1220,11 +1298,16 @@ export function MeadowFoliage() {
       )}
 
       {/* Gefallene Blätter und Blütenblätter unter den Kronen */}
-      {leafPlacements.length > 0 && (
-        <instancedMesh
-          ref={leavesRef}
-          args={[leafGeo, leafMaterial, leafPlacements.length]}
-        />
+      {leafBuckets.map((bucket, idx) =>
+        bucket.length > 0 ? (
+          <instancedMesh
+            key={`leaf-variant-${idx}`}
+            ref={(el) => {
+              leavesRefs.current[idx] = el;
+            }}
+            args={[leafGeos[idx], leafMaterial, bucket.length]}
+          />
+        ) : null,
       )}
     </group>
   );

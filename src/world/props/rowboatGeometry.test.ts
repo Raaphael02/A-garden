@@ -6,8 +6,13 @@ import {
   ROWBOAT_BEAM,
   ROWBOAT_LENGTH,
   ROWBOAT_OAR_LENGTH,
+  ROWBOAT_BOW_CLEAT,
+  ROWBOAT_MOORING_POST,
   ROWBOAT_RIB_Z,
+  ROWBOAT_SEAT_YAW,
   ROWBOAT_THWARTS,
+  getRowboatMooringRopePoints,
+  transformRowboatLocalToGroup,
   rowboatGunwalePoints,
   rowboatHalfBeamAt,
   rowboatHullPoint,
@@ -114,5 +119,33 @@ describe('Rumpf-UV-Maßstab (Paket D Texturen)', () => {
     const densityV = maxV / 1.1;
     expect(Math.abs(densityU - densityV) / densityV).toBeLessThan(0.1);
     geo.dispose();
+  });
+});
+
+describe('Ruderboot-Vertäuung', () => {
+  it('Seil endet nach der Boot-Yaw exakt am Stegpfosten', async () => {
+    const { INTERACTIVE_SEATS } = await import('./worldInteractionCatalog');
+    const boatSeat = INTERACTIVE_SEATS.find((seat) => seat.kind === 'rowboat');
+    expect(boatSeat?.seatYaw).toBe(ROWBOAT_SEAT_YAW);
+
+    const points = getRowboatMooringRopePoints();
+    expect(points[0]).toEqual(ROWBOAT_BOW_CLEAT);
+    const endInGroup = transformRowboatLocalToGroup(points[points.length - 1]);
+    expect(endInGroup.x).toBeCloseTo(ROWBOAT_MOORING_POST.x, 10);
+    expect(endInGroup.z).toBeCloseTo(ROWBOAT_MOORING_POST.z, 10);
+    expect(endInGroup.y).toBe(ROWBOAT_MOORING_POST.attachY);
+    expect(ROWBOAT_MOORING_POST.attachY).toBeLessThan(
+      ROWBOAT_MOORING_POST.centerY + ROWBOAT_MOORING_POST.height / 2,
+    );
+
+    // Durchhang unter der Sehne, aber über der Wasserlinie.
+    const start = points[0];
+    const end = points[points.length - 1];
+    for (const point of points.slice(1, -1)) {
+      const t = (point.x - start.x) / (end.x - start.x);
+      const chordY = start.y + (end.y - start.y) * t;
+      expect(point.y).toBeLessThan(chordY - 0.08);
+      expect(point.y).toBeGreaterThan(0.12);
+    }
   });
 });

@@ -1322,7 +1322,10 @@ function createTaperedLimbGeometry(
   applyArcLengthLatheUvs(paw, pawPts);
   paw.scale(0.95, 1.0, 0.62);
   paw.rotateX(Math.PI / 2);
-  paw.translate(0, -half + ankleR * 0.55, pawLen * 0.25);
+  // Paw-Unterkante bündig ans Beinende (-half): vertikaler Paw-Radius ist
+  // max. Profilradius (ankleR * 1.28) * z-Abflachung 0.62. Mit dem alten
+  // Offset ankleR * 0.55 sank die Pfote 3-5 mm unter das Beinende/Boden.
+  paw.translate(0, -half + ankleR * 1.28 * 0.62, pawLen * 0.25);
 
   const merged = mergeGeometries([leg.toNonIndexed(), paw.toNonIndexed()], false);
   leg.dispose();
@@ -1763,7 +1766,12 @@ function createDuckFootGeometry(): THREE.BufferGeometry {
     bevelSize: 0.002,
     bevelSegments: 2,
   });
-  g.rotateX(-Math.PI / 2);
+  // Shape-+Y (Zehen) muss nach +Z (vorn) zeigen: rotateX(+PI/2) bildet
+  // +Y auf +Z ab (rotateX(-PI/2) zeigte die Zehen rückwärts). Die
+  // Extrusionstiefe liegt danach unter y=0, daher um die Tiefe anheben,
+  // damit die Sohle wie zuvor knapp über dem Boden liegt.
+  g.rotateX(Math.PI / 2);
+  g.translate(0, 0.005, 0);
   g.computeVertexNormals();
   return g;
 }
@@ -2224,6 +2232,13 @@ function HedgehogMesh({
         <meshStandardMaterial {...furTex} color={coatColor} />
       </mesh>
       <AnimalCoatFlakes radii={[0.15, 0.13, 0.175]} position={[0, 0.12, -0.025]} color={coatColor} seed={seed} flakeLength={0.045} kind="quill" topOnly={-0.05} />
+      {/* Cream underbelly: füllt den Raum unter der Mantel-Unterkante
+          (~+47 mm) bis knapp über den Boden (Unterkante ~+3 mm), sonst
+          schwebt der Mantel sichtbar über den Beinen. */}
+      <mesh position={[0, 0.055, -0.01]} scale={[0.92, 0.45, 1.08]}>
+        <sphereGeometry args={[0.115, 12, 10]} />
+        <meshPhysicalMaterial {...furTexSmall} color="#e5cfaf" sheen={0.32} />
+      </mesh>
       {/* Tapered stubby legs tucked cleanly under skirt */}
       {[
         [-0.068, 0.024, 0.07],

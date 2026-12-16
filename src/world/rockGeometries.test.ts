@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import {
   createFlatSlabGeometry,
   createPebbleGeometry,
@@ -10,8 +10,11 @@ import {
   createRockMaterial,
   createRockVariantGeometries,
   resolveRockArchetype,
+  normalizeRockInstanceTint,
+  rockArchetypeBounds,
   rockColliderRadius,
   rockGroundOffsetY,
+  rockInstanceVariation,
   rockKindForArea,
   ROCK_HORIZONTAL_FACTOR,
   ROCK_KIND_BY_AREA,
@@ -57,12 +60,17 @@ describe('rock geometry contract', () => {
       for (const seed of [1, 5.2, 14, 41, 513]) {
         const geo = createRockGeometry(seed, 0.5, 2, { kind });
         const b = bounds(geo);
-        expect(b.maxY, `${kind}/${seed}`).toBeCloseTo(
-          ROCK_MAX_Y_FACTOR * 0.5,
-          3,
+        // Bounds sind Obergrenzen (Archetyp-Proportionen bleiben
+        // erhalten), keine exakten Zielwerte mehr.
+        expect(b.maxY, `${kind}/${seed}`).toBeLessThanOrEqual(
+          ROCK_MAX_Y_FACTOR * 0.5 + 1e-4,
         );
+        expect(b.maxY).toBeGreaterThan(0.3 * 0.5);
         expect(b.minY).toBeGreaterThanOrEqual(ROCK_MIN_Y_FACTOR * 0.5 - 1e-4);
-        expect(b.maxRadial).toBeCloseTo(ROCK_HORIZONTAL_FACTOR * 0.5, 3);
+        expect(b.maxRadial).toBeLessThanOrEqual(
+          ROCK_HORIZONTAL_FACTOR * 0.5 + 1e-4,
+        );
+        expect(b.maxRadial).toBeGreaterThan(0.7 * 0.5);
         expect(geo.attributes.color).toBeDefined();
         expect(geo.attributes.uv).toBeDefined();
         geo.dispose();
@@ -178,9 +186,11 @@ describe('rock geometry contract', () => {
     for (const seed of [2, 9, 59]) {
       const geo = createPebbleGeometry(seed, 0.2, 2);
       const b = bounds(geo);
-      expect(b.maxY).toBeCloseTo(0.12, 3);
+      expect(b.maxY).toBeLessThanOrEqual(0.12 + 1e-4);
+      expect(b.maxY).toBeGreaterThan(0.05);
       expect(b.minY).toBeGreaterThanOrEqual(-0.11 - 1e-4);
-      expect(b.maxRadial).toBeCloseTo(0.236, 3);
+      expect(b.maxRadial).toBeLessThanOrEqual(0.236 + 1e-4);
+      expect(b.maxRadial).toBeGreaterThan(0.16);
       geo.dispose();
     }
   });
@@ -204,8 +214,9 @@ describe('rock geometry contract', () => {
     const b = bounds(cluster);
     // Satelliten/Kies ragen über den Hauptfels hinaus, aber begrenzt.
     expect(b.maxRadial).toBeGreaterThan(ROCK_HORIZONTAL_FACTOR * 0.46);
-    expect(b.maxRadial).toBeLessThan(0.46 * 2.1);
-    expect(b.maxY).toBeCloseTo(ROCK_MAX_Y_FACTOR * 0.46, 2);
+    expect(b.maxRadial).toBeLessThan(0.46 * 2.2);
+    expect(b.maxY).toBeLessThanOrEqual(ROCK_MAX_Y_FACTOR * 0.46 + 1e-4);
+    expect(b.maxY).toBeGreaterThan(0.3 * 0.46);
     expect(cluster.attributes.color).toBeDefined();
     cluster.dispose();
     single.dispose();
@@ -274,8 +285,12 @@ describe('rock placement helpers', () => {
   it('collider radius covers the visible rock footprint', () => {
     const geo = createRockGeometry(14, 0.62, 2);
     const b = bounds(geo);
-    expect(rockColliderRadius(0.62)).toBeGreaterThan(b.maxRadial * 0.9);
-    expect(rockColliderRadius(0.62)).toBeLessThanOrEqual(b.maxRadial);
+    // Collider rechnet mit der Vertragsobergrenze: deckt jeden
+    // Archetyp ab, bleibt aber nahe an der sichtbaren Ausdehnung.
+    expect(rockColliderRadius(0.62)).toBeGreaterThanOrEqual(b.maxRadial * 0.9);
+    expect(rockColliderRadius(0.62)).toBeLessThanOrEqual(
+      ROCK_HORIZONTAL_FACTOR * 0.62,
+    );
     geo.dispose();
   });
 
@@ -315,5 +330,120 @@ describe('rock placement helpers', () => {
     const wet = createRockMaterial('river', { wet: true });
     expect(wet.roughness).toBeLessThan(material.roughness);
     wet.dispose();
+  });
+});
+
+describe('archetype proportions + instance variation (Paket A)', () => {
+  it('slab stays flat/wide, tooth tall/narrow (no equalized bounds)', () => {
+    const slab = bounds(
+      createRockGeometry(3, 0.5, 2, { archetype: 'slab' }),
+    );
+    const tooth = bounds(
+      createRockGeometry(3, 0.5, 2, { archetype: 'tooth' }),
+    );
+    expect(slab.maxY).toBeLessThan(tooth.maxY * 0.8);
+    expect(slab.maxRadial).toBeGreaterThan(tooth.maxRadial);
+    // Bounds-Funktion selbst bleibt im Vertrag.
+    for (const archetype of [
+      'blocky', 'slab', 'dome', 'shard', 'tooth', 'rounded', 'split', 'wedge',
+    ] as const) {
+      for (const seed of [1, 7.3, 42]) {
+        const b = rockArchetypeBounds(archetype, seed);
+        expect(b.maxYFactor).toBeLessThanOrEqual(0.78);
+        expect(b.minYFactor).toBeGreaterThanOrEqual(-0.62);
+        expect(b.horizontalFactor).toBeLessThanOrEqual(1.14);
+        const p = rockArchetypeBounds(archetype, seed, true);
+        expect(p.maxYFactor).toBeLessThanOrEqual(0.6);
+        expect(p.minYFactor).toBeGreaterThanOrEqual(-0.55);
+        expect(p.horizontalFactor).toBeLessThanOrEqual(1.18);
+      }
+    }
+  });
+
+  it('split and wedge produce finite geometry with unit normals', () => {
+    for (const archetype of ['split', 'wedge'] as const) {
+      const geo = createRockGeometry(9.4, 0.5, 3, {
+        archetype,
+        kind: 'granite',
+      });
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      const normal = geo.attributes.normal as THREE.BufferAttribute;
+      const color = geo.attributes.color as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        expect(Number.isFinite(pos.getX(i))).toBe(true);
+        expect(Number.isFinite(pos.getY(i))).toBe(true);
+        expect(Number.isFinite(pos.getZ(i))).toBe(true);
+        expect(
+          Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i)),
+        ).toBeCloseTo(1, 3);
+        for (const c of [color.getX(i), color.getY(i), color.getZ(i)]) {
+          expect(c).toBeGreaterThanOrEqual(0);
+          expect(c).toBeLessThanOrEqual(1.25);
+        }
+      }
+      const b = bounds(geo);
+      expect(b.maxY).toBeLessThanOrEqual(0.78 * 0.5 + 1e-4);
+      expect(b.minY).toBeGreaterThanOrEqual(-0.62 * 0.5 - 1e-4);
+      geo.dispose();
+    }
+  });
+
+  it('cluster gravel skirt sits above ground, not buried below it', () => {
+    // Regression: Kiessaum lag bei -0.52·radius (Krone ca.
+    // -0.4·radius) komplett unter dem Gelände.
+    for (const seed of [5.2, 12, 31]) {
+      const cluster = createRockClusterGeometry(seed, 0.46, 2);
+      const pos = cluster.attributes.position as THREE.BufferAttribute;
+      let gravelAboveGround = 0;
+      for (let i = 0; i < pos.count; i++) {
+        const radial = Math.hypot(pos.getX(i), pos.getZ(i));
+        // Außerhalb des Hauptfels-Fußabdrucks, aber über Bodenhöhe:
+        // Satelliten/Kies-Kronen müssen sichtbar sein.
+        if (radial > 0.46 * 1.05 && pos.getY(i) > 0.01) {
+          gravelAboveGround++;
+        }
+      }
+      expect(gravelAboveGround, `seed ${seed}`).toBeGreaterThan(10);
+      cluster.dispose();
+    }
+  });
+
+  it('instance variation is deterministic, bounded and position-based', () => {
+    const a = rockInstanceVariation(3.2, -7.1, 12);
+    const b = rockInstanceVariation(3.2, -7.1, 12);
+    const c = rockInstanceVariation(3.9, -7.1, 12);
+    expect(a).toEqual(b);
+    expect(a).not.toEqual(c);
+    let mirrors = 0;
+    for (let i = 0; i < 60; i++) {
+      const v = rockInstanceVariation(i * 1.37 - 20, i * 0.91 - 10, 5);
+      if (v.mirrorX) mirrors++;
+      for (const j of v.scaleJitter) {
+        expect(j).toBeGreaterThanOrEqual(0.9);
+        expect(j).toBeLessThanOrEqual(1.1);
+      }
+      expect(Math.abs(v.tiltX)).toBeLessThanOrEqual(0.045);
+      expect(Math.abs(v.tiltZ)).toBeLessThanOrEqual(0.045);
+      // Einsinkung: positiv (gegen Schweben), aber klein gegen
+      // die sichtbare Höhe.
+      expect(v.sinkFactor).toBeGreaterThan(0);
+      expect(v.sinkFactor).toBeLessThan(0.08);
+    }
+    expect(mirrors).toBeGreaterThan(10);
+    expect(mirrors).toBeLessThan(50);
+  });
+
+  it('instance tint lift preserves hue order and keeps white white', () => {
+    const white = normalizeRockInstanceTint(new THREE.Color('#ffffff'));
+    expect(white.r).toBeCloseTo(1, 5);
+    const dark = normalizeRockInstanceTint(new THREE.Color('#757973'));
+    const light = normalizeRockInstanceTint(new THREE.Color('#c4bba6'));
+    // Heller als die rohe lineare Palettenfarbe (kein Dreifach-
+    // Abdunkeln mehr), aber Reihenfolge dunkel<hell bleibt.
+    expect(dark.r).toBeGreaterThan(new THREE.Color('#757973').r);
+    expect(dark.r).toBeLessThan(light.r);
+    expect(light.r).toBeLessThanOrEqual(1.06);
+    // Warme Palette bleibt warm (r > b).
+    expect(light.r).toBeGreaterThan(light.b);
   });
 });

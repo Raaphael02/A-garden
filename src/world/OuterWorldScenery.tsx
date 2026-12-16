@@ -27,6 +27,7 @@ import {
   createSculptedTreeTrunkGeometry,
   createWildflowerSprayGeometry,
   resolveCrownLobeLayout,
+  vegetationPlacementVariation,
   type TreeSpeciesKind,
 } from './organicGeometries';
 import {
@@ -1008,165 +1009,250 @@ function DistantHillPavilion({
 export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
   const palette = BIOME_PALETTES[areaId];
 
-  const trunkRef = useRef<THREE.InstancedMesh>(null);
-  const crownRef = useRef<THREE.InstancedMesh>(null);
-  const sprayRef = useRef<THREE.InstancedMesh>(null);
-  const shrubRef = useRef<THREE.InstancedMesh>(null);
-  const flowerRef = useRef<THREE.InstancedMesh>(null);
-  const fernRef = useRef<THREE.InstancedMesh>(null);
+  const trunkRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const crownRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const sprayRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const shrubRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const flowerRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const fernRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
 
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
   const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
 
-  const treeSpecies: TreeSpeciesKind =
-    areaId === 'sunlit-glade'
-      ? 'birch'
-      : areaId === 'secret-grove'
-        ? 'blossom'
-        : 'generic';
-
-  const trunkGeo = useMemo(
-    () => createSculptedTreeTrunkGeometry(41, { species: treeSpecies }),
-    [treeSpecies],
+  // Horizont-Vegetation in Varianten-Buckets: vorher teilten sich
+  // 72-96 Bäume je Welt EIN Stamm-/Kronenmodell (Silhouetten-
+  // Wiederholung am Horizont), ebenso Büsche/Farne/Blumen. Jetzt
+  // 3 Baumarten (Laub/Eiche/Nadel bzw. Birke in der Lichtung),
+  // 2 Busch-, Farn- und Blumenvarianten – weiterhin instanziert,
+  // also nur wenige Draw-Calls mehr, dafür Fern-LOD (detail 1)
+  // bei den Kronen statt Nahdetail auf 30-85 m Distanz.
+  const treeGeos = useMemo(() => {
+    const species: TreeSpeciesKind[] =
+      areaId === 'sunlit-glade'
+        ? ['birch', 'generic', 'oak']
+        : areaId === 'secret-grove' || areaId === 'greenhouse'
+          ? ['blossom', 'generic', 'willow']
+          : ['generic', 'oak', 'conifer'];
+    return species.map((kind, idx) => {
+      const crownSeed = 43 + idx * 11.3;
+      return {
+        species: kind,
+        trunk: createSculptedTreeTrunkGeometry(41 + idx * 13.7, {
+          species: kind,
+          detail: 1,
+        }),
+        // Fern-LOD-Krone (detail 1) + Blattspray-Schale auf demselben
+        // Lobe-Layout (gleicher Seed): Silhouetten-Detail am Horizont,
+        // ohne Nahdetail-Krone (detail 2 / leafCount 140) auf 30-85 m.
+        crown: createSculptedTreeCrownGeometry(crownSeed, 1.05, 1, {
+          species: kind,
+          leafCount: 30,
+        }),
+        spray: createCrownLeafSprayShellGeometry(
+          resolveCrownLobeLayout(crownSeed, kind, 1.05),
+          crownSeed,
+          44,
+          kind === 'birch' ? 0.56 : 0.64,
+        ),
+      };
+    });
+  }, [areaId]);
+  const shrubGeos = useMemo(
+    () => [
+      createOrganicShrubGeometry(47, 2, { leafCount: 26 }),
+      createOrganicShrubGeometry(59.4, 2, { leafCount: 26 }),
+    ],
+    [],
   );
-  const crownGeo = useMemo(
-    () => createSculptedTreeCrownGeometry(43, 1.05, 2, { species: treeSpecies, leafCount: 140 }),
-    [treeSpecies],
+  const flowerGeos = useMemo(
+    () => [createWildflowerSprayGeometry(1), createWildflowerSprayGeometry(8.6)],
+    [],
   );
-  const sprayGeo = useMemo(
-    () =>
-      createCrownLeafSprayShellGeometry(
-        resolveCrownLobeLayout(43, treeSpecies, 1.05),
-        43,
-        44,
-        treeSpecies === 'birch' ? 0.56 : 0.64,
-      ),
-    [treeSpecies],
+  const fernGeos = useMemo(
+    () => [createOrganicFernGeometry(6, 2.2), createOrganicFernGeometry(8, 7.9)],
+    [],
   );
-  const shrubGeo = useMemo(() => createOrganicShrubGeometry(47), []);
-  const flowerGeo = useMemo(() => createWildflowerSprayGeometry(), []);
-  const fernGeo = useMemo(() => createOrganicFernGeometry(), []);
 
   useEffect(() => {
     return () => {
-      trunkGeo.dispose();
-      crownGeo.dispose();
-      sprayGeo.dispose();
-      shrubGeo.dispose();
-      flowerGeo.dispose();
-      fernGeo.dispose();
+      treeGeos.forEach(({ trunk, crown, spray }) => {
+        trunk.dispose();
+        crown.dispose();
+        spray.dispose();
+      });
+      shrubGeos.forEach((geo) => geo.dispose());
+      flowerGeos.forEach((geo) => geo.dispose());
+      fernGeos.forEach((geo) => geo.dispose());
     };
-  }, [trunkGeo, crownGeo, sprayGeo, shrubGeo, flowerGeo, fernGeo]);
+  }, [treeGeos, shrubGeos, flowerGeos, fernGeos]);
 
   const outerData = useMemo(() => getOuterWorldPlacements(areaId), [areaId]);
   const landmarkSetup = useMemo(() => getOuterLandmarkSetup(areaId), [areaId]);
 
+  // Platzierungen deterministisch auf Varianten verteilen
+  const buckets = useMemo(() => {
+    const split = <T,>(items: T[], count: number, seedBase: number) => {
+      const out: T[][] = Array.from({ length: count }, () => []);
+      items.forEach((item, idx) => {
+        const variation = vegetationPlacementVariation(
+          idx * 2.9 + seedBase,
+          count,
+        );
+        out[variation.variant].push(item);
+      });
+      return out;
+    };
+    return {
+      trees: split(outerData.trees, treeGeos.length, 41),
+      shrubs: split(outerData.shrubs, shrubGeos.length, 47),
+      flowers: split(outerData.flowers, flowerGeos.length, 53),
+      ferns: split(outerData.ferns, fernGeos.length, 59),
+    };
+  }, [outerData, treeGeos, shrubGeos, flowerGeos, fernGeos]);
+
   useEffect(() => {
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
+    const finish = (mesh: THREE.InstancedMesh | null) => {
+      if (!mesh) return;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    };
 
-    if (trunkRef.current && crownRef.current && sprayRef.current) {
-      outerData.trees.forEach((t, i) => {
+    buckets.trees.forEach((trees, bucketIdx) => {
+      const trunkMesh = trunkRefs.current[bucketIdx];
+      const crownMesh = crownRefs.current[bucketIdx];
+      const sprayMesh = sprayRefs.current[bucketIdx];
+      if (!trunkMesh || !crownMesh) return;
+      trees.forEach((t, i) => {
+        const variation = vegetationPlacementVariation(
+          t.x * 1.7 + t.z * 2.3,
+          1,
+        );
         dummy.position.set(t.x, t.y, t.z);
-        dummy.rotation.set(0, t.rotY, 0);
-        dummy.scale.setScalar(t.scale);
+        dummy.rotation.set(variation.tiltX, t.rotY, variation.tiltZ);
+        dummy.scale.set(
+          t.scale * variation.scaleX,
+          t.scale * variation.scaleY,
+          t.scale * variation.scaleZ,
+        );
         dummy.updateMatrix();
-        trunkRef.current!.setMatrixAt(i, dummy.matrix);
-        crownRef.current!.setMatrixAt(i, dummy.matrix);
-        sprayRef.current!.setMatrixAt(i, dummy.matrix);
-
+        trunkMesh.setMatrixAt(i, dummy.matrix);
+        crownMesh.setMatrixAt(i, dummy.matrix);
+        sprayMesh?.setMatrixAt(i, dummy.matrix);
         color.set(t.secondaryColor ?? palette.trunkA);
-        trunkRef.current!.setColorAt(i, color);
+        trunkMesh.setColorAt(i, color);
         color.set(t.color);
-        crownRef.current!.setColorAt(i, color);
+        crownMesh.setColorAt(i, color);
         color.offsetHSL(0, 0.02, 0.04);
-        sprayRef.current!.setColorAt(i, color);
+        sprayMesh?.setColorAt(i, color);
       });
-      trunkRef.current.instanceMatrix.needsUpdate = true;
-      crownRef.current.instanceMatrix.needsUpdate = true;
-      sprayRef.current.instanceMatrix.needsUpdate = true;
-      if (trunkRef.current.instanceColor) trunkRef.current.instanceColor.needsUpdate = true;
-      if (crownRef.current.instanceColor) crownRef.current.instanceColor.needsUpdate = true;
-      if (sprayRef.current.instanceColor) sprayRef.current.instanceColor.needsUpdate = true;
-      trunkRef.current.computeBoundingSphere();
-      crownRef.current.computeBoundingSphere();
-      sprayRef.current.computeBoundingSphere();
-    }
+      finish(trunkMesh);
+      finish(crownMesh);
+      finish(sprayMesh ?? null);
+    });
 
-    if (shrubRef.current) {
-      outerData.shrubs.forEach((s, i) => {
-        dummy.position.set(s.x, s.y, s.z);
-        dummy.rotation.set(0, s.rotY, 0);
-        dummy.scale.setScalar(s.scale);
+    buckets.shrubs.forEach((shrubs, bucketIdx) => {
+      const mesh = shrubRefs.current[bucketIdx];
+      if (!mesh) return;
+      shrubs.forEach((shrub, i) => {
+        const variation = vegetationPlacementVariation(
+          shrub.x * 2.1 + shrub.z * 1.3,
+          1,
+        );
+        dummy.position.set(shrub.x, shrub.y, shrub.z);
+        dummy.rotation.set(0, shrub.rotY, 0);
+        dummy.scale.set(
+          shrub.scale * variation.scaleX,
+          shrub.scale * variation.scaleY,
+          shrub.scale * variation.scaleZ,
+        );
         dummy.updateMatrix();
-        shrubRef.current!.setMatrixAt(i, dummy.matrix);
-        color.set(s.color);
-        shrubRef.current!.setColorAt(i, color);
+        mesh.setMatrixAt(i, dummy.matrix);
+        color.set(shrub.color);
+        mesh.setColorAt(i, color);
       });
-      shrubRef.current.instanceMatrix.needsUpdate = true;
-      if (shrubRef.current.instanceColor) shrubRef.current.instanceColor.needsUpdate = true;
-      shrubRef.current.computeBoundingSphere();
-    }
+      finish(mesh);
+    });
 
-    if (flowerRef.current && outerData.flowers.length > 0) {
-      outerData.flowers.forEach((f, i) => {
+    buckets.flowers.forEach((flowers, bucketIdx) => {
+      const mesh = flowerRefs.current[bucketIdx];
+      if (!mesh) return;
+      flowers.forEach((f, i) => {
         dummy.position.set(f.x, f.y, f.z);
         dummy.rotation.set(0, f.rotY, 0);
-        dummy.scale.setScalar(f.scale);
+        dummy.scale.set(f.scale, f.scale * (0.9 + (i % 3) * 0.09), f.scale);
         dummy.updateMatrix();
-        flowerRef.current!.setMatrixAt(i, dummy.matrix);
+        mesh.setMatrixAt(i, dummy.matrix);
         color.set(f.color);
-        flowerRef.current!.setColorAt(i, color);
+        mesh.setColorAt(i, color);
       });
-      flowerRef.current.instanceMatrix.needsUpdate = true;
-      if (flowerRef.current.instanceColor) flowerRef.current.instanceColor.needsUpdate = true;
-      flowerRef.current.computeBoundingSphere();
-    }
+      finish(mesh);
+    });
 
-
-    if (fernRef.current) {
-      outerData.ferns.forEach((f, i) => {
+    buckets.ferns.forEach((ferns, bucketIdx) => {
+      const mesh = fernRefs.current[bucketIdx];
+      if (!mesh) return;
+      ferns.forEach((f, i) => {
         dummy.position.set(f.x, f.y, f.z);
         dummy.rotation.set(0, f.rotY, 0);
         dummy.scale.set(f.scale, f.scale * 0.92, f.scale);
         dummy.updateMatrix();
-        fernRef.current!.setMatrixAt(i, dummy.matrix);
+        mesh.setMatrixAt(i, dummy.matrix);
         color.set(f.color);
-        fernRef.current!.setColorAt(i, color);
+        mesh.setColorAt(i, color);
       });
-      fernRef.current.instanceMatrix.needsUpdate = true;
-      if (fernRef.current.instanceColor) fernRef.current.instanceColor.needsUpdate = true;
-      fernRef.current.computeBoundingSphere();
-    }
-
-  }, [outerData, palette.trunkA]);
+      finish(mesh);
+    });
+  }, [buckets, palette.trunkA]);
 
   return (
     <group>
       {/* Distant Woodland Groves Framing the Open Horizon */}
-      <instancedMesh
-        ref={trunkRef}
-        args={[trunkGeo, sharedBarkMaterial(areaId, treeSpecies, '#ffffff'), outerData.trees.length]} castShadow receiveShadow />
-      <instancedMesh
-        ref={crownRef}
-        args={[crownGeo, sharedCanopyMaterial(areaId, '#ffffff'), outerData.trees.length]} castShadow receiveShadow />
-      <instancedMesh
-        ref={sprayRef}
-        args={[sprayGeo, sharedLeafSprayMaterial(areaId, treeSpecies, '#ffffff'), outerData.trees.length]}
-        customDepthMaterial={sharedLeafSprayDepthMaterial(treeSpecies, 1.6, 4.6)}
-        castShadow
-        receiveShadow
-      />
+      {treeGeos.map((geos, idx) => (
+        <group key={`outer-tree-variant-${idx}`}>
+          <instancedMesh
+            ref={(el) => {
+              trunkRefs.current[idx] = el;
+            }}
+            args={[geos.trunk, sharedBarkMaterial(areaId, geos.species === 'oak' || geos.species === 'generic' ? 'generic' : geos.species, '#ffffff'), Math.max(1, buckets.trees[idx].length)]} castShadow receiveShadow />
+          <instancedMesh
+            ref={(el) => {
+              crownRefs.current[idx] = el;
+            }}
+            args={[geos.crown, sharedCanopyMaterial(areaId, '#ffffff'), Math.max(1, buckets.trees[idx].length)]} castShadow receiveShadow />
+          <instancedMesh
+            ref={(el) => {
+              sprayRefs.current[idx] = el;
+            }}
+            args={[geos.spray, sharedLeafSprayMaterial(areaId, geos.species, '#ffffff'), Math.max(1, buckets.trees[idx].length)]}
+            customDepthMaterial={sharedLeafSprayDepthMaterial(geos.species, 1.6, 4.6)}
+            castShadow
+            receiveShadow
+          />
+        </group>
+      ))}
 
       {/* Outer Shrubs, Wildflower Colonies, Ferns & Weathered Rocks */}
-      <instancedMesh
-        ref={shrubRef}
-        args={[shrubGeo, sharedCanopyMaterial(areaId, '#ffffff'), outerData.shrubs.length]} castShadow receiveShadow />
-
-      {outerData.flowers.length > 0 && (
+      {shrubGeos.map((geo, idx) => (
         <instancedMesh
-          ref={flowerRef}
-          args={[flowerGeo, sharedPetalMaterial(areaId), outerData.flowers.length]} />
+          key={`outer-shrub-variant-${idx}`}
+          ref={(el) => {
+            shrubRefs.current[idx] = el;
+          }}
+          args={[geo, sharedCanopyMaterial(areaId, '#ffffff'), Math.max(1, buckets.shrubs[idx].length)]} castShadow receiveShadow />
+      ))}
+
+      {flowerGeos.map((geo, idx) =>
+        buckets.flowers[idx].length > 0 ? (
+          <instancedMesh
+            key={`outer-flower-variant-${idx}`}
+            ref={(el) => {
+              flowerRefs.current[idx] = el;
+            }}
+            args={[geo, sharedPetalMaterial(areaId), buckets.flowers[idx].length]} />
+        ) : null,
       )}
 
       {/* Paket B: 6 Fels-Varianten (Cluster mit Satelliten/Kies) je
@@ -1190,9 +1276,14 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         form="cluster"
       />
 
-      <instancedMesh
-        ref={fernRef}
-        args={[fernGeo, sharedLeafBladeMaterial(areaId), outerData.ferns.length]} receiveShadow />
+      {fernGeos.map((geo, idx) => (
+        <instancedMesh
+          key={`outer-fern-variant-${idx}`}
+          ref={(el) => {
+            fernRefs.current[idx] = el;
+          }}
+          args={[geo, sharedLeafBladeMaterial(areaId), Math.max(1, buckets.ferns[idx].length)]} receiveShadow />
+      ))}
 
       <RockInstances
         placements={outerData.trailStones.map((stone, idx) => ({

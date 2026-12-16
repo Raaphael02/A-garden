@@ -19,8 +19,11 @@ import {
   createSculptedTreeCrownGeometry,
   createSculptedTreeTrunkGeometry,
   createTaperedBranchGeometry,
+  crownLobeShade,
+  createTreeRootCollarGeometry,
   resolveCrownLobeLayout,
   resolveVegetationLod,
+  vegetationPlacementVariation,
   smoothVertexNormals,
   vegetationLodDetail,
 } from './organicGeometries';
@@ -199,10 +202,7 @@ describe('tree species growth forms', () => {
     );
     expect(shell.attributes.color).toBeDefined();
 
-    const crownPlain = createSculptedTreeCrownGeometry(3, 1, 1, {
-      species: 'oak',
-      leafCount: 0,
-    });
+    const crownPlain = createSculptedTreeCrownGeometry(3, 1, 1, { species: 'oak' });
     const crownLeaves = createSculptedTreeCrownGeometry(3, 1, 1, {
       species: 'oak',
       leafCount: 60,
@@ -332,5 +332,94 @@ describe('meadow replacement models (Paket E)', () => {
     // 11 Knospen + 55 Kelchblätter sind deutlich mehr als 11 Kugeln
     expect(geo.attributes.position.count).toBeGreaterThan(900);
     geo.dispose();
+  });
+});
+
+describe('vegetation quality pass (Teilbereich C)', () => {
+  it('crown shade floor is lifted but depth layering remains', () => {
+    // Kern/Unterseite war 0,48 (fast schwarz nach Tint/AO/Albedo)
+    expect(crownLobeShade(0, 0, 0)).toBeGreaterThan(0.6);
+    expect(crownLobeShade(0, 0, 0)).toBeLessThan(crownLobeShade(1, 1, 1));
+    expect(crownLobeShade(1, 1, 1, 1.1)).toBeLessThanOrEqual(1.24);
+    for (const depth of [0, 0.5, 1]) {
+      for (const h of [0, 0.5, 1]) {
+        const shade = crownLobeShade(depth, h, 0.5);
+        expect(shade).toBeGreaterThanOrEqual(0.6);
+        expect(shade).toBeLessThanOrEqual(1.24);
+      }
+    }
+  });
+
+  it('placement variation is deterministic, bounded and distributed', () => {
+    const a = vegetationPlacementVariation(12.3, 4);
+    expect(vegetationPlacementVariation(12.3, 4)).toEqual(a);
+    const variants = new Set<number>();
+    for (let i = 0; i < 40; i++) {
+      const v = vegetationPlacementVariation(i * 3.7 + 11, 4);
+      variants.add(v.variant);
+      expect(v.scaleX).toBeGreaterThanOrEqual(0.93);
+      expect(v.scaleX).toBeLessThanOrEqual(1.08);
+      expect(v.scaleY).toBeGreaterThanOrEqual(0.94);
+      expect(v.scaleY).toBeLessThanOrEqual(1.08);
+      expect(Math.abs(v.tiltX)).toBeLessThanOrEqual(0.024);
+      expect(Math.abs(v.tiltZ)).toBeLessThanOrEqual(0.024);
+      expect(v.variant).toBeGreaterThanOrEqual(0);
+      expect(v.variant).toBeLessThan(4);
+    }
+    expect(variants.size).toBe(4);
+  });
+
+  it('conifer crown is tiered and taller than wide, willow droops', () => {
+    const conifer = resolveCrownLobeLayout(5, 'conifer', 1);
+    const ys = conifer.map((l) => l.pos[1]);
+    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(1.2);
+    // Obere Etage schmaler als untere
+    const top = conifer.reduce((a, b) => (a.pos[1] > b.pos[1] ? a : b));
+    const bottom = conifer.reduce((a, b) => (a.pos[1] < b.pos[1] ? a : b));
+    expect(top.scale[0]).toBeLessThan(bottom.scale[0] + 0.35);
+    expect(Math.min(...conifer.map((l) => l.depth))).toBeLessThan(0.2);
+    expect(Math.max(...conifer.map((l) => l.depth))).toBeGreaterThan(0.9);
+
+    const willow = resolveCrownLobeLayout(5, 'willow', 1);
+    // Hängende Vorhang-Cluster deutlich unter der Kronenmitte (3,05)
+    expect(Math.min(...willow.map((l) => l.pos[1]))).toBeLessThan(2.6);
+    expect(Math.max(...willow.map((l) => l.pos[1]))).toBeGreaterThan(3.2);
+
+    // Stammradius beider Arten = generic, Collider bleiben gültig:
+    // Fußbreite (inkl. Wurzelhals) bleibt in bekannter Größenordnung.
+    for (const species of ['conifer', 'willow'] as const) {
+      const trunk = createSculptedTreeTrunkGeometry(5, { species });
+      const b = bounds(trunk);
+      expect(b.minY).toBeLessThan(0);
+      expect(Math.max(Math.abs(b.minX), b.maxX)).toBeLessThan(1.9);
+      trunk.dispose();
+    }
+  });
+
+  it('root collar is a flat irregular mound with painted colours', () => {
+    const collar = createTreeRootCollarGeometry(7, 0.74);
+    const b = bounds(collar);
+    expect(b.maxY).toBeLessThan(0.17);
+    expect(b.minY).toBeGreaterThanOrEqual(0);
+    expect(Math.max(Math.abs(b.minX), b.maxX)).toBeGreaterThan(0.6);
+    expect(Math.max(Math.abs(b.minX), b.maxX)).toBeLessThan(0.95);
+    expect(collar.attributes.color).toBeDefined();
+    const again = createTreeRootCollarGeometry(7, 0.74);
+    expect(positionArray(collar)).toEqual(positionArray(again));
+    collar.dispose();
+    again.dispose();
+  });
+
+  it('leaf shell leaves carry per-leaf colour variation', () => {
+    const lobes = resolveCrownLobeLayout(3, 'oak', 1);
+    const shell = createLeafShellGeometry(lobes, 3, 60, 0.19);
+    const color = shell.attributes.color as THREE.BufferAttribute;
+    const greens = new Set<string>();
+    for (let i = 0; i < color.count; i++) {
+      greens.add(color.getY(i).toFixed(3));
+    }
+    // Vorher: alle Blätter identische Vertexfarben (wenige Werte)
+    expect(greens.size).toBeGreaterThan(30);
+    shell.dispose();
   });
 });

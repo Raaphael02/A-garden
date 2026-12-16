@@ -4,6 +4,8 @@ import { getProceduralTextureSet } from '../proceduralTextures';
 import {
   createFlatSlabGeometry,
   createPebbleVariantGeometries,
+  normalizeRockInstanceTint,
+  rockInstanceVariation,
 } from '../rockGeometries';
 import { getFirstMeadowHeight, getFirstMeadowNormal } from '../terrainMath';
 import { createPathRibbonGeometry } from './gardenPathGeometry';
@@ -322,8 +324,17 @@ export function GardenPath() {
     const yawQuat = new THREE.Quaternion();
     const bucketCounts = steppingStoneGeometries.map(() => 0);
 
-    stonePlacements.forEach((stone, idx) => {
-      const variant = idx % steppingStoneGeometries.length;
+    stonePlacements.forEach((stone) => {
+      // Variante per Positions-Hash statt idx % 4: Die Platten
+      // durchliefen die vier Modelle sonst in fester Reihenfolge
+      // entlang des Wegs (erkennbares ABCDABCD-Muster).
+      const variant = Math.min(
+        steppingStoneGeometries.length - 1,
+        Math.floor(
+          groundHash2(stone.x, stone.z, 0x5c31) *
+            steppingStoneGeometries.length,
+        ),
+      );
       const mesh = stonesRefs.current[variant];
       if (!mesh) return;
       const instanceIdx = bucketCounts[variant]++;
@@ -333,13 +344,21 @@ export function GardenPath() {
       alignQuat.setFromUnitVectors(up, normal);
       yawQuat.setFromAxisAngle(up, stone.rotY);
 
+      const variation = rockInstanceVariation(stone.x, stone.z, 4.2);
       dummy.position.set(stone.x, y, stone.z);
       dummy.quaternion.multiplyQuaternions(alignQuat, yawQuat);
-      dummy.scale.set(stone.sx, 1, stone.sz);
+      dummy.scale.set(
+        stone.sx * (variation.mirrorX ? -1 : 1),
+        1,
+        stone.sz * variation.scaleJitter[2],
+      );
       dummy.updateMatrix();
 
       mesh.setMatrixAt(instanceIdx, dummy.matrix);
-      mesh.setColorAt(instanceIdx, stone.color);
+      mesh.setColorAt(
+        instanceIdx,
+        normalizeRockInstanceTint(stone.color, new THREE.Color()),
+      );
     });
     stonesRefs.current.forEach((mesh, variant) => {
       if (!mesh) return;
@@ -353,18 +372,30 @@ export function GardenPath() {
   useEffect(() => {
     const dummy = new THREE.Object3D();
     const bucketCounts = pebbleGeometries.map(() => 0);
-    pebblePlacements.forEach((p, idx) => {
-      const variant = (idx * 3 + Math.floor(idx / 5)) % pebbleGeometries.length;
+    pebblePlacements.forEach((p) => {
+      const variant = Math.min(
+        pebbleGeometries.length - 1,
+        Math.floor(groundHash2(p.x, p.z, 0x77a9) * pebbleGeometries.length),
+      );
       const mesh = pebblesRefs.current[variant];
       if (!mesh) return;
       const instanceIdx = bucketCounts[variant]++;
       const y = getFirstMeadowHeight(p.x, p.z) + 0.01;
+      // Neigung/Skalierung je Kiesel statt fester 0.06/-0.05 für alle.
+      const variation = rockInstanceVariation(p.x, p.z, 7.4);
       dummy.position.set(p.x, y, p.z);
-      dummy.rotation.set(0.06, p.rotY, -0.05);
-      dummy.scale.set(p.scale * 1.12, p.scale * 0.72, p.scale * 0.94);
+      dummy.rotation.set(variation.tiltX * 1.6, p.rotY, variation.tiltZ * 1.6);
+      dummy.scale.set(
+        p.scale * 1.12 * variation.scaleJitter[0] * (variation.mirrorX ? -1 : 1),
+        p.scale * 0.72 * variation.scaleJitter[1],
+        p.scale * 0.94 * variation.scaleJitter[2],
+      );
       dummy.updateMatrix();
       mesh.setMatrixAt(instanceIdx, dummy.matrix);
-      mesh.setColorAt(instanceIdx, p.color);
+      mesh.setColorAt(
+        instanceIdx,
+        normalizeRockInstanceTint(p.color, new THREE.Color()),
+      );
     });
     pebblesRefs.current.forEach((mesh, variant) => {
       if (!mesh) return;

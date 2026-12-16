@@ -457,6 +457,16 @@ export function buildTerrainShaderChunks(
            // bleibt auch bei schwachem Licht strukturiert statt flach.
            diffuseColor.rgb *= mix(${f(1 - profile.macroContrast / 2)}, ${f(1 + profile.macroContrast / 2)}, macroPatch);
            diffuseColor.rgb *= mix(0.93, 1.07, bladeDetail);
+           // Warm/Kühl-Großfleck (eigene Domäne, ~17 m): große
+           // Zonen kippen leicht ins Warme bzw. Kühle, damit sich
+           // die Grundkachel nicht als gleichmäßiger Teppich liest.
+           float huePatch = tFbm(tRot(wp, -0.6018, 0.7986) * 0.059 + vec2(-3.9, 12.7));
+           diffuseColor.rgb *= mix(vec3(0.96, 0.99, 1.05), vec3(1.06, 1.0, 0.93), huePatch);
+           // Mikro-Korn (~7 cm): Sand-/Erdkrümel-Struktur im
+           // Nahbereich, wo die Grundtextur sonst weich wird.
+           // Rotiert und mit Makro-Fleck verzerrt, keine Periode.
+           float microGrain = tSmoothNoise(tRot(wp, 0.8387, -0.5446) * 13.7 + vec2(macroPatch * 3.1, -macroPatch * 1.7));
+           diffuseColor.rgb *= mix(0.94, 1.06, microGrain);
            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * ${glslVec3(profile.mossTint)} * 1.38, mossMask * 0.62 * ${f(profile.mossAccent)});
            float cloverMask = smoothstep(0.68, 0.88, tSmoothNoise(tRot(wp, 0.9848, 0.1736) * 0.43 + vec2(-5.1, 9.3)));
            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * ${glslVec3(profile.cloverTint)} * 1.16, cloverMask * 0.35 * ${f(profile.cloverAccent)});
@@ -464,6 +474,16 @@ export function buildTerrainShaderChunks(
            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * ${glslVec3(profile.earthTint)} * 1.24, earthMask * 0.38 * ${f(profile.earthAccent)});
            // Ufersaum: subtiler Übergang aus feuchter Mineral-/Mooszone.
            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * ${glslVec3(profile.earthTint)} * 1.08, shoreRim * 0.24 * ${f(profile.earthAccent)});
+           // Stein-Speckle: helle Körner/Kiesel im Boden, an
+           // Hangstellen und Erdflecken dichter (ausgewaschener
+           // Untergrund), in feuchten Senken fast keine. Hält den
+           // Boden auch nachts als Fläche lesbar (helle Punkte
+           // statt gleichmäßigem Dunkel).
+           float speckleField = tSmoothNoise(tRot(wp, 0.1736, 0.9848) * 21.3 + vec2(6.3, -2.8));
+           float speckle = smoothstep(0.86, 0.97, speckleField)
+             * (0.25 + slopeMask * 0.75 + earthMask * 0.5)
+             * (1.0 - dampHollow * 0.8);
+           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.35 + vec3(0.045, 0.042, 0.036), clamp(speckle, 0.0, 1.0) * 0.55 * ${f(0.35 + profile.earthAccent * 0.65)});
            // Hänge: Gras/Moos hält sich nicht an steilen Stellen —
            // Richtung Fels/Erde tönen statt begrünter Steilwand.
            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * ${glslVec3(profile.slopeTint)} * 1.3, slopeMask * ${f(profile.slopeStrength)});

@@ -184,28 +184,41 @@ export function WeatherAtmosphere() {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      // Szenen-Nebel (linear) muss die additiven Motes mit der Distanz
+      // ausblenden, sonst leuchten sie durch Nebel/Wald wie Sparkles.
+      // Standard-Fog-Mix zur Nebelfarbe wäre bei AdditiveBlending falsch
+      // (addiert Helligkeit), daher Alpha-Attenuation über fogNear/fogFar,
+      // die der Renderer bei fog:true aus scene.fog befüllt.
+      fog: true,
       uniforms: {
+        ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
         uColor: { value: new THREE.Color('#ffefa8') },
-        uOpacity: { value: 0.65 },
+        uOpacity: { value: 0.5 },
       },
       vertexShader: /* glsl */ `
         varying vec3 vNormalView;
         varying vec3 vViewPos;
+        varying float vFogDepth;
         void main() {
           vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
           vNormalView = normalize(normalMatrix * mat3(instanceMatrix) * normal);
           vViewPos = -mvPos.xyz;
+          vFogDepth = -mvPos.z;
           gl_Position = projectionMatrix * mvPos;
         }
       `,
       fragmentShader: /* glsl */ `
         uniform vec3 uColor;
         uniform float uOpacity;
+        uniform float fogNear;
+        uniform float fogFar;
         varying vec3 vNormalView;
         varying vec3 vViewPos;
+        varying float vFogDepth;
         void main() {
           float fresnel = clamp(dot(normalize(vNormalView), normalize(vViewPos)), 0.0, 1.0);
-          float alpha = pow(fresnel, 2.0) * uOpacity;
+          float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
+          float alpha = pow(fresnel, 2.0) * uOpacity * (1.0 - fogFactor);
           gl_FragColor = vec4(uColor * (0.85 + 0.35 * fresnel), alpha);
         }
       `,
@@ -846,7 +859,9 @@ export function WeatherAtmosphere() {
       const activeMotes = Math.floor(48 * densityFactor);
       moteMeshRef.current.count = activeMotes;
       moteMaterial.uniforms.uColor.value.set('#ffefa8');
-      moteMaterial.uniforms.uOpacity.value = pollenFade * 0.7;
+      // Dezent halten: additiv + helle Farbe + Radius 0,042 läuft sonst
+      // in die Bloom-Schwelle (Sparkle statt Pollen). Max. 0,5.
+      moteMaterial.uniforms.uOpacity.value = pollenFade * 0.5;
 
       for (let i = 0; i < activeMotes; i++) {
         const m = motes[i];

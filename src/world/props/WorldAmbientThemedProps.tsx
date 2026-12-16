@@ -3,18 +3,10 @@ import * as THREE from 'three';
 import type { AreaId } from '../../storage/saveSchema';
 import {
   createBrilliantCrystalGeometry,
-  createMossCushionGeometry,
   createOrganicBoulderGeometry,
-  createOrganicFernGeometry,
-  createOrganicGrassClusterGeometry,
   createOrganicShrubGeometry,
-  createSculptedIvySprigGeometry,
 } from '../organicGeometries';
-import {
-  sharedCanopyMaterial,
-  sharedLeafBladeMaterial,
-  sharedMossMaterial,
-} from '../vegetationMaterials';
+import { getProceduralTextureSet } from '../proceduralTextures';
 import {
   getAreaHeight,
   getWhisperingBrookChannelMetrics,
@@ -49,6 +41,8 @@ import {
   SECRET_GROVE_RUINS,
   SUNLIT_GLADE_WALLS,
 } from '../monumentRuins';
+
+const FOLIAGE_N = new THREE.Vector2(0.45, 0.45);
 
 interface ScatterSeed {
   x: number;
@@ -120,89 +114,60 @@ function buildAreaFoliageScatter(areaId: AreaId): ScatterSeed[] {
 }
 
 function InstancedAreaTufts({ areaId }: { areaId: AreaId }) {
-  const meshRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const seeds = useMemo(() => buildAreaFoliageScatter(areaId), [areaId]);
-  const buckets = useMemo(() => {
-    const groups: [ScatterSeed[], ScatterSeed[], ScatterSeed[]] = [[], [], []];
-    seeds.forEach((s, idx) => groups[idx % 3].push(s));
-    return groups;
-  }, [seeds]);
-
-  const geos = useMemo(
-    () => [
-      createOrganicFernGeometry(6, 11),
-      createOrganicGrassClusterGeometry(7, 17),
-      createOrganicShrubGeometry(77, 2),
-    ],
-    [],
-  );
-  const mats = useMemo(
-    () => [
-      sharedLeafBladeMaterial(areaId, '#ffffff'),
-      sharedLeafBladeMaterial(areaId, '#ffffff'),
-      sharedCanopyMaterial(areaId, '#ffffff', {
-        windAmplitude: 0.022,
-        windHeightMin: 0.05,
-        windHeightMax: 0.72,
+  const tuftGeo = useMemo(() => createOrganicShrubGeometry(77, 2, { leafCount: 36 }), []);
+  const tuftMat = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: '#ffffff',
+        map: foliageTex.map,
+        normalMap: foliageTex.normalMap,
+        normalScale: FOLIAGE_N,
+        roughness: 0.85,
+        sheen: 0.25,
       }),
-    ],
-    [areaId],
+    [foliageTex],
   );
 
   useEffect(() => {
+    const mesh = meshRef.current;
+    if (!mesh || seeds.length === 0) return;
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
-    buckets.forEach((list, bIdx) => {
-      const mesh = meshRefs.current[bIdx];
-      if (!mesh || list.length === 0) return;
-      for (let i = 0; i < list.length; i++) {
-        const item = list[i];
-        const y = getAreaHeight(areaId, item.x, item.z);
-        dummy.position.set(item.x, y - 0.03, item.z);
-        dummy.rotation.set(0, item.rotY, 0);
-        if (bIdx === 0) {
-          dummy.scale.set(item.scale * 1.15, item.scale * 1.05, item.scale * 1.15);
-        } else if (bIdx === 1) {
-          dummy.scale.set(item.scale * 1.3, item.scale * 1.2, item.scale * 1.3);
-        } else {
-          dummy.scale.set(item.scale * 0.86, item.scale * 0.62, item.scale * 0.86);
-        }
-        dummy.updateMatrix();
-        mesh.setMatrixAt(i, dummy.matrix);
-        color.set(item.tint);
-        mesh.setColorAt(i, color);
-      }
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.computeBoundingSphere();
-    });
-  }, [areaId, buckets]);
+    for (let i = 0; i < seeds.length; i++) {
+      const item = seeds[i];
+      const y = getAreaHeight(areaId, item.x, item.z);
+      dummy.position.set(item.x, y - 0.04, item.z);
+      dummy.rotation.set(0, item.rotY, 0);
+      dummy.scale.set(item.scale * 0.9, item.scale * 0.55, item.scale * 0.9);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      color.set(item.tint);
+      mesh.setColorAt(i, color);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [areaId, seeds]);
 
   useEffect(() => {
     return () => {
-      geos.forEach((g) => g.dispose());
+      tuftGeo.dispose();
+      tuftMat.dispose();
     };
-  }, [geos]);
+  }, [tuftGeo, tuftMat]);
 
   if (seeds.length === 0) return null;
 
   return (
-    <group>
-      {buckets.map(
-        (list, bIdx) =>
-          list.length > 0 && (
-            <instancedMesh
-              key={`ambient-tuft-${bIdx}`}
-              ref={(el) => {
-                meshRefs.current[bIdx] = el;
-              }}
-              args={[geos[bIdx], mats[bIdx], list.length]}
-              castShadow={bIdx !== 1}
-              receiveShadow
-            />
-          ),
-      )}
-    </group>
+    <instancedMesh
+      ref={meshRef}
+      args={[tuftGeo, tuftMat, seeds.length]}
+      castShadow
+      receiveShadow
+    />
   );
 }
 
@@ -219,19 +184,13 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
     [],
   );
   const crystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.11, 0.36), []);
-  const mossGeo = useMemo(() => createMossCushionGeometry(31), []);
-  const ivyGeo = useMemo(() => createSculptedIvySprigGeometry(19, 0.19), []);
-  const ghBasketFernGeo = useMemo(() => createOrganicFernGeometry(7, 29), []);
 
   useEffect(() => {
     return () => {
       rockGeos.forEach((geo) => geo.dispose());
       crystalGeo.dispose();
-      mossGeo.dispose();
-      ivyGeo.dispose();
-      ghBasketFernGeo.dispose();
     };
-  }, [rockGeos, crystalGeo, mossGeo, ivyGeo, ghBasketFernGeo]);
+  }, [rockGeos, crystalGeo]);
 
   return (
     <group>
@@ -312,31 +271,20 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
             <boxGeometry args={[1.7, 0.34, 0.46]} />
             <PropMaterial surface={AMBIENT_RUIN_MATERIALS.memoryForestGate.surface} weathering={AMBIENT_RUIN_MATERIALS.memoryForestGate.weathering} color={AMBIENT_RUIN_MATERIALS.memoryForestGate.stone} roughness={0.94} sizeM={[1.6, 1.6]} />
           </mesh>
-          <mesh
-            geometry={mossGeo}
-            material={sharedMossMaterial('memory-forest', '#5f874c')}
-            position={[-0.3, 0.34, 0.78]}
-            scale={[1.1, 0.95, 0.72]}
-            receiveShadow
-          />
+          <mesh position={[-0.3, 0.37, 0.78]} scale={[1.6, 0.35, 0.8]}>
+            <sphereGeometry args={[0.22, 8, 6]} />
+            <PropMaterial surface="moss" color="#52703f" roughness={0.96} sizeM={[0.9, 0.9]} />
+          </mesh>
           {/* Efeu am hohen Pfeiler + Pilzgruppe am Fuß */}
           {[
             [-1.28, 1.5, 0.16],
             [-1.22, 1.05, 0.2],
             [-0.86, 0.6, 0.18],
           ].map(([vx, vy, vz], i) => (
-            <mesh
-              key={i}
-              geometry={ivyGeo}
-              material={sharedCanopyMaterial('memory-forest', '#649252', {
-                windAmplitude: 0.008,
-                windHeightMin: 0.4,
-                windHeightMax: 1.8,
-              })}
-              position={[vx, vy, vz]}
-              rotation={[0, i * 1.1, 0]}
-              scale={[0.85, 1.05, 0.65]}
-            />
+            <mesh key={i} position={[vx, vy, vz]} scale={[0.8, 1.1, 0.5]}>
+              <sphereGeometry args={[0.17, 8, 6]} />
+              <PropMaterial surface="moss" color="#4d6e42" roughness={0.96} sizeM={[0.9, 0.9]} />
+            </mesh>
           ))}
           {[
             [-0.72, 0.34, 0.12],
@@ -433,13 +381,10 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
                 <cylinderGeometry args={[0.2, 0.12, 0.22, 12]} />
                 <PropMaterial surface="terracotta" color="#b36b4b" roughness={0.82} sizeM={[0.55, 0.55]} />
               </mesh>
-              <mesh
-                position={[0, 0.04, 0]}
-                geometry={ghBasketFernGeo}
-                material={sharedLeafBladeMaterial('greenhouse', '#6aa862')}
-                scale={[0.58, 0.56, 0.58]}
-                castShadow
-              />
+              <mesh position={[0, 0.09, 0]}>
+                <sphereGeometry args={[0.22, 10, 8]} />
+                <PropMaterial surface="foliage" color="#4d8556" roughness={0.84} sizeM={[0.9, 0.9]} />
+              </mesh>
             </group>
           ))}
         </group>
@@ -491,13 +436,10 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
                     <boxGeometry args={[0.68, 0.12, 0.68]} />
                     <PropMaterial surface={AMBIENT_RUIN_MATERIALS.secretGroveNichePier.surface} weathering={AMBIENT_RUIN_MATERIALS.secretGroveNichePier.weathering} color={AMBIENT_RUIN_MATERIALS.secretGroveNichePier.cap} roughness={0.92} sizeM={[1.6, 1.6]} />
                   </mesh>
-                  <mesh
-                    geometry={mossGeo}
-                    material={sharedMossMaterial('secret-grove', '#628a52')}
-                    position={[0, ruin.height + 0.1, 0]}
-                    scale={[1.0, 0.85, 1.0]}
-                    receiveShadow
-                  />
+                  <mesh position={[0, ruin.height + 0.14, 0]} scale={[1.4, 0.3, 1.4]}>
+                    <sphereGeometry args={[0.24, 8, 6]} />
+                    <PropMaterial surface="moss" color="#52703f" roughness={0.96} sizeM={[0.9, 0.9]} />
+                  </mesh>
                   {/* Nische: dunkle Vertiefung + Bogenrahmen + Kristall darin */}
                   <mesh position={[0, 0.95, 0.27]}>
                     <boxGeometry args={[0.3, 0.52, 0.05]} />
@@ -566,13 +508,10 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
                     <boxGeometry args={[0.32, 0.16, 0.3]} />
                     <PropMaterial surface="stone" color="#97917f" roughness={0.94} sizeM={[1.6, 1.6]} />
                   </mesh>
-                  <mesh
-                    geometry={mossGeo}
-                    material={sharedMossMaterial('sunlit-glade', '#6e9458')}
-                    position={[-0.3, wall.height, 0]}
-                    scale={[1.15, 0.88, 0.72]}
-                    receiveShadow
-                  />
+                  <mesh position={[-0.3, wall.height + 0.02, 0]} scale={[1.8, 0.3, 1]}>
+                    <sphereGeometry args={[0.2, 8, 6]} />
+                    <PropMaterial surface="moss" color="#5d7d4a" roughness={0.96} sizeM={[0.9, 0.9]} />
+                  </mesh>
                 </>
               )}
             </group>

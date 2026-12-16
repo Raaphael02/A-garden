@@ -90,6 +90,7 @@ import {
   createSculptedTreeCrownGeometry,
   createSculptedTreeTrunkGeometry,
   createTaperedBranchGeometry,
+  vegetationPlacementVariation,
   getSoftGlowHaloTexture,
   resolveCrownLobeLayout,
   type CrownLobeSpec,
@@ -132,7 +133,7 @@ function seededRand(seedStart: number) {
 }
 
 function MemoryForestScenery() {
-  const fernMeshRef = useRef<THREE.InstancedMesh>(null);
+  const fernMeshRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
 
   // Positionen aus sceneryTreeLayout (dieselbe Quelle wie die
   // Collider in worldCollision – vorher fehlten alle 28).
@@ -179,27 +180,44 @@ function MemoryForestScenery() {
 
   const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
 
-  const fernGeo = useMemo(() => createOrganicFernGeometry(), []);
-  const treeTrunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(11), []);
-  const treeCrownGeoA = useMemo(() => createSculptedTreeCrownGeometry(3, 1.05), []);
-  const treeCrownGeoB = useMemo(() => createSculptedTreeCrownGeometry(9, 1.0), []);
-  const treeSprayGeoA = useMemo(
+  const fernGeos = useMemo(
+    () => [createOrganicFernGeometry(6, 3.1), createOrganicFernGeometry(8, 9.7)],
+    [],
+  );
+  // Varianten statt eines Stamms + zwei Kronen für alle 28 Bäume:
+  // 3 Stämme (Eiche/Generisch) × 4 Kronen mit Einzelblatt-Hülle,
+  // deterministisch je Baum kombiniert (keine Extra-Draw-Calls,
+  // nur mehr Geometrie-Vielfalt im Speicher).
+  // Reconcile: Geminis Blattspray-Schicht bleibt erhalten, wird aber je
+  // Kronen-Variante mit identischem Seed/Art/Skala erzeugt (statt nur
+  // für seine zwei generischen Kronen), damit Hülle und Krone decken.
+  const treeTrunkGeos = useMemo(
+    () => [
+      createSculptedTreeTrunkGeometry(11, { species: 'oak' }),
+      createSculptedTreeTrunkGeometry(23.4),
+      createSculptedTreeTrunkGeometry(37.8, { species: 'oak' }),
+    ],
+    [],
+  );
+  const treeCrownGeos = useMemo(
     () =>
-      createCrownLeafSprayShellGeometry(
-        resolveCrownLobeLayout(3, 'generic', 1.05),
-        3,
-        46,
-        0.58,
+      [3, 9.6, 17.2, 26.9].map((seed, idx) =>
+        createSculptedTreeCrownGeometry(seed, 1.02, 2, {
+          species: idx % 2 === 0 ? 'oak' : 'generic',
+          leafCount: 72,
+        }),
       ),
     [],
   );
-  const treeSprayGeoB = useMemo(
+  const treeSprayGeos = useMemo(
     () =>
-      createCrownLeafSprayShellGeometry(
-        resolveCrownLobeLayout(9, 'generic', 1.0),
-        9,
-        44,
-        0.56,
+      [3, 9.6, 17.2, 26.9].map((seed, idx) =>
+        createCrownLeafSprayShellGeometry(
+          resolveCrownLobeLayout(seed, idx % 2 === 0 ? 'oak' : 'generic', 1.02),
+          seed,
+          idx % 2 === 0 ? 46 : 44,
+          idx % 2 === 0 ? 0.58 : 0.56,
+        )
       ),
     [],
   );
@@ -239,8 +257,8 @@ function MemoryForestScenery() {
   const fernMat = sharedLeafBladeMaterial('memory-forest', '#f2efe8');
 
   useEffect(() => {
-    const mesh = fernMeshRef.current;
-    if (!mesh) return;
+    const meshes = fernMeshRefs.current;
+    if (!meshes[0] || !meshes[1]) return;
     const rand = seededRand(8119);
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
@@ -258,33 +276,33 @@ function MemoryForestScenery() {
       dummy.rotation.set(0, rand() * Math.PI * 2, (rand() - 0.5) * 0.12);
       dummy.scale.set(s * 1.15, s * 0.95, s * 1.15);
       dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
+      const mesh = meshes[i % 2]!;
+      mesh.setMatrixAt(Math.floor(i / 2), dummy.matrix);
       color.copy(base).lerp(warm, rand() * 0.85);
-      mesh.setColorAt(i, color);
+      mesh.setColorAt(Math.floor(i / 2), color);
     }
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
+    for (const mesh of meshes) {
+      if (!mesh) continue;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    }
 
     return () => {
-      fernGeo.dispose();
-      treeTrunkGeo.dispose();
-      treeCrownGeoA.dispose();
-      treeCrownGeoB.dispose();
-      treeSprayGeoA.dispose();
-      treeSprayGeoB.dispose();
+      fernGeos.forEach((geo) => geo.dispose());
+      treeTrunkGeos.forEach((geo) => geo.dispose());
+      treeCrownGeos.forEach((geo) => geo.dispose());
+      treeSprayGeos.forEach((geo) => geo.dispose());
       boulderGeos.forEach((geo) => geo.dispose());
       mossCapGeos.forEach((geo) => geo.dispose());
       stepStoneGeos.forEach((geo) => geo.dispose());
     };
   }, [
-    fernGeo,
+    fernGeos,
     fernMat,
-    treeTrunkGeo,
-    treeCrownGeoA,
-    treeCrownGeoB,
-    treeSprayGeoA,
-    treeSprayGeoB,
+    treeTrunkGeos,
+    treeCrownGeos,
+    treeSprayGeos,
     boulderGeos,
     mossCapGeos,
     stepStoneGeos,
@@ -294,19 +312,24 @@ function MemoryForestScenery() {
     <group>
       {/* Sculpted Woodland Trees (inner + streamed outer horizon) */}
       {treeSpecs.map((tree, idx) => {
+        const variation = vegetationPlacementVariation(idx * 3.7 + 11, 4);
         const treeEl = (
           <group
             key={`forest-tree-${idx}`}
             position={[tree.x, tree.y, tree.z]}
-            rotation={[0, tree.rotY, 0]}
-            scale={tree.scale}
+            rotation={[variation.tiltX, tree.rotY, variation.tiltZ]}
+            scale={[
+              tree.scale * variation.scaleX,
+              tree.scale * variation.scaleY,
+              tree.scale * variation.scaleZ,
+            ]}
           >
-            <mesh geometry={treeTrunkGeo} material={sharedBarkMaterial('memory-forest', 'generic', '#7c6652')} castShadow receiveShadow />
-            <mesh geometry={idx % 2 === 0 ? treeCrownGeoA : treeCrownGeoB} material={sharedCanopyMaterial('memory-forest', tree.canopyColor)} castShadow receiveShadow />
+            <mesh geometry={treeTrunkGeos[variation.variant % treeTrunkGeos.length]} material={sharedBarkMaterial('memory-forest', variation.variant % 2 === 0 ? 'oak' : 'generic', '#7c6652')} castShadow receiveShadow />
+            <mesh geometry={treeCrownGeos[variation.variant]} material={sharedCanopyMaterial('memory-forest', tree.canopyColor)} castShadow receiveShadow />
             <mesh
-              geometry={idx % 2 === 0 ? treeSprayGeoA : treeSprayGeoB}
-              material={sharedLeafSprayMaterial('memory-forest', 'generic', tree.canopyColor)}
-              customDepthMaterial={sharedLeafSprayDepthMaterial('generic', 1.6, 4.6)}
+              geometry={treeSprayGeos[variation.variant]}
+              material={sharedLeafSprayMaterial('memory-forest', variation.variant % 2 === 0 ? 'oak' : 'generic', tree.canopyColor)}
+              customDepthMaterial={sharedLeafSprayDepthMaterial(variation.variant % 2 === 0 ? 'oak' : 'generic', 1.6, 4.6)}
               castShadow
               receiveShadow
             />
@@ -393,12 +416,17 @@ function MemoryForestScenery() {
       ))}
 
       {/* Instanced Organic Woodland Ferns */}
-      <instancedMesh
-        ref={fernMeshRef}
-        args={[fernGeo, fernMat, 28]}
-        castShadow
-        receiveShadow
-      />
+      {fernGeos.map((geo, idx) => (
+        <instancedMesh
+          key={`forest-fern-${idx}`}
+          ref={(el) => {
+            fernMeshRefs.current[idx] = el;
+          }}
+          args={[geo, fernMat, 14]}
+          castShadow
+          receiveShadow
+        />
+      ))}
     </group>
   );
 }
@@ -853,7 +881,10 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
     });
   }, [radius]);
 
-  const potShrubGeo = useMemo(() => createOrganicShrubGeometry(9), []);
+  // Reconcile: dichterer Topfstrauch meines Passes (leafCount 36) plus
+  // Geminis Hängefarn und gedrechselte Kuppel-Finial (beide werden
+  // unten gerendert und disposed).
+  const potShrubGeo = useMemo(() => createOrganicShrubGeometry(9, 2, { leafCount: 36 }), []);
   const hangingFernGeo = useMemo(() => createOrganicFernGeometry(7, 19), []);
   const cupolaFinialGeo = useMemo(
     () => createTurnedFinialGeometry(0.14, 0.36, 18),
@@ -1156,7 +1187,10 @@ function GreenhouseScenery({ isSoftwareGl }: { isSoftwareGl: boolean }) {
           <cylinderGeometry args={[0.16, 0.06, 0.06, 8]} />
           <BuildingMaterial surface="metal" color="#364a42" size={[0.4, 0.08]} roughness={0.4} metalness={0.68} />
         </mesh>
-        <mesh position={[0, -0.26, 0]} rotation={[Math.PI, 0, 0]} scale={0.42} geometry={cupolaFinialGeo}>
+        {/* Finial-Top (Geometrie y∈[0,h], per π-Flip nach unten) muss
+            in die Bodenkappe (y −0,23…−0,17) ragen; bei −0,26 schwebte
+            der Tropfen 0,03 unter der Lampe. */}
+        <mesh position={[0, -0.22, 0]} rotation={[Math.PI, 0, 0]} scale={0.42} geometry={cupolaFinialGeo}>
           <BuildingMaterial surface="metal" color="#d2ab67" size={[0.2, 0.2]} roughness={0.3} metalness={0.76} />
         </mesh>
         {[0, 1, 2, 3, 4, 5].map((ri) => {
@@ -2399,33 +2433,50 @@ function SecretGroveScenery() {
     [],
   );
   const shrineCrystalGeo = useMemo(() => createBrilliantCrystalGeometry(0.24, 0.56), []);
-  const groveTrunkGeo = useMemo(() => createSculptedTreeTrunkGeometry(17), []);
-  const groveCrownBlossomGeo = useMemo(
-    () => createSculptedTreeCrownGeometry(19, 1.0, 2, { species: 'blossom' }),
-    [],
-  );
-  const groveCrownOakGeo = useMemo(
-    () => createSculptedTreeCrownGeometry(23, 1.04, 2, { species: 'oak' }),
-    [],
-  );
-  const groveSprayBlossomGeo = useMemo(
-    () =>
-      createCrownLeafSprayShellGeometry(
-        resolveCrownLobeLayout(19, 'blossom', 1.0),
-        19,
+  // Kirschblüte (rosa) als Blütenbaum, grüne als Weide – vorher
+  // hatten alle sechs denselben generischen Stamm/Krone, nur die
+  // Farbe unterschied sie (Kommentar versprach Cherry/Willow).
+  // Reconcile: Art-/Variantenwahl meines Passes (blossom/willow statt
+  // Geminis blossom/oak) plus Geminis Blattspray-Schicht, je Krone mit
+  // identischem Seed/Art/Skala erzeugt, damit die Hülle deckt.
+  const groveTreeGeos = useMemo(
+    () => ({
+      blossomTrunk: createSculptedTreeTrunkGeometry(17.3, { species: 'blossom' }),
+      blossomCrown: createSculptedTreeCrownGeometry(19.1, 1.0, 2, {
+        species: 'blossom',
+        leafCount: 84,
+        leafLength: 0.16,
+      }),
+      blossomCrownB: createSculptedTreeCrownGeometry(29.7, 0.96, 2, {
+        species: 'blossom',
+        leafCount: 84,
+        leafLength: 0.16,
+      }),
+      willowTrunk: createSculptedTreeTrunkGeometry(23.9, { species: 'willow' }),
+      willowCrown: createSculptedTreeCrownGeometry(31.3, 1.0, 2, {
+        species: 'willow',
+        leafCount: 96,
+        leafLength: 0.15,
+      }),
+      blossomSpray: createCrownLeafSprayShellGeometry(
+        resolveCrownLobeLayout(19.1, 'blossom', 1.0),
+        19.1,
         48,
         0.6,
       ),
-    [],
-  );
-  const groveSprayOakGeo = useMemo(
-    () =>
-      createCrownLeafSprayShellGeometry(
-        resolveCrownLobeLayout(23, 'oak', 1.04),
-        23,
+      blossomSprayB: createCrownLeafSprayShellGeometry(
+        resolveCrownLobeLayout(29.7, 'blossom', 0.96),
+        29.7,
+        48,
+        0.6,
+      ),
+      willowSpray: createCrownLeafSprayShellGeometry(
+        resolveCrownLobeLayout(31.3, 'willow', 1.0),
+        31.3,
         46,
         0.6,
       ),
+    }),
     [],
   );
 
@@ -2500,11 +2551,7 @@ function SecretGroveScenery() {
       fireflyMat.dispose();
       springStoneGeos.forEach((geo) => geo.dispose());
       shrineCrystalGeo.dispose();
-      groveTrunkGeo.dispose();
-      groveCrownBlossomGeo.dispose();
-      groveCrownOakGeo.dispose();
-      groveSprayBlossomGeo.dispose();
-      groveSprayOakGeo.dispose();
+      Object.values(groveTreeGeos).forEach((geo) => geo.dispose());
       disposeProceduralTextureSet(waterTex);
     };
   }, [
@@ -2512,11 +2559,7 @@ function SecretGroveScenery() {
     fireflyMat,
     springStoneGeos,
     shrineCrystalGeo,
-    groveTrunkGeo,
-    groveCrownBlossomGeo,
-    groveCrownOakGeo,
-    groveSprayBlossomGeo,
-    groveSprayOakGeo,
+    groveTreeGeos,
     waterTex,
   ]);
 
@@ -2715,21 +2758,26 @@ function SecretGroveScenery() {
         />
       </group>
 
-      {/* Sculpted Cherry Blossom & Oak Perimeter Trees */}
+      {/* Sculpted Cherry Blossom & Willow Perimeter Trees */}
       {blossomTrees.map((tree, idx) => {
-        const isOak = idx === 3 || idx === 4;
-        const species = isOak ? 'oak' : 'blossom';
+        const isWillow = idx === 3 || idx === 4; // grüne Weiden, Rest Kirschblüte
+        const species = isWillow ? 'willow' : 'blossom';
+        const variation = vegetationPlacementVariation(idx * 5.3 + 7, 2);
         return (
           <group
             key={`grove-tree-${idx}`}
             position={[tree.x, tree.y, tree.z]}
-            rotation={[0, tree.rotY, 0]}
-            scale={tree.scale}
+            rotation={[variation.tiltX, tree.rotY, variation.tiltZ]}
+            scale={[
+              tree.scale * variation.scaleX,
+              tree.scale * variation.scaleY,
+              tree.scale * variation.scaleZ,
+            ]}
           >
-            <mesh geometry={groveTrunkGeo} material={sharedBarkMaterial('secret-grove', species, isOak ? '#745a46' : '#7a5e4e')} castShadow receiveShadow />
-            <mesh geometry={isOak ? groveCrownOakGeo : groveCrownBlossomGeo} material={sharedCanopyMaterial('secret-grove', tree.canopyColor)} castShadow receiveShadow />
+            <mesh geometry={isWillow ? groveTreeGeos.willowTrunk : groveTreeGeos.blossomTrunk} material={sharedBarkMaterial('secret-grove', species, '#7a5e4e')} castShadow receiveShadow />
+            <mesh geometry={isWillow ? groveTreeGeos.willowCrown : variation.variant === 0 ? groveTreeGeos.blossomCrown : groveTreeGeos.blossomCrownB} material={sharedCanopyMaterial('secret-grove', tree.canopyColor)} castShadow receiveShadow />
             <mesh
-              geometry={isOak ? groveSprayOakGeo : groveSprayBlossomGeo}
+              geometry={isWillow ? groveTreeGeos.willowSpray : variation.variant === 0 ? groveTreeGeos.blossomSpray : groveTreeGeos.blossomSprayB}
               material={sharedLeafSprayMaterial('secret-grove', species, tree.canopyColor)}
               customDepthMaterial={sharedLeafSprayDepthMaterial(species, 1.6, 4.6)}
               castShadow

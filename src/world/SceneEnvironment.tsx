@@ -238,8 +238,18 @@ export function SceneEnvironment({
 
     const targets = envTargetsRef.current;
     if (targets) {
+      // Hysterese statt Einzel-Schwelle 0,55: Nacht-Env erst ab 0,62
+      // ein, erst unter 0,48 wieder aus (activeMode ist der Zustand).
+      // Ohne Band flackert die PMREM-Env, wenn starIntensity in der
+      // Dämmerung/Wetterblend um die Schwelle pendelt.
+      // Sternengarten-Zwang bleibt: atmosphereCatalog erzwingt dort
+      // starIntensity ≥ 0,94 und eine dunkle Mood (Ausnahme Gewitter:
+      // 0,2 bei weiterhin dunkler Mood) – Nacht-Env ist dort der
+      // tatsächlich gerenderte Zustand, kein Sonderfall.
+      const nightThreshold = targets.activeMode === 'night' ? 0.48 : 0.62;
       const desiredEnvMode: 'day' | 'night' =
-        targetRef.starIntensity >= 0.55 || storeState.currentArea === 'star-garden'
+        targetRef.starIntensity >= nightThreshold ||
+        storeState.currentArea === 'star-garden'
           ? 'night'
           : 'day';
       if (targets.activeMode !== desiredEnvMode) {
@@ -326,6 +336,20 @@ export function SceneEnvironment({
     }
 
     if (rimLightRef.current) {
+      // Rim/Gegenlicht steht der Sonne gegenüber statt fest bei
+      // (-12, 8, -14): Vorher kam das „Gegenlicht" morgens aus
+      // derselben Richtung wie die Sonne und abends quer dazu –
+      // falsche Lichtrichtung, flache Modellierung. Jetzt folgt
+      // es geglättet dem Sonnenazimut (Höhe gedämpft).
+      const rimTargetX = -sunOffsetRef.current.x * 0.72;
+      const rimTargetZ = -sunOffsetRef.current.z * 0.72;
+      const rimTargetY = Math.max(6, sunOffsetRef.current.y * 0.45);
+      rimLightRef.current.position.x = THREE.MathUtils.lerp(
+        rimLightRef.current.position.x, rimTargetX, blend);
+      rimLightRef.current.position.y = THREE.MathUtils.lerp(
+        rimLightRef.current.position.y, rimTargetY, blend);
+      rimLightRef.current.position.z = THREE.MathUtils.lerp(
+        rimLightRef.current.position.z, rimTargetZ, blend);
       rimLightRef.current.color.lerp(targetRef.rimColor, blend);
       rimLightRef.current.intensity = THREE.MathUtils.lerp(
         rimLightRef.current.intensity,

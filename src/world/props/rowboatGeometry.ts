@@ -30,6 +30,78 @@ export const ROWBOAT_THWARTS = [
 export const ROWBOAT_OAR_LENGTH = 1.55;
 
 /**
+ * Vertäuung als gemeinsame Spezifikation für Katalog, Steg und Seil.
+ * Das Boot wird um diese Yaw gedreht; der Stegpfosten steht dagegen
+ * im ungedrehten Gruppenraum südlich des Boots. Das Seilende muss
+ * deshalb invers transformiert werden. Früher endete ein bootlokal
+ * geschätztes Seil frei über dem Wasser statt am Pfosten.
+ */
+export const ROWBOAT_SEAT_YAW = -1.55;
+export const ROWBOAT_MOORING_POST = {
+  x: -0.45,
+  z: 0.85,
+  centerY: 0.18,
+  height: 1.1,
+  attachY: 0.62,
+} as const;
+export const ROWBOAT_BOW_CLEAT = { x: 0, y: 0.3, z: 0.92 } as const;
+
+export interface RowboatPoint {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Bootlokaler Punkt in den ungedrehten Gruppenraum transformieren. */
+export function transformRowboatLocalToGroup(
+  point: RowboatPoint,
+): RowboatPoint {
+  const cos = Math.cos(ROWBOAT_SEAT_YAW);
+  const sin = Math.sin(ROWBOAT_SEAT_YAW);
+  return {
+    x: cos * point.x + sin * point.z,
+    y: point.y,
+    z: -sin * point.x + cos * point.z,
+  };
+}
+
+/** Gruppenpunkt in bootlokale Koordinaten zurücktransformieren. */
+export function transformGroupToRowboatLocal(
+  point: RowboatPoint,
+): RowboatPoint {
+  const cos = Math.cos(ROWBOAT_SEAT_YAW);
+  const sin = Math.sin(ROWBOAT_SEAT_YAW);
+  return {
+    x: cos * point.x - sin * point.z,
+    y: point.y,
+    z: sin * point.x + cos * point.z,
+  };
+}
+
+/**
+ * Seilpunkte vom Bugbeschlag zum Stegpfosten in bootlokalen
+ * Koordinaten. Der letzte Punkt trifft nach der Yaw-Transformation
+ * exakt den Pfosten; die Zwischenpunkte hängen unter der Sehne,
+ * bleiben aber über Wasser und außerhalb des Rumpfs.
+ */
+export function getRowboatMooringRopePoints(): RowboatPoint[] {
+  const start = { ...ROWBOAT_BOW_CLEAT };
+  const end = transformGroupToRowboatLocal({
+    x: ROWBOAT_MOORING_POST.x,
+    y: ROWBOAT_MOORING_POST.attachY,
+    z: ROWBOAT_MOORING_POST.z,
+  });
+  return [0, 0.34, 0.68, 1].map((t) => ({
+    x: start.x + (end.x - start.x) * t,
+    y:
+      start.y +
+      (end.y - start.y) * t -
+      Math.sin(Math.PI * t) * 0.16,
+    z: start.z + (end.z - start.z) * t,
+  }));
+}
+
+/**
  * UV-Maßstab des Rumpfs (Paket D Texturen): Eine Holz-Texturkachel
  * deckt 1,1 m ab (tileMeters 'wood-oak' in propMaterialSpecs).
  * Vorher war u = t*3 (Kachel = 0,68 m längs) bei v = 0..1 über

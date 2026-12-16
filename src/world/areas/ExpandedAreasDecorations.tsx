@@ -167,8 +167,12 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
   );
   const mushroomGeo = useMemo(() => createOrganicMushroomGeometry(), []);
   const flowerGeo = useMemo(() => createWildflowerSprayGeometry(), []);
+  // Reconcile: Geminis zweckgebautes Mooskissen + Blüten-Akzentcluster
+  // (Verwendungsstellen/Dispose erwarten shrubBloomGeo) kombiniert mit
+  // der dichteren Belaubung meines Passes (leafCount 40). Die generische
+  // Pebble-Geometrie meines Passes entfällt zugunsten des Mooskissens.
   const mossGeo = useMemo(() => createMossCushionGeometry(9), []);
-  const shrubGeo = useMemo(() => createOrganicShrubGeometry(7), []);
+  const shrubGeo = useMemo(() => createOrganicShrubGeometry(7, 2, { leafCount: 40 }), []);
   const shrubBloomGeo = useMemo(() => createShrubAccentClusterGeometry(11), []);
   // Paket B: drei unterschiedliche Trittstein-Modelle statt A/B-Wechsel.
   const brookStepGeos = useMemo(
@@ -593,6 +597,69 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     }));
   }, [areaId, outdoor]);
 
+  // Feines Bodendetail für die Außenwelten: kleine Kiesel in der
+  // Gesteinsart der Welt, teilweise eingebettet. Bisher hatte nur
+  // die erste Wiese eine Kies-/Erdflecken-Ebene; die anderen
+  // Welten endeten zwischen Grasbüscheln auf glatter Texturfläche.
+  // Sperrzonen wie bei den Moos-Kissen (Wasser/Quelle/Becken).
+  const pebbleSpots = useMemo(() => {
+    if (!outdoor) return [];
+    const palette = ['#b8b2a2', '#a3a894', '#c4bba6', '#969e90'];
+    return scatterGroundPoints({
+      seed: getAreaSeedOffset(areaId) + 449,
+      count: 110,
+      minRadius: 2.2,
+      maxRadius: 24.7,
+      densityScaleMeters: 7.9,
+      densityFloor: 0.22,
+      densityPower: 1.35,
+      paletteSize: palette.length,
+      scaleMin: 0.55,
+      scaleMax: 1.85,
+      minDistance: 0.5,
+      accept: (x, z) => {
+        if (
+          areaId === 'whispering-brook' &&
+          (getWhisperingBrookChannelMetrics(x, z).distFromCenter < 1.9 ||
+            getWhisperingBrookSteppingStoneMetrics(x, z).distToPath < 0.8 ||
+            Math.hypot(
+              x - WHISPERING_BROOK_WATERFALL_POOL.x,
+              z - WHISPERING_BROOK_WATERFALL_POOL.z,
+            ) < 3.3)
+        ) {
+          return false;
+        }
+        if (
+          areaId === 'secret-grove' &&
+          Math.hypot(
+            x - SECRET_GROVE_SPRING_CENTER.x,
+            z - SECRET_GROVE_SPRING_CENTER.z,
+          ) < 2.4
+        ) {
+          return false;
+        }
+        if (areaId === 'star-garden' && Math.hypot(x, z) < 2.6) {
+          return false;
+        }
+        if (areaId === 'treehouse' && Math.hypot(x, z) < 4.4) {
+          return false;
+        }
+        return true;
+      },
+    }).map((pt) => ({
+      x: pt.x,
+      y: getAreaHeight(areaId, pt.x, pt.z) - 0.008,
+      z: pt.z,
+      rotX: pt.tiltX * 1.4,
+      rotY: pt.rotY,
+      rotZ: pt.tiltZ * 1.4,
+      scaleX: pt.scale,
+      scaleY: pt.scale * 0.78,
+      scaleZ: pt.scale * pt.squash,
+      color: palette[pt.colorIndex],
+    }));
+  }, [areaId, outdoor]);
+
   useEffect(() => {
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
@@ -765,6 +832,19 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
         seedBase={getAreaSeedOffset(areaId) / 100}
         variantCount={5}
         detail={3}
+      />
+
+      {/* Kies-Bodendetail in der Gesteinsart der Welt */}
+      <RockInstances
+        placements={pebbleSpots}
+        kind={rockKindForArea(areaId)}
+        radius={0.085}
+        seedBase={getAreaSeedOffset(areaId) / 100 + 4.49}
+        variantCount={4}
+        detail={1}
+        form="pebble"
+        wet={areaId === 'whispering-brook' || areaId === 'secret-grove'}
+        castShadow={false}
       />
 
       {/* Instanced Clustered Wildflower Colonies */}

@@ -50,7 +50,7 @@ function createSoilMoundGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.13, -0.008),
     new THREE.Vector2(0.0, -0.008),
   ];
-  const mound = new THREE.LatheGeometry(profile, 28);
+  const mound = new THREE.LatheGeometry(profile, 40);
   {
     const pos = mound.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < pos.count; i++) {
@@ -142,11 +142,12 @@ function createArchedLeafGeometry(length = 0.2, width = 0.065): THREE.BufferGeom
 
   const geom = new THREE.ExtrudeGeometry(shape, {
     depth: 0.006,
+    steps: 5,
     bevelEnabled: true,
     bevelThickness: 0.0025,
     bevelSize: 0.0025,
     bevelSegments: 1,
-    curveSegments: 8,
+    curveSegments: 12,
   });
 
   // Arch the leaf outward along +Z and fold slightly along its midrib
@@ -176,11 +177,12 @@ function createDaisyPetalGeometry(): THREE.BufferGeometry {
 
   const geom = new THREE.ExtrudeGeometry(shape, {
     depth: 0.004,
+    steps: 5,
     bevelEnabled: true,
     bevelThickness: 0.0018,
     bevelSize: 0.0018,
     bevelSegments: 1,
-    curveSegments: 6,
+    curveSegments: 10,
   });
 
   // Rotate to lie horizontally along +Z and give a delicate upward cup
@@ -209,11 +211,12 @@ function createTulipPetalGeometry(): THREE.BufferGeometry {
 
   const geom = new THREE.ExtrudeGeometry(shape, {
     depth: 0.005,
+    steps: 5,
     bevelEnabled: true,
     bevelThickness: 0.002,
     bevelSize: 0.002,
     bevelSegments: 2,
-    curveSegments: 8,
+    curveSegments: 12,
   });
 
   // Cup the petal inward into a chalice shell
@@ -241,11 +244,12 @@ function createForgetMeNotPetalGeometry(): THREE.BufferGeometry {
 
   const geom = new THREE.ExtrudeGeometry(shape, {
     depth: 0.003,
+    steps: 5,
     bevelEnabled: true,
     bevelThickness: 0.0012,
     bevelSize: 0.0012,
     bevelSegments: 1,
-    curveSegments: 6,
+    curveSegments: 10,
   });
   geom.rotateX(Math.PI / 2);
   geom.computeVertexNormals();
@@ -263,11 +267,12 @@ function createPeonyPetalGeometry(): THREE.BufferGeometry {
 
   const geom = new THREE.ExtrudeGeometry(shape, {
     depth: 0.004,
+    steps: 5,
     bevelEnabled: true,
     bevelThickness: 0.002,
     bevelSize: 0.002,
     bevelSegments: 1,
-    curveSegments: 8,
+    curveSegments: 12,
   });
 
   const pos = geom.attributes.position as THREE.BufferAttribute;
@@ -293,14 +298,16 @@ function createBellCupGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.062, -0.042),
     new THREE.Vector2(0.068, -0.056),
   ];
-  const geom = new THREE.LatheGeometry(pts, 14);
+  const geom = new THREE.LatheGeometry(pts, 30);
   const pos = geom.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
     const angle = Math.atan2(z, x);
-    const rim = y < -0.02 ? 1 + 0.14 * Math.sin(angle * 5) : 1;
+    // Weicher Übergang statt harter Stufe bei y = -0,02 (sichtbarer Knick)
+    const rimBlend = THREE.MathUtils.smoothstep(-y, 0.005, 0.045);
+    const rim = 1 + 0.14 * Math.sin(angle * 5) * rimBlend;
     pos.setXYZ(i, x * rim, y, z * rim);
   }
   geom.computeVertexNormals();
@@ -318,11 +325,12 @@ function createStarLilyPetalGeometry(): THREE.BufferGeometry {
 
   const geom = new THREE.ExtrudeGeometry(shape, {
     depth: 0.004,
+    steps: 5,
     bevelEnabled: true,
     bevelThickness: 0.0016,
     bevelSize: 0.0016,
     bevelSegments: 1,
-    curveSegments: 8,
+    curveSegments: 12,
   });
 
   geom.rotateX(Math.PI / 2);
@@ -381,6 +389,7 @@ function createHerbalLeafletGeometry(): THREE.BufferGeometry {
 
   const geom = new THREE.ExtrudeGeometry(shape, {
     depth: 0.0028,
+    steps: 5,
     bevelEnabled: true,
     bevelThickness: 0.001,
     bevelSize: 0.001,

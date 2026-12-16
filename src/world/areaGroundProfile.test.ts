@@ -226,3 +226,30 @@ describe('areaGroundProfile anti-tiling + night readability (Paket D)', () => {
     expect(chunks.fragmentCommon).toContain('0.7986');
   });
 });
+
+describe('areaGroundProfile micro detail (Paket A)', () => {
+  it('shader adds micro grain, stone speckle and hue patch per world', () => {
+    for (const profile of Object.values(AREA_GROUND_PROFILES)) {
+      const { fragmentColor } = buildTerrainShaderChunks(profile);
+      expect(fragmentColor).toContain('microGrain');
+      expect(fragmentColor).toContain('speckleField');
+      expect(fragmentColor).toContain('huePatch');
+      // Speckle hängt an Hang/Erde/Nässe, nicht gleichmäßig überall.
+      expect(fragmentColor).toContain('slopeMask * 0.75');
+      expect(fragmentColor).toContain('dampHollow * 0.8');
+      // Keine undefinierten Hilfsvariablen im generierten GLSL.
+      expect(fragmentColor).not.toContain('earthMaskHint');
+      expect(fragmentColor).not.toContain('NaN');
+      expect(fragmentColor).not.toContain('undefined');
+    }
+    // Erdflecken-starke Welten bekommen mehr Speckle als die
+    // Schieferterrasse (eingebetteter Faktor unterscheidet sich).
+    const meadow = buildTerrainShaderChunks(
+      AREA_GROUND_PROFILES['first-meadow'],
+    ).fragmentColor;
+    const star = buildTerrainShaderChunks(
+      AREA_GROUND_PROFILES['star-garden'],
+    ).fragmentColor;
+    expect(meadow).not.toBe(star);
+  });
+});

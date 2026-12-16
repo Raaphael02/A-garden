@@ -204,6 +204,8 @@ const AREA_TINT_COLORS = Object.fromEntries(
   Object.entries(AREA_LIGHT_IDENTITIES).map(([areaId, identity]) => [
     areaId,
     {
+      zenith: new THREE.Color(identity.zenithTint),
+      midSky: new THREE.Color(identity.midSkyTint),
       horizon: new THREE.Color(identity.horizonTint),
       hemiGround: new THREE.Color(identity.hemiGroundTint),
       rim: new THREE.Color(identity.rimTint),
@@ -213,6 +215,8 @@ const AREA_TINT_COLORS = Object.fromEntries(
 ) as Record<
   AreaId,
   {
+    zenith: THREE.Color;
+    midSky: THREE.Color;
     horizon: THREE.Color;
     hemiGround: THREE.Color;
     rim: THREE.Color;
@@ -289,11 +293,13 @@ interface TimePresetPalette {
  */
 const PRESETS: Record<Exclude<TimeOfDayMode, 'auto'>, TimePresetPalette> = {
   morning: {
-    zenith: new THREE.Color('#8ec1e2'),
+    zenith: new THREE.Color('#7db3dd'),
     midSky: new THREE.Color('#c2e0ec'),
     horizon: new THREE.Color('#c9e2d8'),
     groundHaze: new THREE.Color('#bdd6c6'),
-    sunDir: new THREE.Vector3(14, 17, 12).normalize(),
+    // Tieferer Morgenstand (~28° statt 40°): längere Schatten,
+    // wärmeres Streiflicht statt fast mittäglicher Sonne.
+    sunDir: new THREE.Vector3(16, 11, 10).normalize(),
     sunColor: new THREE.Color('#fff1d6'),
     sunGlow: new THREE.Color('#fff5dc'),
     sunIntensity: 1.44,
@@ -309,7 +315,7 @@ const PRESETS: Record<Exclude<TimeOfDayMode, 'auto'>, TimePresetPalette> = {
     lanternGlowFactor: 0.35,
   },
   day: {
-    zenith: new THREE.Color('#5f9fd8'),
+    zenith: new THREE.Color('#4f93d4'),
     midSky: new THREE.Color('#9ecfe9'),
     horizon: new THREE.Color('#c2e0da'),
     groundHaze: new THREE.Color('#b4cec0'),
@@ -349,7 +355,7 @@ const PRESETS: Record<Exclude<TimeOfDayMode, 'auto'>, TimePresetPalette> = {
     lanternGlowFactor: 0.92,
   },
   night: {
-    zenith: new THREE.Color('#101c30'),
+    zenith: new THREE.Color('#0b1526'),
     midSky: new THREE.Color('#1c2f4a'),
     horizon: new THREE.Color('#22364e'),
     groundHaze: new THREE.Color('#182634'),
@@ -385,13 +391,13 @@ const CLOUDY_HEMI_SKY = new THREE.Color('#b8cad6');
 
 const FOGGY_ZENITH = new THREE.Color('#8fa4ad');
 const FOGGY_MID = new THREE.Color('#b8cad1');
-const FOGGY_HORIZON = new THREE.Color('#ccdadd');
+const FOGGY_HORIZON = new THREE.Color('#c3d4d6');
 const FOGGY_HAZE = new THREE.Color('#c2d2d4');
 const FOGGY_HEMI_SKY = new THREE.Color('#cedde2');
 
 const THUNDER_ZENITH = new THREE.Color('#384152');
 const THUNDER_MID = new THREE.Color('#4c5666');
-const THUNDER_HORIZON = new THREE.Color('#687382');
+const THUNDER_HORIZON = new THREE.Color('#5d6878');
 const THUNDER_HAZE = new THREE.Color('#586270');
 const THUNDER_HEMI_SKY = new THREE.Color('#5e6978');
 
@@ -418,6 +424,8 @@ const STAR_GARDEN_SUN = new THREE.Color('#c2dcff');
 const STAR_GARDEN_SUN_GLOW = new THREE.Color('#e4f0ff');
 const STAR_GARDEN_RIM = new THREE.Color('#86aef0');
 const LIGHTNING_FLASH_COLOR = new THREE.Color('#eaf4ff');
+/** Scratch für die stetig gemischte Regen-Horizontfarbe (Frame-Pfad). */
+const RAIN_HORIZON_SCRATCH = new THREE.Color();
 
 const CYCLE_DURATION_SEC = 200;
 const WEATHER_CYCLE_DURATION_SEC = 240;
@@ -464,6 +472,12 @@ export interface AtmosphereFrameState {
   snowCoverFactor: number;
   rainbowFactor: number;
   lightningFlash: number;
+  /** Himmels-Charakter der Welt (areaLightIdentity) für SkyDome. */
+  cloudCoverBias: number;
+  cloudScale: number;
+  starDensityScale: number;
+  auroraHueShift: number;
+  horizonGlowScale: number;
 }
 
 export function createAtmosphereFrameState(): AtmosphereFrameState {
@@ -498,6 +512,11 @@ export function createAtmosphereFrameState(): AtmosphereFrameState {
     snowCoverFactor: 0,
     rainbowFactor: 0,
     lightningFlash: 0,
+    cloudCoverBias: 0,
+    cloudScale: 1,
+    starDensityScale: 1,
+    auroraHueShift: 0,
+    horizonGlowScale: 1,
   };
 }
 
@@ -766,6 +785,14 @@ export function resolveAtmosphereFrame(
   // verdoppeln; mit der Potenz sind sie bei voller Nacht aus und
   // in der Dämmerung schon deutlich zurückgenommen.
   const dayWeight = Math.pow(1 - nightWeight, 1.6);
+  // Regen-Horizont: Tag-/Nachtziel stetig mischen. Vorher schaltete
+  // `nightWeight > 0.5` binär zwischen hellem Regen-Grau und dunklem
+  // Nacht-Horizont um – im Auto-Zyklus sprang die Fog-/Horizontfarbe
+  // in der Dämmerung sichtbar in einem Frame. Jetzt blendet das Ziel
+  // über die Dämmerung und das Lerp-Gewicht folgt derselben Kurve.
+  const rainNightBlend = THREE.MathUtils.smoothstep(nightWeight, 0.35, 0.75);
+  RAIN_HORIZON_SCRATCH.copy(RAIN_HORIZON).lerp(RAIN_NIGHT_HORIZON, rainNightBlend);
+  const rainHorizonWeight = Math.max(dayWeight, rainNightBlend);
 
   if (resolvedWeather === 'cloudy') {
     out.zenithColor.lerp(CLOUDY_ZENITH, 0.62 * dayWeight);
@@ -794,10 +821,7 @@ export function resolveAtmosphereFrame(
     // Gentle sun shower: radiant sunlight + fine raindrops => rainbow conditions!
     out.zenithColor.lerp(RAIN_ZENITH, 0.38 * dayWeight);
     out.midSkyColor.lerp(RAIN_MID, 0.42 * dayWeight);
-    out.horizonColor.lerp(
-      nightWeight > 0.5 ? RAIN_NIGHT_HORIZON : RAIN_HORIZON,
-      0.48 * (nightWeight > 0.5 ? 1 : dayWeight),
-    );
+    out.horizonColor.lerp(RAIN_HORIZON_SCRATCH, 0.48 * rainHorizonWeight);
     out.groundHazeColor.lerp(RAIN_HAZE, 0.4 * dayWeight);
     out.hemiSkyColor.lerp(RAIN_HEMI_SKY, 0.38 * dayWeight);
     out.sunIntensity *= 0.86;
@@ -806,15 +830,15 @@ export function resolveAtmosphereFrame(
     out.rainFactor = 0.38;
     out.fogFactor = 0.2;
     out.cloudFactor = 0.35;
-    // Rainbow is vibrant when daylight/sun is present
-    out.rainbowFactor = out.sunIntensity > 0.4 && nightWeight < 0.65 ? 1.0 : 0.0;
+    // Regenbogen stetig ein-/ausblenden (vorher Binärschalter:
+    // sprang in der Dämmerung in einem Frame an/aus).
+    out.rainbowFactor =
+      THREE.MathUtils.clamp((out.sunIntensity - 0.35) / 0.4, 0, 1) *
+      THREE.MathUtils.clamp((0.7 - nightWeight) / 0.35, 0, 1);
   } else if (resolvedWeather === 'rain') {
     out.zenithColor.lerp(RAIN_ZENITH, 0.58 * dayWeight);
     out.midSkyColor.lerp(RAIN_MID, 0.62 * dayWeight);
-    out.horizonColor.lerp(
-      nightWeight > 0.5 ? RAIN_NIGHT_HORIZON : RAIN_HORIZON,
-      0.65,
-    );
+    out.horizonColor.lerp(RAIN_HORIZON_SCRATCH, 0.65 * rainHorizonWeight);
     out.groundHazeColor.lerp(RAIN_HAZE, 0.55 * dayWeight);
     out.hemiSkyColor.lerp(RAIN_HEMI_SKY, 0.48 * dayWeight);
     out.sunIntensity *= 0.6;
@@ -825,14 +849,14 @@ export function resolveAtmosphereFrame(
     out.rainFactor = 0.72;
     out.cloudFactor = 0.65;
     out.fogFactor = 0.35;
-    out.rainbowFactor = out.sunIntensity > 0.65 && nightWeight < 0.4 ? 0.65 : 0.0;
+    out.rainbowFactor =
+      0.65 *
+      THREE.MathUtils.clamp((out.sunIntensity - 0.45) / 0.4, 0, 1) *
+      THREE.MathUtils.clamp((0.55 - nightWeight) / 0.3, 0, 1);
   } else if (resolvedWeather === 'heavy-rain') {
     out.zenithColor.lerp(RAIN_ZENITH, 0.78 * dayWeight);
     out.midSkyColor.lerp(RAIN_MID, 0.8 * dayWeight);
-    out.horizonColor.lerp(
-      nightWeight > 0.5 ? RAIN_NIGHT_HORIZON : RAIN_HORIZON,
-      0.82,
-    );
+    out.horizonColor.lerp(RAIN_HORIZON_SCRATCH, 0.82 * rainHorizonWeight);
     out.groundHazeColor.lerp(RAIN_HAZE, 0.72 * dayWeight);
     out.hemiSkyColor.lerp(RAIN_HEMI_SKY, 0.65 * dayWeight);
     out.sunIntensity *= 0.35;
@@ -934,6 +958,8 @@ export function resolveAtmosphereFrame(
     const tints = AREA_TINT_COLORS[areaId];
     const tintWeight = 1 - nightWeight * 0.8;
     if (tints) {
+      out.zenithColor.lerp(tints.zenith, identity.zenithTintWeight * tintWeight);
+      out.midSkyColor.lerp(tints.midSky, identity.midSkyTintWeight * tintWeight);
       out.horizonColor.lerp(tints.horizon, identity.horizonTintWeight * tintWeight);
       out.groundHazeColor.lerp(tints.horizon, identity.horizonTintWeight * 0.6 * tintWeight);
       out.hemiGroundColor.lerp(tints.hemiGround, identity.hemiGroundTintWeight * tintWeight);
@@ -957,10 +983,26 @@ export function resolveAtmosphereFrame(
     }
   }
 
+  // Himmels-Charakter der Welt in den Frame (SkyDome-Uniforms).
+  // Gilt auch für den Sternengarten, dessen Licht-Skalen oben
+  // bewusst neutral bleiben.
+  const skyIdentity = getAreaLightIdentity(areaId);
+  out.cloudCoverBias = skyIdentity.cloudCoverBias;
+  out.cloudScale = skyIdentity.cloudScale;
+  out.starDensityScale = skyIdentity.starDensityScale;
+  out.auroraHueShift = skyIdentity.auroraHueShift;
+  out.horizonGlowScale = skyIdentity.horizonGlowScale;
+
   // Star Garden dreamy nocturnal moonlit sanctuary infusion
   if (areaId === 'star-garden') {
     const nightPreset = PRESETS.night;
-    const starMoodBlend = out.starIntensity > 0.7 ? 0.55 : 0.84;
+    // Stetig statt Binärschalter bei 0,7 (sichtbarer Farbpop beim
+    // Wetter-/Tageszeitwechsel im Sternengarten).
+    const starMoodBlend = THREE.MathUtils.lerp(
+      0.84,
+      0.55,
+      THREE.MathUtils.smoothstep(out.starIntensity, 0.55, 0.85),
+    );
     out.zenithColor.lerp(STAR_GARDEN_ZENITH, starMoodBlend);
     out.midSkyColor.lerp(STAR_GARDEN_MID, starMoodBlend);
     out.horizonColor.lerp(STAR_GARDEN_HORIZON, starMoodBlend * 0.94);

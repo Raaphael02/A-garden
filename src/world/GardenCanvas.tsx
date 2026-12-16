@@ -15,6 +15,7 @@ import {
   resolveGraphicsQualityProfile,
 } from '../core/graphics';
 import { CAMERA_PRESETS } from '../camera/cameraPresets';
+import { CAMERA_NEAR_OUTDOOR } from '../camera/atticCamera';
 import {
   getPhotoCssFilter,
   registerPhotoCaptureHandler,
@@ -297,7 +298,12 @@ export function GardenCanvas() {
       <Canvas
         shadows={shadowsEnabled}
         dpr={capabilities.isSoftwareGl ? 1 : adaptiveDpr}
-        camera={{ position: initialCameraPosition, fov: 44, near: 0.2, far: 240 }}
+        camera={{
+          position: initialCameraPosition,
+          fov: 44,
+          near: CAMERA_NEAR_OUTDOOR,
+          far: 240,
+        }}
         gl={{
           antialias: canvasAntialias,
           // Szene rendert opak (Himmel als Hintergrundfarbe/Dome):

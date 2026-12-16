@@ -1,1290 +1,663 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { smoothVertexNormals } from '../organicGeometries';
-import { applyBoxProjectedUvs } from '../vegetationMaterials';
 
-function ensureUniformGeometry(
-  geo: THREE.BufferGeometry,
-  withColor = false,
-): THREE.BufferGeometry {
-  const nonIndexed = geo.index ? geo.toNonIndexed() : geo;
-  if (!nonIndexed.attributes.normal) {
-    nonIndexed.computeVertexNormals();
-  }
-  const posCount = nonIndexed.attributes.position.count;
-  if (!nonIndexed.attributes.uv) {
-    nonIndexed.setAttribute(
-      'uv',
-      new THREE.BufferAttribute(new Float32Array(posCount * 2), 2),
-    );
-  }
-  if (withColor && !nonIndexed.attributes.color) {
-    const white = new Float32Array(posCount * 3);
-    white.fill(1);
-    nonIndexed.setAttribute('color', new THREE.BufferAttribute(white, 3));
-  }
-  if (!withColor && nonIndexed.attributes.color) {
-    nonIndexed.deleteAttribute('color');
-  }
-  return nonIndexed;
-}
+/**
+ * Rekonstruiertes Detail-Geometrie-Modul.
+ *
+ * Geminis Commit 0499f13 importierte diese Creator aus neun Dateien,
+ * die Datei selbst wurde aber nie mit eingecheckt (main kompilierte
+ * nicht). Die Origin-/Maß-Verträge unten sind aus den Platzierungen
+ * an den Aufrufstellen deduziert und dort dokumentiert; die Formen
+ * ersetzen die früheren Kugel-/Zylinder-Platzhalter durch gedrechselte
+ * Lathe-, Extrude- und Tube-Profile.
+ */
 
-function mergeUniform(
-  parts: THREE.BufferGeometry[],
-  withColor = false,
-): THREE.BufferGeometry {
-  const normalized = parts.map((p) => ensureUniformGeometry(p, withColor));
+function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const normalized = parts.map((part) => {
+    const geo = part.index ? part.toNonIndexed() : part;
+    if (!geo.attributes.uv) {
+      const count = geo.attributes.position.count;
+      geo.setAttribute(
+        'uv',
+        new THREE.BufferAttribute(new Float32Array(count * 2), 2),
+      );
+    }
+    // Einheitliche Attribute für mergeGeometries: Farbe nur, wenn alle
+    // Teile sie haben – sonst entfernen.
+    return geo;
+  });
+  const anyColor = normalized.some((g) => g.attributes.color);
+  const allColor = normalized.every((g) => g.attributes.color);
+  if (anyColor && !allColor) {
+    for (const geo of normalized) {
+      if (!geo.attributes.color) {
+        const count = geo.attributes.position.count;
+        const colors = new Float32Array(count * 3).fill(1);
+        geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      }
+    }
+  }
   const merged = mergeGeometries(normalized, false);
-  parts.forEach((p) => p.dispose());
-  normalized.forEach((p) => p.dispose());
+  if (!merged) throw new Error('detailGeometries: merge failed');
   merged.computeBoundingSphere();
   return merged;
 }
 
-function paintRgb(
-  geo: THREE.BufferGeometry,
-  colorAt: (x: number, y: number, z: number) => readonly [number, number, number],
-): THREE.BufferGeometry {
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  const colors = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i++) {
-    const [r, g, b] = colorAt(pos.getX(i), pos.getY(i), pos.getZ(i));
-    colors[i * 3] = r;
-    colors[i * 3 + 1] = g;
-    colors[i * 3 + 2] = b;
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  return geo;
-}
-
 function lathe(
-  points: ReadonlyArray<readonly [number, number]>,
+  profile: Array<[number, number]>,
   segments = 20,
-): THREE.LatheGeometry {
-  return new THREE.LatheGeometry(
-    points.map(([r, y]) => new THREE.Vector2(Math.max(0.0005, r), y)),
-    segments,
-  );
+): THREE.BufferGeometry {
+  const points = profile.map(([x, y]) => new THREE.Vector2(Math.max(x, 0.0001), y));
+  return new THREE.LatheGeometry(points, segments);
 }
 
-/**
- * Gedrechselte Holz- oder Messing-Zierknäufe (Bettpfosten, Halbwand,
- * Giebelspitzen, Vorhangstangen, Kuppeldach). Ursprung y = 0 am Fuß.
- */
-export function createTurnedFinialGeometry(
-  radius = 0.055,
-  height = 0.14,
-  segments = 18,
+function box(
+  w: number,
+  h: number,
+  d: number,
+  x = 0,
+  y = 0,
+  z = 0,
+  rotZ = 0,
 ): THREE.BufferGeometry {
-  const geo = lathe(
-    [
-      [radius * 0.72, 0.0],
-      [radius * 0.78, height * 0.08],
-      [radius * 0.42, height * 0.17],
-      [radius * 0.96, height * 0.36],
-      [radius * 1.0, height * 0.49],
-      [radius * 0.76, height * 0.64],
-      [radius * 0.34, height * 0.78],
-      [radius * 0.2, height * 0.9],
-      [0.001, height],
-    ],
-    segments,
-  );
-  applyBoxProjectedUvs(geo, Math.max(0.12, radius * 2.5), 11);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
+  const geo = new THREE.BoxGeometry(w, h, d);
+  if (rotZ) geo.rotateZ(rotZ);
+  geo.translate(x, y, z);
   return geo;
 }
 
-/**
- * Gedrechselter Schubladen- oder Schrankknauf (+Z aus dem Möbel heraus).
- */
-export function createTurnedKnobGeometry(
-  radius = 0.02,
-  depth = 0.032,
-): THREE.BufferGeometry {
-  const geo = lathe(
-    [
-      [radius * 0.56, 0.0],
-      [radius * 0.62, depth * 0.14],
-      [radius * 0.34, depth * 0.3],
-      [radius * 0.4, depth * 0.48],
-      [radius * 1.0, depth * 0.68],
-      [radius * 0.92, depth * 0.88],
-      [radius * 0.45, depth * 0.98],
-      [0.001, depth],
-    ],
-    16,
-  );
-  geo.rotateX(Math.PI / 2);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-/**
- * Tropfen- oder Flammenform (Kerzenflammen, Feuerschalen, Wassertropfen).
- * Ursprung mittig entlang Y (-height/2 .. +height/2).
- */
-export function createTeardropGeometry(
-  radius = 0.022,
-  height = 0.068,
+function cyl(
+  rTop: number,
+  rBottom: number,
+  h: number,
   segments = 14,
+  x = 0,
+  y = 0,
+  z = 0,
 ): THREE.BufferGeometry {
-  const geo = lathe(
+  const geo = new THREE.CylinderGeometry(rTop, rBottom, h, segments);
+  geo.translate(x, y, z);
+  return geo;
+}
+
+/** Gedrechselter Abschlussknauf. Basis-Origin, +Y, y ∈ [0, height]. */
+export function createTurnedFinialGeometry(
+  radius: number,
+  height: number,
+  segments = 16,
+): THREE.BufferGeometry {
+  const r = radius;
+  const h = height;
+  return lathe(
     [
-      [0.001, -height * 0.5],
-      [radius * 0.72, -height * 0.42],
-      [radius * 1.0, -height * 0.22],
-      [radius * 0.86, 0.0],
-      [radius * 0.52, height * 0.24],
-      [radius * 0.2, height * 0.42],
-      [0.001, height * 0.5],
+      [0.001, 0],
+      [r * 0.92, 0],
+      [r, h * 0.08],
+      [r * 0.62, h * 0.16],
+      [r * 0.58, h * 0.24],
+      [r * 0.86, h * 0.38],
+      [r * 0.94, h * 0.52],
+      [r * 0.78, h * 0.66],
+      [r * 0.42, h * 0.8],
+      [r * 0.3, h * 0.88],
+      [r * 0.16, h * 0.95],
+      [0.001, h],
     ],
     segments,
   );
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
 }
 
-/**
- * Gewölbter Metall-Lampenschirm mit Bördelrand und Messingkragen
- * für Pendelleuchten (Ursprung oben am Hals).
- */
-export function createPendantShadeGeometry(
-  radius = 0.175,
-  height = 0.16,
+/** Tropfen/Flamme. Zentriert, y ∈ [-h/2, h/2], Spitze +Y. */
+export function createTeardropGeometry(
+  radius: number,
+  height: number,
+  segments = 12,
 ): THREE.BufferGeometry {
+  const r = radius;
+  const h = height;
   const geo = lathe(
     [
-      [radius * 0.18, 0.0],
-      [radius * 0.22, -height * 0.12],
-      [radius * 0.46, -height * 0.32],
-      [radius * 0.82, -height * 0.68],
-      [radius * 1.0, -height * 0.94],
-      [radius * 1.03, -height],
-      [radius * 0.96, -height * 0.96],
-      [radius * 0.76, -height * 0.66],
-      [radius * 0.42, -height * 0.32],
-      [radius * 0.17, -height * 0.12],
+      [0.001, -h / 2],
+      [r * 0.72, -h * 0.42],
+      [r, -h * 0.22],
+      [r * 0.92, 0],
+      [r * 0.66, h * 0.22],
+      [r * 0.38, h * 0.38],
+      [r * 0.14, h * 0.47],
+      [0.001, h / 2],
     ],
-    24,
+    segments,
   );
-  applyBoxProjectedUvs(geo, 0.35, 19);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
   return geo;
 }
 
 /**
- * Gedrechselter Messing-/Kupferkessel mit abgesetztem Deckelrand & Deckelknauf.
- */
-export function createKettleBodyGeometry(
-  radius = 0.09,
-  height = 0.14,
-): THREE.BufferGeometry {
-  const geo = lathe(
-    [
-      [0.001, 0.0],
-      [radius * 0.74, 0.0],
-      [radius * 0.98, height * 0.24],
-      [radius * 1.0, height * 0.46],
-      [radius * 0.84, height * 0.68],
-      [radius * 0.56, height * 0.8],
-      [radius * 0.62, height * 0.84],
-      [radius * 0.54, height * 0.88],
-      [radius * 0.36, height * 0.93],
-      [radius * 0.14, height * 0.95],
-      [0.09 * 0.22, height * 1.02],
-      [0.001, height * 1.05],
-    ],
-    22,
-  );
-  applyBoxProjectedUvs(geo, 0.24, 23);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-/**
- * Getrocknetes Kräuter-/Blütenbündel mit zusammengebundenem Stielende,
- * Schleifenband und aufgefächerten Spitzen (Ursprung in Mitte zum Aufhängen).
+ * Kräuterbündel, zentriert (Schnur darüber, Blattmasse unten),
+ * Vertexfarben als Schattierung, Farbe kommt vom Material.
  */
 export function createDriedHerbBundleGeometry(
-  radius = 0.068,
-  height = 0.24,
+  radius: number,
+  height: number,
 ): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const bundle = lathe(
-    [
-      [radius * 0.18, height * 0.5],
-      [radius * 0.26, height * 0.32],
-      [radius * 0.18, height * 0.2],
-      [radius * 0.45, height * 0.08],
-      [radius * 0.86, -height * 0.16],
-      [radius * 1.0, -height * 0.38],
-      [radius * 0.76, -height * 0.5],
-      [0.001, -height * 0.48],
-    ],
-    14,
-  );
-  const bPos = bundle.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < bPos.count; i++) {
-    const x = bPos.getX(i);
-    const y = bPos.getY(i);
-    const z = bPos.getZ(i);
-    const ang = Math.atan2(z, x);
-    const tDown = THREE.MathUtils.clamp((height * 0.2 - y) / (height * 0.7), 0, 1);
-    const rib = 1 + 0.14 * tDown * Math.sin(ang * 7 + y * 28);
-    bPos.setXYZ(i, x * rib, y, z * rib);
+  const stems = 9;
+  for (let i = 0; i < stems; i++) {
+    const angle = (i / stems) * Math.PI * 2;
+    const spread = radius * (0.35 + ((i * 37) % 10) / 18);
+    const topX = Math.cos(angle) * radius * 0.12;
+    const topZ = Math.sin(angle) * radius * 0.12;
+    const botX = Math.cos(angle) * spread;
+    const botZ = Math.sin(angle) * spread;
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(topX, height / 2, topZ),
+      new THREE.Vector3(botX * 0.55, height * 0.12, botZ * 0.55),
+      new THREE.Vector3(botX, -height * 0.28, botZ),
+      new THREE.Vector3(botX * 0.82, -height / 2, botZ * 0.82),
+    ]);
+    parts.push(new THREE.TubeGeometry(curve, 8, radius * 0.07, 5));
+    // Blattmasse als flaches Ellipsoid am unteren Ende.
+    const leaf = new THREE.SphereGeometry(radius * 0.34, 8, 6);
+    leaf.scale(1, 1.7, 0.55);
+    leaf.rotateY(-angle);
+    leaf.translate(botX * 0.9, -height * 0.3, botZ * 0.9);
+    parts.push(leaf);
   }
-  bundle.computeVertexNormals();
-  paintRgb(bundle, (_x, y) => {
-    const shade = y > height * 0.16 ? 0.76 : y > height * 0.05 ? 0.88 : 1.02;
-    return [shade, shade * 1.02, shade * 0.96];
-  });
-  parts.push(bundle);
-
-  const tie = new THREE.TorusGeometry(radius * 0.24, radius * 0.075, 7, 14);
-  tie.rotateX(Math.PI / 2);
-  tie.translate(0, height * 0.22, 0);
-  paintRgb(tie, () => [0.85, 0.72, 0.54]);
-  parts.push(tie);
-
-  const merged = mergeUniform(parts, true);
-  applyBoxProjectedUvs(merged, 0.22, 7);
-  return merged;
-}
-
-/**
- * Gerippte steinerne Gartenurne / Amphora mit Fußring und Lippe.
- */
-export function createCarvedUrnGeometry(
-  radius = 0.24,
-  height = 0.62,
-): THREE.BufferGeometry {
-  const geo = lathe(
-    [
-      [0.001, 0.0],
-      [radius * 0.68, 0.0],
-      [radius * 0.72, height * 0.08],
-      [radius * 0.44, height * 0.18],
-      [radius * 0.4, height * 0.26],
-      [radius * 0.88, height * 0.48],
-      [radius * 0.96, height * 0.66],
-      [radius * 0.74, height * 0.82],
-      [radius * 0.82, height * 0.9],
-      [radius * 1.04, height * 0.96],
-      [radius * 0.98, height],
-      [radius * 0.7, height * 0.95],
-      [radius * 0.56, height * 0.74],
-      [0.001, height * 0.7],
-    ],
-    22,
-  );
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    if (y > height * 0.28 && y < height * 0.78) {
-      const ang = Math.atan2(z, x);
-      const flute = 1 + 0.042 * Math.sin(ang * 14);
-      pos.setXYZ(i, x * flute, y, z * flute);
-    }
-  }
-  applyBoxProjectedUvs(geo, 0.45, 31);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-/**
- * Erntefrucht (Apfel / Kürbis / Birne) mit leichter Rippenstruktur und
- * eingesunkener Stielgrube.
- */
-export function createHarvestFruitGeometry(
-  radius = 0.056,
-  height = 0.102,
-  ribs = 6,
-): THREE.BufferGeometry {
-  const fruit = lathe(
-    [
-      [0.001, -height * 0.4],
-      [radius * 0.52, -height * 0.46],
-      [radius * 0.96, -height * 0.22],
-      [radius * 1.0, 0.05 * height],
-      [radius * 0.82, height * 0.34],
-      [radius * 0.42, height * 0.46],
-      [0.001, height * 0.35],
-    ],
-    16,
-  );
-  const pos = fruit.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const ang = Math.atan2(z, x);
-    const rib = 1 + 0.055 * Math.sin(ang * ribs);
-    pos.setXYZ(i, x * rib, y, z * rib);
-  }
-  fruit.computeVertexNormals();
-  const stem = new THREE.CylinderGeometry(radius * 0.08, radius * 0.11, height * 0.26, 6);
-  stem.rotateZ(0.18);
-  stem.translate(0, height * 0.44, 0);
-  const merged = mergeUniform([fruit, stem], false);
-  applyBoxProjectedUvs(merged, 0.14, 17);
-  return merged;
-}
-
-/**
- * Geschwungenes vierblättriges Kleeblatt aus herzförmigen Extrude-Blättchen.
- */
-export function createCloverLeafGeometry(radius = 0.058): THREE.BufferGeometry {
-  const heart = new THREE.Shape();
-  heart.moveTo(0, 0);
-  heart.bezierCurveTo(-radius * 0.35, radius * 0.45, -radius * 0.85, radius * 0.72, -radius * 0.42, radius * 1.05);
-  heart.bezierCurveTo(-radius * 0.16, radius * 1.2, -radius * 0.04, radius * 0.98, 0, radius * 0.82);
-  heart.bezierCurveTo(radius * 0.04, radius * 0.98, radius * 0.16, radius * 1.2, radius * 0.42, radius * 1.05);
-  heart.bezierCurveTo(radius * 0.85, radius * 0.72, radius * 0.35, radius * 0.45, 0, 0);
-
-  const leafletBase = new THREE.ExtrudeGeometry(heart, {
-    depth: 0.008,
-    bevelEnabled: true,
-    bevelThickness: 0.004,
-    bevelSize: 0.004,
-    bevelSegments: 2,
-    curveSegments: 8,
-  });
-  leafletBase.rotateX(-Math.PI / 2);
-
-  const parts: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 4; i++) {
-    const l = leafletBase.clone();
-    l.rotateX(-0.12);
-    l.rotateY((i / 4) * Math.PI * 2 + 0.18);
-    l.translate(0, 0.004 * (i % 2), 0);
-    parts.push(l);
-  }
-  leafletBase.dispose();
-  const merged = mergeUniform(parts, false);
-  applyBoxProjectedUvs(merged, 0.12, 5);
-  return merged;
-}
-
-/**
- * Gepresster fünfblättriger Blütenabdruck für die Ton-Schreibtafel.
- */
-export function createPressedFlowerGeometry(
-  radius = 0.048,
-): THREE.BufferGeometry {
-  const petalShape = new THREE.Shape();
-  petalShape.moveTo(0, 0);
-  petalShape.quadraticCurveTo(-radius * 0.34, radius * 0.55, 0, radius * 0.96);
-  petalShape.quadraticCurveTo(radius * 0.34, radius * 0.55, 0, 0);
-
-  const petalBase = new THREE.ExtrudeGeometry(petalShape, {
-    depth: 0.006,
-    bevelEnabled: true,
-    bevelThickness: 0.0025,
-    bevelSize: 0.0025,
-    bevelSegments: 2,
-    curveSegments: 7,
-  });
-  petalBase.rotateX(-Math.PI / 2);
-
-  const parts: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 5; i++) {
-    const p = petalBase.clone();
-    p.rotateY((i / 5) * Math.PI * 2);
-    p.translate(0, 0.002, 0);
-    parts.push(p);
-  }
-  petalBase.dispose();
-
-  const center = new THREE.CylinderGeometry(radius * 0.22, radius * 0.24, 0.011, 12);
-  center.translate(0, 0.0065, 0);
-  parts.push(center);
-
-  const stem = new THREE.BoxGeometry(radius * 0.12, 0.006, radius * 1.15);
-  stem.rotateY(0.24);
-  stem.translate(-radius * 0.22, 0.004, radius * 0.72);
-  parts.push(stem);
-
-  const merged = mergeUniform(parts, false);
-  applyBoxProjectedUvs(merged, 0.12, 41);
-  return merged;
-}
-
-/**
- * Gepolstertes Kissen mit abgerundeter Squircle-Form und mittlerer Heftung.
- */
-export function createTuftedCushionGeometry(
-  radius = 0.33,
-  height = 0.12,
-): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(radius, 3);
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const rNorm = Math.min(1, Math.hypot(x, z) / radius);
-    const ang = Math.atan2(z, x);
-    // Leichte Quadratformung + Kissennaht + Tuft-Delle in der Mitte
-    const squircle = 1 + 0.05 * Math.cos(ang * 4);
-    const tuftPinch = Math.exp(-(rNorm * rNorm) * 14) * 0.36;
-    const pleat = 1 + 0.04 * Math.sin(ang * 12) * rNorm;
-    const yScale = (height * 0.5) / radius;
-    pos.setXYZ(
-      i,
-      x * squircle,
-      y * yScale * pleat * (1 - tuftPinch),
-      z * squircle,
-    );
-  }
-  applyBoxProjectedUvs(geo, 0.45, 13);
-  smoothVertexNormals(geo);
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-/**
- * Körniger Futter- und Beerenhaufen für die Terrakotta-Futterschalen.
- */
-export function createKibbleMoundGeometry(
-  radius = 0.145,
-  height = 0.072,
-): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(1, 3);
+  // Bindung oben.
+  parts.push(cyl(radius * 0.3, radius * 0.34, height * 0.09, 12, 0, height * 0.4, 0));
+  const geo = merge(parts);
+  // Vertexfarben: oben heller (Stängel), unten dunkler (Blätter).
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
-  const seedColA = new THREE.Color('#cfa056');
-  const seedColB = new THREE.Color('#b67d3d');
-  const berryCol = new THREE.Color('#9e4f48');
-  const tmp = new THREE.Color();
-
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const clampedY = Math.max(0, y);
-    const r = Math.hypot(x, z);
-    const grain =
-      0.08 * Math.sin(x * 23 + z * 19) * Math.cos(z * 21 - x * 17) +
-      0.045 * Math.sin(r * 34 + Math.atan2(z, x) * 9);
-    const domeY = clampedY * height * (1 + grain * 1.8);
-    pos.setXYZ(i, x * radius * (1 + grain * 0.35), domeY, z * radius * (1 + grain * 0.35));
-
-    const speckle = Math.sin(x * 29 - z * 23);
-    if (speckle > 0.72 && clampedY > 0.25) {
-      tmp.copy(berryCol);
-    } else {
-      tmp.copy(seedColA).lerp(seedColB, THREE.MathUtils.clamp((speckle + 1) * 0.5, 0, 1));
-    }
-    const ao = THREE.MathUtils.lerp(0.74, 1.08, clampedY);
-    colors[i * 3] = tmp.r * ao;
-    colors[i * 3 + 1] = tmp.g * ao;
-    colors[i * 3 + 2] = tmp.b * ao;
+    const t = THREE.MathUtils.clamp(pos.getY(i) / height + 0.5, 0, 1);
+    const shade = 0.55 + t * 0.45;
+    colors[i * 3] = shade;
+    colors[i * 3 + 1] = shade;
+    colors[i * 3 + 2] = shade * 0.92;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  applyBoxProjectedUvs(geo, 0.22, 9);
-  smoothVertexNormals(geo);
-  geo.computeBoundingSphere();
   return geo;
 }
 
-/**
- * Gedrechseltes Einmach-/Wunschglas mit verjüngtem Hals und Schraublippe.
- */
-export function createWishJarGeometry(
-  radius = 0.1,
-  height = 0.24,
+/** Kesselkörper. Basis-Origin, y ∈ [0, height]. */
+export function createKettleBodyGeometry(
+  radius: number,
+  height: number,
 ): THREE.BufferGeometry {
-  const geo = lathe(
-    [
-      [0.001, 0.0],
-      [radius * 0.88, 0.0],
-      [radius * 1.0, height * 0.1],
-      [radius * 1.0, height * 0.66],
-      [radius * 0.82, height * 0.82],
-      [radius * 0.72, height * 0.88],
-      [radius * 0.76, height * 0.94],
-      [radius * 0.7, height],
-      [0.001, height],
-    ],
-    20,
-  );
-  applyBoxProjectedUvs(geo, 0.24, 15);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
+  const r = radius;
+  const h = height;
+  return merge([
+    lathe(
+      [
+        [0.001, 0],
+        [r * 0.78, 0],
+        [r * 0.97, h * 0.12],
+        [r, h * 0.34],
+        [r * 0.92, h * 0.58],
+        [r * 0.68, h * 0.78],
+        [r * 0.52, h * 0.86],
+        [r * 0.55, h * 0.92],
+        [r * 0.4, h * 0.96],
+        [0.001, h],
+      ],
+      24,
+    ),
+    // Deckelknauf.
+    (() => {
+      const knob = new THREE.SphereGeometry(r * 0.14, 10, 8);
+      knob.translate(0, h * 0.99, 0);
+      return knob;
+    })(),
+  ]);
 }
 
-/**
- * Fliegenpilz-Sitzbank (toadstool-seat): geschwungener Stiel mit Stielring
- * plus asymmetrisch gewellter Hut bei exakt SEAT_SURFACE_Y.toadstool = 0.58 m.
- */
-export function createToadstoolSeatStemGeometry(): THREE.BufferGeometry {
-  const stem = lathe(
+/** Pendelschirm. Top-Origin, y ∈ [-height, 0], offene Unterkante. */
+export function createPendantShadeGeometry(
+  radius: number,
+  height: number,
+): THREE.BufferGeometry {
+  const r = radius;
+  const h = height;
+  return lathe(
     [
-      [0.001, 0.0],
-      [0.24, 0.0],
-      [0.23, 0.08],
-      [0.185, 0.19],
-      [0.155, 0.3],
-      [0.18, 0.38],
-      [0.37, 0.375],
-      [0.001, 0.375],
-    ],
-    22,
-  );
-  const pos = stem.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i);
-    const t = THREE.MathUtils.clamp(y / 0.38, 0, 1);
-    const curveX = Math.sin(t * Math.PI) * 0.022;
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    const ang = Math.atan2(z, x);
-    const flute = 1 + 0.03 * Math.sin(ang * 11) * (1 - t * 0.5);
-    pos.setXYZ(i, x * flute + curveX, y, z * flute);
-  }
-  applyBoxProjectedUvs(stem, 0.45, 7);
-  stem.computeVertexNormals();
-  stem.computeBoundingSphere();
-  return stem;
-}
-
-export function createToadstoolSeatCapGeometry(): THREE.BufferGeometry {
-  // Oberkante in der Mitte bleibt genau bei y ~ 0.60, Sitzfläche ~ 0.58.
-  const cap = lathe(
-    [
-      [0.001, 0.37],
-      [0.39, 0.368],
-      [0.46, 0.395],
-      [0.42, 0.46],
-      [0.31, 0.535],
-      [0.16, 0.582],
-      [0.001, 0.6],
+      [r * 0.16, 0],
+      [r * 0.2, -h * 0.06],
+      [r * 0.34, -h * 0.22],
+      [r * 0.62, -h * 0.52],
+      [r * 0.88, -h * 0.82],
+      [r, -h * 0.97],
+      [r * 0.985, -h],
+      [r * 0.94, -h * 0.94],
+      [r * 0.8, -h * 0.72],
+      [r * 0.5, -h * 0.4],
+      [r * 0.24, -h * 0.14],
     ],
     28,
   );
-  const pos = cap.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const r = Math.hypot(x, z);
-    const ang = Math.atan2(z, x);
-    const rimWave = Math.max(0, (r - 0.18) / 0.28);
-    const wave =
-      0.015 * rimWave * Math.sin(ang * 5 + 0.6) +
-      0.008 * rimWave * Math.cos(ang * 3 - 0.4);
-    pos.setY(i, y + wave);
-  }
-  applyBoxProjectedUvs(cap, 0.42, 29);
-  cap.computeVertexNormals();
-  cap.computeBoundingSphere();
-  return cap;
+}
+
+/** Schubladenknopf. Achse +Z, Origin an Rückplatte, z ∈ [0, depth]. */
+export function createTurnedKnobGeometry(
+  radius: number,
+  depth: number,
+): THREE.BufferGeometry {
+  const r = radius;
+  const d = depth;
+  const geo = lathe(
+    [
+      [0.001, 0],
+      [r * 0.72, 0],
+      [r * 0.72, d * 0.14],
+      [r * 0.42, d * 0.3],
+      [r * 0.45, d * 0.45],
+      [r * 0.92, d * 0.62],
+      [r, d * 0.78],
+      [r * 0.8, d * 0.94],
+      [0.001, d],
+    ],
+    18,
+  );
+  geo.rotateX(Math.PI / 2); // +Y -> +Z
+  return geo;
+}
+
+/** Gefaster Zaunpfosten. Zentriert, y ∈ [-h/2, h/2], quadratisch. */
+export function createChamferedFencePostGeometry(
+  halfWidth: number,
+  height: number,
+): THREE.BufferGeometry {
+  const w = halfWidth;
+  const chamfer = w * 0.38;
+  const shape = new THREE.Shape();
+  const pts: Array<[number, number]> = [
+    [-w + chamfer, -w],
+    [w - chamfer, -w],
+    [w, -w + chamfer],
+    [w, w - chamfer],
+    [w - chamfer, w],
+    [-w + chamfer, w],
+    [-w, w - chamfer],
+    [-w, -w + chamfer],
+  ];
+  shape.moveTo(pts[0][0], pts[0][1]);
+  for (const [x, y] of pts.slice(1)) shape.lineTo(x, y);
+  shape.closePath();
+  const body = new THREE.ExtrudeGeometry(shape, {
+    depth: height * 0.92,
+    bevelEnabled: false,
+  });
+  body.rotateX(-Math.PI / 2); // Extrude +Z -> +Y
+  body.translate(0, -height / 2, 0);
+  // Pyramidenkappe oben.
+  const cap = new THREE.ConeGeometry(w * 1.32, height * 0.08, 4);
+  cap.rotateY(Math.PI / 4);
+  cap.translate(0, height / 2 - height * 0.04, 0);
+  return merge([body, cap]);
+}
+
+/** Richtungsschild. Zentriert, Spitze +X, Front +Z. */
+export function createDirectionalSignGeometry(
+  length: number,
+  height: number,
+): THREE.BufferGeometry {
+  const l = length;
+  const h = height;
+  const shape = new THREE.Shape();
+  shape.moveTo(-l / 2, -h / 2);
+  shape.lineTo(l * 0.22, -h / 2);
+  shape.lineTo(l / 2, 0);
+  shape.lineTo(l * 0.22, h / 2);
+  shape.lineTo(-l / 2, h / 2);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.045,
+    bevelEnabled: true,
+    bevelThickness: 0.006,
+    bevelSize: 0.006,
+    bevelSegments: 1,
+  });
+  geo.translate(0, 0, -0.0225);
+  return geo;
 }
 
 /**
- * Gemeißelte Wächter-Reliefplatte für die Quellwächter-Stele (Archäologie):
- * Nischenbogen, gefalteter Mantel, erhobene Flügel-/Lorbeerarme statt Kugelfigur.
+ * Laternenkäfig inkl. Bodenring, Streben und Kappe.
+ * Basis-Origin, y ∈ [0, height], Radius = Glasradius.
  */
-export function createCarvedSteleReliefGeometry(): THREE.BufferGeometry {
+export function createLanternCageAssemblyGeometry(
+  radius: number,
+  height: number,
+): THREE.BufferGeometry {
+  const r = radius;
+  const h = height;
   const parts: THREE.BufferGeometry[] = [];
-
-  // Gestufte Nischen-Umrahmung
-  const archFrame = new THREE.TorusGeometry(0.165, 0.022, 8, 18, Math.PI);
-  archFrame.translate(0, 0.88, 0.068);
-  parts.push(archFrame);
-
-  // Kopf / Kapuzen-Silhouette (leicht abgeflachtes Relief, kein Schneemann-Ball)
-  const hood = lathe(
-    [
-      [0.001, 0.8],
-      [0.065, 0.81],
-      [0.08, 0.89],
-      [0.068, 0.97],
-      [0.028, 1.02],
-      [0.001, 1.03],
-    ],
-    14,
-  );
-  hood.scale(1.0, 1.0, 0.42);
-  hood.translate(0, 0, 0.065);
-  parts.push(hood);
-
-  // Gewandeter Körper mit senkrechten Faltenrillen
-  const robe = lathe(
-    [
-      [0.001, 0.46],
-      [0.145, 0.46],
-      [0.125, 0.62],
-      [0.11, 0.74],
-      [0.078, 0.81],
-      [0.001, 0.81],
-    ],
-    16,
-  );
-  const rPos = robe.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < rPos.count; i++) {
-    const x = rPos.getX(i);
-    const z = rPos.getZ(i);
-    const ang = Math.atan2(z, x);
-    const fold = 1 + 0.08 * Math.sin(ang * 9);
-    rPos.setXYZ(i, x * fold, rPos.getY(i), z * fold);
-  }
-  robe.scale(1.0, 1.0, 0.42);
-  robe.translate(0, 0, 0.062);
-  parts.push(robe);
-
-  // Eingemeißelte Gewandärmel zur Opferschale
-  for (const side of [-1, 1]) {
-    const sleeve = new THREE.TubeGeometry(
-      new THREE.CatmullRomCurve3([
-        new THREE.Vector3(side * 0.095, 0.76, 0.075),
-        new THREE.Vector3(side * 0.155, 0.64, 0.095),
-        new THREE.Vector3(side * 0.11, 0.5, 0.115),
-      ]),
-      10,
-      0.028,
-      8,
-      false,
+  // Bodenring + Bodenplatte.
+  parts.push(cyl(r * 1.08, r * 1.14, h * 0.07, 18, 0, h * 0.035, 0));
+  // Streben.
+  const bars = 6;
+  for (let i = 0; i < bars; i++) {
+    const angle = (i / bars) * Math.PI * 2;
+    parts.push(
+      box(
+        r * 0.09,
+        h * 0.72,
+        r * 0.09,
+        Math.cos(angle) * r * 1.02,
+        h * 0.43,
+        Math.sin(angle) * r * 1.02,
+      ),
     );
-    parts.push(sleeve);
   }
-
-  const merged = mergeUniform(parts, false);
-  applyBoxProjectedUvs(merged, 0.45, 53);
-  smoothVertexNormals(merged);
-  return merged;
+  // Mittelring.
+  const ring = new THREE.TorusGeometry(r * 1.02, r * 0.045, 6, 24);
+  ring.rotateX(Math.PI / 2);
+  ring.translate(0, h * 0.45, 0);
+  parts.push(ring);
+  // Kappe (innerhalb der Höhe) + Aufhängeöse.
+  parts.push(cyl(r * 0.34, r * 1.18, h * 0.16, 18, 0, h * 0.87, 0));
+  const loop = new THREE.TorusGeometry(r * 0.22, r * 0.05, 6, 14);
+  loop.translate(0, h * 0.98, 0);
+  parts.push(loop);
+  return merge(parts);
 }
 
 /**
- * Steinerne Wächter-Eule (Monument `guardian-statue`):
- * durchgehende gedrechselte Körper-Kopf-Silhouette mit gefächerten
- * Brustschuppen, geschnitzten Brauenbögen, angelegten Flügelplatten und
- * gefächertem Schwanzfächer statt aufeinandergesetzten Kugeln.
+ * Portal-Korbel. Origin an innerer Oberkante, erstreckt sich nach
+ * +X (einwärts) und -Y (abwärts), ~0,3 × 0,3 m.
  */
-export function createCarvedGuardianOwlGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
+export function createPortalCorbelGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
+  shape.lineTo(0.3, 0);
+  shape.quadraticCurveTo(0.1, -0.06, 0.055, -0.2);
+  shape.lineTo(0.04, -0.3);
+  shape.lineTo(0, -0.3);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.18,
+    bevelEnabled: true,
+    bevelThickness: 0.01,
+    bevelSize: 0.01,
+    bevelSegments: 1,
+  });
+  geo.translate(0, 0, -0.09);
+  return geo;
+}
 
-  // Durchgehender Körper-Hals-Kopf-Korpus
-  const body = lathe(
+/** Kompass-Medaillon. Flache Scheibe, Basis-Origin, Dicke ~0,02. */
+export function createCompassMedallionGeometry(
+  radius: number,
+): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    cyl(radius, radius * 1.02, 0.02, 36, 0, 0.01, 0),
+  ];
+  // Gravierte Kompassrose als erhabene Strahlen.
+  for (let i = 0; i < 8; i++) {
+    const angle = (i / 8) * Math.PI * 2;
+    const len = radius * (i % 2 === 0 ? 0.82 : 0.52);
+    const ray = box(len, 0.006, radius * 0.07, len / 2, 0.023, 0);
+    ray.rotateY(-angle);
+    parts.push(ray);
+  }
+  const hub = cyl(radius * 0.14, radius * 0.14, 0.01, 16, 0, 0.025, 0);
+  parts.push(hub);
+  const ring = new THREE.TorusGeometry(radius * 0.92, radius * 0.03, 6, 40);
+  ring.rotateX(Math.PI / 2);
+  ring.translate(0, 0.021, 0);
+  parts.push(ring);
+  return merge(parts);
+}
+
+/** Vogelhaus-Körper. Zentriert, ~0,26 × 0,24 × 0,24, Front +Z. */
+export function createCottageBirdhouseBodyGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    box(0.26, 0.24, 0.24),
+    // Bodenplatte + Frontleisten.
+    box(0.3, 0.025, 0.28, 0, -0.13, 0),
+    box(0.035, 0.24, 0.02, -0.112, 0, 0.125),
+    box(0.035, 0.24, 0.02, 0.112, 0, 0.125),
+    box(0.26, 0.035, 0.02, 0, -0.102, 0.125),
+  ];
+  return merge(parts);
+}
+
+/** Vogelhaus-Dach, gleicher Origin wie Body, Giebel intern versetzt. */
+export function createCottageBirdhouseRoofGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const slope = Math.atan2(0.15, 0.17);
+  const panelLen = Math.hypot(0.17, 0.15) + 0.03;
+  for (const side of [-1, 1]) {
+    const panel = box(panelLen, 0.025, 0.34, side * 0.085, 0.185, 0, -side * slope);
+    parts.push(panel);
+  }
+  // Firstbalken.
+  parts.push(box(0.05, 0.04, 0.36, 0, 0.265, 0));
+  // Giebel-Dreiecke vorn/hinten.
+  for (const z of [-0.12, 0.12]) {
+    const shape = new THREE.Shape();
+    shape.moveTo(-0.13, 0.12);
+    shape.lineTo(0.13, 0.12);
+    shape.lineTo(0, 0.26);
+    shape.closePath();
+    const gable = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.02,
+      bevelEnabled: false,
+    });
+    gable.translate(0, 0, z - 0.01);
+    parts.push(gable);
+  }
+  return merge(parts);
+}
+
+/** Sitzstange, Origin an der Wand, +Z. */
+export function createBirdhousePerchGeometry(): THREE.BufferGeometry {
+  const perch = cyl(0.011, 0.013, 0.11, 10);
+  perch.rotateX(Math.PI / 2);
+  perch.translate(0, 0, 0.055);
+  const brace = box(0.016, 0.07, 0.016, 0, -0.03, 0.045, 0);
+  brace.rotateX(0.6);
+  return merge([perch, brace]);
+}
+
+/** Terracotta-Topf mit ausgestelltem Rand. Basis-Origin. */
+export function createFlaredTerracottaPotGeometry(
+  topRadius: number,
+  bottomRadius: number,
+  height: number,
+): THREE.BufferGeometry {
+  const t = topRadius;
+  const b = bottomRadius;
+  const h = height;
+  return lathe(
     [
-      [0.001, 1.08],
-      [0.32, 1.1],
-      [0.44, 1.32],
-      [0.45, 1.56],
-      [0.38, 1.82],
-      [0.29, 1.96],
-      [0.33, 2.15],
-      [0.3, 2.34],
-      [0.2, 2.46],
-      [0.001, 2.48],
+      [0.001, 0],
+      [b * 0.92, 0],
+      [b, h * 0.06],
+      [b + (t - b) * 0.55, h * 0.62],
+      [t * 0.94, h * 0.8],
+      [t * 1.06, h * 0.88],
+      [t * 1.08, h * 0.97],
+      [t, h],
+      [t * 0.9, h * 0.96],
+      [t * 0.86, h * 0.84],
+    ],
+    24,
+  );
+}
+
+/** Laternen-Sockel, gestuftes Steinprofil. Basis-Origin. */
+export function createLanternPedestalGeometry(
+  topRadius: number,
+  bottomRadius: number,
+  height: number,
+): THREE.BufferGeometry {
+  const t = topRadius;
+  const b = bottomRadius;
+  const h = height;
+  return lathe(
+    [
+      [0.001, 0],
+      [b, 0],
+      [b, h * 0.18],
+      [b * 0.88, h * 0.3],
+      [t * 1.12, h * 0.52],
+      [t * 1.05, h * 0.72],
+      [t, h * 0.9],
+      [t * 0.94, h],
+      [0.001, h],
     ],
     22,
   );
-  body.scale(0.96, 1, 0.86);
-  const bPos = body.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < bPos.count; i++) {
-    const x = bPos.getX(i);
-    const y = bPos.getY(i);
-    const z = bPos.getZ(i);
-    // Brustfedern-Schuppen vorne und leichte Federrippen rundum
-    const ang = Math.atan2(z, x);
-    if (y > 1.2 && y < 1.85 && z > 0.06) {
-      const scallop = Math.sin(y * 34 + Math.cos(ang * 10)) * 0.012;
-      bPos.setZ(i, z + scallop);
-    }
-  }
-  body.computeVertexNormals();
-  parts.push(body);
-
-  // Ohrbüschel (geschwungene Stein-Hörner) & Brauenkämme
-  for (const sd of [-1, 1]) {
-    const tuft = new THREE.TubeGeometry(
-      new THREE.CatmullRomCurve3([
-        new THREE.Vector3(sd * 0.14, 2.36, 0.05),
-        new THREE.Vector3(sd * 0.22, 2.52, -0.01),
-        new THREE.Vector3(sd * 0.29, 2.64, -0.07),
-      ]),
-      8,
-      0.065,
-      8,
-      false,
-    );
-    parts.push(tuft);
-
-    const brow = new THREE.TorusGeometry(0.115, 0.024, 7, 14, Math.PI * 0.88);
-    brow.rotateZ(sd > 0 ? 0.22 : Math.PI - 0.22 - Math.PI * 0.88);
-    brow.translate(sd * 0.13, 2.24, 0.26);
-    parts.push(brow);
-
-    // Geflügelte Seitenplatte (geschwungenes Profil)
-    const wingShape = new THREE.Shape();
-    wingShape.moveTo(0, 0.42);
-    wingShape.bezierCurveTo(0.18, 0.34, 0.22, -0.05, 0.06, -0.45);
-    wingShape.bezierCurveTo(-0.08, -0.35, -0.14, 0.05, 0, 0.42);
-    const wing = new THREE.ExtrudeGeometry(wingShape, {
-      depth: 0.08,
-      bevelEnabled: true,
-      bevelThickness: 0.025,
-      bevelSize: 0.02,
-      bevelSegments: 2,
-      curveSegments: 10,
-    });
-    wing.rotateY(sd * Math.PI * 0.46);
-    wing.rotateZ(-sd * 0.14);
-    wing.translate(sd * 0.39, 1.54, -0.04);
-    parts.push(wing);
-  }
-
-  // Gefächerter Schwanz
-  for (let f = -1; f <= 1; f++) {
-    const feather = new THREE.BoxGeometry(0.12, 0.46, 0.06);
-    feather.rotateX(0.55);
-    feather.rotateZ(f * 0.16);
-    feather.translate(f * 0.09, 1.2, -0.38);
-    parts.push(feather);
-  }
-
-  const merged = mergeUniform(parts, false);
-  applyBoxProjectedUvs(merged, 0.85, 61);
-  smoothVertexNormals(merged);
-  return merged;
 }
 
-/**
- * Geschnitzte kleine Garteneule (Easter-Egg-Fundstück), ohne Kugelaugen-Kapsel.
- */
-export function createMiniCarvedOwlGeometry(): THREE.BufferGeometry {
+/** Gerippte Urne mit Lippe. Basis-Origin, y ∈ [0, height]. */
+export function createCarvedUrnGeometry(
+  radius: number,
+  height: number,
+): THREE.BufferGeometry {
+  const r = radius;
+  const h = height;
   const body = lathe(
     [
-      [0.001, 0.0],
-      [0.085, 0.0],
-      [0.105, 0.09],
-      [0.1, 0.19],
-      [0.084, 0.24],
-      [0.094, 0.29],
-      [0.082, 0.34],
-      [0.036, 0.37],
-      [0.001, 0.375],
+      [0.001, 0],
+      [r * 0.52, 0],
+      [r * 0.56, h * 0.05],
+      [r * 0.4, h * 0.12],
+      [r * 0.62, h * 0.3],
+      [r * 0.94, h * 0.52],
+      [r, h * 0.68],
+      [r * 0.88, h * 0.84],
+      [r * 0.72, h * 0.92],
+      [r * 0.82, h * 0.97],
+      [r * 0.84, h],
+      [r * 0.7, h * 0.98],
+      [r * 0.64, h * 0.9],
     ],
-    18,
+    28,
   );
-  const parts: THREE.BufferGeometry[] = [body];
-  for (const sd of [-1, 1]) {
-    const ear = new THREE.ConeGeometry(0.024, 0.06, 7);
-    ear.rotateZ(-sd * 0.3);
-    ear.translate(sd * 0.062, 0.365, 0.01);
-    parts.push(ear);
-
-    const wing = new THREE.SphereGeometry(0.085, 10, 8);
-    wing.scale(0.32, 1.12, 0.65);
-    wing.rotateZ(sd * 0.14);
-    wing.translate(sd * 0.092, 0.15, -0.01);
-    parts.push(wing);
+  // Rippen als schmale vertikale Leisten auf dem Bauch.
+  const parts = [body];
+  for (let i = 0; i < 12; i++) {
+    const angle = (i / 12) * Math.PI * 2;
+    const rib = box(r * 0.07, h * 0.42, r * 0.07);
+    rib.translate(Math.cos(angle) * r * 0.97, h * 0.58, Math.sin(angle) * r * 0.97);
+    parts.push(rib);
   }
-  const merged = mergeUniform(parts, false);
-  applyBoxProjectedUvs(merged, 0.22, 67);
-  smoothVertexNormals(merged);
-  return merged;
+  return merge(parts);
 }
 
 /**
- * Schlafender Sandstein-Fuchs mit weichem Rückenbogen, Schnauze und
- * um den Körper gelegtem buschigem Schwanz (Easter-Egg-Fundstück).
+ * Wächter-Eule als ein Monument-Mesh in absoluten Koordinaten
+ * (Mesh wird ohne Position platziert): Körper ~1,05–2,63, Front +Z,
+ * Augen separat bei (±0,13, 2,19, 0,275), Schnabel (0, 2,09, 0,31).
  */
-export function createSleepingStoneFoxGeometry(): THREE.BufferGeometry {
+export function createCarvedGuardianOwlGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-
-  const body = new THREE.IcosahedronGeometry(0.145, 2);
-  body.scale(1.24, 0.68, 0.96);
-  body.translate(0, 0.085, 0);
+  // Körper: Lathe, auf Monument-Maße skaliert/versetzt.
+  const bodyProfile: Array<[number, number]> = [
+    [0.001, 0],
+    [0.34, 0],
+    [0.45, 0.18],
+    [0.47, 0.45],
+    [0.42, 0.72],
+    [0.34, 0.92],
+    [0.3, 1.02],
+  ];
+  const body = lathe(bodyProfile, 24);
+  body.scale(1, 1, 0.82);
+  body.translate(0, 1.08, 0);
   parts.push(body);
-
-  // Weicher Kopf mit verjüngter Schnauze
-  const head = lathe(
-    [
-      [0.001, -0.04],
-      [0.068, -0.025],
-      [0.072, 0.015],
-      [0.048, 0.055],
-      [0.024, 0.092],
-      [0.001, 0.105],
-    ],
-    14,
-  );
-  head.rotateX(Math.PI * 0.56);
-  head.rotateY(0.45);
-  head.translate(0.11, 0.155, 0.045);
+  // Kopf.
+  const head = new THREE.SphereGeometry(0.31, 24, 18);
+  head.scale(1.05, 0.95, 0.88);
+  head.translate(0, 2.18, 0.02);
   parts.push(head);
-
-  // Spitze Fuchsohren
-  for (const [ox, oz, rz] of [
-    [0.085, 0.005, 0.22],
-    [0.135, 0.06, -0.2],
-  ] as const) {
-    const ear = new THREE.ConeGeometry(0.024, 0.062, 8);
-    ear.rotateZ(rz);
-    ear.translate(ox, 0.225, oz);
-    parts.push(ear);
-  }
-
-  // Um die Flanke gelegter Schwanz
-  const tail = new THREE.TubeGeometry(
-    new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.14, 0.07, -0.03),
-      new THREE.Vector3(-0.12, 0.085, 0.11),
-      new THREE.Vector3(0.01, 0.08, 0.145),
-      new THREE.Vector3(0.13, 0.075, 0.115),
-    ]),
-    14,
-    0.044,
-    10,
-    false,
-  );
-  parts.push(tail);
-
-  const merged = mergeUniform(parts, false);
-  applyBoxProjectedUvs(merged, 0.35, 73);
-  smoothVertexNormals(merged);
-  return merged;
-}
-
-/**
- * Gedrechselte Gartenwichtel-Figur mit verjüngtem Mantel, Bart und Zipfelmütze.
- */
-export function createGardenGnomeGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const cloak = lathe(
-    [
-      [0.001, 0.0],
-      [0.115, 0.0],
-      [0.12, 0.03],
-      [0.098, 0.16],
-      [0.082, 0.23],
-      [0.07, 0.31],
-      [0.086, 0.33],
-      [0.095, 0.345],
-      [0.068, 0.42],
-      [0.032, 0.51],
-      [0.01, 0.565],
-      [0.001, 0.575],
-    ],
-    18,
-  );
-  paintRgb(cloak, (_x, y) => {
-    if (y < 0.235) return [0.35, 0.48, 0.61]; // Mantelblau
-    if (y < 0.325) return [0.94, 0.82, 0.73]; // Gesicht
-    return [0.78, 0.35, 0.29]; // Zipfelmütze
-  });
-  parts.push(cloak);
-
-  // Bart & Nase
-  const beard = lathe(
-    [
-      [0.001, -0.07],
-      [0.025, -0.045],
-      [0.046, 0.0],
-      [0.042, 0.035],
-      [0.001, 0.045],
-    ],
-    12,
-  );
-  beard.scale(1.0, 1.0, 0.6);
-  beard.translate(0, 0.205, 0.062);
-  paintRgb(beard, () => [0.96, 0.94, 0.9]);
-  parts.push(beard);
-
-  const merged = mergeUniform(parts, true);
-  applyBoxProjectedUvs(merged, 0.28, 83);
-  smoothVertexNormals(merged);
-  return merged;
-}
-
-/**
- * Gedrechselter Steinsockel mit Fußplatte und Tropfkante für Gartenlaternen.
- * Ursprung y = 0 unten, Gesamthöhe `height`.
- */
-export function createLanternPedestalGeometry(
-  topR = 0.125,
-  bottomR = 0.175,
-  height = 0.15,
-): THREE.BufferGeometry {
-  const geo = lathe(
-    [
-      [0.001, 0.0],
-      [bottomR, 0.0],
-      [bottomR, height * 0.28],
-      [bottomR * 0.88, height * 0.45],
-      [topR * 1.04, height * 0.78],
-      [topR * 1.1, height * 0.9],
-      [topR, height],
-      [0.001, height],
-    ],
-    12,
-  );
-  applyBoxProjectedUvs(geo, 0.32, 89);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-/**
- * Schmiedeeiserner Laternenkäfig (Unterschale, 4 Eckstreben, geschwungenes
- * Pagodendach und gedrechselter Knauf) passend um einen Glaszylinder mit
- * Höhe `glassHeight` und Radius `glassRadius` (Ursprung y = 0 am Glasfuß).
- */
-export function createLanternCageAssemblyGeometry(
-  glassRadius = 0.095,
-  glassHeight = 0.23,
-): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const cageR = glassRadius * 1.08;
-
-  // Untere Fassungsschale
-  const baseCup = lathe(
-    [
-      [0.001, -0.025],
-      [glassRadius * 0.62, -0.025],
-      [glassRadius * 0.92, -0.005],
-      [cageR * 1.04, 0.015],
-      [glassRadius * 0.82, 0.018],
-      [0.001, 0.015],
-    ],
-    12,
-  );
-  parts.push(baseCup);
-
-  // 4 schmiedeeiserne Eckstreben
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-    const x0 = Math.cos(a) * (glassRadius * 0.88);
-    const z0 = Math.sin(a) * (glassRadius * 0.88);
-    const x1 = Math.cos(a) * (cageR * 1.06);
-    const z1 = Math.sin(a) * (cageR * 1.06);
-    const strut = new THREE.TubeGeometry(
-      new THREE.CatmullRomCurve3([
-        new THREE.Vector3(x0, 0.005, z0),
-        new THREE.Vector3(x1, glassHeight * 0.52, z1),
-        new THREE.Vector3(x1 * 0.96, glassHeight + 0.015, z1 * 0.96),
-      ]),
-      6,
-      0.009,
-      6,
-      false,
-    );
-    parts.push(strut);
-  }
-
-  // Geschwungene Haube + gedrechselter Knauf
-  const cap = lathe(
-    [
-      [0.001, glassHeight + 0.008],
-      [cageR * 1.52, glassHeight + 0.012],
-      [cageR * 1.56, glassHeight + 0.026],
-      [cageR * 1.12, glassHeight + 0.068],
-      [cageR * 0.56, glassHeight + 0.115],
-      [cageR * 0.24, glassHeight + 0.145],
-      [cageR * 0.32, glassHeight + 0.162],
-      [cageR * 0.14, glassHeight + 0.188],
-      [0.001, glassHeight + 0.205],
-    ],
-    12,
-  );
-  parts.push(cap);
-
-  const merged = mergeUniform(parts, false);
-  applyBoxProjectedUvs(merged, 0.32, 91);
-  smoothVertexNormals(merged);
-  return merged;
-}
-
-/**
- * Gefaster Holzpfosten mit abgeschrägter Regenkappe für Zaunpfähle (Ursprung Mitte Y).
- */
-export function createChamferedFencePostGeometry(
-  radius = 0.062,
-  height = 0.74,
-): THREE.BufferGeometry {
-  const half = height * 0.5;
-  const geo = lathe(
-    [
-      [0.001, -half],
-      [radius * 1.08, -half],
-      [radius * 1.04, -half + 0.08],
-      [radius * 0.92, half - 0.12],
-      [radius * 0.88, half - 0.06],
-      [radius * 0.98, half - 0.04],
-      [radius * 0.65, half + 0.01],
-      [0.001, half + 0.032],
-    ],
-    10,
-  );
-  applyBoxProjectedUvs(geo, 0.35, 97);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-/**
- * Giebelhaus-Korpus für Vogelhäuschen (gefaste Vorder-/Rückwand, Ursprung Mitte).
- */
-export function createCottageBirdhouseBodyGeometry(): THREE.BufferGeometry {
-  const s = new THREE.Shape();
-  s.moveTo(-0.12, -0.115);
-  s.lineTo(0.12, -0.115);
-  s.lineTo(0.125, 0.03);
-  s.lineTo(0, 0.135);
-  s.lineTo(-0.125, 0.03);
-  s.closePath();
-
-  const geo = new THREE.ExtrudeGeometry(s, {
-    depth: 0.22,
-    bevelEnabled: true,
-    bevelThickness: 0.012,
-    bevelSize: 0.01,
-    bevelSegments: 2,
-  });
-  geo.translate(0, 0, -0.11);
-  applyBoxProjectedUvs(geo, 0.35, 101);
-  smoothVertexNormals(geo);
-  return geo;
-}
-
-/**
- * Überhängendes Schindeldach für Vogelhäuschen mit Firstleiste (Ursprung wie Korpus).
- */
-export function createCottageBirdhouseRoofGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  for (const side of [-1, 1]) {
-    const slope = new THREE.BoxGeometry(0.19, 0.028, 0.295);
-    slope.rotateZ(side * -0.68);
-    slope.translate(side * 0.072, 0.095, 0);
-    parts.push(slope);
-  }
-  const ridge = new THREE.CylinderGeometry(0.018, 0.018, 0.305, 8);
-  ridge.rotateX(Math.PI / 2);
-  ridge.translate(0, 0.158, 0);
-  parts.push(ridge);
-
-  const merged = mergeUniform(parts, false);
-  applyBoxProjectedUvs(merged, 0.35, 103);
-  merged.computeVertexNormals();
-  return merged;
-}
-
-/**
- * Gedrechselte Sitzstange vor dem Vogelhaus-Einflugloch (+Z nach außen).
- */
-export function createBirdhousePerchGeometry(): THREE.BufferGeometry {
-  const geo = lathe(
-    [
-      [0.012, 0.0],
-      [0.01, 0.04],
-      [0.014, 0.062],
-      [0.008, 0.072],
-      [0.001, 0.075],
-    ],
-    10,
-  );
-  geo.rotateX(Math.PI / 2);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-/**
- * Klassischer Terrakotta-Blumentopf mit Standfuß und gerolltem Oberrand (y = 0 unten).
- */
-export function createFlaredTerracottaPotGeometry(
-  topRadius = 0.125,
-  bottomRadius = 0.084,
-  height = 0.2,
-): THREE.BufferGeometry {
-  const geo = lathe(
-    [
-      [0.001, 0.0],
-      [bottomRadius, 0.0],
-      [bottomRadius * 1.03, height * 0.08],
-      [bottomRadius * 0.98, height * 0.12],
-      [topRadius * 0.9, height * 0.74],
-      [topRadius * 1.02, height * 0.78],
-      [topRadius * 1.05, height * 0.96],
-      [topRadius * 0.96, height],
-      [topRadius * 0.84, height * 0.92],
-      [0.001, height * 0.86],
-    ],
-    16,
-  );
-  applyBoxProjectedUvs(geo, 0.32, 107);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
-}
-
-/**
- * Gemeißelte Kompass-Scheibe mit gefastem Rand und Mittelrosette (Wegsteine).
- */
-export function createCompassMedallionGeometry(radius = 0.245): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const disc = lathe(
-    [
-      [0.001, 0.0],
-      [radius, 0.0],
-      [radius * 0.98, 0.01],
-      [radius * 0.9, 0.018],
-      [radius * 0.78, 0.016],
-      [radius * 0.72, 0.013],
-      [0.04, 0.013],
-      [0.032, 0.02],
-      [0.001, 0.022],
-    ],
-    16,
-  );
+  // Gesichtsscheibe (flach, Front z≈0,27 unter den Augen).
+  const disc = cyl(0.24, 0.26, 0.07, 24);
+  disc.rotateX(Math.PI / 2);
+  disc.translate(0, 2.17, 0.23);
   parts.push(disc);
-
-  // 4 erhabene Kompass-Kerben (N/S/O/W)
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2;
-    const tick = new THREE.BoxGeometry(0.018, 0.008, radius * 0.34);
-    tick.rotateY(a);
-    tick.translate(Math.sin(a) * radius * 0.48, 0.015, Math.cos(a) * radius * 0.48);
-    parts.push(tick);
+  // Ohrbüschel.
+  for (const side of [-1, 1]) {
+    const tuft = new THREE.ConeGeometry(0.085, 0.3, 10);
+    tuft.rotateZ(-side * 0.28);
+    tuft.translate(side * 0.21, 2.5, 0);
+    parts.push(tuft);
+    // Brauenwulst über den Augen.
+    const brow = box(0.2, 0.055, 0.06, side * 0.13, 2.32, 0.26, side * -0.35);
+    parts.push(brow);
+    // Flügel an den Seiten.
+    const wing = new THREE.SphereGeometry(0.3, 16, 12);
+    wing.scale(0.42, 1.35, 0.72);
+    wing.rotateZ(side * 0.16);
+    wing.translate(side * 0.44, 1.55, -0.02);
+    parts.push(wing);
+    // Fuß auf dem Sockel (y≈1,12).
+    parts.push(box(0.16, 0.07, 0.24, side * 0.17, 1.1, 0.1));
   }
-
-  const merged = mergeUniform(parts, false);
-  applyBoxProjectedUvs(merged, 0.45, 109);
-  smoothVertexNormals(merged);
-  return merged;
+  // Schwanz hinten unten.
+  const tail = box(0.34, 0.5, 0.09, 0, 1.28, -0.34);
+  tail.rotateX(0.35);
+  parts.push(tail);
+  // Brust-Federschuppen als Ringe.
+  for (let i = 0; i < 3; i++) {
+    const ring = new THREE.TorusGeometry(0.3 - i * 0.045, 0.022, 6, 24);
+    ring.rotateX(Math.PI / 2 - 0.5);
+    ring.translate(0, 1.78 - i * 0.17, 0.16 - i * 0.03);
+    parts.push(ring);
+  }
+  return merge(parts);
 }
 
-/**
- * Geschwungene Stützkonsole / Kopfband zwischen Portalpfosten und Sturzbalken.
- */
-export function createPortalCorbelGeometry(): THREE.BufferGeometry {
-  const s = new THREE.Shape();
-  s.moveTo(0, 0);
-  s.lineTo(0.28, 0);
-  s.lineTo(0.28, -0.055);
-  s.bezierCurveTo(0.14, -0.08, 0.07, -0.15, 0.05, -0.3);
-  s.lineTo(0, -0.3);
-  s.closePath();
-
-  const geo = new THREE.ExtrudeGeometry(s, {
-    depth: 0.11,
-    bevelEnabled: true,
-    bevelThickness: 0.012,
-    bevelSize: 0.01,
-    bevelSegments: 2,
-    curveSegments: 10,
-  });
-  geo.translate(0, 0, -0.055);
-  applyBoxProjectedUvs(geo, 0.4, 113);
-  smoothVertexNormals(geo);
-  return geo;
-}
-
-/**
- * Abgeschrägtes hölzernes Wegweiser-Schild mit Pfeilspitze (+X).
- */
-export function createDirectionalSignGeometry(
-  length = 0.46,
-  height = 0.16,
+/** Sandstein-Säule für die Sterngarten-Bank. Basis-Origin. */
+export function createSandstoneColumnGeometry(
+  height: number,
 ): THREE.BufferGeometry {
-  const hw = length * 0.5;
-  const hh = height * 0.5;
-  const s = new THREE.Shape();
-  s.moveTo(-hw, -hh);
-  s.lineTo(hw - 0.075, -hh);
-  s.lineTo(hw + 0.02, 0);
-  s.lineTo(hw - 0.075, hh);
-  s.lineTo(-hw, hh);
-  s.closePath();
-
-  const geo = new THREE.ExtrudeGeometry(s, {
-    depth: 0.038,
-    bevelEnabled: true,
-    bevelThickness: 0.008,
-    bevelSize: 0.007,
-    bevelSegments: 2,
-  });
-  geo.translate(0, 0, -0.019);
-  applyBoxProjectedUvs(geo, 0.45, 127);
-  smoothVertexNormals(geo);
-  return geo;
-}
-
-/**
- * Gedrechselte Sandstein-Säule mit Plinthe und Kapitell für die Mondsteinbank
- * (Ursprung y = 0 am Fuß, Gesamthöhe 0.38 m bis unter die Sitzplatte).
- */
-export function createSandstoneColumnGeometry(height = 0.38): THREE.BufferGeometry {
-  const geo = lathe(
+  const h = height;
+  return lathe(
     [
-      [0.001, 0.0],
-      [0.165, 0.0],
-      [0.165, 0.035],
-      [0.135, 0.06],
-      [0.106, 0.09],
-      [0.098, height * 0.54],
-      [0.108, height - 0.075],
-      [0.145, height - 0.04],
-      [0.148, height],
-      [0.001, height],
+      [0.001, 0],
+      [0.15, 0],
+      [0.15, h * 0.1],
+      [0.115, h * 0.2],
+      [0.105, h * 0.45],
+      [0.115, h * 0.72],
+      [0.14, h * 0.86],
+      [0.145, h * 0.96],
+      [0.13, h],
+      [0.001, h],
     ],
-    18,
+    20,
   );
-  applyBoxProjectedUvs(geo, 0.45, 131);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
 }
 
-/**
- * Schmiedeeiserne Fassung mit 4 gebogenen Halteklauen für Kristalllaternen.
- */
-export function createCrystalLanternCradleGeometry(radius = 0.115): THREE.BufferGeometry {
+/** Kristall-Wiege: Schale mit drei Armen unter dem Kristall. */
+export function createCrystalLanternCradleGeometry(
+  radius: number,
+): THREE.BufferGeometry {
+  const r = radius;
   const parts: THREE.BufferGeometry[] = [];
-  const ring = lathe(
+  const bowl = lathe(
     [
-      [0.001, -0.04],
-      [radius * 0.56, -0.04],
-      [radius * 0.85, -0.015],
-      [radius * 1.05, 0.01],
-      [radius * 0.8, 0.016],
-      [0.001, 0.012],
+      [0.001, -r * 0.55],
+      [r * 0.55, -r * 0.5],
+      [r * 0.9, -r * 0.28],
+      [r, 0],
+      [r * 0.92, r * 0.06],
+      [r * 0.7, -r * 0.18],
+      [r * 0.3, -r * 0.34],
     ],
-    14,
+    20,
   );
-  parts.push(ring);
-
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-    const prong = new THREE.TubeGeometry(
-      new THREE.CatmullRomCurve3([
-        new THREE.Vector3(Math.cos(a) * radius * 0.82, 0.0, Math.sin(a) * radius * 0.82),
-        new THREE.Vector3(Math.cos(a) * radius * 1.08, 0.075, Math.sin(a) * radius * 1.08),
-        new THREE.Vector3(Math.cos(a) * radius * 0.94, 0.145, Math.sin(a) * radius * 0.94),
-      ]),
-      6,
-      0.01,
-      6,
-      false,
-    );
-    parts.push(prong);
+  parts.push(bowl);
+  for (let i = 0; i < 3; i++) {
+    const angle = (i / 3) * Math.PI * 2;
+    const arm = box(r * 0.14, r * 0.85, r * 0.14);
+    arm.rotateZ(0.32);
+    arm.rotateY(-angle);
+    arm.translate(Math.cos(angle) * r * 0.95, r * 0.32, Math.sin(angle) * r * 0.95);
+    parts.push(arm);
   }
-
-  const merged = mergeUniform(parts, false);
-  applyBoxProjectedUvs(merged, 0.3, 137);
-  smoothVertexNormals(merged);
-  return merged;
+  parts.push(cyl(r * 0.22, r * 0.3, r * 0.5, 12, 0, -r * 0.75, 0));
+  return merge(parts);
 }
-

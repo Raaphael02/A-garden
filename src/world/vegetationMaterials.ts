@@ -1,13 +1,9 @@
 import * as THREE from 'three';
-import {
-  applyFoliageShader,
-  createFoliageDepthMaterial,
-  type FoliageShaderOptions,
-} from './foliageMaterial';
+import { applyFoliageShader, createFoliageDepthMaterial, type FoliageShaderOptions } from './foliageMaterial';
 import {
   getBotanicalLeafSprayTextureSet,
   getProceduralTextureSet,
-  type LeafSpraySpecies,
+  type BotanicalLeafSpraySpecies,
   type ProceduralSurfaceKind,
   type ProceduralTextureSet,
 } from './proceduralTextures';
@@ -77,6 +73,8 @@ export interface WorldVegetationStyle {
   /** Roughness der Rinde; feuchte Welten sind glatter/dunkler. */
   barkRoughness: number;
   foliageRoughness: number;
+  /** Himmels-/Bodenfülllicht der Kronen (0..0.6, s. foliageMaterial). */
+  skyFill: number;
 }
 
 /**
@@ -92,58 +90,58 @@ export const WORLD_VEGETATION_STYLES: Record<
   WorldVegetationStyle
 > = {
   'first-meadow': {
-    barkTint: '#85694e', birchTint: '#ede7d8', foliageTint: '#78b35a',
-    sheenTint: '#c4eb9c', mossTint: '#659650', translucency: 0.42,
-    hueVariation: 0.55, magicGlow: 0.04, barkNormalScale: 1.05,
-    foliageNormalScale: 0.67, barkRoughness: 0.92, foliageRoughness: 0.76,
+    barkTint: '#7d6249', birchTint: '#e8e2d2', foliageTint: '#6da352',
+    sheenTint: '#b4dc8e', mossTint: '#5d8a49', translucency: 0.38,
+    hueVariation: 0.5, magicGlow: 0.04, barkNormalScale: 1.05,
+    foliageNormalScale: 0.67, barkRoughness: 0.94, foliageRoughness: 0.8, skyFill: 0.34,
   },
   'memory-forest': {
-    barkTint: '#6b5340', birchTint: '#e0dbcb', foliageTint: '#5d9155',
-    sheenTint: '#9fd494', mossTint: '#558a4d', translucency: 0.34,
-    hueVariation: 0.68, magicGlow: 0.1, barkNormalScale: 1.15,
-    foliageNormalScale: 0.72, barkRoughness: 0.87, foliageRoughness: 0.74,
+    barkTint: '#5f4a38', birchTint: '#d9d4c4', foliageTint: '#578552',
+    sheenTint: '#8fc48a', mossTint: '#4a7a44', translucency: 0.3,
+    hueVariation: 0.65, magicGlow: 0.1, barkNormalScale: 1.15,
+    foliageNormalScale: 0.72, barkRoughness: 0.88, foliageRoughness: 0.76, skyFill: 0.3,
   },
   'evening-field': {
-    barkTint: '#8d6b50', birchTint: '#f2e4cc', foliageTint: '#88b059',
-    sheenTint: '#ebe09c', mossTint: '#749454', translucency: 0.5,
-    hueVariation: 0.58, magicGlow: 0.03, barkNormalScale: 0.95,
-    foliageNormalScale: 0.62, barkRoughness: 0.94, foliageRoughness: 0.8,
+    barkTint: '#86644a', birchTint: '#eee0c8', foliageTint: '#7fa653',
+    sheenTint: '#e3d492', mossTint: '#6d8a4e', translucency: 0.48,
+    hueVariation: 0.55, magicGlow: 0.03, barkNormalScale: 0.95,
+    foliageNormalScale: 0.62, barkRoughness: 0.95, foliageRoughness: 0.84, skyFill: 0.38,
   },
   treehouse: {
-    barkTint: '#7f5e44', birchTint: '#ebe2cf', foliageTint: '#6aa358',
-    sheenTint: '#b4e094', mossTint: '#5d8a4d', translucency: 0.4,
-    hueVariation: 0.64, magicGlow: 0.05, barkNormalScale: 1.1,
-    foliageNormalScale: 0.7, barkRoughness: 0.9, foliageRoughness: 0.75,
+    barkTint: '#75563e', birchTint: '#e6ddca', foliageTint: '#679e57',
+    sheenTint: '#a8d488', mossTint: '#557f46', translucency: 0.36,
+    hueVariation: 0.6, magicGlow: 0.05, barkNormalScale: 1.1,
+    foliageNormalScale: 0.7, barkRoughness: 0.92, foliageRoughness: 0.79, skyFill: 0.33,
   },
   'star-garden': {
-    barkTint: '#685b52', birchTint: '#e2e8ea', foliageTint: '#5f8f76',
-    sheenTint: '#a8ded2', mossTint: '#578a73', translucency: 0.38,
-    hueVariation: 0.48, magicGlow: 0.22, barkNormalScale: 0.9,
-    foliageNormalScale: 0.64, barkRoughness: 0.88, foliageRoughness: 0.72,
+    barkTint: '#5c5148', birchTint: '#dde2e4', foliageTint: '#5b856c',
+    sheenTint: '#9fd0c0', mossTint: '#4e7d68', translucency: 0.34,
+    hueVariation: 0.45, magicGlow: 0.22, barkNormalScale: 0.9,
+    foliageNormalScale: 0.64, barkRoughness: 0.9, foliageRoughness: 0.74, skyFill: 0.28,
   },
   greenhouse: {
-    barkTint: '#785a3f', birchTint: '#efe9d6', foliageTint: '#5aae5c',
-    sheenTint: '#b6eda8', mossTint: '#559655', translucency: 0.54,
-    hueVariation: 0.52, magicGlow: 0.06, barkNormalScale: 0.85,
-    foliageNormalScale: 0.6, barkRoughness: 0.84, foliageRoughness: 0.68,
+    barkTint: '#6e5138', birchTint: '#eae4d0', foliageTint: '#4f9a52',
+    sheenTint: '#aee6a0', mossTint: '#4c8a4c', translucency: 0.52,
+    hueVariation: 0.5, magicGlow: 0.06, barkNormalScale: 0.85,
+    foliageNormalScale: 0.6, barkRoughness: 0.86, foliageRoughness: 0.7, skyFill: 0.4,
   },
   'secret-grove': {
-    barkTint: '#6f5a44', birchTint: '#e3dfd0', foliageTint: '#639959',
-    sheenTint: '#a8da98', mossTint: '#599152', translucency: 0.38,
-    hueVariation: 0.72, magicGlow: 0.16, barkNormalScale: 1.12,
-    foliageNormalScale: 0.72, barkRoughness: 0.86, foliageRoughness: 0.72,
+    barkTint: '#63503c', birchTint: '#dcd8c6', foliageTint: '#5f9057',
+    sheenTint: '#9ccc8e', mossTint: '#4f8448', translucency: 0.33,
+    hueVariation: 0.7, magicGlow: 0.16, barkNormalScale: 1.12,
+    foliageNormalScale: 0.72, barkRoughness: 0.87, foliageRoughness: 0.75, skyFill: 0.3,
   },
   'sunlit-glade': {
-    barkTint: '#927254', birchTint: '#f5edd9', foliageTint: '#88c464',
-    sheenTint: '#def4a8', mossTint: '#73a656', translucency: 0.56,
-    hueVariation: 0.54, magicGlow: 0.02, barkNormalScale: 0.92,
-    foliageNormalScale: 0.62, barkRoughness: 0.93, foliageRoughness: 0.78,
+    barkTint: '#8a6c4e', birchTint: '#f0e8d4', foliageTint: '#7cb45c',
+    sheenTint: '#d4ec9e', mossTint: '#6a9a50', translucency: 0.55,
+    hueVariation: 0.5, magicGlow: 0.02, barkNormalScale: 0.92,
+    foliageNormalScale: 0.62, barkRoughness: 0.95, foliageRoughness: 0.82, skyFill: 0.42,
   },
   'whispering-brook': {
-    barkTint: '#695542', birchTint: '#dfe3cf', foliageTint: '#639666',
-    sheenTint: '#b0e3b4', mossTint: '#56915a', translucency: 0.44,
-    hueVariation: 0.7, magicGlow: 0.12, barkNormalScale: 1.08,
-    foliageNormalScale: 0.7, barkRoughness: 0.84, foliageRoughness: 0.71,
+    barkTint: '#5e4c3a', birchTint: '#d8dcc8', foliageTint: '#619262',
+    sheenTint: '#a4d8a8', mossTint: '#4c8450', translucency: 0.4,
+    hueVariation: 0.68, magicGlow: 0.12, barkNormalScale: 1.08,
+    foliageNormalScale: 0.7, barkRoughness: 0.85, foliageRoughness: 0.73, skyFill: 0.34,
   },
 };
 
@@ -236,10 +234,15 @@ export function vegetationInstanceTint(
   };
   const color = new THREE.Color(base);
   color.offsetHSL(
-    (rand() * 2 - 1) * 0.018,
+    (rand() * 2 - 1) * 0.026,
+    (rand() * 2 - 1) * 0.07,
     (rand() * 2 - 1) * 0.05,
-    (rand() * 2 - 1) * 0.035,
   );
+  // Warm/Kühl-Achse zusätzlich zur HSL-Streuung (sonnige vs.
+  // schattige Standorte), begrenzt, damit keine Artfarbe kippt.
+  const warm = (rand() * 2 - 1) * 0.045;
+  color.r *= 1 + warm;
+  color.b *= 1 - warm;
   return color;
 }
 
@@ -286,7 +289,13 @@ function applyTextureSet(
   material.aoMapIntensity = options.aoIntensity;
 }
 
-export type BarkSpeciesKind = 'oak' | 'birch' | 'blossom' | 'generic';
+export type BarkSpeciesKind =
+  | 'oak'
+  | 'birch'
+  | 'blossom'
+  | 'conifer'
+  | 'willow'
+  | 'generic';
 
 export interface BarkMaterialOptions {
   species?: BarkSpeciesKind;
@@ -315,7 +324,11 @@ export function createBarkMaterial(
         ? style.birchTint
         : species === 'blossom'
           ? '#6b4e3e'
-          : style.barkTint),
+          : species === 'conifer'
+            ? '#5d4634'
+            : species === 'willow'
+              ? '#6a563e'
+              : style.barkTint),
     roughness: isBirch
       ? Math.max(0.72, style.barkRoughness - 0.1)
       : style.barkRoughness,
@@ -328,7 +341,7 @@ export function createBarkMaterial(
     normalScale: isBirch
       ? style.barkNormalScale * 0.45
       : style.barkNormalScale,
-    aoIntensity: isBirch ? 0.5 : 0.7,
+    aoIntensity: isBirch ? 0.45 : 0.58,
   });
   return material;
 }
@@ -355,15 +368,18 @@ export function createCanopyMaterial(
     color: options.color ?? style.foliageTint,
     roughness: style.foliageRoughness,
     metalness: 0,
-    sheen: 0.32,
+    sheen: 0.4,
     sheenRoughness: 0.7,
     sheenColor: new THREE.Color(style.sheenTint),
-    envMapIntensity: 0.45,
+    envMapIntensity: 0.58,
     side: options.doubleSide ? THREE.DoubleSide : THREE.FrontSide,
   });
+  // AO bewusst niedriger als früher: Vertex-Tiefenstaffelung und
+  // die dunklen Blattzwischenräume der Albedo dunkeln bereits ab;
+  // volle AO obendrauf machte Kronen zu fast schwarzen Massen.
   applyTextureSet(material, 'foliage', {
     normalScale: style.foliageNormalScale,
-    aoIntensity: 0.7,
+    aoIntensity: 0.48,
   });
   applyFoliageShader(material, {
     windAmplitude: 0.04,
@@ -372,6 +388,7 @@ export function createCanopyMaterial(
     flutterAmplitude: 0.008,
     translucency: style.translucency,
     hueVariation: style.hueVariation,
+    skyFill: style.skyFill,
     ...options.shader,
   });
   return material;
@@ -404,7 +421,7 @@ export function createLeafBladeMaterial(
   applyTextureSet(material, 'foliage', {
     map: false,
     normalScale: style.foliageNormalScale * 0.7,
-    aoIntensity: 0.45,
+    aoIntensity: 0.34,
   });
   applyFoliageShader(material, {
     windAmplitude: 0.05,
@@ -413,6 +430,7 @@ export function createLeafBladeMaterial(
     flutterAmplitude: 0.012,
     translucency: Math.min(0.65, style.translucency + 0.14),
     hueVariation: style.hueVariation * 0.7,
+    skyFill: style.skyFill * 0.85,
     ...options.shader,
   });
   return material;
@@ -583,10 +601,13 @@ export function sharedCanopyMaterial(
   color?: string,
   shader?: FoliageShaderOptions,
 ): THREE.MeshPhysicalMaterial {
-  const sKey = shader
-    ? `${shader.windAmplitude ?? ''}:${shader.windHeightMin ?? ''}:${shader.windHeightMax ?? ''}:${shader.translucency ?? ''}`
+  // Shader-Parameter gehören in den Cache-Key, sonst gewinnt der
+  // erste Aufruf pro area+color und andere Wind-Einstellungen
+  // (Büsche/Ranken mit niedriger Höhe) werden still ignoriert.
+  const shaderKey = shader
+    ? `${shader.windAmplitude ?? ''}:${shader.windHeightMin ?? ''}:${shader.windHeightMax ?? ''}:${shader.flutterAmplitude ?? ''}`
     : '';
-  return shared(`canopy:${areaId}:${color ?? ''}:${sKey}`, () =>
+  return shared(`canopy:${areaId}:${color ?? ''}:${shaderKey}`, () =>
     createCanopyMaterial({
       areaId,
       color,
@@ -651,89 +672,84 @@ export function sharedPetalMaterial(
   );
 }
 
+/**
+ * Blattspray-Materialien (Rekonstruktion): Alpha-Karten der
+ * Kronen-Spray-Schale. Wind-Amplitude ist fix 0,04 in Farb- und
+ * Tiefenmaterial, damit Schatten und Karten nicht auseinanderwandern
+ * (die Depth-Signatur übergibt keine Amplitude).
+ */
+export const LEAF_SPRAY_WIND_AMPLITUDE = 0.04;
+export const LEAF_SPRAY_ALPHA_TEST = 0.42;
+
 export interface LeafSprayMaterialOptions {
   areaId?: string;
-  species?: LeafSpraySpecies;
+  species?: BotanicalLeafSpraySpecies;
   color?: string;
   shader?: FoliageShaderOptions;
 }
 
-/**
- * Alpha-Cutout-Blattzweig-Material für die luftige äußere Kronenschicht:
- * einzelne gezähnte/gelappte Blätter mit Lichtlücken, Normalmap, Sheen
- * und Gegenlicht-Transluzenz.
- */
 export function createLeafSprayMaterial(
   options: LeafSprayMaterialOptions = {},
 ): THREE.MeshPhysicalMaterial {
   const style = resolveVegetationStyle(options.areaId);
   const species = options.species ?? 'generic';
-  const shaderOpts: FoliageShaderOptions = {
-    windAmplitude: 0.048,
-    windHeightMin: 1.4,
-    windHeightMax: 4.8,
-    flutterAmplitude: 0.014,
-    translucency: Math.min(0.68, style.translucency + 0.18),
-    hueVariation: Math.min(0.9, style.hueVariation + 0.12),
-    ...options.shader,
-  };
   const material = new THREE.MeshPhysicalMaterial({
     vertexColors: true,
     color: options.color ?? style.foliageTint,
-    roughness: Math.max(0.58, style.foliageRoughness - 0.1),
+    roughness: style.foliageRoughness,
     metalness: 0,
-    sheen: 0.42,
-    sheenRoughness: 0.6,
+    sheen: 0.4,
+    sheenRoughness: 0.7,
     sheenColor: new THREE.Color(style.sheenTint),
     envMapIntensity: 0.5,
-    alphaTest: 0.42,
-    transparent: false,
     side: THREE.DoubleSide,
+    alphaTest: LEAF_SPRAY_ALPHA_TEST,
   });
   if (typeof document !== 'undefined') {
-    const tex = getBotanicalLeafSprayTextureSet(species);
-    material.map = tex.map;
-    material.normalMap = tex.normalMap;
-    material.normalScale = new THREE.Vector2(0.85, 0.85);
-    material.roughnessMap = tex.roughnessMap;
+    material.map = getBotanicalLeafSprayTextureSet(species).map;
   }
-  applyFoliageShader(material, shaderOpts);
+  applyFoliageShader(material, {
+    windAmplitude: LEAF_SPRAY_WIND_AMPLITUDE,
+    windHeightMin: 1.6,
+    windHeightMax: 4.6,
+    flutterAmplitude: 0.009,
+    translucency: style.translucency,
+    hueVariation: style.hueVariation,
+    skyFill: style.skyFill,
+    ...options.shader,
+  });
   return material;
 }
 
 export function sharedLeafSprayMaterial(
   areaId: string,
-  species: LeafSpraySpecies = 'generic',
+  species: BotanicalLeafSpraySpecies = 'generic',
   color?: string,
-  shader?: FoliageShaderOptions,
 ): THREE.MeshPhysicalMaterial {
-  const sKey = shader
-    ? `${shader.windAmplitude ?? ''}:${shader.windHeightMin ?? ''}:${shader.windHeightMax ?? ''}:${shader.translucency ?? ''}`
-    : '';
-  return shared(`leaf-spray:${areaId}:${species}:${color ?? ''}:${sKey}`, () =>
-    createLeafSprayMaterial({ areaId, species, color, shader }),
+  return shared(`spray:${areaId}:${species}:${color ?? ''}`, () =>
+    createLeafSprayMaterial({ areaId, species, color }),
   );
 }
 
 export function sharedLeafSprayDepthMaterial(
-  species: LeafSpraySpecies = 'generic',
-  windHeightMin = 1.4,
-  windHeightMax = 4.8,
+  species: BotanicalLeafSpraySpecies = 'generic',
+  windHeightMin = 1.6,
+  windHeightMax = 4.6,
 ): THREE.MeshDepthMaterial {
   return shared(
-    `leaf-spray-depth:${species}:${windHeightMin}:${windHeightMax}`,
-    () => {
-      const map =
-        typeof document !== 'undefined'
-          ? getBotanicalLeafSprayTextureSet(species).map
-          : null;
-      return createFoliageDepthMaterial(map, 0.42, {
-        windAmplitude: 0.048,
-        windHeightMin,
-        windHeightMax,
-        flutterAmplitude: 0.014,
-      });
-    },
+    `spray-depth:${species}:${windHeightMin}:${windHeightMax}`,
+    () =>
+      createFoliageDepthMaterial(
+        typeof document === 'undefined'
+          ? null
+          : getBotanicalLeafSprayTextureSet(species).map,
+        LEAF_SPRAY_ALPHA_TEST,
+        {
+          windAmplitude: LEAF_SPRAY_WIND_AMPLITUDE,
+          windHeightMin,
+          windHeightMax,
+          flutterAmplitude: 0.009,
+        },
+      ),
   );
 }
-

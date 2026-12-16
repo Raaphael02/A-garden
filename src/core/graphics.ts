@@ -122,7 +122,11 @@ export interface GraphicsQualityProfile {
   postSmaa: boolean;
   /** Auflösungsskalierung des Composers (1 = volle Auflösung). */
   postResolutionScale: number;
-  /** 0 = reduzierte Wolken-/Sternendetails im Sky-Shader, 1 = voll. */
+  /**
+   * Sky-Shader-Detail: 0 = nur Wolken-Makroform, 0,5 = Wolken-Detail
+   * + Selbstbeschattung + Altocumulus (Mobil), 1 = zusätzlich
+   * Sternen-Layer 3/4 (Desktop).
+   */
   skyDetail: number;
 }
 
@@ -176,7 +180,12 @@ export function resolveGraphicsQualityProfile(
       postSamples: 2,
       postSmaa: false,
       postResolutionScale: 0.85,
-      skyDetail: 0,
+      // 0,5 statt 0: Android bekam bisher nur die Wolken-Makroform
+      // (blobbig, ohne Selbstbeschattung/Altocumulus). Die zwei
+      // zusätzlichen FBM-Samples laufen nur über dem Horizont und
+      // die adaptive DPR-Leiter fängt schwächere Geräte ab;
+      // Sternen-Layer 3/4 bleiben Desktop (uDetail > 0,75).
+      skyDetail: 0.5,
     };
   }
   return {

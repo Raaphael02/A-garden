@@ -37,6 +37,10 @@ import {
 import { getDecorationDefinition } from './decorationCatalog';
 import { Cushion } from '../world/architectureDetail';
 import { DECO_BENCH_CUSHION } from '../world/placementGeometry';
+import {
+  getLanternCageBarPositions,
+  LANTERN_MODEL,
+} from './lanternModelSpec';
 
 function createShepherdHookGeometry(): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3([
@@ -190,16 +194,84 @@ function LanternModel({ realLight = true }: { realLight?: boolean }) {
       <mesh geometry={bank.hook} castShadow>
         <PropMaterial surface="steel" color="#38403a" roughness={0.4} sizeM={[0.7, 0.7]} />
       </mesh>
-      {/* Hanging Lantern Assembly */}
-      <group position={[0, 0.78, 0.21]}>
-        {/* Top cap */}
-        <mesh position={[0, 0.1, 0]} castShadow>
-          <coneGeometry args={[0.09, 0.065, 8]} />
+      {/* Hanging Lantern Assembly: Käfig, Ringe, Aufhängering,
+          Kerze/Flamme und transparentes Glas statt solider
+          Emissive-Zylinder. Kein zusätzliches Punktlicht. */}
+      <group position={[...LANTERN_MODEL.groupPosition]}>
+        {/* Aufhängering exakt am Hakenende + zwei Kettenglieder */}
+        <mesh
+          position={[0, LANTERN_MODEL.handleCenterY, 0]}
+          rotation={[0, Math.PI / 2, 0]}
+          castShadow
+        >
+          <torusGeometry
+            args={[
+              LANTERN_MODEL.handleRadius,
+              LANTERN_MODEL.handleTubeRadius,
+              8,
+              20,
+            ]}
+          />
           <PropMaterial surface="steel" color="#38403a" roughness={0.38} sizeM={[0.7, 0.7]} />
         </mesh>
-        {/* Warm Glowing Glass Core */}
-        <mesh position={[0, 0.02, 0]}>
-          <cylinderGeometry args={[0.056, 0.048, 0.12, 8]} />
+        {[0.082, 0.062].map((linkY, i) => (
+          <mesh
+            key={`lantern-chain-${i}`}
+            position={[0, linkY, 0]}
+            rotation={[i === 0 ? Math.PI / 2 : 0, i === 0 ? 0 : Math.PI / 2, 0]}
+            castShadow
+          >
+            <torusGeometry args={[0.014, 0.004, 7, 16]} />
+            <PropMaterial surface="steel" color="#38403a" roughness={0.38} sizeM={[0.7, 0.7]} />
+          </mesh>
+        ))}
+
+        {/* Top cap with finial */}
+        <mesh position={[0, LANTERN_MODEL.capCenterY, 0]} castShadow>
+          <coneGeometry
+            args={[LANTERN_MODEL.capRadius, LANTERN_MODEL.capHeight, 12]}
+          />
+          <PropMaterial surface="steel" color="#38403a" roughness={0.38} sizeM={[0.7, 0.7]} />
+        </mesh>
+        <mesh position={[0, LANTERN_MODEL.capCenterY + 0.04, 0]} castShadow>
+          <sphereGeometry args={[0.014, 10, 8]} />
+          <PropMaterial surface="brass" color="#b08a4f" roughness={0.34} sizeM={[0.4, 0.4]} />
+        </mesh>
+
+        {/* Kerze, Docht und Flamme im Glas */}
+        <mesh position={[0, -0.018, 0]} castShadow>
+          <cylinderGeometry args={[0.026, 0.03, 0.045, 14]} />
+          <PropMaterial surface="ceramic" color="#f2e4c8" roughness={0.72} sizeM={[0.3, 0.3]} />
+        </mesh>
+        <mesh position={[0, 0.008, 0]}>
+          <cylinderGeometry args={[0.0025, 0.0025, 0.018, 6]} />
+          <PropMaterial surface="wood-dark" color="#2c2119" roughness={0.95} sizeM={[0.2, 0.2]} />
+        </mesh>
+        <mesh
+          position={[0, LANTERN_MODEL.flameCenterY, 0]}
+          scale={[1, LANTERN_MODEL.flameHeight / (LANTERN_MODEL.flameRadius * 2), 1]}
+        >
+          <sphereGeometry args={[LANTERN_MODEL.flameRadius, 12, 9]} />
+          <meshStandardMaterial
+            color="#ffe3a3"
+            emissive="#ff9f3f"
+            emissiveIntensity={2.1}
+            roughness={0.25}
+          />
+        </mesh>
+
+        {/* Transparentes Glas; Emissive bleibt an die Tageszeit gekoppelt */}
+        <mesh position={[0, LANTERN_MODEL.glassCenterY, 0]} renderOrder={3}>
+          <cylinderGeometry
+            args={[
+              LANTERN_MODEL.glassRadiusTop,
+              LANTERN_MODEL.glassRadiusBottom,
+              LANTERN_MODEL.glassHeight,
+              16,
+              1,
+              true,
+            ]}
+          />
           <meshStandardMaterial
             ref={glassMatRef}
             color="#ffd9a0"
@@ -207,9 +279,47 @@ function LanternModel({ realLight = true }: { realLight?: boolean }) {
             emissiveIntensity={0.85}
             roughness={0.18}
             envMapIntensity={0.9}
+            transparent
+            opacity={0.42}
+            depthWrite={false}
+            side={THREE.DoubleSide}
           />
         </mesh>
-        <sprite position={[0, 0.02, 0]} scale={[0.48, 0.48, 1]}>
+
+        {/* Käfigstäbe und obere/untere Ringe */}
+        {getLanternCageBarPositions().map((bar, i) => (
+          <mesh key={`lantern-cage-bar-${i}`} position={[bar.x, bar.y, bar.z]} castShadow>
+            <cylinderGeometry
+              args={[
+                LANTERN_MODEL.cageBarRadius,
+                LANTERN_MODEL.cageBarRadius,
+                bar.height,
+                7,
+              ]}
+            />
+            <PropMaterial surface="steel" color="#38403a" roughness={0.4} sizeM={[0.7, 0.7]} />
+          </mesh>
+        ))}
+        {[LANTERN_MODEL.cageTopY, LANTERN_MODEL.cageBottomY].map((ringY, i) => (
+          <mesh
+            key={`lantern-cage-ring-${i}`}
+            position={[0, ringY, 0]}
+            rotation={[Math.PI / 2, 0, 0]}
+            castShadow
+          >
+            <torusGeometry
+              args={[
+                LANTERN_MODEL.cageRadius,
+                LANTERN_MODEL.cageRingTubeRadius,
+                8,
+                24,
+              ]}
+            />
+            <PropMaterial surface="steel" color="#38403a" roughness={0.4} sizeM={[0.7, 0.7]} />
+          </mesh>
+        ))}
+
+        <sprite position={[0, LANTERN_MODEL.glassCenterY, 0]} scale={[0.48, 0.48, 1]}>
           <spriteMaterial
             ref={haloMatRef}
             map={haloTex}
@@ -221,8 +331,8 @@ function LanternModel({ realLight = true }: { realLight?: boolean }) {
           />
         </sprite>
         {/* Bottom tray */}
-        <mesh position={[0, -0.05, 0]} castShadow>
-          <cylinderGeometry args={[0.062, 0.045, 0.024, 8]} />
+        <mesh position={[0, LANTERN_MODEL.trayCenterY, 0]} castShadow>
+          <cylinderGeometry args={[LANTERN_MODEL.trayRadius, 0.045, 0.024, 12]} />
           <PropMaterial surface="steel" color="#38403a" roughness={0.4} sizeM={[0.7, 0.7]} />
         </mesh>
         {/* Echtes PointLight nur im Lichtbudget (decorationLightBudget);
