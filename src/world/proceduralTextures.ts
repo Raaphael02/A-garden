@@ -287,6 +287,30 @@ export function applyTextureSampling<T extends THREE.Texture>(
   return tex;
 }
 
+/**
+ * Repeat-/Offset-Variante einer gecachten Textur OHNE Re-Upload:
+ * `src.clone()` setzt in Three needsUpdate und erhöht source.version,
+ * was beim Binden einen kompletten texSubImage2D-Re-Upload der
+ * geteilten Canvas-Textur auslöst (jede neue Repeat-Variante zahlte
+ * das). Hier wird stattdessen eine neue Texture auf dieselbe Source
+ * gelegt (version bleibt, GPU-Textur wird geteilt), nur Sampling/
+ * Wrap/Repeat sind eigenständig.
+ */
+export function shareTextureSource(
+  src: THREE.CanvasTexture,
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(src.image as HTMLCanvasElement);
+  tex.source = src.source;
+  tex.colorSpace = src.colorSpace;
+  tex.wrapS = src.wrapS;
+  tex.wrapT = src.wrapT;
+  tex.flipY = src.flipY;
+  tex.repeat.copy(src.repeat);
+  tex.offset.copy(src.offset);
+  applyTextureSampling(tex, src.anisotropy);
+  return tex;
+}
+
 function proceduralTextureAnisotropy(): number {
   return resolveProceduralTextureAnisotropy(getGraphicsCapabilities());
 }
@@ -2038,14 +2062,11 @@ export function getProceduralTextureSet(
     src: THREE.CanvasTexture,
     isColor: boolean,
   ): THREE.CanvasTexture => {
-    const tex = src.clone();
-    tex.image = src.image;
+    const tex = shareTextureSource(src);
     tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeatX, repeatY);
-    applyTextureSampling(tex);
-    tex.needsUpdate = true;
     return tex;
   };
 
@@ -2077,15 +2098,8 @@ export function getProceduralTextureSet(
 export function cloneProceduralTextureSet(
   source: ProceduralTextureSet,
 ): ProceduralTextureSet {
-  const cloneOne = (src: THREE.CanvasTexture): THREE.CanvasTexture => {
-    const tex = src.clone();
-    tex.image = src.image;
-    // Sampling des Originals übernehmen (identische Parameter =
-    // geteilter GPU-Upload, siehe applyTextureSampling).
-    applyTextureSampling(tex, src.anisotropy);
-    tex.needsUpdate = true;
-    return tex;
-  };
+  const cloneOne = (src: THREE.CanvasTexture): THREE.CanvasTexture =>
+    shareTextureSource(src);
   const orm = cloneOne(source.roughnessMap);
   return {
     map: cloneOne(source.map),
@@ -2137,7 +2151,7 @@ export function getBotanicalLeafSprayTextureSet(
     tex.needsUpdate = true;
     map = tex;
   } else {
-    const size = 256;
+    const size = 512;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
@@ -2200,7 +2214,7 @@ export function getBotanicalLeafSprayTextureSet(
     }
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
+    tex.anisotropy = 16;
     map = tex;
   }
   const set = {
