@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useGameStore } from '../state/useGameStore';
+import { getProceduralTextureCacheStats } from '../world/proceduralTextures';
 import {
   installPerfModeShortcut,
   perfStats,
@@ -20,14 +21,29 @@ interface OverlaySnapshot {
   textures: number;
   programs: number;
   dpr: number;
+  lastAreaSwitchMs: number;
+  areaSwitchCount: number;
+  cacheHits: number;
+  cacheGenerations: number;
+  cacheGenerationMs: number;
+  cachedTextureSets: number;
+  estimatedTextureMb: number;
   hasSample: boolean;
   profilerLines: string[];
 }
 
 function takeSnapshot(): OverlaySnapshot {
   const summary = summarizeFrameTimes(perfStats.frameTimesMs);
+  const cache = getProceduralTextureCacheStats();
   return {
     ...summary,
+    lastAreaSwitchMs: perfStats.lastAreaSwitchMs,
+    areaSwitchCount: perfStats.areaSwitchCount,
+    cacheHits: cache.hits,
+    cacheGenerations: cache.generations,
+    cacheGenerationMs: cache.generationMs,
+    cachedTextureSets: cache.cachedSets,
+    estimatedTextureMb: cache.estimatedGpuBytes / (1024 * 1024),
     drawCalls: perfStats.drawCalls,
     triangles: perfStats.triangles,
     geometries: perfStats.geometries,
@@ -85,6 +101,15 @@ export function PerfOverlay() {
       textures: snapshot.textures,
       programs: snapshot.programs,
       dpr: Number(snapshot.dpr.toFixed(3)),
+      lastAreaSwitchMs: Number(snapshot.lastAreaSwitchMs.toFixed(1)),
+      areaSwitchCount: snapshot.areaSwitchCount,
+      textureCache: {
+        hits: snapshot.cacheHits,
+        generations: snapshot.cacheGenerations,
+        generationMs: Number(snapshot.cacheGenerationMs.toFixed(1)),
+        cachedSets: snapshot.cachedTextureSets,
+        estimatedMb: Number(snapshot.estimatedTextureMb.toFixed(1)),
+      },
       userAgent: navigator.userAgent,
       devicePixelRatio: window.devicePixelRatio,
       viewport: [window.innerWidth, window.innerHeight],
@@ -111,6 +136,17 @@ export function PerfOverlay() {
         ['Texturen', String(snapshot.textures)],
         ['Programme', String(snapshot.programs)],
         ['DPR (adaptiv)', snapshot.dpr.toFixed(3)],
+        [
+          'Weltwechsel',
+          snapshot.areaSwitchCount > 0
+            ? `${snapshot.lastAreaSwitchMs.toFixed(0)} ms (#${snapshot.areaSwitchCount})`
+            : '—',
+        ],
+        [
+          'Textur-Cache',
+          `${snapshot.cachedTextureSets} Sets, ${snapshot.cacheHits} Hits, ${snapshot.cacheGenerations} Gen. (${snapshot.cacheGenerationMs.toFixed(0)} ms)`,
+        ],
+        ['Textur-VRAM (Schätz.)', `${snapshot.estimatedTextureMb.toFixed(1)} MB`],
       ]
     : [['Gebiet', currentArea]];
 

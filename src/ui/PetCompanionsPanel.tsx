@@ -13,6 +13,8 @@ import { playPetSound } from '../audio/gentleSounds';
 import { useGameStore } from '../state/useGameStore';
 import type {
   CompanionPetType,
+  PetCompanionRecord,
+  PetEggRecord,
   PetGrowthStage,
 } from '../storage/personalContentSchema';
 import type { AreaId } from '../storage/saveSchema';
@@ -35,15 +37,20 @@ const GROWTH_STAGE_LABELS: Record<PetGrowthStage, string> = {
   adult: 'Ausgewachsen',
 };
 
+// Siehe GardenPetsLayer: stabile Leer-Arrays statt `?? []` im
+// Selektor (sonst React-Endlosschleife bei fehlendem Feld).
+const EMPTY_PET_COMPANIONS: PetCompanionRecord[] = [];
+const EMPTY_PET_EGGS: PetEggRecord[] = [];
+
 export function PetCompanionsPanel() {
   const currentArea = useGameStore((s) => s.currentArea);
   const areaBowlLevels = useGameStore(
     (s) => s.gardenSave.areaBowlLevels?.[currentArea],
   );
   const companions = useGameStore(
-    (s) => s.personalContent.petCompanions ?? [],
+    (s) => s.personalContent.petCompanions ?? EMPTY_PET_COMPANIONS,
   );
-  const petEggs = useGameStore((s) => s.personalContent.petEggs ?? []);
+  const petEggs = useGameStore((s) => s.personalContent.petEggs ?? EMPTY_PET_EGGS);
   const addPetCompanion = useGameStore((s) => s.addPetCompanion);
   const updatePetCompanion = useGameStore((s) => s.updatePetCompanion);
   const deletePetCompanion = useGameStore((s) => s.deletePetCompanion);

@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Canvas, useThree } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
   getGraphicsCapabilities,
@@ -70,7 +70,8 @@ import {
   AdaptiveDprController,
   initialAdaptiveDpr,
 } from '../perf/AdaptiveDprController';
-import { usePerfMode } from '../perf/perfMode';
+import { perfStats, usePerfMode } from '../perf/perfMode';
+import { preloadProceduralTextureSets } from './proceduralTextures';
 
 /**
  * The expanded regions are by far the largest scenery modules. Loading them
@@ -81,6 +82,55 @@ const ExpandedAreasScenery = lazy(async () => {
   const module = await import('./areas/ExpandedAreasScenery');
   return { default: module.ExpandedAreasScenery };
 });
+
+/**
+ * Weltwechsel-Warmup + Messung: Nach jedem Gebietswechsel werden die
+ * Shader der neuen Szene asynchron vorkompiliert (compileAsync nutzt
+ * KHR_parallel_shader_compile, wo verfügbar), statt beim ersten
+ * sichtbaren Frame synchron zu blockieren. Gleichzeitig wird die
+ * Wechseldauer (Store-Wechsel bis zum zweiten gerenderten Frame) für
+ * das Perf-Overlay gemessen.
+ */
+function AreaSwitchWarmup() {
+  const { gl, scene, camera } = useThree();
+  const currentArea = useGameStore((state) => state.currentArea);
+  const pendingRef = useRef<{ startedAt: number; frames: number } | null>(
+    null,
+  );
+  const firstRef = useRef(true);
+
+  useEffect(() => {
+    if (firstRef.current) {
+      firstRef.current = false;
+      return;
+    }
+    pendingRef.current = { startedAt: performance.now(), frames: 0 };
+    const compile = (
+      gl as unknown as {
+        compileAsync?: (
+          scene: THREE.Scene,
+          camera: THREE.Camera,
+        ) => Promise<unknown>;
+      }
+    ).compileAsync;
+    if (compile) {
+      compile.call(gl, scene, camera).catch(() => undefined);
+    }
+  }, [currentArea, gl, scene, camera]);
+
+  useFrame(() => {
+    const pending = pendingRef.current;
+    if (!pending) return;
+    pending.frames += 1;
+    if (pending.frames >= 2) {
+      perfStats.lastAreaSwitchMs = performance.now() - pending.startedAt;
+      perfStats.areaSwitchCount += 1;
+      pendingRef.current = null;
+    }
+  }, 3);
+
+  return null;
+}
 
 function PhotoCaptureBridge() {
   const { gl, scene, camera } = useThree();
@@ -245,6 +295,23 @@ export function GardenCanvas() {
     visible: false,
   });
 
+  // Idle-Preload: Expanded-Areas-Chunk und alle prozeduralen
+  // Textursets gestaffelt vorab erzeugen, damit der erste
+  // Weltwechsel weder Chunk-Laden noch synchrone
+  // Texturgenerierung bezahlen muss. Start erst nach kurzer
+  // Anlaufzeit, damit der erste Frame nicht konkurriert.
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void import('./areas/ExpandedAreasScenery').catch(() => undefined);
+      void preloadProceduralTextureSets(undefined, () => cancelled);
+    }, 3000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
   const initialCameraPosition = useMemo(
     () =>
       useGameStore.getState().savedCameraPose?.position ??
@@ -351,6 +418,7 @@ export function GardenCanvas() {
         />
         <SkyDome detail={qualityProfile.skyDetail} />
         <PhotoCaptureBridge />
+        <AreaSwitchWarmup />
         <GardenCamera isSoftwareGl={capabilities.isSoftwareGl} />
         <FirstMeadowTerrain hoverTargetRef={hoverTargetRef} />
         {/*

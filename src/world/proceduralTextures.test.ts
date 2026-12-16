@@ -185,13 +185,13 @@ describe('earth/metal surface character', () => {
 });
 
 describe('resolveProceduralTextureAnisotropy', () => {
-  it('16 desktop / 8 mobile / 4 software-GL (grazing-angle sharpness)', () => {
+  it('16 desktop / 16 mobile / 4 software-GL (grazing-angle sharpness)', () => {
     expect(
       resolveProceduralTextureAnisotropy({ isMobile: false, isSoftwareGl: false }),
     ).toBe(16);
     expect(
       resolveProceduralTextureAnisotropy({ isMobile: true, isSoftwareGl: false }),
-    ).toBe(8);
+    ).toBe(16);
     expect(
       resolveProceduralTextureAnisotropy({ isMobile: false, isSoftwareGl: true }),
     ).toBe(4);
@@ -298,19 +298,19 @@ describe('texture catalog + sizes (Paket A)', () => {
       expect(spec.desktopSize / spec.tileMeters, kind).toBeGreaterThanOrEqual(160);
       expect(spec.mobileSize / spec.tileMeters, kind).toBeGreaterThanOrEqual(100);
     }
-    // Boden groß (1024/512), Nahbereich 768/384, Glas klein.
+    // Boden groß (1024/768), Nahbereich 768/512, Glas klein.
     expect(PROCEDURAL_SURFACE_CATALOG.meadow.desktopSize).toBe(1024);
     expect(PROCEDURAL_SURFACE_CATALOG.wood.desktopSize).toBe(768);
     expect(PROCEDURAL_SURFACE_CATALOG.glass.desktopSize).toBe(256);
     expect(
       resolveProceduralTextureSize('meadow', { isMobile: true, isSoftwareGl: false }),
-    ).toBe(512);
+    ).toBe(768);
     expect(
       resolveProceduralTextureSize('meadow', { isMobile: false, isSoftwareGl: false }),
     ).toBe(1024);
     expect(
       resolveProceduralTextureSize('wood', { isMobile: true, isSoftwareGl: false }),
-    ).toBe(384);
+    ).toBe(512);
   });
 
   it('estimates GPU bytes with ORM packing (3 full + half height)', () => {

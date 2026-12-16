@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { getGraphicsCapabilities } from '../core/graphics';
 import {
   applyTextureSampling,
+  shareTextureSource,
   getProceduralTextureSet,
   resolveProceduralTextureAnisotropy,
 } from './proceduralTextures';
@@ -89,12 +90,12 @@ export const CREATURE_SURFACE_SPECS: Record<
   CreatureSurfaceSpec
 > = {
   skin: { size: 256, mobileSize: 192, tileMeters: 0.09, normalScale: 0.16, roughnessRange: [0.48, 0.7], aoIntensity: 0.35, tileable: true },
-  hair: { size: 256, mobileSize: 192, tileMeters: 0.14, normalScale: 0.42, roughnessRange: [0.4, 0.72], aoIntensity: 0.55, tileable: true },
-  knit: { size: 256, mobileSize: 192, tileMeters: 0.19, normalScale: 0.85, roughnessRange: [0.8, 0.96], aoIntensity: 0.8, tileable: true },
-  linen: { size: 256, mobileSize: 192, tileMeters: 0.16, normalScale: 0.5, roughnessRange: [0.76, 0.93], aoIntensity: 0.6, tileable: true },
-  cotton: { size: 256, mobileSize: 192, tileMeters: 0.12, normalScale: 0.36, roughnessRange: [0.68, 0.88], aoIntensity: 0.5, tileable: true },
+  hair: { size: 384, mobileSize: 256, tileMeters: 0.14, normalScale: 0.42, roughnessRange: [0.4, 0.72], aoIntensity: 0.55, tileable: true },
+  knit: { size: 384, mobileSize: 256, tileMeters: 0.19, normalScale: 0.85, roughnessRange: [0.8, 0.96], aoIntensity: 0.8, tileable: true },
+  linen: { size: 384, mobileSize: 256, tileMeters: 0.16, normalScale: 0.5, roughnessRange: [0.76, 0.93], aoIntensity: 0.6, tileable: true },
+  cotton: { size: 384, mobileSize: 256, tileMeters: 0.12, normalScale: 0.36, roughnessRange: [0.68, 0.88], aoIntensity: 0.5, tileable: true },
   leather: { size: 256, mobileSize: 192, tileMeters: 0.14, normalScale: 0.55, roughnessRange: [0.44, 0.74], aoIntensity: 0.65, tileable: true },
-  straw: { size: 256, mobileSize: 192, tileMeters: 0.16, normalScale: 0.65, roughnessRange: [0.68, 0.9], aoIntensity: 0.7, tileable: true },
+  straw: { size: 384, mobileSize: 256, tileMeters: 0.16, normalScale: 0.65, roughnessRange: [0.68, 0.9], aoIntensity: 0.7, tileable: true },
   feather: { size: 256, mobileSize: 192, tileMeters: 0.1, normalScale: 0.6, roughnessRange: [0.6, 0.87], aoIntensity: 0.7, tileable: true },
   quill: { size: 256, mobileSize: 192, tileMeters: 0.1, normalScale: 0.7, roughnessRange: [0.62, 0.9], aoIntensity: 0.7, tileable: true },
   scale: { size: 256, mobileSize: 192, tileMeters: 0.07, normalScale: 0.7, roughnessRange: [0.28, 0.58], aoIntensity: 0.65, tileable: true },
@@ -863,11 +864,8 @@ export function getCreatureTextureSet(
   if (rx === 1 && ry === 1) return baseSet;
 
   const cloneWithRepeat = (src: THREE.CanvasTexture) => {
-    const tex = src.clone();
-    tex.image = src.image;
+    const tex = shareTextureSource(src);
     tex.repeat.set(rx, ry);
-    applyTextureSampling(tex, creatureAnisotropy());
-    tex.needsUpdate = true;
     return tex;
   };
   const repeated: CreatureTextureSet = {

@@ -132,9 +132,9 @@ export interface ProceduralSurfaceSpec {
  * alte Desktop-Stand der Boden-Kinds (512) und sonst gleich oder
  * besser als vorher (256).
  */
-const GROUND_1024 = { desktopSize: 1024, mobileSize: 512 } as const;
-const HERO_768 = { desktopSize: 768, mobileSize: 384 } as const;
-const MID_512 = { desktopSize: 512, mobileSize: 256 } as const;
+const GROUND_1024 = { desktopSize: 1024, mobileSize: 768 } as const;
+const HERO_768 = { desktopSize: 768, mobileSize: 512 } as const;
+const MID_512 = { desktopSize: 512, mobileSize: 384 } as const;
 const SMALL_256 = { desktopSize: 256, mobileSize: 256 } as const;
 
 export const PROCEDURAL_SURFACE_CATALOG: Record<
@@ -215,7 +215,15 @@ export interface ProceduralTextureCacheStats {
   cachedSets: number;
   baseKinds: number;
   estimatedGpuBytes: number;
+  /** Cache-Treffer (Set inkl. Repeat-Variante vorhanden). */
+  hits: number;
+  /** Basis-Sets, die synchron generiert werden mussten. */
+  generations: number;
+  /** Summe der synchronen Generierungszeit in ms. */
+  generationMs: number;
 }
+
+const cacheCounters = { hits: 0, generations: 0, generationMs: 0 };
 
 export function getProceduralTextureCacheStats(): ProceduralTextureCacheStats {
   let estimatedGpuBytes = 0;
@@ -234,15 +242,18 @@ export function getProceduralTextureCacheStats(): ProceduralTextureCacheStats {
     cachedSets: TEXTURE_CACHE.size,
     baseKinds: kinds.size,
     estimatedGpuBytes,
+    hits: cacheCounters.hits,
+    generations: cacheCounters.generations,
+    generationMs: cacheCounters.generationMs,
   };
 }
 
 /**
- * Anisotropie pro Qualitätsstufe (Paket C): Boden, Pfade und Dächer
- * werden fast immer im flachen Winkel gesehen; dort entscheidet die
+ * Anisotropie pro Qualitätsstufe: Boden, Pfade und Dächer werden
+ * fast immer im flachen Winkel gesehen; dort entscheidet die
  * Anisotropie, ob die Textur in Blickrichtung scharf bleibt oder zu
- * Matsch wird. Desktop 16, Mobil 8 (praktisch alle Android-GPUs
- * können 8–16), Software-GL 4. Three klemmt beim Upload selbst auf
+ * Matsch wird. Desktop und Mobil 16 (praktisch alle Android-GPUs
+ * können 16; Three klemmt auf das GPU-Maximum), Software-GL 4. Three klemmt beim Upload selbst auf
  * `gl.capabilities.getMaxAnisotropy()`, ein zu hoher Wert ist also
  * ungefährlich. Kosten entstehen nur an stark verkürzten Flächen.
  */
@@ -251,7 +262,7 @@ export function resolveProceduralTextureAnisotropy(capabilities: {
   isSoftwareGl: boolean;
 }): number {
   if (capabilities.isSoftwareGl) return 4;
-  if (capabilities.isMobile) return 8;
+  if (capabilities.isMobile) return 16;
   return 16;
 }
 
@@ -273,6 +284,30 @@ export function applyTextureSampling<T extends THREE.Texture>(
   tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = true;
   tex.anisotropy = anisotropy;
+  return tex;
+}
+
+/**
+ * Repeat-/Offset-Variante einer gecachten Textur OHNE Re-Upload:
+ * `src.clone()` setzt in Three needsUpdate und erhöht source.version,
+ * was beim Binden einen kompletten texSubImage2D-Re-Upload der
+ * geteilten Canvas-Textur auslöst (jede neue Repeat-Variante zahlte
+ * das). Hier wird stattdessen eine neue Texture auf dieselbe Source
+ * gelegt (version bleibt, GPU-Textur wird geteilt), nur Sampling/
+ * Wrap/Repeat sind eigenständig.
+ */
+export function shareTextureSource(
+  src: THREE.CanvasTexture,
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(src.image as HTMLCanvasElement);
+  tex.source = src.source;
+  tex.colorSpace = src.colorSpace;
+  tex.wrapS = src.wrapS;
+  tex.wrapT = src.wrapT;
+  tex.flipY = src.flipY;
+  tex.repeat.copy(src.repeat);
+  tex.offset.copy(src.offset);
+  applyTextureSampling(tex, src.anisotropy);
   return tex;
 }
 
@@ -1996,18 +2031,27 @@ export function getProceduralTextureSet(
   const key = `${kind}:${size}:${repeatX}x${repeatY}`;
   const existing = TEXTURE_CACHE.get(key);
   if (existing) {
+    cacheCounters.hits += 1;
     return existing.set;
   }
 
   const baseKey = `${kind}:${size}:1x1`;
   let baseEntry = TEXTURE_CACHE.get(baseKey);
   if (!baseEntry) {
+    const startedAt =
+      typeof performance !== 'undefined' ? performance.now() : 0;
     baseEntry = {
       set: buildTextureSetFromBuffers(generateSurfaceBuffers(kind, size)),
       kind,
       size,
     };
     TEXTURE_CACHE.set(baseKey, baseEntry);
+    cacheCounters.generations += 1;
+    if (startedAt > 0) {
+      cacheCounters.generationMs += performance.now() - startedAt;
+    }
+  } else {
+    cacheCounters.hits += 1;
   }
 
   if (repeatX === 1 && repeatY === 1) {
@@ -2018,14 +2062,11 @@ export function getProceduralTextureSet(
     src: THREE.CanvasTexture,
     isColor: boolean,
   ): THREE.CanvasTexture => {
-    const tex = src.clone();
-    tex.image = src.image;
+    const tex = shareTextureSource(src);
     tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeatX, repeatY);
-    applyTextureSampling(tex);
-    tex.needsUpdate = true;
     return tex;
   };
 
@@ -2057,15 +2098,8 @@ export function getProceduralTextureSet(
 export function cloneProceduralTextureSet(
   source: ProceduralTextureSet,
 ): ProceduralTextureSet {
-  const cloneOne = (src: THREE.CanvasTexture): THREE.CanvasTexture => {
-    const tex = src.clone();
-    tex.image = src.image;
-    // Sampling des Originals übernehmen (identische Parameter =
-    // geteilter GPU-Upload, siehe applyTextureSampling).
-    applyTextureSampling(tex, src.anisotropy);
-    tex.needsUpdate = true;
-    return tex;
-  };
+  const cloneOne = (src: THREE.CanvasTexture): THREE.CanvasTexture =>
+    shareTextureSource(src);
   const orm = cloneOne(source.roughnessMap);
   return {
     map: cloneOne(source.map),
@@ -2117,7 +2151,7 @@ export function getBotanicalLeafSprayTextureSet(
     tex.needsUpdate = true;
     map = tex;
   } else {
-    const size = 256;
+    const size = 512;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
@@ -2180,7 +2214,7 @@ export function getBotanicalLeafSprayTextureSet(
     }
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
+    tex.anisotropy = 16;
     map = tex;
   }
   const set = {
@@ -2193,4 +2227,54 @@ export function getBotanicalLeafSprayTextureSet(
   } as unknown as ProceduralTextureSet;
   SPRAY_CACHE.set(species, set);
   return set;
+}
+
+/**
+ * Erzeugt fehlende Basis-Textursets gestaffelt in Idle-Zeiten, damit
+ * ein späterer Weltwechsel keine synchrone Generierung mehr auslöst
+ * (GPU-Upload passiert weiterhin beim ersten Rendern). Ein Set pro
+ * Idle-Slice; bricht ab, wenn `isCancelled` wahr wird. Gibt die
+ * Anzahl vorab erzeugter Sets zurück (Promise für Tests/Overlay).
+ */
+export function preloadProceduralTextureSets(
+  kinds: readonly ProceduralSurfaceKind[] = ALL_PROCEDURAL_SURFACE_KINDS,
+  isCancelled: () => boolean = () => false,
+): Promise<number> {
+  const missing = kinds.filter((kind) => {
+    const size = resolveProceduralTextureSize(kind, getGraphicsCapabilities());
+    return !TEXTURE_CACHE.has(`${kind}:${size}:1x1`);
+  });
+  if (missing.length === 0 || typeof window === 'undefined') {
+    return Promise.resolve(0);
+  }
+  return new Promise((resolve) => {
+    let index = 0;
+    let generated = 0;
+    const step = () => {
+      if (isCancelled() || index >= missing.length) {
+        resolve(generated);
+        return;
+      }
+      getProceduralTextureSet(missing[index]);
+      index += 1;
+      generated += 1;
+      schedule();
+    };
+    const schedule = () => {
+      const idle = (
+        window as unknown as {
+          requestIdleCallback?: (
+            cb: () => void,
+            opts?: { timeout: number },
+          ) => number;
+        }
+      ).requestIdleCallback;
+      if (idle) {
+        idle(step, { timeout: 2000 });
+      } else {
+        window.setTimeout(step, 50);
+      }
+    };
+    schedule();
+  });
 }

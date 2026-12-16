@@ -44,15 +44,16 @@ export const SEVERE_FRAME_MS = 28;
 export const SLOW_SUSTAIN_SEC = 1.2;
 export const SEVERE_SUSTAIN_SEC = 0.6;
 export const STABLE_FRAME_MS = 17.2;
-export const STABLE_SUSTAIN_SEC = 8;
+export const STABLE_SUSTAIN_SEC = 4;
 export const CHANGE_COOLDOWN_SEC = 2.5;
-/** Untergrenze der Leiter; darunter wird es sichtbar matschig. */
-export const MIN_ADAPTIVE_DPR = 0.75;
+/** Untergrenze der Leiter: nie unter CSS-Auflösung (1,0) — darunter
+ * wird es sichtbar matschig (früher 0,75 × Composer-Skalierung). */
+export const MIN_ADAPTIVE_DPR = 1;
 /** Stufen als Anteil der Maximal-DPR der Qualitätsstufe. */
-const LADDER_FRACTIONS = [1, 0.85, 0.72, 0.6] as const;
+const LADDER_FRACTIONS = [1, 0.88, 0.76, 0.65] as const;
 const EMA_TAU_SEC = 0.5;
 const MAX_COUNTED_FRAME_MS = 50;
-const UP_BACKOFF_INITIAL_SEC = 20;
+const UP_BACKOFF_INITIAL_SEC = 10;
 const UP_BACKOFF_MAX_SEC = 120;
 /** Absenken innerhalb dieser Zeit nach einem Anheben = Probe gescheitert. */
 const UP_FAILURE_WINDOW_SEC = 15;
@@ -177,7 +178,9 @@ export function stepAdaptiveDpr(
       }
     }
   } else if (emaMs <= STABLE_FRAME_MS) {
-    state.stableSec += dtSec;
+    // Während der Backoff-Sperre zählt die Stabilphase nicht mit,
+    // sonst würde die Probe sofort bei Sperrende feuern.
+    if (state.upBlockedSec <= 0) state.stableSec += dtSec;
     state.slowSec = 0;
     if (
       state.stableSec >= STABLE_SUSTAIN_SEC &&

@@ -51,6 +51,7 @@ import * as THREE from 'three';
 import { getGraphicsCapabilities } from '../core/graphics';
 import {
   applyTextureSampling,
+  shareTextureSource,
   getProceduralTextureSet,
   resolveProceduralTextureAnisotropy,
   type ProceduralSurfaceKind,
@@ -1515,14 +1516,11 @@ export function getBuildingTextureSet(
   }
   if (qx === 1 && qy === 1) return base;
   const clone = (src: THREE.CanvasTexture, srgb: boolean) => {
-    const tex = src.clone();
-    tex.image = src.image;
+    const tex = shareTextureSource(src);
     tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(qx, qy);
-    applyTextureSampling(tex, anisotropy());
-    tex.needsUpdate = true;
     return tex;
   };
   const repeated: BuildingTextureSet = {

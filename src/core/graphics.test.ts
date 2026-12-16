@@ -30,8 +30,9 @@ describe('resolveGraphicsQualityProfile', () => {
     // Paket B: Android bekommt echtes MSAA statt gar kein AA.
     expect(p.postSamples).toBe(2);
     expect(p.postSmaa).toBe(false);
-    expect(p.postResolutionScale).toBeLessThan(1);
-    expect(p.postResolutionScale).toBeGreaterThan(0.72);
+    // Keine zusätzliche Composer-Skalierung mehr (war mit dem
+    // alten DPR-Deckel die Unschärfe-Ursache auf Android).
+    expect(p.postResolutionScale).toBe(1);
   });
 
   it('gives every tier real antialiasing in the composer path', () => {
@@ -92,9 +93,9 @@ describe('resolveGraphicsQualityProfile', () => {
 });
 
 describe('texture anisotropy per tier (Paket C)', () => {
-  it('16 high / 8 medium (mobile) / 4 low', () => {
+  it('16 high / 16 medium (mobile) / 4 low', () => {
     expect(resolveGraphicsQualityProfile(desktop, true).textureAnisotropy).toBe(16);
-    expect(resolveGraphicsQualityProfile(mobile, true).textureAnisotropy).toBe(8);
+    expect(resolveGraphicsQualityProfile(mobile, true).textureAnisotropy).toBe(16);
     expect(resolveGraphicsQualityProfile(software, true).textureAnisotropy).toBe(4);
     expect(resolveGraphicsQualityProfile(desktop, false).textureAnisotropy).toBe(4);
   });
@@ -143,19 +144,18 @@ describe('resolvePostAntialias', () => {
 
 describe('resolveComposerPixelRatio', () => {
   it('applies the resolution scale instead of dropping it', () => {
-    // Mobil: DPR-Deckel 1,5 × Skalierung 0,85 ≈ bisherige
-    // effektive Auflösung 1,25–1,28, jetzt aber mit MSAA 2.
-    expect(resolveComposerPixelRatio(2.96, true, 0.85)).toBeCloseTo(1.275);
-    expect(resolveComposerPixelRatio(1.2, true, 0.85)).toBeCloseTo(1.02);
+    // Mobil: DPR-Deckel 2,0, keine Zusatzskalierung.
+    expect(resolveComposerPixelRatio(2.96, true, 1)).toBeCloseTo(2);
+    expect(resolveComposerPixelRatio(1.2, true, 1)).toBeCloseTo(1.2);
   });
 
-  it('caps desktop at 1.75 and keeps full scale on high', () => {
-    expect(resolveComposerPixelRatio(2, false, 1)).toBeCloseTo(1.75);
+  it('caps desktop at 2 and keeps full scale on high', () => {
+    expect(resolveComposerPixelRatio(2.5, false, 1)).toBeCloseTo(2);
     expect(resolveComposerPixelRatio(1, false, 1)).toBeCloseTo(1);
   });
 
   it('follows the adaptive DPR below the cap', () => {
-    expect(resolveComposerPixelRatio(0.9, true, 0.85)).toBeCloseTo(0.765);
+    expect(resolveComposerPixelRatio(1.3, true, 1)).toBeCloseTo(1.3);
     expect(resolveComposerPixelRatio(1.26, false, 1)).toBeCloseTo(1.26);
   });
 

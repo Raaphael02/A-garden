@@ -271,8 +271,11 @@ export function PostProcessingEffects({
 
     composer.addPass(renderPass);
     if (bloom) composer.addPass(bloomPass);
-    composer.addPass(outputPass);
+    // SMAA arbeitet im linearen Raum und muss VOR dem OutputPass
+    // laufen (Three-Doku); vorher stand es dahinter und seine
+    // Edge-Threshold war im Display-Raum falsch kalibriert.
     if (smaaPass) composer.addPass(smaaPass);
+    composer.addPass(outputPass);
     if (gradePass) composer.addPass(gradePass);
 
     return {

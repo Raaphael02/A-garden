@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import {
   applyTextureSampling,
+  shareTextureSource,
   getProceduralTextureSet,
   resolveProceduralTextureAnisotropy,
   type ProceduralTextureSet,
@@ -184,13 +185,10 @@ function getOwnTextureSet(
   }
   if (repeatX === 1 && repeatY === 1) return baseSet;
   const cloneWithRepeat = (src: THREE.CanvasTexture) => {
-    const tex = src.clone();
-    tex.image = src.image;
+    const tex = shareTextureSource(src);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeatX, repeatY);
-    applyTextureSampling(tex, src.anisotropy);
-    tex.needsUpdate = true;
     return tex;
   };
   const orm = cloneWithRepeat(baseSet.roughnessMap);

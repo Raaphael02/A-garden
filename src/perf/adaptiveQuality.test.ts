@@ -22,16 +22,16 @@ function runFrames(
 }
 
 describe('buildDprLadder', () => {
-  it('builds the mobile ladder from the previous static maximum', () => {
-    expect(buildDprLadder(1.35)).toEqual([1.35, 1.148, 0.972, 0.81]);
+  it('builds the mobile ladder from the DPR cap 2', () => {
+    expect(buildDprLadder(2)).toEqual([2, 1.76, 1.52, 1.3]);
   });
 
-  it('builds the desktop ladder from the previous static maximum', () => {
-    expect(buildDprLadder(1.75)).toEqual([1.75, 1.488, 1.26, 1.05]);
+  it('floors the ladder at 1.0 (never below CSS resolution)', () => {
+    expect(buildDprLadder(1.35)).toEqual([1.35, 1.188, 1.026, 1]);
   });
 
-  it('floors the low-quality ladder at 0.75 without duplicates', () => {
-    expect(buildDprLadder(1)).toEqual([1, 0.85, 0.75]);
+  it('keeps native resolution single-step at DPR 1', () => {
+    expect(buildDprLadder(1)).toEqual([1]);
   });
 
   it('keeps a single step at or below the floor', () => {
@@ -53,13 +53,13 @@ describe('stepAdaptiveDpr', () => {
     const state = createAdaptiveDprState(1.35);
     runFrames(state, 16.7, 2); // Anlauf + stabil
     // ~30 fps: nach der Mindestdauer genau eine Stufe runter …
-    expect(runFrames(state, 33, 2)).toBe(1.148);
+    expect(runFrames(state, 33, 2)).toBe(1.188);
     expect(state.index).toBe(1);
     // … und in der Abkühlzeit keine zweite Stufe, obwohl es langsam bleibt.
-    expect(runFrames(state, 33, 1)).toBe(1.148);
+    expect(runFrames(state, 33, 1)).toBe(1.188);
     expect(state.index).toBe(1);
     // Bleibt es danach weiter langsam, folgt die nächste Stufe.
-    expect(runFrames(state, 33, 2.5)).toBe(0.972);
+    expect(runFrames(state, 33, 2.5)).toBe(1.026);
     expect(state.index).toBe(2);
   });
 
@@ -75,7 +75,7 @@ describe('stepAdaptiveDpr', () => {
     const state = createAdaptiveDprState(1.35);
     state.index = 1;
     // 18 ms liegt zwischen Stabil- und Langsam-Schwelle: kein Pendeln.
-    expect(runFrames(state, 18, 20)).toBe(1.148);
+    expect(runFrames(state, 18, 20)).toBe(1.188);
     expect(state.index).toBe(1);
   });
 
@@ -83,13 +83,13 @@ describe('stepAdaptiveDpr', () => {
     const state = createAdaptiveDprState(1.35);
     state.index = 2;
     // Vsync-gebundene 16,7 ms müssen für das Anheben genügen.
-    expect(runFrames(state, 16.7, 12)).toBe(1.148);
+    expect(runFrames(state, 16.7, 7)).toBe(1.188);
     expect(state.index).toBe(1);
   });
 
   it('never steps below the ladder floor', () => {
     const state = createAdaptiveDprState(1);
-    expect(runFrames(state, 40, 60)).toBe(0.75);
+    expect(runFrames(state, 40, 60)).toBe(1);
     expect(state.index).toBe(state.ladder.length - 1);
   });
 
@@ -97,11 +97,11 @@ describe('stepAdaptiveDpr', () => {
     const state = createAdaptiveDprState(1.35);
     state.index = 1;
     // Stabile Phase -> Probe nach oben …
-    expect(runFrames(state, 16.7, 12)).toBe(1.35);
+    expect(runFrames(state, 16.7, 7)).toBe(1.35);
     // … die sofort wieder zu langsam ist -> zurück auf die Stufe.
-    expect(runFrames(state, 33, 2)).toBe(1.148);
+    expect(runFrames(state, 33, 2)).toBe(1.188);
     // Trotz erneut stabiler Frames keine sofortige neue Probe (Backoff).
-    expect(runFrames(state, 16.7, 12)).toBe(1.148);
+    expect(runFrames(state, 16.7, 12)).toBe(1.188);
     expect(state.index).toBe(1);
     // Erst nach Ablauf des Backoffs plus Stabilphase wird wieder probiert.
     expect(runFrames(state, 16.7, 30)).toBe(1.35);

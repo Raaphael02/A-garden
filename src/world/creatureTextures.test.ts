@@ -129,26 +129,26 @@ describe('creature surface buffers', () => {
     expect(a.max).toBeGreaterThan(0.95);
   });
 
-  it('Texturgrößen: Desktop 256, Mobil wie bisher ≤192 (Paket C)', () => {
+  it('Texturgrößen: feine Muster 384/256, Rest 256/192', () => {
     let totalMb = 0;
     let mobileMb = 0;
     for (const kind of KINDS) {
       const { size, mobileSize } = CREATURE_SURFACE_SPECS[kind];
-      expect(size, kind).toBeLessThanOrEqual(256);
-      expect(mobileSize, kind).toBeLessThanOrEqual(192);
+      expect(size, kind).toBeLessThanOrEqual(384);
+      expect(mobileSize, kind).toBeLessThanOrEqual(256);
       expect(mobileSize, kind).toBeLessThanOrEqual(size);
       totalMb += (3 * size * size * 4 * (4 / 3)) / (1024 * 1024);
       mobileMb += (3 * mobileSize * mobileSize * 4 * (4 / 3)) / (1024 * 1024);
     }
     // Alle Arten zusammen (werden nie alle gleichzeitig geladen):
-    expect(totalMb).toBeLessThan(24);
+    expect(totalMb).toBeLessThan(32);
     expect(mobileMb).toBeLessThan(totalMb);
     expect(
       resolveCreatureTextureSize('hair', { isMobile: false, isSoftwareGl: false }),
-    ).toBe(256);
+    ).toBe(384);
     expect(
       resolveCreatureTextureSize('hair', { isMobile: true, isSoftwareGl: false }),
-    ).toBe(192);
+    ).toBe(256);
     expect(
       resolveCreatureTextureSize('coat-flake', { isMobile: true, isSoftwareGl: false }),
     ).toBe(128);

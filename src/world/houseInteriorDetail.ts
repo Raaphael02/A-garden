@@ -39,6 +39,19 @@ function emptyLayout(): HouseDetailLayout {
 const BOOK_COLORS = ['#8b5d4e', '#5c7a62', '#d2a45c', '#6a7c96', '#b67878', '#7e6d56'];
 const JAR_COLORS = ['#b36846', '#87a9a5', '#d9c9a8', '#9a7b9e', '#7d9a66'];
 
+/** Vertäfelung Sockelzone: Brett-/Leistenmaße (Tests prüfen die
+ * Geschlossenheit: Überlappung statt Fuge, keine Endspalten). */
+export const WAINSCOT_BOARD_HEIGHT = 0.95;
+export const WAINSCOT_BOARD_CENTER_Y = WAINSCOT_BOARD_HEIGHT / 2;
+export const WAINSCOT_RAIL_HEIGHT = 0.07;
+export const WAINSCOT_RAIL_CENTER_Y = 0.955;
+export const WAINSCOT_GAP = 0.006;
+/** Tiefen ab Wandinnenfläche: Rückenbrett-Mitte, Brett-Mitte
+ * (Rückseite 1,5 mm in der Wand, keine koplanare Fläche), Leiste. */
+export const WAINSCOT_BACKING_DEPTH = 0.012;
+export const WAINSCOT_BOARD_DEPTH = 0.016;
+export const WAINSCOT_RAIL_DEPTH = 0.028;
+
 /**
  * Erdgeschoss-Details, lokale Koordinaten der GardenHouseInterior-
  * Gruppe (Boden y=0, Wände bei ±INTERIOR_HALF_W/D, Decke ≈2,22).
@@ -75,35 +88,70 @@ export function buildInteriorDetailLayout(
     color: '#7d5c3e',
   });
 
-  // Wandvertäfelung (Sockelzone) an Nord-, West- und Ostwand:
-  // senkrechte Bretter flach an der Wand + Abschlussleiste.
+  // Wandvertäfelung (Sockelzone) als geschlossene Konstruktion an
+  // allen vier Wänden (Süd in zwei Segmenten beidseits der Tür):
+  // Rückenbrett + senkrechte Bretter + Abschlussleiste mit
+  // Überlappung. Vorher legten 25-mm-Brettfugen, eine 2,5-mm-Fuge
+  // unter der Leiste und bis zu 172 mm breite Endspalten die grüne
+  // Tapete frei (sichtbarer grüner Streifen an der Unterwand).
+  // Maße als Konstanten, damit Tests die Geschlossenheit prüfen.
   const boardStep = full ? 0.24 : 0.36;
-  for (let x = -hw + 0.14; x <= hw - 0.1; x += boardStep) {
+  const wainscot = (
+    from: number,
+    to: number,
+    place: (along: number, depth: number) => [number, number, number],
+    alongZ: boolean,
+    color: string,
+  ) => {
+    const length = to - from;
+    const mid = (from + to) / 2;
+    // Rückenbrett: deckt die Brettfugen (Schattennut im Holz statt
+    // Tapete), Vorderseite hinter der Brettvorderseite.
     layout.timber.push({
-      position: [x, 0.46, -hd + 0.018],
-      scale: [boardStep - 0.025, 0.92, 0.035],
-      color: '#9a7a56',
+      position: place(mid, WAINSCOT_BACKING_DEPTH),
+      scale: alongZ
+        ? [0.02, WAINSCOT_BOARD_HEIGHT, length]
+        : [length, WAINSCOT_BOARD_HEIGHT, 0.02],
+      color: '#5d4630',
     });
-  }
-  for (const side of [-1, 1]) {
-    for (let z = -hd + 0.14; z <= hd - 0.1; z += boardStep) {
+    // Bretter gleichmäßig von Ecke zu Ecke verteilt (kein Restmaß,
+    // keine Endspalten), Fuge nur noch 6 mm.
+    const count = Math.max(1, Math.ceil(length / boardStep));
+    const step = length / count;
+    for (let i = 0; i < count; i++) {
+      const along = from + step * (i + 0.5);
       layout.timber.push({
-        position: [side * (hw - 0.018), 0.46, z],
-        scale: [0.035, 0.92, boardStep - 0.025],
-        color: '#93734f',
+        position: place(along, WAINSCOT_BOARD_DEPTH),
+        scale: alongZ
+          ? [0.035, WAINSCOT_BOARD_HEIGHT, step - WAINSCOT_GAP]
+          : [step - WAINSCOT_GAP, WAINSCOT_BOARD_HEIGHT, 0.035],
+        color,
       });
     }
+    // Abschlussleiste überlappt die Brettoberkante um 30 mm.
     layout.timber.push({
-      position: [side * (hw - 0.03), 0.95, 0],
-      scale: [0.06, 0.055, hd * 2],
+      position: (() => { const [x, , z] = place(mid, WAINSCOT_RAIL_DEPTH); return [x, WAINSCOT_RAIL_CENTER_Y, z] as [number, number, number]; })(),
+      scale: alongZ
+        ? [0.06, WAINSCOT_RAIL_HEIGHT, length]
+        : [length, WAINSCOT_RAIL_HEIGHT, 0.06],
       color: '#6e4f33',
     });
+  };
+  // Nordwand (z = -hd), Bretter zeigen in +z-Richtung in den Raum.
+  wainscot(-hw, hw, (x, d) => [x, WAINSCOT_BOARD_CENTER_Y, -hd + d], false, '#9a7a56');
+  // West-/Ostwand.
+  for (const side of [-1, 1]) {
+    wainscot(
+      -hd,
+      hd,
+      (z, d) => [side * (hw - d), WAINSCOT_BOARD_CENTER_Y, z],
+      true,
+      '#93734f',
+    );
   }
-  layout.timber.push({
-    position: [0, 0.95, -hd + 0.03],
-    scale: [hw * 2, 0.055, 0.06],
-    color: '#6e4f33',
-  });
+  // Südwand in zwei Segmenten, Türöffnung x -1,79..-0,81 frei.
+  wainscot(-hw, -1.79, (x, d) => [x, WAINSCOT_BOARD_CENTER_Y, hd - d], false, '#9a7a56');
+  wainscot(-0.81, hw, (x, d) => [x, WAINSCOT_BOARD_CENTER_Y, hd - d], false, '#9a7a56');
 
   // Wandregale mit Konsolen: über dem Schreibtisch (Ostwand) und über
   // der Pflanzenbank (Südwand). Bücher/Keramik stehen auf den Brettern.
