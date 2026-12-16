@@ -42,12 +42,15 @@ export function getGraphicsCapabilities(): GraphicsCapabilities {
   cachedCapabilities = {
     isSoftwareGl,
     isMobile,
-    // Mobil 1,5 statt 1,35: Der Composer skaliert die Render-
-    // Auflösung zusätzlich mit postResolutionScale (0,85), die
-    // effektive Auflösung bleibt damit wie bisher (~1,28), aber
-    // die adaptive DPR-Leiter hat mehr Spielraum nach oben, wenn
-    // das Gerät die Frames hält. Abgesenkt wird weiterhin adaptiv.
-    maxDpr: isSoftwareGl ? 1 : isMobile ? 1.5 : 1.75,
+    // Deckel 2,0 auf beiden Plattformen: Vorher mobil 1,5 ×
+    // Composer-Skalierung 0,85 = effektiv 1,275 bei Geräte-DPR
+    // ~2,6-3,0 — die Szene wurde auf weniger als der halben
+    // linearen Displayauflösung gerendert und hochskaliert
+    // (Pixelbildung/Unschärfe trotz MSAA). Die adaptive Leiter
+    // senkt bei anhaltend langsamen Frames stufenweise ab, aber
+    // nie unter 1,0. initialAdaptiveDpr klemmt zusätzlich auf die
+    // echte Geräte-DPR (kein Supersampling auf DPR-1-Desktops).
+    maxDpr: isSoftwareGl ? 1 : 2,
     shadowMapSize: isSoftwareGl ? 512 : isMobile ? 1024 : 2048,
     shadowsEnabled: !isSoftwareGl,
     antialias: !isSoftwareGl,
@@ -169,17 +172,15 @@ export function resolveGraphicsQualityProfile(
       contactShadowOpacity: 0.34,
       vegetationDensityScale: 0.55,
       grassBladesPerCluster: 5,
-      textureAnisotropy: 8,
-      // MSAA 2 statt gar kein AA. Die Skalierung 0,85 wird jetzt
-      // wirklich angewendet (vorher wurde sie vom Composer durch
-      // setSize/setPixelRatio überschrieben, s. PostProcessing-
-      // Effects) und ist mit der angehobenen DPR-Obergrenze 1,5
-      // verrechnet: effektive Renderauflösung ~1,28 wie bisher,
-      // Kantenglättung kommt obendrauf, die adaptive Leiter
-      // senkt bei Bedarf weiter ab.
+      textureAnisotropy: 16,
+      // MSAA 2 + volle Composer-Auflösung (keine zusätzliche
+      // 0,85-Skalierung mehr — sie war zusammen mit dem alten
+      // DPR-Deckel 1,5 die Hauptursache der Unschärfe auf
+      // Android). Entlastung nur noch über die adaptive
+      // DPR-Leiter, wenn Frames anhaltend langsam sind.
       postSamples: 2,
       postSmaa: false,
-      postResolutionScale: 0.85,
+      postResolutionScale: 1,
       // 0,5 statt 0: Android bekam bisher nur die Wolken-Makroform
       // (blobbig, ohne Selbstbeschattung/Altocumulus). Die zwei
       // zusätzlichen FBM-Samples laufen nur über dem Horizont und
@@ -249,7 +250,7 @@ export function resolvePostAntialias(
 
 /**
  * Effektive PixelRatio des EffectComposers: adaptive DPR, gedeckelt
- * je Plattform (Mobil 1,5 / Desktop 1,75), mal der
+ * je Plattform (Deckel 2,0), mal der
  * Auflösungsskalierung des Qualitätsprofils. Vorher wurde
  * `postResolutionScale` nur in die Startgröße des Render-Targets
  * gerechnet und danach von `composer.setSize()` überschrieben –
@@ -257,7 +258,7 @@ export function resolvePostAntialias(
  */
 export function resolveComposerPixelRatio(
   viewportDpr: number,
-  isMobile: boolean,
+  _isMobile: boolean,
   resolutionScale: number,
 ): number {
   const dpr =
@@ -266,5 +267,5 @@ export function resolveComposerPixelRatio(
     Number.isFinite(resolutionScale) && resolutionScale > 0
       ? resolutionScale
       : 1;
-  return Math.min(dpr, isMobile ? 1.5 : 1.75) * scale;
+  return Math.min(dpr, 2) * scale;
 }

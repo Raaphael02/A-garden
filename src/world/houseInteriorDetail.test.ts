@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  WAINSCOT_BOARD_CENTER_Y,
+  WAINSCOT_BOARD_HEIGHT,
+  WAINSCOT_GAP,
+  WAINSCOT_RAIL_CENTER_Y,
+  WAINSCOT_RAIL_HEIGHT,
   buildAtticDetailLayout,
   buildInteriorDetailLayout,
 } from './houseInteriorDetail';
@@ -43,6 +48,59 @@ describe('Gartenhaus-Innenraum-Details (Punkt 13)', () => {
     expect(joists.length).toBeGreaterThanOrEqual(5);
     for (const joist of joists) {
       expect(joist.scale[0]).toBeCloseTo(GARDEN_HOUSE_INTERIOR_HALF_W * 2);
+    }
+  });
+});
+
+describe('Vertäfelung Sockelzone (grüner Streifen)', () => {
+  it('Leiste überlappt die Brettoberkante statt Fuge zu lassen', () => {
+    const boardTop = WAINSCOT_BOARD_CENTER_Y + WAINSCOT_BOARD_HEIGHT / 2;
+    const railBottom = WAINSCOT_RAIL_CENTER_Y - WAINSCOT_RAIL_HEIGHT / 2;
+    expect(boardTop).toBeGreaterThanOrEqual(railBottom + 0.02);
+    expect(WAINSCOT_GAP).toBeLessThanOrEqual(0.008);
+  });
+
+  it('Bretter decken Nordwand Ecke-zu-Ecke ohne Endspalten ab', () => {
+    for (const tier of ['full', 'reduced'] as const) {
+      const boards = buildInteriorDetailLayout(tier).timber
+        .filter(
+          (i) =>
+            Math.abs(i.position[1] - WAINSCOT_BOARD_CENTER_Y) < 1e-9 &&
+            i.position[2] < -GARDEN_HOUSE_INTERIOR_HALF_D + 0.05 &&
+            i.scale[1] === WAINSCOT_BOARD_HEIGHT &&
+            i.scale[0] < 1,
+        )
+        .sort((a, b) => a.position[0] - b.position[0]);
+      expect(boards.length).toBeGreaterThan(5);
+      const first = boards[0];
+      const last = boards[boards.length - 1];
+      expect(first.position[0] - first.scale[0] / 2).toBeLessThanOrEqual(
+        -GARDEN_HOUSE_INTERIOR_HALF_W + 0.01,
+      );
+      expect(last.position[0] + last.scale[0] / 2).toBeGreaterThanOrEqual(
+        GARDEN_HOUSE_INTERIOR_HALF_W - 0.01,
+      );
+      for (let i = 1; i < boards.length; i++) {
+        const gap =
+          boards[i].position[0] -
+          boards[i].scale[0] / 2 -
+          (boards[i - 1].position[0] + boards[i - 1].scale[0] / 2);
+        expect(gap).toBeLessThanOrEqual(0.008);
+      }
+    }
+  });
+
+  it('Südwand hat Vertäfelung, Türöffnung bleibt frei', () => {
+    const south = buildInteriorDetailLayout('full').timber.filter(
+      (i) =>
+        Math.abs(i.position[1] - WAINSCOT_BOARD_CENTER_Y) < 1e-9 &&
+        i.position[2] > GARDEN_HOUSE_INTERIOR_HALF_D - 0.05,
+    );
+    expect(south.length).toBeGreaterThan(5);
+    for (const item of south) {
+      const left = item.position[0] - item.scale[0] / 2;
+      const right = item.position[0] + item.scale[0] / 2;
+      expect(right <= -1.78 || left >= -0.82).toBe(true);
     }
   });
 });

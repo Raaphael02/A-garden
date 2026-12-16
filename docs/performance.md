@@ -403,3 +403,50 @@ Bundle-Größen aus dem Produktions-Build.
 - Bewusst nicht angefasst: pauschale Qualitätsreduzierung,
   Schatten-/Partikel-Reduktion ohne Gerätemessung, Draw Calls
   (nur über das Perf-Overlay auf dem Gerät bezifferbar).
+
+## 7. Schärfe- und Weltwechsel-Pass (16.12.2026)
+
+Ursache der Pixelbildung/Unschärfe trotz MSAA: Die effektive
+Renderauflösung auf Android war DPR-Deckel 1,5 × Composer-Skalierung
+0,85 = 1,275 bei Geräte-DPR ~2,6–3,0, und die adaptive Leiter konnte
+bis 0,75 × 0,85 = 0,64 absenken — die Szene wurde also auf weniger
+als der halben linearen Displayauflösung gerendert und hochskaliert.
+MSAA glättet Kanten, kann aber fehlende Auflösung nicht ersetzen.
+
+Änderungen:
+
+- DPR-Deckel 2,0 (Desktop + Mobil), geklemmt auf die echte
+  Geräte-DPR (kein Supersampling auf DPR-1-Desktops).
+- Keine zusätzliche Composer-Auflösungsskalierung mehr
+  (`postResolutionScale` = 1 in allen Stufen).
+- Adaptive Leiter: Stufen 1 / 0,88 / 0,76 / 0,65 des Deckels,
+  Untergrenze 1,0 (nie unter CSS-Auflösung), Wiederanheben nach
+  4 s stabil statt 8 s, Backoff 10 s statt 20 s.
+- Anisotropie mobil 8 → 16; prozedurale Texturen mobil eine Stufe
+  größer (Boden 768, Nahbereich 512, Mittel 384).
+- Idle-Preload nach 3 s: Expanded-Areas-Chunk und alle prozeduralen
+  Textursets gestaffelt (ein Set pro Idle-Slice) in den Cache, damit
+  der erste Weltwechsel keine synchrone Generierung bezahlt.
+- Shader-Warmup per `compileAsync` nach jedem Gebietswechsel.
+- Perf-Overlay zeigt zusätzlich Weltwechsel-Dauer (Store-Wechsel
+  bis 2. Frame), Textur-Cache (Sets/Hits/Generierungen/
+  Generierungszeit) und geschätztes Textur-VRAM.
+- Nebenfund: `petCompanions ?? []` / `petEggs ?? []` in
+  Zustand-Selektoren erzeugte bei frischem Spielstand pro Aufruf ein
+  neues Array → React-Endlosschleife, weißer Bildschirm bei
+  Erststart (und der Grund, warum Headless-Screenshots nie gingen).
+  Stabile Leer-Arrays behoben das; das Spiel startet headless jetzt
+  (SwiftShader, Screenshot selbst scheitert weiterhin am Timeout der
+  Software-GPU, Perf-Werte sind ablesbar).
+- Grüner Streifen Gartenhaus: 25-mm-Brettfugen, 2,5-mm-Fuge unter
+  der Abschlussleiste und bis 172 mm Endspalten der Vertäfelung
+  legten die grüne Tapete frei. Jetzt geschlossene Konstruktion mit
+  Rückenbrett, 6-mm-Fugen, Leisten-Überlappung und Südwand-Segmenten.
+
+Selbst testen: `?perf=1` öffnen, Weltwechsel 5–10× ausführen und
+„Weltwechsel“-Zeile ablesen (erster Wechsel in eine neue Welt darf
+länger dauern, Wiederholungen müssen deutlich schneller sein und
+nicht wachsen); Textur-Cache-Generierungen dürfen nach dem
+Idle-Preload beim Wechseln nicht mehr steigen; DPR-Zeile zeigt die
+aktuelle Leiterstufe (Start 2,0 auf dem Handy, Absenkung nur bei
+anhaltend langsamen Frames, nie unter 1,0).

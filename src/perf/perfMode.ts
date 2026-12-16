@@ -76,6 +76,10 @@ export interface PerfStats {
   dpr: number;
   /** performance.now() of the last probe write, 0 = no sample yet. */
   updatedAt: number;
+  /** Dauer des letzten Weltwechsels (Store-Wechsel bis 2. Frame), ms. */
+  lastAreaSwitchMs: number;
+  /** Anzahl gemessener Weltwechsel seit Start. */
+  areaSwitchCount: number;
 }
 
 export const perfStats: PerfStats = {
@@ -87,6 +91,8 @@ export const perfStats: PerfStats = {
   programs: 0,
   dpr: 0,
   updatedAt: 0,
+  lastAreaSwitchMs: 0,
+  areaSwitchCount: 0,
 };
 
 export function resetPerfStats(): void {
@@ -98,6 +104,8 @@ export function resetPerfStats(): void {
   perfStats.programs = 0;
   perfStats.dpr = 0;
   perfStats.updatedAt = 0;
+  perfStats.lastAreaSwitchMs = 0;
+  perfStats.areaSwitchCount = 0;
 }
 
 export interface FrameTimeSummary {
