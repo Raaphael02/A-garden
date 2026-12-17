@@ -43,6 +43,7 @@ import {
 } from './organicGeometries';
 import { WateringCanModel } from './props/ObjectAuditModels';
 import {
+  createArmrestPlaidGeometry,
   createKettleBodyGeometry,
   createPendantShadeGeometry,
   createTurnedFinialGeometry,
@@ -159,6 +160,7 @@ export function GardenHouseInterior() {
       westShade: createPendantShadeGeometry(0.175, 0.16),
       eastShade: createPendantShadeGeometry(0.165, 0.15),
       kettleBody: createKettleBodyGeometry(0.09, 0.14),
+      armrestPlaid: createArmrestPlaidGeometry(),
     }),
     [],
   );
@@ -530,19 +532,19 @@ export function GardenHouseInterior() {
           <boxGeometry args={[0.62, 0.24, 0.6]} />
           <BuildingMaterial surface="velvet" color="#8f6c58" size={[0.62, 0.6]} roughness={0.96} />
         </mesh>
-        <mesh position={[-0.24, 0.44, 0]} castShadow>
-          <boxGeometry args={[0.14, 0.46, 0.6]} />
-          <BuildingMaterial surface="velvet" color="#7c5c49" size={[0.6, 0.46]} roughness={0.96} />
+        <mesh position={[-0.24, 0.5, 0]} castShadow>
+          <boxGeometry args={[0.14, 0.36, 0.6]} />
+          <BuildingMaterial surface="velvet" color="#7c5c49" size={[0.6, 0.36]} roughness={0.96} />
         </mesh>
-        <mesh position={[0, 0.38, -0.25]} castShadow>
-          <boxGeometry args={[0.56, 0.22, 0.1]} />
-          <BuildingMaterial surface="velvet" color="#7c5c49" size={[0.56, 0.22]} roughness={0.96} />
+        <mesh position={[0.06, 0.42, -0.25]} castShadow>
+          <boxGeometry args={[0.46, 0.2, 0.1]} />
+          <BuildingMaterial surface="velvet" color="#7c5c49" size={[0.46, 0.2]} roughness={0.96} />
         </mesh>
-        <mesh position={[0, 0.38, 0.25]} castShadow>
-          <boxGeometry args={[0.56, 0.22, 0.1]} />
-          <BuildingMaterial surface="velvet" color="#7c5c49" size={[0.56, 0.22]} roughness={0.96} />
+        <mesh position={[0.06, 0.42, 0.25]} castShadow>
+          <boxGeometry args={[0.46, 0.2, 0.1]} />
+          <BuildingMaterial surface="velvet" color="#7c5c49" size={[0.46, 0.2]} roughness={0.96} />
         </mesh>
-        {/* Sitzkissen, gerollte Armlehnen, gedrechselte Füße, Plaid */}
+        {/* Sitzkissen, gerollte Armlehnen, gedrechselte Füße, drapiertes Plaid */}
         <Cushion
           fabric="velvet"
           size={ARMCHAIR_CUSHION.size}
@@ -551,19 +553,24 @@ export function GardenHouseInterior() {
           rotation={ARMCHAIR_CUSHION.rotation}
         />
         {[-0.25, 0.25].map((az, i) => (
-          <mesh key={`arm-roll-${i}`} position={[0, 0.52, az]} rotation={[0, 0, Math.PI / 2]} castShadow>
-            <cylinderGeometry args={[0.065, 0.065, 0.56, 12]} />
-            <BuildingMaterial surface="velvet" color="#7c5c49" size={[0.408, 0.56]} roughness={0.96} />
-          </mesh>
+          <group key={`arm-roll-${i}`}>
+            <mesh position={[0.06, 0.52, az]} rotation={[0, 0, Math.PI / 2]} castShadow>
+              <cylinderGeometry args={[0.06, 0.06, 0.46, 16]} />
+              <BuildingMaterial surface="velvet" color="#7c5c49" size={[0.377, 0.46]} roughness={0.96} />
+            </mesh>
+            <mesh position={[0.29, 0.52, az]} scale={[0.35, 1, 1]} castShadow>
+              <sphereGeometry args={[0.059, 12, 10]} />
+              <BuildingMaterial surface="velvet" color="#7c5c49" size={[0.12, 0.12]} roughness={0.96} />
+            </mesh>
+          </group>
         ))}
         {[[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22]].map(([lx, lz], i) => (
           <group key={`chair-leg-${i}`} position={[lx, 0, lz]}>
             <TurnedLeg height={0.14} radius={0.035} color="#4a3121" />
           </group>
         ))}
-        <mesh position={[0.05, 0.56, -0.25]} rotation={[0.15, 0.1, 0.08]} castShadow>
-          <boxGeometry args={[0.42, 0.035, 0.24]} />
-          <BuildingMaterial surface="quilt" color="#b58a7a" size={[0.42, 0.24]} roughness={0.94} />
+        <mesh geometry={interiorCraftGeos.armrestPlaid} castShadow receiveShadow>
+          <BuildingMaterial surface="quilt" color="#b58a7a" size={[0.42, 0.3]} roughness={0.94} />
         </mesh>
       </group>
       <group position={[-1.18, 0, 0.12]}>

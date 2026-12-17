@@ -200,6 +200,7 @@ export function createDefaultPersonalContentVault(
     surprises: [],
     keepsakePhotos: [],
     petCompanions: [createStarterMomoCompanion(now)],
+    petEggs: [],
   };
 }
 

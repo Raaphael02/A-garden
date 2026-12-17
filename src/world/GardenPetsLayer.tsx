@@ -34,10 +34,6 @@ import {
 } from './petCatalog';
 
 
-// Stabile Leer-Arrays für die Selektoren: `?? []` erzeugte bei
-// fehlendem Feld (frischer/alter Spielstand) pro getSnapshot-Aufruf
-// ein neues Array -> React-Endlosschleife ("getSnapshot should be
-// cached", Maximum update depth, weißer Bildschirm bei Erststart).
 const EMPTY_PET_COMPANIONS: PetCompanionRecord[] = [];
 const EMPTY_PET_EGGS: PetEggRecord[] = [];
 
@@ -46,7 +42,9 @@ export function GardenPetsLayer() {
   const petCompanions = useGameStore(
     (s) => s.personalContent.petCompanions ?? EMPTY_PET_COMPANIONS,
   );
-  const petEggs = useGameStore((s) => s.personalContent.petEggs ?? EMPTY_PET_EGGS);
+  const petEggs = useGameStore(
+    (s) => s.personalContent.petEggs ?? EMPTY_PET_EGGS,
+  );
   // Wildtiere werden nicht persistiert: Wachstum und Nachwuchs laufen
   // über die Sitzungszeit bzw. Runtime-State, ohne Spielstand-Bruch.
   const [sessionStart] = useState(() => Date.now());

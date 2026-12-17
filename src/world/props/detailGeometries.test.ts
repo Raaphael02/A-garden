@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
+  createArmrestPlaidGeometry,
   createBirdhousePerchGeometry,
   createCarvedGuardianOwlGeometry,
   createCarvedUrnGeometry,
@@ -106,6 +107,28 @@ describe('detailGeometries (Rekonstruktion der Gemini-Importe)', () => {
     const cradle = bounds(createCrystalLanternCradleGeometry(0.115));
     expect(cradle.max.x).toBeGreaterThan(0.1);
     expect(cradle.max.y).toBeGreaterThan(0.05);
+  });
+
+  it('Sessel-Plaid liegt sauber über der Armlehne ohne Clipping', () => {
+    const plaid = createArmrestPlaidGeometry();
+    const box = bounds(plaid);
+    expect(box.min.x).toBeGreaterThan(-0.17);
+    expect(box.max.x).toBeLessThan(0.29);
+    expect(box.max.y).toBeGreaterThan(0.585);
+    expect(box.min.z).toBeLessThan(-0.31);
+    const pos = plaid.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      // Abstand zur Armlehnenrolle (y=0.52, z=-0.25, r=0.06) muss >= 0.061 sein
+      if (y >= 0.455) {
+        expect(Math.hypot(y - 0.52, z + 0.25)).toBeGreaterThan(0.0605);
+      }
+      // Unterhalb der Rolle darf es nicht in die Armlehnenwand (z >= -0.30) ragen
+      if (y < 0.46) {
+        expect(z).toBeLessThan(-0.305);
+      }
+    }
   });
 });
 

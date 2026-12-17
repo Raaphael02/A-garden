@@ -1,13 +1,16 @@
 import {
   Fragment,
   Suspense,
-  lazy,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
+import {
+  DynamicImportBoundary,
+  lazyWithRetry,
+} from '../core/lazyWithRetry';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
@@ -82,10 +85,10 @@ import { preloadTerrainResources } from './areas/terrainResources';
  * only after leaving the first meadow keeps the initial bundle focused on
  * the area that is actually visible at startup.
  */
-const ExpandedAreasScenery = lazy(async () => {
+const loadExpandedAreasScenery = async () => {
   const module = await import('./areas/ExpandedAreasScenery');
   return { default: module.ExpandedAreasScenery };
-});
+};
 
 /**
  * Weltwechsel-Warmup + Messung: Nach jedem Gebietswechsel werden die
@@ -175,6 +178,11 @@ function AreaSwitchWarmup() {
 
   return null;
 }
+
+const ExpandedAreasScenery = lazyWithRetry(
+  loadExpandedAreasScenery,
+  'expanded-areas-scenery',
+);
 
 function PhotoCaptureBridge() {
   const { gl, scene, camera } = useThree();
@@ -353,7 +361,6 @@ export function GardenCanvas() {
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      void import('./areas/ExpandedAreasScenery').catch(() => undefined);
       void preloadProceduralTextureSets(undefined, () => cancelled);
     }, 3000);
     return () => {
@@ -383,6 +390,24 @@ export function GardenCanvas() {
       CAMERA_PRESETS.overview.position,
     [],
   );
+
+  // Warm the expanded scenery module once idle after initial first-meadow paint
+  // so area transitions do not stall or fail on stale dev-server sessions.
+  useEffect(() => {
+    let cancelled = false;
+    const warm = () => {
+      if (!cancelled) {
+        void loadExpandedAreasScenery().catch(() => {
+          // Handled safely with retry/recovery when the player switches areas.
+        });
+      }
+    };
+    const timer = window.setTimeout(warm, 1400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   const shadowsEnabled = capabilities.shadowsEnabled && highQuality;
   const bloomEnabled = highQuality && !capabilities.isSoftwareGl;
@@ -509,12 +534,14 @@ export function GardenCanvas() {
               <GardenHouseScene />
             </>
           ) : (
-            <Suspense fallback={null}>
-              <ExpandedAreasScenery
-                areaId={currentArea}
-                isSoftwareGl={capabilities.isSoftwareGl}
-              />
-            </Suspense>
+            <DynamicImportBoundary key={`scenery-boundary-${currentArea}`}>
+              <Suspense fallback={null}>
+                <ExpandedAreasScenery
+                  areaId={currentArea}
+                  isSoftwareGl={capabilities.isSoftwareGl}
+                />
+              </Suspense>
+            </DynamicImportBoundary>
           )}
           {/*
             Gestaffeltes Mounten (StaggeredMount): Hauptszenerie und

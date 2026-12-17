@@ -1,4 +1,8 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import {
+  DynamicImportBoundary,
+  lazyWithRetry,
+} from '../core/lazyWithRetry';
 import { useGameStore } from '../state/useGameStore';
 
 /**
@@ -6,30 +10,30 @@ import { useGameStore } from '../state/useGameStore';
  * during the initial garden load. Once opened, an overlay stays mounted so
  * its local UI state behaves as it did before code-splitting.
  */
-const GardenJournalModal = lazy(async () => {
+const GardenJournalModal = lazyWithRetry(async () => {
   const module = await import('./GardenJournalModal');
   return { default: module.GardenJournalModal };
-});
+}, 'garden-journal-modal');
 
-const TeleportMapModal = lazy(async () => {
+const TeleportMapModal = lazyWithRetry(async () => {
   const module = await import('./TeleportMapModal');
   return { default: module.TeleportMapModal };
-});
+}, 'teleport-map-modal');
 
-const StarTelescopeModal = lazy(async () => {
+const StarTelescopeModal = lazyWithRetry(async () => {
   const module = await import('./StarTelescopeModal');
   return { default: module.StarTelescopeModal };
-});
+}, 'star-telescope-modal');
 
-const PhotoModeOverlay = lazy(async () => {
+const PhotoModeOverlay = lazyWithRetry(async () => {
   const module = await import('./PhotoModeOverlay');
   return { default: module.PhotoModeOverlay };
-});
+}, 'photo-mode-overlay');
 
-const NewGardenDialog = lazy(async () => {
+const NewGardenDialog = lazyWithRetry(async () => {
   const module = await import('./NewGardenDialog');
   return { default: module.NewGardenDialog };
-});
+}, 'new-garden-dialog');
 
 function useHasBeenOpened(open: boolean): boolean {
   const [hasBeenOpened, setHasBeenOpened] = useState(open);
@@ -81,12 +85,14 @@ export function LazyGardenOverlays() {
     newGardenModalOpen;
 
   return (
-    <Suspense fallback={anyOverlayOpen ? <OverlayLoadingIndicator /> : null}>
-      {photoModeMounted ? <PhotoModeOverlay /> : null}
-      {journalMounted ? <GardenJournalModal /> : null}
-      {teleportMapMounted ? <TeleportMapModal /> : null}
-      {telescopeMounted ? <StarTelescopeModal /> : null}
-      {newGardenMounted ? <NewGardenDialog /> : null}
-    </Suspense>
+    <DynamicImportBoundary>
+      <Suspense fallback={anyOverlayOpen ? <OverlayLoadingIndicator /> : null}>
+        {photoModeMounted ? <PhotoModeOverlay /> : null}
+        {journalMounted ? <GardenJournalModal /> : null}
+        {teleportMapMounted ? <TeleportMapModal /> : null}
+        {telescopeMounted ? <StarTelescopeModal /> : null}
+        {newGardenMounted ? <NewGardenDialog /> : null}
+      </Suspense>
+    </DynamicImportBoundary>
   );
 }
