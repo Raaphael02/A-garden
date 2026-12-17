@@ -8,22 +8,14 @@ import {
   Heart,
   History,
   Lock,
-  Music,
   Package,
   RotateCcw,
   Sparkles,
   Sprout,
   Trash2,
   Upload,
-  Volume2,
   X,
 } from 'lucide-react';
-import {
-  isAmbientMusicEnabled,
-  isAmbientNatureEnabled,
-  setAmbientMusicEnabled,
-  setAmbientNatureEnabled,
-} from '../audio/gentleSounds';
 import {
   DECORATION_LIST,
   getDecorationInventoryKey,
@@ -53,6 +45,7 @@ import {
   downloadGardenBackup,
   parseGardenBackupText,
 } from '../storage/backupStorage';
+import { AudioSettingsPanel } from './AudioSettingsPanel';
 import { MomentsEditorPanel } from './MomentsEditorPanel';
 import { PetCompanionsPanel } from './PetCompanionsPanel';
 import { PhotoGalleryPanel } from './PhotoGalleryPanel';
@@ -81,25 +74,7 @@ export function GardenJournalModal() {
   const [noteTitle, setNoteTitle] = useState('');
   const [noteText, setNoteText] = useState('');
   const [backupFeedback, setBackupFeedback] = useState<string | null>(null);
-  const [ambientMusicOn, setAmbientMusicOn] = useState(() =>
-    isAmbientMusicEnabled(),
-  );
-  const [ambientNatureOn, setAmbientNatureOn] = useState(() =>
-    isAmbientNatureEnabled(),
-  );
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const toggleAmbientMusic = () => {
-    const next = !ambientMusicOn;
-    setAmbientMusicEnabled(next);
-    setAmbientMusicOn(next);
-  };
-
-  const toggleAmbientNature = () => {
-    const next = !ambientNatureOn;
-    setAmbientNatureEnabled(next);
-    setAmbientNatureOn(next);
-  };
 
   const journalOpen = useGameStore((state) => state.journalOpen);
   const journalTab = useGameStore((state) => state.journalTab);
@@ -1098,55 +1073,8 @@ export function GardenJournalModal() {
                   </p>
                 )}
 
-                {/* Klanglandschaft & Musik Toggles */}
-                <div className="space-y-2 rounded-xl border border-[#26332b]/10 bg-[#fbfaf6] p-3.5">
-                  <div>
-                    <p className="text-xs font-semibold text-[#1f2e24]">
-                      Klanglandschaft & Musik
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-[#4a5d51]">
-                      Prozedurale Melodien und Naturgeräusche (Wind, Regen, Vögel, Wasser), gedämpft im Gartenhaus.
-                    </p>
-                  </div>
-
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      onClick={toggleAmbientMusic}
-                      className={`flex min-h-[38px] items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition-colors ${
-                        ambientMusicOn
-                          ? 'border border-[#3b6b4c]/30 bg-[#e4ede7] text-[#244b34]'
-                          : 'border border-[#26332b]/15 bg-white text-[#526359]'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2">
-                        <Music className="h-4 w-4" aria-hidden="true" />
-                        <span>Gebiets-Musik</span>
-                      </span>
-                      <span className="text-[11px] font-semibold">
-                        {ambientMusicOn ? 'Aktiv' : 'Stumm'}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={toggleAmbientNature}
-                      className={`flex min-h-[38px] items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition-colors ${
-                        ambientNatureOn
-                          ? 'border border-[#3b6b4c]/30 bg-[#e4ede7] text-[#244b34]'
-                          : 'border border-[#26332b]/15 bg-white text-[#526359]'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2">
-                        <Volume2 className="h-4 w-4" aria-hidden="true" />
-                        <span>Naturklänge</span>
-                      </span>
-                      <span className="text-[11px] font-semibold">
-                        {ambientNatureOn ? 'Aktiv' : 'Stumm'}
-                      </span>
-                    </button>
-                  </div>
-                </div>
+                {/* Audio-Einstellungen: Mixer je Kategorie */}
+                <AudioSettingsPanel />
 
                 <div className="flex items-center justify-between gap-3 rounded-xl border border-[#26332b]/10 bg-[#fbfaf6] px-4 py-3">
                   <div>

@@ -3,12 +3,137 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#1d3b30" />
     <title>A Garden for You</title>
     <meta name="description" content="Ein ruhiges, persönliches 3D-Gartenspiel für Vanessa zum Erkunden, Pflanzen und Verweilen." />
     <meta property="og:title" content="A Garden for You" />
     <meta property="og:description" content="Ein ruhiges, persönliches 3D-Gartenspiel für Vanessa zum Erkunden, Pflanzen und Verweilen." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <!--
+      Früher Splash gegen den Weißblitz: Kritisches CSS inline, damit
+      schon der erste Paint (vor JS-Bundle und Webfonts) die
+      Gartenkulisse zeigt statt der Browser-Standardfläche Weiß.
+      Dieselbe Farbwelt wie der React-Ladebildschirm
+      (src/ui/GardenLoadingScreen.tsx); main.tsx entfernt den Splash,
+      sobald dieser gepaintet ist. Kein Prozentwert hier: Ohne JS gibt
+      es noch keinen echten Fortschritt zu zeigen, nur die ehrliche
+      Warteanzeige.
+    -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background-color: #1d3b30;
+      }
+      #garden-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 80;
+        overflow: hidden;
+        background: linear-gradient(
+          180deg,
+          #17352b 0%,
+          #2e5d4b 42%,
+          #7fae8b 74%,
+          #e8d9ae 100%
+        );
+        font-family: Georgia, 'Times New Roman', serif;
+        color: #f6ecd7;
+      }
+      #garden-splash .garden-splash-hills {
+        position: absolute;
+        inset: auto 0 0 0;
+        width: 100%;
+        height: 46%;
+      }
+      #garden-splash .garden-splash-sun {
+        position: absolute;
+        top: 16%;
+        right: 14%;
+        width: 180px;
+        height: 180px;
+        border-radius: 50%;
+        background: radial-gradient(
+          circle,
+          rgba(255, 243, 207, 0.95) 0%,
+          rgba(242, 200, 121, 0.45) 38%,
+          rgba(242, 200, 121, 0) 70%
+        );
+      }
+      #garden-splash .garden-splash-card {
+        position: absolute;
+        left: 50%;
+        bottom: max(2rem, env(safe-area-inset-bottom));
+        transform: translateX(-50%);
+        width: min(28rem, calc(100% - 2rem));
+        box-sizing: border-box;
+        padding: 1.25rem 1.5rem;
+        border: 1px solid rgba(246, 236, 215, 0.2);
+        border-radius: 1.5rem;
+        background: rgba(20, 41, 31, 0.78);
+        text-align: center;
+        box-shadow: 0 24px 48px rgba(10, 24, 18, 0.35);
+      }
+      #garden-splash .garden-splash-eyebrow {
+        margin: 0;
+        font-size: 0.8rem;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        color: #f2c879;
+      }
+      #garden-splash .garden-splash-title {
+        margin: 0.375rem 0 0;
+        font-size: 1.5rem;
+        line-height: 1.3;
+        font-weight: 600;
+      }
+      #garden-splash .garden-splash-bar {
+        margin-top: 1.25rem;
+        height: 0.75rem;
+        border-radius: 999px;
+        background: rgba(246, 236, 215, 0.18);
+        overflow: hidden;
+      }
+      #garden-splash .garden-splash-bar-fill {
+        height: 100%;
+        width: 40%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #7fb069, #a7c957, #f2c879);
+        animation: garden-splash-slide 1.6s ease-in-out infinite alternate;
+      }
+      #garden-splash .garden-splash-hint {
+        display: none;
+        margin: 0.875rem 0 0;
+        font-family: system-ui, -apple-system, sans-serif;
+        font-size: 0.85rem;
+        line-height: 1.5;
+        color: rgba(246, 236, 215, 0.85);
+      }
+      @keyframes garden-splash-slide {
+        from {
+          transform: translateX(-30%);
+        }
+        to {
+          transform: translateX(180%);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #garden-splash .garden-splash-bar-fill {
+          animation: none;
+          width: 100%;
+          opacity: 0.7;
+        }
+      }
+      @media (min-width: 640px) {
+        #garden-splash .garden-splash-card {
+          bottom: auto;
+          top: 50%;
+          transform: translate(-50%, -50%);
+        }
+      }
+    </style>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -17,8 +142,61 @@
     />
   </head>
   <body>
+    <div id="garden-splash" role="status" aria-label="Dein Garten wird vorbereitet">
+      <div class="garden-splash-sun" aria-hidden="true"></div>
+      <svg
+        class="garden-splash-hills"
+        viewBox="0 0 1440 420"
+        preserveAspectRatio="xMidYMax slice"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <path d="M0 150 Q 300 60 640 130 T 1440 120 V420 H0 Z" fill="#3d6b52" opacity="0.9" />
+        <path d="M0 240 Q 420 160 900 220 T 1440 210 V420 H0 Z" fill="#4c7a57" />
+        <path d="M0 330 Q 480 270 1440 320 V420 H0 Z" fill="#5d8a5e" />
+        <g fill="#2e5d4b">
+          <path d="M130 240 l24 -80 l24 80 Z" />
+          <path d="M1240 235 l24 -82 l24 82 Z" />
+          <circle cx="1060" cy="200" r="52" />
+          <circle cx="1130" cy="225" r="40" />
+        </g>
+        <g>
+          <rect x="255" y="205" width="130" height="92" rx="8" fill="#5d4632" />
+          <path d="M240 212 L320 152 L400 212 Z" fill="#3c2d20" />
+          <rect x="282" y="232" width="30" height="36" rx="5" fill="#f2c879" />
+          <rect x="332" y="232" width="30" height="36" rx="5" fill="#f7d99a" />
+        </g>
+        <ellipse cx="820" cy="365" rx="230" ry="34" fill="#8fb8a2" opacity="0.8" />
+      </svg>
+      <div class="garden-splash-card">
+        <p class="garden-splash-eyebrow">A Garden for You</p>
+        <p class="garden-splash-title">Dein Garten wird vorbereitet …</p>
+        <div class="garden-splash-bar" aria-hidden="true">
+          <div class="garden-splash-bar-fill"></div>
+        </div>
+        <p class="garden-splash-hint" id="garden-splash-hint">
+          Das Laden dauert ungewöhnlich lange. Prüfe deine Verbindung und
+          lade die Seite gegebenenfalls neu.
+        </p>
+        <noscript>
+          <p class="garden-splash-hint" style="display: block">
+            Für den Garten wird JavaScript benötigt. Bitte aktiviere es in
+            deinem Browser.
+          </p>
+        </noscript>
+      </div>
+    </div>
     <div id="root"></div>
+    <script>
+      // Nur ein ehrlicher Hinweis bei sehr langem Laden (z. B.
+      // fehlgeschlagener Bundle-Download); kein Fortschrittswert.
+      window.setTimeout(function () {
+        var hint = document.getElementById('garden-splash-hint');
+        if (hint && document.getElementById('garden-splash')) {
+          hint.style.display = 'block';
+        }
+      }, 20000);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

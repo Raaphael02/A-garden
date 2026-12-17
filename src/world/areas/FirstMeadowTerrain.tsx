@@ -1,7 +1,5 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { type ThreeEvent } from '@react-three/fiber';
-import * as THREE from 'three';
-import { getGraphicsCapabilities } from '../../core/graphics';
 import { getDecorationInventoryKey } from '../../editor/decorationCatalog';
 import { getSeedInventoryKey } from '../../growth/starterGarden';
 import type { PlantingHoverTarget } from '../../plants/PlantingGhostRing';
@@ -10,18 +8,8 @@ import {
   checkDecorationPlacement,
   checkPlantPlacement,
 } from '../placementValidation';
-import { getProceduralTextureSet } from '../proceduralTextures';
-import {
-  buildTerrainShaderChunks,
-  getAreaGroundProfile,
-  groundTextureRepeat,
-} from '../areaGroundProfile';
-import {
-  FIRST_MEADOW_SIZE,
-  getAreaHeight,
-  getAreaVertexColor,
-  getExpandedAreaWalkSurfaceHeight,
-} from '../terrainMath';
+import { getExpandedAreaWalkSurfaceHeight, getAreaHeight } from '../terrainMath';
+import { getTerrainResources } from './terrainResources';
 
 const INVALID_REASON_MESSAGES = {
   'out-of-bounds': 'Hier ist der Rand der Wiese – bleib etwas näher bei der Lichtung.',
@@ -39,95 +27,14 @@ export function FirstMeadowTerrain({
   const currentArea = useGameStore((state) => state.currentArea);
   const lastMoveTsRef = useRef(0);
 
-  const terrainGeometry = useMemo(() => {
-    const segments = getGraphicsCapabilities().isMobile ? 192 : 224;
-    const geometry = new THREE.PlaneGeometry(
-      FIRST_MEADOW_SIZE,
-      FIRST_MEADOW_SIZE,
-      segments,
-      segments,
-    );
-    geometry.rotateX(-Math.PI / 2);
-
-    const posAttr = geometry.attributes.position as THREE.BufferAttribute;
-    const vertexCount = posAttr.count;
-    const colors = new Float32Array(vertexCount * 3);
-    const tempColor = new THREE.Color();
-
-    for (let i = 0; i < vertexCount; i++) {
-      const x = posAttr.getX(i);
-      const z = posAttr.getZ(i);
-      const y = getAreaHeight(currentArea, x, z);
-      posAttr.setY(i, y);
-
-      getAreaVertexColor(currentArea, x, z, y, tempColor);
-      colors[i * 3] = tempColor.r;
-      colors[i * 3 + 1] = tempColor.g;
-      colors[i * 3 + 2] = tempColor.b;
-    }
-
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geometry.computeVertexNormals();
-    geometry.computeBoundingSphere();
-
-    return geometry;
-  }, [currentArea]);
-
-  // Boden-Identität je Welt (areaGroundProfile): eigenes Material,
-  // Weltmaß-Kachelung und Akzente statt überall derselben Wiese.
-  const groundProfile = getAreaGroundProfile(currentArea);
-  const groundTex = useMemo(() => {
-    const repeat = groundTextureRepeat(groundProfile, FIRST_MEADOW_SIZE);
-    // Anisotropie/Filter kommen aus dem Textur-System (Paket C:
-    // 16/8/4 je Stufe, Three klemmt auf die Geräte-Capability).
-    return getProceduralTextureSet(groundProfile.textureKind, repeat, repeat);
-  }, [groundProfile]);
-
-  const normalScale = useMemo(
-    () =>
-      new THREE.Vector2(groundProfile.normalScale, groundProfile.normalScale),
-    [groundProfile],
-  );
-
-  const terrainMaterial = useMemo(() => {
-    const mat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      map: groundTex.map,
-      normalMap: groundTex.normalMap,
-      normalScale,
-      roughnessMap: groundTex.roughnessMap,
-      aoMap: groundTex.aoMap,
-      aoMapIntensity: groundProfile.aoMapIntensity,
-      roughness: groundProfile.roughness,
-      metalness: 0.0,
-    });
-
-    // Weltprofil-Shader (areaGroundProfile): Akzentfarben, Hang- und
-    // Nässe-Verhalten, Anti-Kachel-Detail (Albedo + Normale) je Welt.
-    const chunks = buildTerrainShaderChunks(groundProfile);
-    mat.onBeforeCompile = (shader) => {
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', chunks.vertexCommon)
-        .replace('#include <worldpos_vertex>', chunks.vertexWorldPos);
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', chunks.fragmentCommon)
-        .replace('#include <color_fragment>', chunks.fragmentColor)
-        .replace(
-          '#include <roughnessmap_fragment>',
-          chunks.fragmentRoughness,
-        )
-        .replace('#include <normal_fragment_maps>', chunks.fragmentNormal);
-    };
-    mat.customProgramCacheKey = () => `garden-terrain-micro-v5-${currentArea}`;
-    return mat;
-  }, [groundTex, normalScale, groundProfile, currentArea]);
-
-  useEffect(() => {
-    return () => {
-      terrainGeometry.dispose();
-      terrainMaterial.dispose();
-    };
-  }, [terrainGeometry, terrainMaterial]);
+  // Geometrie + Material kommen aus dem Gebiets-Cache
+  // (terrainResources): einmal pro Welt erzeugt (oder idle
+  // vorgeladen), beim Wiedereintritt ohne Neugenerierung,
+  // Re-Upload und Shader-Rekompilierung wiederverwendet. Hier
+  // wird bewusst nichts disposed – der Cache besitzt die
+  // Ressourcen und gibt sie nur bei Eviction frei.
+  const { geometry: terrainGeometry, material: terrainMaterial } =
+    useMemo(() => getTerrainResources(currentArea), [currentArea]);
 
   const handlePointerMove = (event: ThreeEvent<PointerEvent>) => {
     const state = useGameStore.getState();

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useGameStore } from '../state/useGameStore';
 import { getProceduralTextureCacheStats } from '../world/proceduralTextures';
+import { getTerrainCacheStats } from '../world/areas/terrainResources';
 import {
   installPerfModeShortcut,
   perfStats,
@@ -28,6 +29,16 @@ interface OverlaySnapshot {
   cacheGenerationMs: number;
   cachedTextureSets: number;
   estimatedTextureMb: number;
+  realPointLights: number;
+  realSpotLights: number;
+  totalPointLights: number;
+  totalSpotLights: number;
+  lightPoolOverflow: number;
+  lastCompileMs: number;
+  compileCount: number;
+  terrainCacheEntries: number;
+  terrainCacheHits: number;
+  terrainCacheMisses: number;
   hasSample: boolean;
   profilerLines: string[];
 }
@@ -35,6 +46,7 @@ interface OverlaySnapshot {
 function takeSnapshot(): OverlaySnapshot {
   const summary = summarizeFrameTimes(perfStats.frameTimesMs);
   const cache = getProceduralTextureCacheStats();
+  const terrainCache = getTerrainCacheStats();
   return {
     ...summary,
     lastAreaSwitchMs: perfStats.lastAreaSwitchMs,
@@ -44,6 +56,16 @@ function takeSnapshot(): OverlaySnapshot {
     cacheGenerationMs: cache.generationMs,
     cachedTextureSets: cache.cachedSets,
     estimatedTextureMb: cache.estimatedGpuBytes / (1024 * 1024),
+    realPointLights: perfStats.realPointLights,
+    realSpotLights: perfStats.realSpotLights,
+    totalPointLights: perfStats.totalPointLights,
+    totalSpotLights: perfStats.totalSpotLights,
+    lightPoolOverflow: perfStats.lightPoolOverflow,
+    lastCompileMs: perfStats.lastCompileMs,
+    compileCount: perfStats.compileCount,
+    terrainCacheEntries: terrainCache.entries,
+    terrainCacheHits: terrainCache.hits,
+    terrainCacheMisses: terrainCache.misses,
     drawCalls: perfStats.drawCalls,
     triangles: perfStats.triangles,
     geometries: perfStats.geometries,
@@ -103,6 +125,22 @@ export function PerfOverlay() {
       dpr: Number(snapshot.dpr.toFixed(3)),
       lastAreaSwitchMs: Number(snapshot.lastAreaSwitchMs.toFixed(1)),
       areaSwitchCount: snapshot.areaSwitchCount,
+      lights: {
+        realPoint: snapshot.realPointLights,
+        realSpot: snapshot.realSpotLights,
+        totalPoint: snapshot.totalPointLights,
+        totalSpot: snapshot.totalSpotLights,
+        poolOverflow: snapshot.lightPoolOverflow,
+      },
+      shaderCompile: {
+        lastMs: Number(snapshot.lastCompileMs.toFixed(1)),
+        count: snapshot.compileCount,
+      },
+      terrainCache: {
+        entries: snapshot.terrainCacheEntries,
+        hits: snapshot.terrainCacheHits,
+        misses: snapshot.terrainCacheMisses,
+      },
       textureCache: {
         hits: snapshot.cacheHits,
         generations: snapshot.cacheGenerations,
@@ -147,6 +185,24 @@ export function PerfOverlay() {
           `${snapshot.cachedTextureSets} Sets, ${snapshot.cacheHits} Hits, ${snapshot.cacheGenerations} Gen. (${snapshot.cacheGenerationMs.toFixed(0)} ms)`,
         ],
         ['Textur-VRAM (Schätz.)', `${snapshot.estimatedTextureMb.toFixed(1)} MB`],
+        [
+          'Lichter (echt/gesamt)',
+          `${snapshot.realPointLights}+${snapshot.realSpotLights}S / ${snapshot.totalPointLights}+${snapshot.totalSpotLights}S${
+            snapshot.lightPoolOverflow > 0
+              ? ` OVERFLOW +${snapshot.lightPoolOverflow}`
+              : ''
+          }`,
+        ],
+        [
+          'Shader-Compile',
+          snapshot.compileCount > 0
+            ? `${snapshot.lastCompileMs.toFixed(0)} ms (#${snapshot.compileCount})`
+            : '—',
+        ],
+        [
+          'Terrain-Cache',
+          `${snapshot.terrainCacheEntries} Gebiete, ${snapshot.terrainCacheHits} Hits, ${snapshot.terrainCacheMisses} Misses`,
+        ],
       ]
     : [['Gebiet', currentArea]];
 
