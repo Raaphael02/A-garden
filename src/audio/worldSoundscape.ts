@@ -335,9 +335,12 @@ export function resolveSoundscapeMix(
         Math.min(2.4, WEATHER_WIND[weather]) *
         outdoor,
     ),
-    creakRate: clamp01(
-      ambience.creakRate * Math.min(2, WEATHER_WIND[weather]) * outdoor,
-    ),
+    // Holzknarren ist im Haus kein Außenrest, sondern das Haus
+    // selbst: drinnen seltenes Gebälk-Knarren statt Stille,
+    // draußen windabhängig (Baumhaus/Stege).
+    creakRate: insideHouse
+      ? clamp01(0.05 + ambience.creakRate * 0.5)
+      : clamp01(ambience.creakRate * Math.min(2, WEATHER_WIND[weather])),
   };
 }
 

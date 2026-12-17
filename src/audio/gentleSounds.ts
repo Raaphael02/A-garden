@@ -14,11 +14,13 @@ import {
 import {
   getWorldSoundscapeProfile,
   gustFactor,
-  nextMelodyIndex,
-  nextMusicStepDelayMs,
   relativeStereoPan,
   resolveSoundscapeMix,
 } from './worldSoundscape';
+import {
+  getSharedMusicEngine,
+  type MusicEngine,
+} from './music/musicEngine';
 import type { CompanionPetType } from '../storage/personalContentSchema';
 import {
   getWhisperingBrookChannelMetrics,
@@ -27,15 +29,36 @@ import {
   SECRET_GROVE_SPRING_CENTER,
   WHISPERING_BROOK_WATERFALL_POOL,
 } from '../world/terrainMath';
+import {
+  audioMixer,
+  createVoiceLimiter,
+  type AudioCategoryId,
+} from './audioMixer';
 
 export type GentleSoundId = 'chime-soft' | 'harp-warm' | 'wind-bell' | 'none';
 
+/**
+ * Kategorie-Zuordnung aller Quellen (genau eine Kategorie je Quelle,
+ * Regelung nur über den Mixer in `audioMixer.ts`):
+ * - music:        Gebiets-Melodie/Pads/Harmonie/Shimmer
+ * - ambience:     Wind, Blätter, Regen, Donner, Windspiel, Holzknarren
+ * - water:        Bach, Wasserfall, Teich, Quelle, Tropfen
+ * - animals:      Vögel, Eule, Frosch, Grillen, Flügelschlag, Begleittiere
+ * - interactions: Holzriegel, Steinhebel, Wassermechanismus, Papier, Kräuter
+ * - footsteps:    Schritte je Untergrund
+ * - ui:           Überraschungs-/Aktions-Feedback (playGentleSurpriseSound)
+ * - effects:      Kristallresonanz, Äolsharfe
+ */
+export { audioMixer };
+export type { AudioCategoryId };
+
 let sharedAudioCtx: AudioContext | null = null;
-let masterGain: GainNode | null = null;
 let cottageFilterNode: BiquadFilterNode | null = null;
 let herbalFilterNode: BiquadFilterNode | null = null;
-let musicBus: GainNode | null = null;
-let natureBus: GainNode | null = null;
+// Ducking beim Weltwechsel/Stoppen: eigener Knoten hinter dem
+// Musik-Kategorie-Gain, damit der Mixer die einzige
+// Lautstärkeregelung bleibt und Ducking sie nicht überschreibt.
+let musicDuckGain: GainNode | null = null;
 // Akustik-Simulation: Raumfilter + Faltungshall (acousticSimulation.ts)
 let acousticFilterNode: BiquadFilterNode | null = null;
 let reverbNode: ConvolverNode | null = null;
@@ -44,8 +67,15 @@ let acousticUnderwater = 0;
 let acousticDream = 0;
 let lastImpulseKey = '';
 
-let ambientMusicEnabled = true;
-let ambientNatureEnabled = true;
+// Autoplay-Schutz: Der AudioContext entsteht erst nach der ersten
+// Nutzer-Geste (Pointer/Taste/Klick), nie beim Laden der Seite.
+let audioUnlocked = false;
+let unlockListenerInstalled = false;
+const unlockListeners = new Set<() => void>();
+
+// Begrenzt gleichzeitige One-Shot-Stimmen (Schritte/Tiere/Objekte),
+// damit sich nie unbegrenzt Knoten ansammeln.
+const oneShotVoices = createVoiceLimiter(28);
 
 // Active state tracking
 let activeArea: AreaId = 'first-meadow';
@@ -79,11 +109,11 @@ export function getSecretGroveSpringAmbienceGain(
 }
 
 // Audio generators state
-let musicTimer: number | null = null;
 let natureTimer: number | null = null;
 let gustTimer: number | null = null;
-let musicStep = 0;
-let melodyIndex = 2;
+// Hintergrundmusik: eigene Engine (src/audio/music) mit Stücken je
+// Welt und Crossfades; hier an die Mixer-Kategorie 'music' gehängt.
+let musicEngine: MusicEngine | null = null;
 let visibilityHandlerInstalled = false;
 let isAudioRunning = false;
 
@@ -106,6 +136,8 @@ let windFilterNode: BiquadFilterNode | null = null;
 let rainFilterNode: BiquadFilterNode | null = null;
 let brookPannerNode: StereoPannerNode | null = null;
 let waterfallPannerNode: StereoPannerNode | null = null;
+let brookFilterNode: BiquadFilterNode | null = null;
+let waterfallFilterNode: BiquadFilterNode | null = null;
 
 function smoothstepAudio(edge0: number, edge1: number, x: number): number {
   const t = THREE_CLAMP_AUDIO((x - edge0) / (edge1 - edge0), 0, 1);
@@ -123,6 +155,9 @@ function computeSpatialWaterTargets(
   waterfall: number;
   brookSource: { x: number; z: number };
   waterfallSource: { x: number; z: number };
+  /** Luftabsorption: ferne Wasserquellen verlieren zuerst die Höhen. */
+  brookFilterHz: number;
+  waterfallFilterHz: number;
 } {
   if (isInsideHouse) {
     return {
@@ -130,6 +165,8 @@ function computeSpatialWaterTargets(
       waterfall: 0.0001,
       brookSource: { x, z },
       waterfallSource: { x, z },
+      brookFilterHz: 500,
+      waterfallFilterHz: 500,
     };
   }
 
@@ -149,10 +186,14 @@ function computeSpatialWaterTargets(
       (y - 0.85) * 0.7,
       z - (WHISPERING_BROOK_WATERFALL_POOL.z - 0.5),
     );
-    const wfFactor = getDistanceAttenuation(wfDist, 2.6, 20.5).gain;
+    const wfAttenuation = getDistanceAttenuation(wfDist, 2.6, 20.5);
     return {
       brook: 0.0001 + brookFactor * 0.036,
-      waterfall: 0.0001 + wfFactor * 0.085,
+      waterfall: 0.0001 + wfAttenuation.gain * 0.085,
+      // Bach-Plätschern wird mit Distanz dumpfer (Bandpass sinkt),
+      // Wasserfall-Rauschen verliert die Höhen (Tiefpass sinkt).
+      brookFilterHz: 420 + brookFactor * 560,
+      waterfallFilterHz: Math.min(2400, Math.max(420, wfAttenuation.lowpassHz * 0.16)),
       brookSource: { x: channel.nearestX, z: channel.nearestZ },
       waterfallSource: {
         x: WHISPERING_BROOK_WATERFALL_POOL.x + 0.7,
@@ -170,6 +211,11 @@ function computeSpatialWaterTargets(
       // Flow-abhängig: dünnes Rinnsal vs. sprudelnde Quelle (Punkt 9).
       brook: getSecretGroveSpringAmbienceGain(springDist, secretGroveSpringFlow),
       waterfall: 0.0001,
+      brookFilterHz: Math.min(
+        1500,
+        Math.max(420, getDistanceAttenuation(springDist, 1.4, 12).lowpassHz * 0.12),
+      ),
+      waterfallFilterHz: 500,
       brookSource: SECRET_GROVE_SPRING_CENTER,
       waterfallSource: SECRET_GROVE_SPRING_CENTER,
     };
@@ -181,6 +227,8 @@ function computeSpatialWaterTargets(
     return {
       brook: 0.0001 + factor * 0.02,
       waterfall: 0.0001,
+      brookFilterHz: 380 + factor * 420,
+      waterfallFilterHz: 500,
       brookSource: POND_CENTER,
       waterfallSource: POND_CENTER,
     };
@@ -191,11 +239,66 @@ function computeSpatialWaterTargets(
     waterfall: 0.0001,
     brookSource: { x, z },
     waterfallSource: { x, z },
+    brookFilterHz: 500,
+    waterfallFilterHz: 500,
   };
+}
+
+/**
+ * Erste Nutzer-Geste abwarten (Capture-Phase, damit der Unlock vor
+ * dem Click-Handler läuft, der ggf. den ersten Klang auslöst).
+ * Erst dann wird der AudioContext erzeugt und gestartet – kein
+ * Autoplay, keine blockierenden Fehler vor der Interaktion.
+ */
+function installAudioUnlockListener(): void {
+  if (unlockListenerInstalled || typeof window === 'undefined') return;
+  unlockListenerInstalled = true;
+  const unlock = () => {
+    window.removeEventListener('pointerdown', unlock, true);
+    window.removeEventListener('keydown', unlock, true);
+    window.removeEventListener('click', unlock, true);
+    window.removeEventListener('touchend', unlock, true);
+    audioUnlocked = true;
+    const ctx = getAudioContext();
+    if (ctx && isAudioRunning) {
+      // Soundscape lief logisch schon (Timer), jetzt erst hörbar:
+      // Dauerschichten starten und Pegel auf den aktuellen Stand.
+      startContinuousNoiseLayers(ctx);
+      updateNatureAmbiance();
+      applyAcousticEnvironment();
+      // Musik-Engine erst jetzt starten (Context existiert/läuft).
+      syncMusicEngine();
+    }
+    for (const listener of unlockListeners) listener();
+    unlockListeners.clear();
+  };
+  window.addEventListener('pointerdown', unlock, true);
+  window.addEventListener('keydown', unlock, true);
+  window.addEventListener('click', unlock, true);
+  window.addEventListener('touchend', unlock, true);
+}
+
+/**
+ * Für die Musik-Engine (Koordinator): wird aufgerufen, sobald der
+ * AudioContext nach der ersten Geste existiert (sofort, wenn schon
+ * entsperrt). Danach `getSharedAudioGraph()` verwenden.
+ */
+export function onAudioUnlocked(listener: () => void): () => void {
+  if (audioUnlocked) {
+    listener();
+    return () => {};
+  }
+  unlockListeners.add(listener);
+  installAudioUnlockListener();
+  return () => unlockListeners.delete(listener);
 }
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
+  if (!audioUnlocked) {
+    installAudioUnlockListener();
+    return null;
+  }
   const Ctx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext?: typeof AudioContext })
@@ -215,11 +318,94 @@ function getAudioContext(): AudioContext | null {
   return sharedAudioCtx;
 }
 
+/**
+ * Geteilter Audio-Graph für weitere Engines (z. B. neue Musik):
+ * genau ein AudioContext, Musik-Quellen verbinden in `musicInput`
+ * (Mixer-Kategorie 'music'), nie direkt ans Ziel – sonst umgingen
+ * sie Kategorie-/Master-Regelung und Raumakustik. `null`, solange
+ * noch keine Nutzer-Geste den Context entsperrt hat.
+ */
+export function getSharedAudioGraph(): {
+  ctx: AudioContext;
+  musicInput: GainNode;
+  mixer: typeof audioMixer;
+} | null {
+  const ctx = getAudioContext();
+  const musicInput = audioMixer.getCategoryInput('music') as GainNode | null;
+  if (!ctx || !musicInput) return null;
+  return { ctx, musicInput, mixer: audioMixer };
+}
+
+/** Eingangs-Knoten einer Mixer-Kategorie (Fallback: Master/Ziel). */
+function categoryDest(category: AudioCategoryId): AudioNode {
+  const ctx = sharedAudioCtx as AudioContext;
+  return (
+    (audioMixer.getCategoryInput(category) as GainNode | null) ??
+    (audioMixer.getMasterInput() as GainNode | null) ??
+    ctx.destination
+  );
+}
+
+/**
+ * Zielknoten mit Stereo-Pan und Pegel-Skalierung für positionslose
+ * Ereignisse (Tierrufe, Tropfen, Windspiel): zufällige Richtung und
+ * Distanz-Anmutung statt immer mittig/gleich laut.
+ */
+function pannedDest(
+  ctx: AudioContext,
+  category: AudioCategoryId,
+  pan: number,
+  gainScale: number,
+): AudioNode {
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(Math.max(0.0001, gainScale), ctx.currentTime);
+  if (typeof ctx.createStereoPanner === 'function') {
+    const panner = ctx.createStereoPanner();
+    panner.pan.setValueAtTime(Math.min(1, Math.max(-1, pan)), ctx.currentTime);
+    gain.connect(panner);
+    panner.connect(categoryDest(category));
+  } else {
+    gain.connect(categoryDest(category));
+  }
+  return gain;
+}
+
+export interface SpatialVoiceOptions {
+  /** Stereo-Pan -1 (links) .. 1 (rechts). */
+  pan?: number;
+  /** Pegel-Skalierung der Stimme (Distanz-Anmutung), Standard 1. */
+  gainScale?: number;
+}
+
+function voiceDest(
+  ctx: AudioContext,
+  category: AudioCategoryId,
+  options?: SpatialVoiceOptions,
+): AudioNode {
+  if (!options || (options.pan === undefined && options.gainScale === undefined)) {
+    return categoryDest(category);
+  }
+  return pannedDest(ctx, category, options.pan ?? 0, options.gainScale ?? 1);
+}
+
+/** One-Shot nur starten, wenn Kategorie hörbar und Stimme frei ist. */
+function tryStartOneShot(category: AudioCategoryId, durationSec: number): boolean {
+  if (!audioMixer.isCategoryAudible(category)) return false;
+  return oneShotVoices.tryAcquire(durationSec);
+}
+
 function initAudioGraph(ctx: AudioContext): void {
-  // Master gain
-  masterGain = ctx.createGain();
-  masterGain.gain.setValueAtTime(0.85, ctx.currentTime);
-  masterGain.connect(ctx.destination);
+  // Mixer besitzt Master- + Kategorie-Gains (Einstellungen sofort
+  // wirksam, persistiert). Verdrahtung dahinter:
+  //   music → Duck → Herbal-Filter → Cottage → Raumfilter → Master
+  //   ambience/water → Cottage (Außenwelt, im Haus gedämpft)
+  //   animals/interactions/footsteps/effects → Raumfilter
+  //     (im Raum, mit Hall, aber nicht durch die Hauswand gedämpft)
+  //   ui → Master (trocken und klar)
+  //   Raumfilter → Master (Dry) und → Faltungshall → Master (Wet)
+  const { masterInput, categoryInputs } = audioMixer.attach(ctx);
+  const master = masterInput as GainNode;
+  master.connect(ctx.destination);
 
   // Cozy Cottage lowpass filter for indoor muffling
   cottageFilterNode = ctx.createBiquadFilter();
@@ -233,13 +419,13 @@ function initAudioGraph(ctx: AudioContext): void {
   acousticFilterNode.frequency.setValueAtTime(18000, ctx.currentTime);
   acousticFilterNode.Q.setValueAtTime(0.5, ctx.currentTime);
   cottageFilterNode.connect(acousticFilterNode);
-  acousticFilterNode.connect(masterGain);
+  acousticFilterNode.connect(master);
   reverbNode = ctx.createConvolver();
   reverbWetGain = ctx.createGain();
   reverbWetGain.gain.setValueAtTime(0.05, ctx.currentTime);
   acousticFilterNode.connect(reverbNode);
   reverbNode.connect(reverbWetGain);
-  reverbWetGain.connect(masterGain);
+  reverbWetGain.connect(master);
   lastImpulseKey = '';
   applyAcousticEnvironment();
 
@@ -250,14 +436,39 @@ function initAudioGraph(ctx: AudioContext): void {
   herbalFilterNode.Q.setValueAtTime(1.1, ctx.currentTime);
   herbalFilterNode.connect(cottageFilterNode);
 
-  // Sub buses
-  musicBus = ctx.createGain();
-  musicBus.gain.setValueAtTime(0.7, ctx.currentTime);
-  musicBus.connect(herbalFilterNode);
+  musicDuckGain = ctx.createGain();
+  musicDuckGain.gain.setValueAtTime(1, ctx.currentTime);
+  (categoryInputs.music as GainNode).connect(musicDuckGain);
+  musicDuckGain.connect(herbalFilterNode);
+  (categoryInputs.ambience as GainNode).connect(cottageFilterNode);
+  (categoryInputs.water as GainNode).connect(cottageFilterNode);
+  (categoryInputs.animals as GainNode).connect(acousticFilterNode);
+  (categoryInputs.interactions as GainNode).connect(acousticFilterNode);
+  (categoryInputs.footsteps as GainNode).connect(acousticFilterNode);
+  (categoryInputs.effects as GainNode).connect(acousticFilterNode);
+  (categoryInputs.ui as GainNode).connect(master);
 
-  natureBus = ctx.createGain();
-  natureBus.gain.setValueAtTime(0.65, ctx.currentTime);
-  natureBus.connect(cottageFilterNode);
+  // Neuer Context (z. B. nach 'closed'): alte Schicht-Knoten gehören
+  // zum toten Context und müssen neu erzeugt werden – sonst blieben
+  // Wind/Regen/Wasser für immer stumm. Puffer werden dabei genau
+  // einmal neu erzeugt, nicht bei jedem Weltwechsel.
+  windSourceNode = null;
+  windGainNode = null;
+  rainSourceNode = null;
+  rainGainNode = null;
+  brookSourceNode = null;
+  brookGainNode = null;
+  waterfallSourceNode = null;
+  waterfallGainNode = null;
+  leafSourceNode = null;
+  leafGainNode = null;
+  leafFilterNode = null;
+  windFilterNode = null;
+  rainFilterNode = null;
+  brookPannerNode = null;
+  waterfallPannerNode = null;
+  brookFilterNode = null;
+  waterfallFilterNode = null;
 }
 
 export function setHerbalAudioModulation(intensity: number): void {
@@ -269,6 +480,8 @@ export function setHerbalAudioModulation(intensity: number): void {
     herbalFilterNode.frequency.setTargetAtTime(cutoff, now, 0.75);
     herbalFilterNode.Q.setTargetAtTime(0.75 + clamped * 1.4, now, 0.75);
   }
+  // Musik zusätzlich leicht zurücknehmen (Traum-Dämpfung der Engine).
+  if (musicEngine) syncMusicEngine();
 }
 
 function createImpulseResponse(
@@ -337,27 +550,70 @@ export function setAcousticModulation(
   applyAcousticEnvironment();
 }
 
+/**
+ * Legacy-Toggles (Gartenbuch alt / andere Aufrufer) auf den Mixer
+ * abgebildet: Musik = Kategorie 'music', Natur = die früheren
+ * Natur-Bus-Kategorien. Die Lautstärke bleibt beim Stummschalten
+ * erhalten; feinere Regelung macht das Audio-Menü.
+ */
+const NATURE_CATEGORIES: readonly AudioCategoryId[] = [
+  'ambience',
+  'water',
+  'animals',
+  'footsteps',
+];
+
 export function isAmbientMusicEnabled(): boolean {
-  return ambientMusicEnabled;
+  return !audioMixer.isMuted('music');
 }
 
 export function setAmbientMusicEnabled(enabled: boolean): void {
-  ambientMusicEnabled = enabled;
-  if (musicBus && sharedAudioCtx) {
-    const now = sharedAudioCtx.currentTime;
-    musicBus.gain.setTargetAtTime(enabled ? 0.7 : 0.0001, now, 0.4);
+  audioMixer.setMuted('music', !enabled);
+  if (enabled) {
+    syncMusicEngine();
+  } else {
+    musicEngine?.stop(1.2);
   }
 }
 
 export function isAmbientNatureEnabled(): boolean {
-  return ambientNatureEnabled;
+  return !NATURE_CATEGORIES.every((category) => audioMixer.isMuted(category));
 }
 
 export function setAmbientNatureEnabled(enabled: boolean): void {
-  ambientNatureEnabled = enabled;
-  if (natureBus && sharedAudioCtx) {
-    const now = sharedAudioCtx.currentTime;
-    natureBus.gain.setTargetAtTime(enabled ? 0.65 : 0.0001, now, 0.4);
+  for (const category of NATURE_CATEGORIES) {
+    audioMixer.setMuted(category, !enabled);
+  }
+}
+
+/**
+ * Musik-Engine mit aktuellem Gebiet/Wetter/Zeit abgleichen:
+ * Start bzw. Weltwechsel-Crossfade, Nacht/Wetter/Innen dämpfen
+ * dynamisch über setAmbienceScale. Die Engine startet nie von
+ * selbst (kein Autoplay vor der ersten Interaktion); bei
+ * suspendiertem Context merkt sie die Welt nur vor.
+ */
+function syncMusicEngine(): void {
+  if (!sharedAudioCtx) return;
+  if (audioMixer.isMuted('music')) {
+    musicEngine?.stop(1.2);
+    return;
+  }
+  musicEngine = getSharedMusicEngine(sharedAudioCtx, categoryDest('music'));
+  const mix = resolveSoundscapeMix(
+    activeArea,
+    activeWeather,
+    activeTimeOfDay,
+    activeInsideHouse,
+  );
+  musicEngine.setAmbienceScale(
+    mix.musicGainScale * (1 - herbalModulationIntensity * 0.18),
+  );
+  if (musicEngine.isPlaying()) {
+    // No-op bei gleicher Welt, sonst Crossfade statt Abriss.
+    musicEngine.crossfadeTo(activeArea);
+  } else {
+    musicEngine.start(activeArea);
   }
 }
 
@@ -382,161 +638,10 @@ function scheduleTone(
   gain.gain.exponentialRampToValueAtTime(0.0001, start + durationSec);
 
   osc.connect(gain);
-  gain.connect(destination ?? masterGain ?? ctx.destination);
+  gain.connect(destination ?? categoryDest('ui'));
 
   osc.start(start);
   osc.stop(start + durationSec + 0.04);
-}
-
-/* =========================================================================
-   1. AREA PROCEDURAL MUSIC THEMES (Pentatonic & modal cozy arpeggios)
-   ========================================================================= */
-
-const AREA_MUSIC_SCALES: Record<AreaId, number[]> = {
-  // First Meadow: Pastoral warm F-Major pentatonic
-  'first-meadow': [349.23, 392.0, 440.0, 523.25, 587.33, 698.46],
-  // Memory Forest: Mystical ancient D-Minor pentatonic
-  'memory-forest': [293.66, 349.23, 392.0, 440.0, 523.25, 587.33],
-  // Evening Field: Warm golden sunset A-Dorian / C-Major
-  'evening-field': [220.0, 261.63, 329.63, 392.0, 440.0, 493.88, 587.33],
-  // Treehouse: Airy playful G-Major kalimba
-  treehouse: [392.0, 440.0, 493.88, 587.33, 659.25, 783.99],
-  // Star Garden: Celestial D-Lydian bells
-  'star-garden': [587.33, 659.25, 739.99, 880.0, 987.77, 1174.66],
-  // Greenhouse: Warm glass conservatory E-Major
-  greenhouse: [329.63, 415.3, 493.88, 659.25, 830.61, 987.77],
-  // Secret Grove: Sacred spring water F#-Major pentatonic
-  'secret-grove': [369.99, 440.0, 493.88, 554.37, 659.25, 739.99],
-  // Sunlit Glade: Uplifting bright C-Lydian acoustic shimmer
-  'sunlit-glade': [261.63, 329.63, 392.0, 440.0, 493.88, 587.33, 659.25],
-  // Whispering Brook: Flowing tranquil D-Dorian water chimes
-  'whispering-brook': [293.66, 329.63, 349.23, 440.0, 523.25, 587.33],
-};
-
-const AREA_BASS_ROOTS: Record<AreaId, number[]> = {
-  'first-meadow': [174.61, 220.0, 261.63, 196.0],
-  'memory-forest': [146.83, 174.61, 220.0, 196.0],
-  'evening-field': [110.0, 130.81, 164.81, 146.83],
-  treehouse: [196.0, 220.0, 246.94, 293.66],
-  'star-garden': [146.83, 196.0, 220.0, 164.81],
-  greenhouse: [164.81, 207.65, 246.94, 196.0],
-  'secret-grove': [185.0, 220.0, 246.94, 277.18],
-  'sunlit-glade': [130.81, 164.81, 196.0, 220.0],
-  'whispering-brook': [146.83, 174.61, 196.0, 164.81],
-};
-
-function playAreaAmbientMusicStep(): void {
-  if (!isAudioRunning) return;
-  const profile = getWorldSoundscapeProfile(activeArea).music;
-  const mix = resolveSoundscapeMix(
-    activeArea,
-    activeWeather,
-    activeTimeOfDay,
-    activeInsideHouse,
-  );
-  // Nächsten Schritt immer einplanen (eigenes Tempo je Welt statt
-  // festem 2,1-s-Raster), auch wenn dieser Schritt eine Pause ist.
-  if (typeof window !== 'undefined') {
-    musicTimer = window.setTimeout(
-      playAreaAmbientMusicStep,
-      nextMusicStepDelayMs(profile, mix.stepMsScale, musicStep, Math.random()),
-    );
-  }
-  musicStep += 1;
-  if (!ambientMusicEnabled) return;
-  const ctx = getAudioContext();
-  if (!ctx || ctx.state !== 'running' || !musicBus) return;
-
-  const now = ctx.currentTime;
-  const scale = AREA_MUSIC_SCALES[activeArea] ?? AREA_MUSIC_SCALES['first-meadow'];
-  const bassRoots =
-    AREA_BASS_ROOTS[activeArea] ?? AREA_BASS_ROOTS['first-meadow'];
-  const gainScale = mix.musicGainScale;
-
-  // Phrasen-Atem: Pausen gehören zur Melodie, statt Dauerbeschallung.
-  if (Math.random() >= profile.restProbability) {
-    melodyIndex = nextMelodyIndex(melodyIndex, scale.length, Math.random());
-    const noteFreq = scale[melodyIndex];
-    const playNote = (freq: number, peak: number, delaySec: number) => {
-      const osc = ctx.createOscillator();
-      const filter = ctx.createBiquadFilter();
-      const noteGain = ctx.createGain();
-      osc.type = profile.waveform;
-      osc.frequency.setValueAtTime(freq, now + delaySec);
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(profile.filterHz, now + delaySec);
-      const decay =
-        profile.decaySec + herbalModulationIntensity * 1.4;
-      noteGain.gain.setValueAtTime(0.0001, now + delaySec);
-      noteGain.gain.linearRampToValueAtTime(
-        peak,
-        now + delaySec + profile.attackSec,
-      );
-      noteGain.gain.exponentialRampToValueAtTime(
-        0.0001,
-        now + delaySec + decay,
-      );
-      osc.connect(filter);
-      filter.connect(noteGain);
-      noteGain.connect(musicBus as GainNode);
-      osc.start(now + delaySec);
-      osc.stop(now + delaySec + decay + 0.2);
-    };
-    playNote(noteFreq, profile.melodyGain * gainScale, 0);
-    // Leiser Harmonieton (Quinte über dem Melodieton, in der Skala
-    // angenähert) – Dichte je Welt, nie als zweites Thema.
-    if (Math.random() < profile.harmonyProbability) {
-      const harmonyFreq =
-        scale[Math.min(scale.length - 1, melodyIndex + 2)] * 0.5;
-      playNote(harmonyFreq, profile.melodyGain * 0.45 * gainScale, 0.09);
-    }
-    if (herbalModulationIntensity > 0.08) {
-      const shimmerOsc = ctx.createOscillator();
-      const shimmerGain = ctx.createGain();
-      shimmerOsc.type = 'sine';
-      shimmerOsc.frequency.setValueAtTime(noteFreq * 0.994, now + 0.14);
-      shimmerOsc.frequency.linearRampToValueAtTime(noteFreq * 0.75, now + 3.4);
-      shimmerGain.gain.setValueAtTime(0.0001, now + 0.14);
-      shimmerGain.gain.linearRampToValueAtTime(
-        0.014 * herbalModulationIntensity,
-        now + 0.55,
-      );
-      shimmerGain.gain.exponentialRampToValueAtTime(0.0001, now + 3.8);
-      shimmerOsc.connect(shimmerGain);
-      shimmerGain.connect(musicBus);
-      shimmerOsc.start(now + 0.14);
-      shimmerOsc.stop(now + 3.9);
-    }
-  }
-
-  // Pad-Akkord (Grundton + Quinte) im Rhythmus der Welt.
-  if (musicStep % profile.padEverySteps === 0) {
-    const root =
-      bassRoots[Math.floor(musicStep / profile.padEverySteps) % bassRoots.length];
-    for (const freq of [root, root * 1.5]) {
-      const padOsc = ctx.createOscillator();
-      const padFilter = ctx.createBiquadFilter();
-      const padGain = ctx.createGain();
-      padOsc.type = 'triangle';
-      padOsc.frequency.setValueAtTime(freq, now);
-      padFilter.type = 'lowpass';
-      padFilter.frequency.setValueAtTime(
-        Math.min(420, profile.filterHz * 0.4),
-        now,
-      );
-      padGain.gain.setValueAtTime(0.0001, now);
-      padGain.gain.linearRampToValueAtTime(
-        profile.padGain * gainScale * (freq === root ? 1 : 0.55),
-        now + 1.2,
-      );
-      padGain.gain.exponentialRampToValueAtTime(0.0001, now + 5.6);
-      padOsc.connect(padFilter);
-      padFilter.connect(padGain);
-      padGain.connect(musicBus);
-      padOsc.start(now);
-      padOsc.stop(now + 5.8);
-    }
-  }
 }
 
 /* =========================================================================
@@ -560,7 +665,10 @@ function createNoiseBuffer(ctx: AudioContext, duration = 3.0): AudioBuffer {
 }
 
 function startContinuousNoiseLayers(ctx: AudioContext): void {
-  if (!natureBus) return;
+  // Schichten entstehen genau einmal je Context und laufen über
+  // Weltwechsel hinweg weiter (nur Pegel/Filter wandern) – kein
+  // erneutes Erzeugen/Dekodieren, keine doppelten Instanzen.
+  if (!audioMixer.getMasterInput()) return;
   const now = ctx.currentTime;
 
   // 1. Wind bed
@@ -581,7 +689,7 @@ function startContinuousNoiseLayers(ctx: AudioContext): void {
 
     windSourceNode.connect(windFilter);
     windFilter.connect(windGainNode);
-    windGainNode.connect(natureBus);
+    windGainNode.connect(categoryDest('ambience'));
     windSourceNode.start(now);
   }
 
@@ -602,7 +710,7 @@ function startContinuousNoiseLayers(ctx: AudioContext): void {
 
     rainSourceNode.connect(rainFilter);
     rainFilter.connect(rainGainNode);
-    rainGainNode.connect(natureBus);
+    rainGainNode.connect(categoryDest('ambience'));
     rainSourceNode.start(now);
   }
 
@@ -614,6 +722,7 @@ function startContinuousNoiseLayers(ctx: AudioContext): void {
     brookSourceNode.loop = true;
 
     const brookFilter = ctx.createBiquadFilter();
+    brookFilterNode = brookFilter;
     brookFilter.type = 'bandpass';
     brookFilter.frequency.setValueAtTime(840, now);
     brookFilter.Q.setValueAtTime(0.68, now);
@@ -625,7 +734,7 @@ function startContinuousNoiseLayers(ctx: AudioContext): void {
     brookSourceNode.connect(brookFilter);
     brookFilter.connect(brookGainNode);
     brookGainNode.connect(brookPannerNode);
-    brookPannerNode.connect(natureBus);
+    brookPannerNode.connect(categoryDest('water'));
     brookSourceNode.start(now);
   }
 
@@ -637,6 +746,7 @@ function startContinuousNoiseLayers(ctx: AudioContext): void {
     waterfallSourceNode.loop = true;
 
     const wfFilter = ctx.createBiquadFilter();
+    waterfallFilterNode = wfFilter;
     wfFilter.type = 'lowpass';
     wfFilter.frequency.setValueAtTime(920, now);
 
@@ -647,7 +757,7 @@ function startContinuousNoiseLayers(ctx: AudioContext): void {
     waterfallSourceNode.connect(wfFilter);
     wfFilter.connect(waterfallGainNode);
     waterfallGainNode.connect(waterfallPannerNode);
-    waterfallPannerNode.connect(natureBus);
+    waterfallPannerNode.connect(categoryDest('water'));
     waterfallSourceNode.start(now);
   }
 
@@ -667,7 +777,7 @@ function startContinuousNoiseLayers(ctx: AudioContext): void {
     leafGainNode.gain.setValueAtTime(0.0001, now);
     leafSourceNode.connect(leafFilterNode);
     leafFilterNode.connect(leafGainNode);
-    leafGainNode.connect(natureBus);
+    leafGainNode.connect(categoryDest('ambience'));
     leafSourceNode.start(now);
   }
 }
@@ -711,8 +821,10 @@ function updateNatureAmbiance(): void {
     leafFilterNode.frequency.setTargetAtTime(mix.leafFilterHz, now, 0.9);
   }
   if (rainGainNode) {
+    // Regen schwillt mit den Böen leicht an/ab statt als
+    // gleichförmiges Rauschband zu stehen.
     rainGainNode.gain.setTargetAtTime(
-      Math.max(0.0001, mix.rainGain),
+      Math.max(0.0001, mix.rainGain * (0.82 + gust * 0.28)),
       now,
       0.7,
     );
@@ -726,10 +838,25 @@ function updateNatureAmbiance(): void {
   }
 }
 
+/**
+ * Nächstes Natur-Detail mit variablem Abstand (1,8–4,6 s) statt
+ * festem 3,2-s-Raster: Ereignisse wirken nicht metronomisch.
+ */
+function scheduleNatureDetails(): void {
+  if (typeof window === 'undefined' || !isAudioRunning) return;
+  natureTimer = window.setTimeout(
+    () => {
+      playOccasionalNatureDetails();
+      scheduleNatureDetails();
+    },
+    1800 + Math.random() * 2800,
+  );
+}
+
 function playOccasionalNatureDetails(): void {
-  if (!ambientNatureEnabled || !isAudioRunning) return;
+  if (!isAudioRunning) return;
   const ctx = getAudioContext();
-  if (!ctx || ctx.state !== 'running' || !natureBus) return;
+  if (!ctx || ctx.state !== 'running') return;
   const profile = getWorldSoundscapeProfile(activeArea);
   const mix = resolveSoundscapeMix(
     activeArea,
@@ -741,39 +868,77 @@ function playOccasionalNatureDetails(): void {
   // Profil) statt fester Gebietslisten – gegen Monotonie, aber nie
   // so dicht, dass es nach Soundboard klingt: höchstens ein
   // Tiergeräusch pro Tick, Wasser/Klangspiel dürfen leise dazu.
+  // Positionslose Rufe bekommen zufällige Richtung und Pegel
+  // (Distanz-Anmutung); im Haus klingen Außentiere zusätzlich
+  // gedämpft, weil sie durch die Wand kommen.
+  const animalVoice = (): SpatialVoiceOptions => ({
+    pan: (Math.random() * 2 - 1) * 0.65,
+    gainScale:
+      (0.55 + Math.random() * 0.6) * (activeInsideHouse ? 0.35 : 1),
+  });
   const roll = Math.random();
   if (roll < mix.birdRate) {
     const species =
       profile.ambience.birdSpecies[
         Math.floor(Math.random() * profile.ambience.birdSpecies.length)
       ];
-    playBirdChirpSound(species);
+    const voice = animalVoice();
+    playBirdChirpSound(species, voice);
+    // Manchmal antwortet ein zweiter Vogel aus der Gegenrichtung,
+    // leiser und etwas später – Dialog statt Einzelruf-Schleife.
+    if (Math.random() < 0.28) {
+      const answerSpecies =
+        profile.ambience.birdSpecies[
+          Math.floor(Math.random() * profile.ambience.birdSpecies.length)
+        ];
+      window.setTimeout(
+        () =>
+          playBirdChirpSound(answerSpecies, {
+            pan: -(voice.pan ?? 0) * (0.5 + Math.random() * 0.5),
+            gainScale: (voice.gainScale ?? 1) * 0.55,
+          }),
+        650 + Math.random() * 900,
+      );
+    }
   } else if (roll < mix.birdRate + mix.owlRate) {
-    playOwlHootSound();
+    playOwlHootSound(animalVoice());
   } else if (roll < mix.birdRate + mix.owlRate + mix.frogRate) {
-    playFrogCroakSound();
+    playFrogCroakSound(animalVoice());
   } else if (
     roll <
     mix.birdRate + mix.owlRate + mix.frogRate + mix.cricketRate
   ) {
-    playCricketChirpSound();
+    playCricketChirpSound(animalVoice());
     if (Math.random() < 0.4) {
-      window.setTimeout(playCricketChirpSound, 260 + Math.random() * 300);
+      const voice = animalVoice();
+      window.setTimeout(
+        () => playCricketChirpSound(voice),
+        260 + Math.random() * 300,
+      );
     }
   }
 
-  if (Math.random() < mix.dropletRate) {
+  if (Math.random() < mix.dropletRate && tryStartOneShot('water', 0.3)) {
     const dropFreq = 720 + Math.random() * 620;
-    scheduleTone(ctx, dropFreq, 0, 0.06, 0.016, 'sine', natureBus);
+    const dest = pannedDest(
+      ctx,
+      'water',
+      (Math.random() * 2 - 1) * 0.5,
+      0.6 + Math.random() * 0.6,
+    );
+    scheduleTone(ctx, dropFreq, 0, 0.06, 0.016, 'sine', dest);
     if (Math.random() < 0.4) {
-      scheduleTone(ctx, dropFreq * 1.25, 0.08, 0.05, 0.011, 'sine', natureBus);
+      scheduleTone(ctx, dropFreq * 1.25, 0.08, 0.05, 0.011, 'sine', dest);
     }
   }
   if (Math.random() < mix.chimeRate) {
-    playWindChimeSound();
+    playWindChimeSound({
+      pan: (Math.random() * 2 - 1) * 0.45,
+      gainScale: 0.5 + Math.random() * 0.5,
+    });
   }
-  if (Math.random() < mix.creakRate) {
-    // Holzknarren (Baumhaus/Stege): tiefer, langsamer Sinus-Glide.
+  if (Math.random() < mix.creakRate && tryStartOneShot('ambience', 0.6)) {
+    // Holzknarren (Baumhaus/Stege/Haus): tiefer, langsamer Glide.
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -790,7 +955,7 @@ function playOccasionalNatureDetails(): void {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
     osc.connect(filter);
     filter.connect(gain);
-    gain.connect(natureBus);
+    gain.connect(categoryDest('ambience'));
     osc.start(now);
     osc.stop(now + 0.55);
   }
@@ -802,7 +967,6 @@ export function updateAmbientSoundscape(params: {
   timeOfDay: EffectiveTimeOfDay;
   isInsideHouse?: boolean;
 }): void {
-  const areaChanged = params.areaId !== activeArea;
   activeArea = params.areaId;
   activeWeather = params.weatherMode;
   activeTimeOfDay = params.timeOfDay;
@@ -813,25 +977,20 @@ export function updateAmbientSoundscape(params: {
     startContinuousNoiseLayers(ctx);
     updateNatureAmbiance();
     applyAcousticEnvironment();
-    // Sanfter Weltwechsel: Musik kurz absenken und in der neuen
-    // Welt wieder einblenden, statt Tonleiter hart zu tauschen.
-    // Melodie-Anker zurück zur Skalenmitte der neuen Welt.
-    if (areaChanged && isAudioRunning && musicBus && ambientMusicEnabled) {
-      melodyIndex = 2;
-      const now = ctx.currentTime;
-      musicBus.gain.cancelScheduledValues(now);
-      musicBus.gain.setTargetAtTime(0.18, now, 0.35);
-      musicBus.gain.setTargetAtTime(0.7, now + 1.1, 0.9);
+    // Nach stopAllAmbientSoundscapes Ducking wieder öffnen.
+    if (musicDuckGain && isAudioRunning) {
+      musicDuckGain.gain.setTargetAtTime(1, ctx.currentTime, 0.6);
     }
   }
+  // Musik: Start/Crossfade/Dynamik über die Musik-Engine (hängt an
+  // der Mixer-Kategorie 'music'). Auch bei suspendiertem Context
+  // aufrufen – sie merkt die Welt vor und startet erst nach Geste.
+  syncMusicEngine();
 
   if (!isAudioRunning) {
     isAudioRunning = true;
-    if (musicTimer === null && typeof window !== 'undefined') {
-      musicTimer = window.setTimeout(playAreaAmbientMusicStep, 600);
-    }
     if (natureTimer === null && typeof window !== 'undefined') {
-      natureTimer = window.setInterval(playOccasionalNatureDetails, 3200);
+      scheduleNatureDetails();
     }
     if (gustTimer === null && typeof window !== 'undefined') {
       // Böen/Blätter langsam nachführen (kein Frame-Pfad).
@@ -872,8 +1031,14 @@ export function updateSpatialWaterAudio(
   }
   startContinuousNoiseLayers(sharedAudioCtx);
   const now = sharedAudioCtx.currentTime;
-  const { brook, waterfall, brookSource, waterfallSource } =
-    computeSpatialWaterTargets(
+  const {
+    brook,
+    waterfall,
+    brookSource,
+    waterfallSource,
+    brookFilterHz,
+    waterfallFilterHz,
+  } = computeSpatialWaterTargets(
     areaId,
     x,
     z,
@@ -885,6 +1050,12 @@ export function updateSpatialWaterAudio(
   }
   if (waterfallGainNode) {
     waterfallGainNode.gain.setTargetAtTime(waterfall, now, 0.25);
+  }
+  if (brookFilterNode) {
+    brookFilterNode.frequency.setTargetAtTime(brookFilterHz, now, 0.3);
+  }
+  if (waterfallFilterNode) {
+    waterfallFilterNode.frequency.setTargetAtTime(waterfallFilterHz, now, 0.3);
   }
   // Richtung aus der tatsächlichen Quellenposition relativ zur
   // Blickrichtung (Teich/Quelle/Bachlinie/Wasserfallbecken).
@@ -912,21 +1083,18 @@ export function updateSpatialWaterAudio(
 
 export function stopAllAmbientSoundscapes(): void {
   isAudioRunning = false;
-  if (musicTimer !== null && typeof window !== 'undefined') {
-    window.clearTimeout(musicTimer);
-    musicTimer = null;
-  }
+  musicEngine?.stop(1.6);
   if (gustTimer !== null && typeof window !== 'undefined') {
     window.clearInterval(gustTimer);
     gustTimer = null;
   }
   if (natureTimer !== null && typeof window !== 'undefined') {
-    window.clearInterval(natureTimer);
+    window.clearTimeout(natureTimer);
     natureTimer = null;
   }
   if (sharedAudioCtx) {
     const now = sharedAudioCtx.currentTime;
-    if (musicBus) musicBus.gain.setTargetAtTime(0.0001, now, 0.35);
+    if (musicDuckGain) musicDuckGain.gain.setTargetAtTime(0.0001, now, 0.35);
     if (windGainNode) windGainNode.gain.setTargetAtTime(0.0001, now, 0.35);
     if (rainGainNode) rainGainNode.gain.setTargetAtTime(0.0001, now, 0.35);
     if (brookGainNode) brookGainNode.gain.setTargetAtTime(0.0001, now, 0.35);
@@ -946,7 +1114,7 @@ export function startStarGardenMusic(): void {
 }
 
 /* =========================================================================
-   3. TIERGERÄUSCHE (Pet Companion & Wildlife Synthesizers)
+   2. TIERGERÄUSCHE (Pet Companion & Wildlife Synthesizers)
    ========================================================================= */
 
 export function playPetSound(
@@ -954,6 +1122,7 @@ export function playPetSound(
   mode: 'pet' | 'play' | 'call' = 'pet',
 ): void {
   try {
+    if (!tryStartOneShot('animals', 0.8)) return;
     const ctx = getAudioContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -970,7 +1139,7 @@ export function playPetSound(
         gain.gain.linearRampToValueAtTime(0.045, now + 0.02);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
         osc.connect(gain);
-        gain.connect(masterGain ?? ctx.destination);
+        gain.connect(categoryDest('animals'));
         osc.start(now);
         osc.stop(now + 0.12);
 
@@ -985,7 +1154,7 @@ export function playPetSound(
           gain2.gain.linearRampToValueAtTime(0.035, now + 0.13);
           gain2.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
           osc2.connect(gain2);
-          gain2.connect(masterGain ?? ctx.destination);
+          gain2.connect(categoryDest('animals'));
           osc2.start(now + 0.11);
           osc2.stop(now + 0.22);
         }
@@ -1012,7 +1181,7 @@ export function playPetSound(
         purrGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.7);
 
         purrOsc.connect(purrGain);
-        purrGain.connect(masterGain ?? ctx.destination);
+        purrGain.connect(categoryDest('animals'));
         lfo.start(now);
         purrOsc.start(now);
         lfo.stop(now + 0.75);
@@ -1032,7 +1201,7 @@ export function playPetSound(
           meowGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
 
           meowOsc.connect(meowGain);
-          meowGain.connect(masterGain ?? ctx.destination);
+          meowGain.connect(categoryDest('animals'));
           meowOsc.start(now + 0.08);
           meowOsc.stop(now + 0.48);
         }
@@ -1059,7 +1228,7 @@ export function playPetSound(
 
         woofOsc.connect(filter);
         filter.connect(woofGain);
-        woofGain.connect(masterGain ?? ctx.destination);
+        woofGain.connect(categoryDest('animals'));
         woofOsc.start(now);
         woofOsc.stop(now + 0.2);
 
@@ -1079,7 +1248,7 @@ export function playPetSound(
 
           w2.connect(f2);
           f2.connect(g2);
-          g2.connect(masterGain ?? ctx.destination);
+          g2.connect(categoryDest('animals'));
           w2.start(now + 0.18);
           w2.stop(now + 0.38);
         }
@@ -1100,7 +1269,7 @@ export function playPetSound(
         gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
 
         osc.connect(gain);
-        gain.connect(masterGain ?? ctx.destination);
+        gain.connect(categoryDest('animals'));
         osc.start(now);
         osc.stop(now + 0.14);
         break;
@@ -1128,7 +1297,7 @@ export function playPetSound(
 
           osc.connect(filter);
           filter.connect(gain);
-          gain.connect(masterGain ?? ctx.destination);
+          gain.connect(categoryDest('animals'));
           osc.start(start);
           osc.stop(start + 0.14);
         });
@@ -1140,11 +1309,15 @@ export function playPetSound(
   }
 }
 
-export function playFrogCroakSound(): void {
+export function playFrogCroakSound(options?: SpatialVoiceOptions): void {
   try {
+    if (!tryStartOneShot('animals', 0.35)) return;
     const ctx = getAudioContext();
     if (!ctx) return;
     const now = ctx.currentTime;
+    const dest = voiceDest(ctx, 'animals', options);
+    // Jeder Frosch klingt etwas anders (Größe/Distanz).
+    const pitch = 0.85 + Math.random() * 0.35;
     [0, 0.12].forEach((offset) => {
       const start = now + offset;
       const osc = ctx.createOscillator();
@@ -1152,11 +1325,11 @@ export function playFrogCroakSound(): void {
       const gain = ctx.createGain();
 
       osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(120, start);
-      osc.frequency.exponentialRampToValueAtTime(84, start + 0.09);
+      osc.frequency.setValueAtTime(120 * pitch, start);
+      osc.frequency.exponentialRampToValueAtTime(84 * pitch, start + 0.09);
 
       filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(280, start);
+      filter.frequency.setValueAtTime(280 * pitch, start);
       filter.Q.setValueAtTime(3.2, start);
 
       gain.gain.setValueAtTime(0.0001, start);
@@ -1165,7 +1338,7 @@ export function playFrogCroakSound(): void {
 
       osc.connect(filter);
       filter.connect(gain);
-      gain.connect(masterGain ?? ctx.destination);
+      gain.connect(dest);
       osc.start(start);
       osc.stop(start + 0.12);
     });
@@ -1175,26 +1348,32 @@ export function playFrogCroakSound(): void {
 }
 
 /** Eulenruf: zwei weiche, tiefe Töne („hu-huu“). */
-export function playOwlHootSound(): void {
+export function playOwlHootSound(options?: SpatialVoiceOptions): void {
   try {
-    if (!ambientNatureEnabled) return;
+    if (!tryStartOneShot('animals', 0.9)) return;
     const ctx = getAudioContext();
     if (!ctx) return;
-    const dest = natureBus ?? masterGain ?? undefined;
-    scheduleTone(ctx, 392, 0, 0.28, 0.028, 'sine', dest);
-    scheduleTone(ctx, 330, 0.38, 0.42, 0.032, 'sine', dest);
+    const dest = voiceDest(ctx, 'animals', options);
+    const pitch = 0.92 + Math.random() * 0.16;
+    scheduleTone(ctx, 392 * pitch, 0, 0.28, 0.028, 'sine', dest);
+    scheduleTone(ctx, 330 * pitch, 0.38, 0.42, 0.032, 'sine', dest);
   } catch {
     // Non-blocking
   }
 }
 
-function playCricketChirpSound(): void {
+function playCricketChirpSound(options?: SpatialVoiceOptions): void {
   try {
+    if (!tryStartOneShot('animals', 0.3)) return;
     const ctx = getAudioContext();
     if (!ctx) return;
-    [0, 0.05].forEach((offset) => {
-      scheduleTone(ctx, 4600, offset, 0.035, 0.018, 'sine', natureBus ?? masterGain ?? undefined);
-    });
+    const dest = voiceDest(ctx, 'animals', options);
+    // Tonhöhe und Pulszahl variieren je Grille.
+    const freq = 4200 + Math.random() * 900;
+    const pulses = 2 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < pulses; i++) {
+      scheduleTone(ctx, freq, i * 0.05, 0.035, 0.018, 'sine', dest);
+    }
   } catch {
     // Non-blocking
   }
@@ -1207,13 +1386,16 @@ export type BirdVoiceSpecies =
   | 'wren'
   | 'swallow';
 
-export function playBirdChirpSound(species?: BirdVoiceSpecies): void {
+export function playBirdChirpSound(
+  species?: BirdVoiceSpecies,
+  options?: SpatialVoiceOptions,
+): void {
   try {
-    if (!ambientNatureEnabled) return;
+    if (!tryStartOneShot('animals', 0.6)) return;
     const ctx = getAudioContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const dest = natureBus ?? masterGain ?? ctx.destination;
+    const dest = voiceDest(ctx, 'animals', options);
 
     const chosen: BirdVoiceSpecies =
       species ??
@@ -1338,11 +1520,11 @@ export function playBirdChirpSound(species?: BirdVoiceSpecies): void {
 
 export function playBirdWingFlapSound(intensity = 1): void {
   try {
-    if (!ambientNatureEnabled) return;
+    if (!tryStartOneShot('animals', 0.4)) return;
     const ctx = getAudioContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const dest = natureBus ?? masterGain ?? ctx.destination;
+    const dest = categoryDest('animals');
 
     const duration = 0.36;
     const sampleRate = ctx.sampleRate;
@@ -1388,13 +1570,15 @@ function THREE_CLAMP_AUDIO(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-export function playWindChimeSound(): void {
+export function playWindChimeSound(options?: SpatialVoiceOptions): void {
   try {
+    if (!tryStartOneShot('ambience', 1.8)) return;
     const ctx = getAudioContext();
     if (!ctx) return;
+    const dest = voiceDest(ctx, 'ambience', options);
     const notes = [783.99, 987.77, 1174.66, 1318.51, 1567.98];
     notes.forEach((freq, idx) => {
-      scheduleTone(ctx, freq, idx * 0.095, 1.35, 0.036, 'sine', masterGain ?? undefined);
+      scheduleTone(ctx, freq, idx * 0.095, 1.35, 0.036, 'sine', dest);
     });
   } catch {
     // Non-blocking
@@ -1403,6 +1587,7 @@ export function playWindChimeSound(): void {
 
 export function playThunderRumble(volume = 0.65): void {
   try {
+    if (!tryStartOneShot('ambience', 2.5)) return;
     const ctx = getAudioContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -1435,7 +1620,7 @@ export function playThunderRumble(volume = 0.65): void {
 
     noiseSource.connect(biquad);
     biquad.connect(gainNode);
-    gainNode.connect(masterGain ?? ctx.destination);
+    gainNode.connect(categoryDest('ambience'));
     noiseSource.start(now);
     noiseSource.stop(now + duration + 0.05);
 
@@ -1458,7 +1643,7 @@ export function playThunderRumble(volume = 0.65): void {
 
     subOsc1.connect(subGain);
     subOsc2.connect(subGain);
-    subGain.connect(masterGain ?? ctx.destination);
+    subGain.connect(categoryDest('ambience'));
 
     subOsc1.start(now);
     subOsc2.start(now);
@@ -1471,6 +1656,7 @@ export function playThunderRumble(volume = 0.65): void {
 
 export function playGentleSurpriseSound(soundId?: GentleSoundId): void {
   if (!soundId || soundId === 'none') return;
+  if (!tryStartOneShot('ui', 1.4)) return;
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
@@ -1478,7 +1664,7 @@ export function playGentleSurpriseSound(soundId?: GentleSoundId): void {
     if (soundId === 'chime-soft') {
       const notes = [392.0, 493.88, 587.33, 783.99];
       notes.forEach((f, idx) => {
-        scheduleTone(ctx, f, idx * 0.14, 0.9, 0.055, 'sine', masterGain ?? undefined);
+        scheduleTone(ctx, f, idx * 0.14, 0.9, 0.055, 'sine', categoryDest('ui'));
       });
       return;
     }
@@ -1486,7 +1672,7 @@ export function playGentleSurpriseSound(soundId?: GentleSoundId): void {
     if (soundId === 'harp-warm') {
       const notes = [349.23, 440.0, 523.25, 659.25, 783.99];
       notes.forEach((f, idx) => {
-        scheduleTone(ctx, f, idx * 0.11, 1.05, 0.05, 'triangle', masterGain ?? undefined);
+        scheduleTone(ctx, f, idx * 0.11, 1.05, 0.05, 'triangle', categoryDest('ui'));
       });
       return;
     }
@@ -1494,7 +1680,7 @@ export function playGentleSurpriseSound(soundId?: GentleSoundId): void {
     if (soundId === 'wind-bell') {
       const notes = [587.33, 880.0, 1174.66];
       notes.forEach((f, idx) => {
-        scheduleTone(ctx, f, idx * 0.18, 1.2, 0.04, 'sine', masterGain ?? undefined);
+        scheduleTone(ctx, f, idx * 0.18, 1.2, 0.04, 'sine', categoryDest('ui'));
       });
     }
   } catch {
@@ -1504,10 +1690,11 @@ export function playGentleSurpriseSound(soundId?: GentleSoundId): void {
 
 export function playWoodenLatchSound(opening = true): void {
   try {
+    if (!tryStartOneShot('interactions', 0.3)) return;
     const ctx = getAudioContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const dest = masterGain ?? ctx.destination;
+    const dest = categoryDest('interactions');
 
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -1540,10 +1727,11 @@ export function playWoodenLatchSound(opening = true): void {
  */
 export function playStoneLeverSound(opening = true): void {
   try {
+    if (!tryStartOneShot('interactions', 1.2)) return;
     const ctx = getAudioContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const dest = masterGain ?? ctx.destination;
+    const dest = categoryDest('interactions');
 
     // Schaben: tiefpassgefiltertes Rauschen, ~0,35 s.
     const dur = 0.38;
@@ -1585,9 +1773,10 @@ export function playStoneLeverSound(opening = true): void {
 
 export function playWaterMechanismSound(): void {
   try {
+    if (!tryStartOneShot('interactions', 0.6)) return;
     const ctx = getAudioContext();
     if (!ctx) return;
-    const dest = masterGain ?? ctx.destination;
+    const dest = categoryDest('interactions');
     const droplets = [420, 560, 710, 630, 840];
     droplets.forEach((f, idx) => {
       scheduleTone(ctx, f, idx * 0.065, 0.24, 0.032, 'sine', dest);
@@ -1609,6 +1798,7 @@ export function playSpatialSpringSound(spatial: {
   lowpassHz: number;
 }): void {
   try {
+    if (!tryStartOneShot('water', 1.5)) return;
     const ctx = getAudioContext();
     if (!ctx) return;
     const level = Math.min(1, Math.max(0, spatial.gain));
@@ -1627,9 +1817,9 @@ export function playSpatialSpringSound(spatial: {
       const panner = ctx.createStereoPanner();
       panner.pan.setValueAtTime(Math.min(1, Math.max(-1, spatial.pan)), now);
       out.connect(panner);
-      panner.connect(masterGain ?? ctx.destination);
+      panner.connect(categoryDest('water'));
     } else {
-      out.connect(masterGain ?? ctx.destination);
+      out.connect(categoryDest('water'));
     }
     // Rinnsal: 1.4 s bandgefiltertes Rauschen mit weicher Hüllkurve.
     const dur = 1.4;
@@ -1666,9 +1856,10 @@ export function playSpatialSpringSound(spatial: {
 
 export function playCrystalResonanceSound(stepIndex = 0): void {
   try {
+    if (!tryStartOneShot('effects', 1.6)) return;
     const ctx = getAudioContext();
     if (!ctx) return;
-    const dest = masterGain ?? ctx.destination;
+    const dest = categoryDest('effects');
     const scale = [523.25, 659.25, 783.99, 987.77, 1046.5];
     const base = scale[((stepIndex % scale.length) + scale.length) % scale.length];
     scheduleTone(ctx, base, 0, 1.45, 0.052, 'sine', dest);
@@ -1680,9 +1871,10 @@ export function playCrystalResonanceSound(stepIndex = 0): void {
 
 export function playAeolianHarpSound(): void {
   try {
+    if (!tryStartOneShot('effects', 1.6)) return;
     const ctx = getAudioContext();
     if (!ctx) return;
-    const dest = masterGain ?? ctx.destination;
+    const dest = categoryDest('effects');
     const chord = [293.66, 369.99, 440.0, 587.33, 659.25, 880.0];
     chord.forEach((freq, idx) => {
       scheduleTone(ctx, freq, idx * 0.075, 1.35, 0.038, 'triangle', dest);
@@ -1694,10 +1886,11 @@ export function playAeolianHarpSound(): void {
 
 export function playPaperRustleSound(): void {
   try {
+    if (!tryStartOneShot('interactions', 0.3)) return;
     const ctx = getAudioContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const dest = masterGain ?? ctx.destination;
+    const dest = categoryDest('interactions');
     const dur = 0.22;
     const len = Math.floor(ctx.sampleRate * dur);
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -1726,9 +1919,10 @@ export function playPaperRustleSound(): void {
 
 export function playHerbGatherSound(): void {
   try {
+    if (!tryStartOneShot('interactions', 0.5)) return;
     const ctx = getAudioContext();
     if (!ctx) return;
-    const dest = masterGain ?? ctx.destination;
+    const dest = categoryDest('interactions');
     scheduleTone(ctx, 523.25, 0, 0.22, 0.038, 'triangle', dest);
     scheduleTone(ctx, 659.25, 0.08, 0.34, 0.042, 'sine', dest);
   } catch {
@@ -1818,8 +2012,7 @@ const FOOTSTEP_PROFILES: Record<FootstepSurface, FootstepProfile> = {
  * Ein Schrittgeräusch für den Untergrund. `volume` kommt aus
  * `footstepLogic.getFootstepVolume` (0..1, tempoabhängig), `foot`
  * wechselt links/rechts für eine leichte Tonhöhen-Variation.
- * Läuft über den Natur-Bus, damit der Natur-Toggle auch Schritte
- * stummschaltet.
+ * Läuft über die Mixer-Kategorie 'footsteps'.
  */
 export function playFootstepSound(
   surface: FootstepSurface,
@@ -1827,12 +2020,13 @@ export function playFootstepSound(
   foot: 'left' | 'right' = 'left',
 ): void {
   try {
+    if (!tryStartOneShot('footsteps', 0.25)) return;
     if (!Number.isFinite(volume) || volume <= 0) return;
     const ctx = getAudioContext();
     if (!ctx || ctx.state !== 'running') return;
     const profile = FOOTSTEP_PROFILES[surface];
     const now = ctx.currentTime;
-    const dest = natureBus ?? masterGain ?? ctx.destination;
+    const dest = categoryDest('footsteps');
     const level = THREE_CLAMP_AUDIO(volume, 0, 1);
     const pitch = (foot === 'right' ? 0.94 : 1.03) * (0.96 + Math.random() * 0.08);
 

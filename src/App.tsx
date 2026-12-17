@@ -1,6 +1,8 @@
 import { Profiler, type ReactNode } from 'react';
-import { GardenCanvas } from './world/GardenCanvas';
 import { GardenHud } from './ui/GardenHud';
+import { GardenErrorBoundary } from './ui/GardenErrorBoundary';
+import { GardenLoadingScreen } from './ui/GardenLoadingScreen';
+import { useGardenLoadingController } from './ui/useGardenLoadingController';
 import { PerfOverlay } from './perf/PerfOverlay';
 import { isPerfModeEnabled, recordProfilerRender } from './perf/perfMode';
 import { useGardenPersistence } from './storage/useGardenPersistence';
@@ -54,16 +56,41 @@ function PerfProfiler({
 }
 
 export default function App() {
+  // GardenCanvas (Three/R3F + gesamte Szene) wird dynamisch geladen,
+  // damit der Ladebildschirm vor der schweren Szeneninitialisierung
+  // steht und der Chunk-Download ein echter Fortschritts-Meilenstein
+  // ist. Bis dahin liegt die Gartenkulisse des Ladebildschirms über
+  // einem farbigen Platzhalter – keine weiße/leere Fläche.
+  const { GardenCanvasComponent, prepareSceneRemount } =
+    useGardenLoadingController();
+
   return (
-    <main className="relative h-dvh w-full overflow-hidden">
-      <GardenRuntimeControllers />
-      <PerfProfiler id="GardenCanvas">
-        <GardenCanvas />
-      </PerfProfiler>
-      <PerfProfiler id="GardenHud">
-        <GardenHud />
-      </PerfProfiler>
-      <PerfOverlay />
+    <main
+      className="relative h-dvh w-full overflow-hidden"
+      style={{ backgroundColor: '#1d3b30' }}
+    >
+      <GardenErrorBoundary onRetry={prepareSceneRemount}>
+        <GardenRuntimeControllers />
+        <PerfProfiler id="GardenCanvas">
+          {GardenCanvasComponent ? (
+            <GardenCanvasComponent />
+          ) : (
+            <div
+              aria-hidden="true"
+              className="h-dvh w-full"
+              style={{
+                background:
+                  'linear-gradient(180deg, #17352b 0%, #2e5d4b 45%, #7fae8b 78%, #e8d9ae 100%)',
+              }}
+            />
+          )}
+        </PerfProfiler>
+        <PerfProfiler id="GardenHud">
+          <GardenHud />
+        </PerfProfiler>
+        <PerfOverlay />
+      </GardenErrorBoundary>
+      <GardenLoadingScreen />
     </main>
   );
 }

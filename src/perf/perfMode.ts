@@ -80,6 +80,20 @@ export interface PerfStats {
   lastAreaSwitchMs: number;
   /** Anzahl gemessener Weltwechsel seit Start. */
   areaSwitchCount: number;
+  /** Sichtbare echte PointLights (ohne Pool-Füller, lightPool.ts). */
+  realPointLights: number;
+  /** Sichtbare echte SpotLights (ohne Pool-Füller). */
+  realSpotLights: number;
+  /** Gesamtzahl sichtbarer PointLights inkl. Füller (Ziel: konstant). */
+  totalPointLights: number;
+  /** Gesamtzahl sichtbarer SpotLights inkl. Füller (Ziel: konstant). */
+  totalSpotLights: number;
+  /** Echte Lichter über dem Pool-Ziel (0 = Pool hält die Zahl konstant). */
+  lightPoolOverflow: number;
+  /** Dauer des letzten compileAsync-Warmups, ms (0 = noch keiner). */
+  lastCompileMs: number;
+  /** Anzahl compileAsync-Warmups seit Start. */
+  compileCount: number;
 }
 
 export const perfStats: PerfStats = {
@@ -93,6 +107,13 @@ export const perfStats: PerfStats = {
   updatedAt: 0,
   lastAreaSwitchMs: 0,
   areaSwitchCount: 0,
+  realPointLights: 0,
+  realSpotLights: 0,
+  totalPointLights: 0,
+  totalSpotLights: 0,
+  lightPoolOverflow: 0,
+  lastCompileMs: 0,
+  compileCount: 0,
 };
 
 export function resetPerfStats(): void {
@@ -106,6 +127,13 @@ export function resetPerfStats(): void {
   perfStats.updatedAt = 0;
   perfStats.lastAreaSwitchMs = 0;
   perfStats.areaSwitchCount = 0;
+  perfStats.realPointLights = 0;
+  perfStats.realSpotLights = 0;
+  perfStats.totalPointLights = 0;
+  perfStats.totalSpotLights = 0;
+  perfStats.lightPoolOverflow = 0;
+  perfStats.lastCompileMs = 0;
+  perfStats.compileCount = 0;
 }
 
 export interface FrameTimeSummary {

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { getSecretGroveSpringAmbienceGain } from './gentleSounds';
+import { audioMixer } from './audioMixer';
+import {
+  getSecretGroveSpringAmbienceGain,
+  isAmbientMusicEnabled,
+  isAmbientNatureEnabled,
+  setAmbientMusicEnabled,
+  setAmbientNatureEnabled,
+} from './gentleSounds';
 
 describe('Quell-Ambience der geheimen Lichtung (Punkt 9)', () => {
   it('sprudelnde Quelle ist lauter und weiter hörbar als dünnes Rinnsal', () => {
@@ -22,5 +29,32 @@ describe('Quell-Ambience der geheimen Lichtung (Punkt 9)', () => {
       expect(gain).toBeLessThan(0.06);
       prev = gain;
     }
+  });
+});
+
+describe('Legacy-Toggles über den Mixer', () => {
+  it('Musik-Toggle ist das Mute der Kategorie music', () => {
+    audioMixer.resetToDefaults();
+    setAmbientMusicEnabled(false);
+    expect(isAmbientMusicEnabled()).toBe(false);
+    expect(audioMixer.isMuted('music')).toBe(true);
+    expect(audioMixer.getVolume('music')).toBe(70);
+    setAmbientMusicEnabled(true);
+    expect(audioMixer.isMuted('music')).toBe(false);
+  });
+
+  it('Natur-Toggle mutet die früheren Natur-Bus-Kategorien', () => {
+    audioMixer.resetToDefaults();
+    setAmbientNatureEnabled(false);
+    expect(isAmbientNatureEnabled()).toBe(false);
+    for (const category of ['ambience', 'water', 'animals', 'footsteps'] as const) {
+      expect(audioMixer.isMuted(category)).toBe(true);
+    }
+    // Interaktionen/UI/Effekte waren nie auf dem Natur-Bus.
+    expect(audioMixer.isMuted('interactions')).toBe(false);
+    expect(audioMixer.isMuted('ui')).toBe(false);
+    setAmbientNatureEnabled(true);
+    expect(isAmbientNatureEnabled()).toBe(true);
+    audioMixer.resetToDefaults();
   });
 });

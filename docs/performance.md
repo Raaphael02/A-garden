@@ -450,3 +450,69 @@ nicht wachsen); Textur-Cache-Generierungen dürfen nach dem
 Idle-Preload beim Wechseln nicht mehr steigen; DPR-Zeile zeigt die
 aktuelle Leiterstufe (Start 2,0 auf dem Handy, Absenkung nur bei
 anhaltend langsamen Frames, nie unter 1,0).
+
+## 8. Lichtpool, Terrain-Cache, Staffelung (17.12.2026)
+
+Gefundene Ursachen für Ruckler/Weltwechsel-Hänger:
+
+- **Wechselnde PointLight-Anzahl**: 0 (Erinnerungswald,
+  Flüsterbach) bis 9 + 1 Spot (Erste Wiese/Gartenhaus) statisch,
+  plus 0–4 Deko-Lichter. Die Lichtanzahl ist Teil des
+  Shader-Programm-Keys in three.js – jeder Wechsel kompilierte
+  alle beleuchteten Materialien neu. Auch Laufzeit-Toggles
+  änderten die Zahl: Feuerschale/Schreibtischlampe an/aus,
+  Dachboden-Cutaway, Traumzustand der Quelllichtung,
+  ZoneStreaming der Talblick-Laterne, Deko platzieren/entfernen.
+- **Terrain-Neugenerierung bei jedem Wechsel**: Geometrie
+  (192²/224² Segmente, Höhen-/Farb-Loop über 37k–50k Vertices)
+  und Material wurden synchron im Render neu erzeugt und die alte
+  Welt disposed – auch beim Wiedereintritt. Das Dispose gab das
+  Terrain-Shader-Programm (eigener Cache-Key je Welt) frei.
+- **Ein Commit baut die ganze Welt**: Alle Layer (Hauptszenerie,
+  Kulissen, Ambient-Details) mounteten im selben Frame.
+- `compileAsync` lief ohne Lichtpool-Sync und konnte für eine
+  Lichtzahl vorkompilieren, die nie gerendert wird; gestaffelte
+  bzw. anfangs unsichtbare Materialien wurden nicht erfasst.
+
+Änderungen:
+
+- **Lichtpool** (`src/world/lightPool.ts`, `LightPool.tsx`):
+  Füller-Lichter (Intensität 0, weit unter der Welt) halten die
+  sichtbare Gesamtzahl konstant auf 13 Point + 1 Spot (Maximum:
+  9 Gartenhaus + 4 Deko). Sync pro Frame vor dem Render
+  (Priorität 0.5), allokationsfrei. Echte Lichter unverändert;
+  Preis ist die Fragment-Kosten des Maximums in allen Gebieten
+  (Startgebiet hatte sie schon immer, adaptive DPR fängt ab).
+  Overflow (echte Lichter über dem Ziel) wird im Overlay sichtbar,
+  statt Lichter abzuschalten.
+- **Terrain-Cache** (`src/world/areas/terrainResources.ts`,
+  `src/world/areaResourceCache.ts`): Geometrie + Material je
+  Gebiet einmal erzeugt, Wiedereintritt ist ein Cache-Hit ohne
+  Neugenerierung/Re-Upload/Rekompilierung. Kapazität alle neun
+  Gebiete (≈ 22 MB mobil / ≈ 31 MB Desktop, Proxy aus
+  Attributgrößen), aktives Gebiet gepinnt, Dispose nur bei
+  Eviction; geteilte Textursets werden nie disposed.
+  Idle-Preload baut die Terrains freigeschalteter Gebiete
+  chunkweise (4096 Vertices pro Idle-Slice) vor.
+- **Gestaffeltes Mounten** (`src/perf/StaggeredMount.tsx`):
+  Hauptszenerie + Interaktions-Layer sofort, Kulissen/Ambient
+  nach 2 bzw. 4 Frames. Dieselbe Szene am Ende, Arbeit verteilt.
+- **Warmup**: Pool-Sync vor jedem `compileAsync`, Zweit-Compile
+  6 Frames nach Wechsel/Start (erfasst gestaffelte und anfangs
+  unsichtbare Materialien).
+- **Overlay**: Zeilen „Lichter (echt/gesamt)“,
+  „Shader-Compile“ und „Terrain-Cache“; JSON-Export entsprechend.
+
+Bewusst nicht angefasst: Schatten-Map pro Frame (animierte
+Fauna/Wind-Shader brauchen sie), Draw Calls (2022 Mesh-Elemente
+im Code, 60 InstancedMeshes – nur auf dem Gerät bezifferbar),
+pauschale Detail-/Partikelreduktion.
+
+Selbst testen: `?perf=1` öffnen. „Lichter“-Zeile muss in jedem
+Gebiet und bei jedem Lampen-Toggle `… / 13+1S` zeigen (kein
+OVERFLOW); „Programme“ darf beim Weltwechsel/Lampen-Toggle nicht
+sprunghaft wachsen; „Terrain-Cache“ Hits steigen bei
+Wiedereintritt, Misses nur beim allerersten Betreten (bzw. gar
+nicht nach Idle-Preload); Weltwechsel 5–10× wiederholen –
+Wiederholungen müssen deutlich schneller sein als der erste
+Wechsel und nicht wachsen.

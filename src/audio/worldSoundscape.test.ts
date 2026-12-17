@@ -84,6 +84,15 @@ describe('resolveSoundscapeMix', () => {
     expect(clear.rainGain).toBe(0);
   });
 
+  it('lässt im Haus das Gebälk knarren statt Außenreste', () => {
+    const outside = resolveSoundscapeMix('first-meadow', 'clear', 'day');
+    const inside = resolveSoundscapeMix('first-meadow', 'clear', 'day', true);
+    // Erste Wiese hat draußen kein Holzknarren, drinnen knarrt das Haus.
+    expect(outside.creakRate).toBe(0);
+    expect(inside.creakRate).toBeGreaterThan(0);
+    expect(inside.creakRate).toBeLessThan(0.2);
+  });
+
   it('dämpft Außenwelt im Haus und macht Regen zum Dachgeräusch', () => {
     const outside = resolveSoundscapeMix('first-meadow', 'rain', 'day');
     const inside = resolveSoundscapeMix('first-meadow', 'rain', 'day', true);

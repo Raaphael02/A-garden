@@ -71,7 +71,11 @@ import {
   initialAdaptiveDpr,
 } from '../perf/AdaptiveDprController';
 import { perfStats, usePerfMode } from '../perf/perfMode';
+import { StaggeredMount } from '../perf/StaggeredMount';
 import { preloadProceduralTextureSets } from './proceduralTextures';
+import { LightPool } from './LightPool';
+import { lightPoolSyncer } from './lightPool';
+import { preloadTerrainResources } from './areas/terrainResources';
 
 /**
  * The expanded regions are by far the largest scenery modules. Loading them
@@ -90,6 +94,16 @@ const ExpandedAreasScenery = lazy(async () => {
  * sichtbaren Frame synchron zu blockieren. Gleichzeitig wird die
  * Wechseldauer (Store-Wechsel bis zum zweiten gerenderten Frame) für
  * das Perf-Overlay gemessen.
+ *
+ * Wichtig seit dem Lichtpool (lightPool.ts): Vor jedem compileAsync
+ * wird der Pool synchronisiert, damit der Warmup für die konstante
+ * Gesamt-Lichtzahl kompiliert und nicht für die zufällige Summe aus
+ * neuer Szene + Füller-Stand der alten Welt. Ein zweiter Compile
+ * läuft wenige Frames später, wenn die gestaffelt gemounteten
+ * Sekundär-Layer (StaggeredMount) da sind; derselbe Zweit-Compile
+ * läuft auch nach dem allerersten Mount, damit Materialien in
+ * anfangs unsichtbaren Gruppen (ZoneStreaming, Cutaways) schon
+ * kompiliert sind, bevor sie sichtbar werden.
  */
 function AreaSwitchWarmup() {
   const { gl, scene, camera } = useThree();
@@ -97,14 +111,15 @@ function AreaSwitchWarmup() {
   const pendingRef = useRef<{ startedAt: number; frames: number } | null>(
     null,
   );
+  const recompileCountdownsRef = useRef<number[]>([]);
   const firstRef = useRef(true);
 
-  useEffect(() => {
-    if (firstRef.current) {
-      firstRef.current = false;
-      return;
-    }
-    pendingRef.current = { startedAt: performance.now(), frames: 0 };
+  const runCompile = useCallback(() => {
+    // Konstante Lichtzahl herstellen, bevor compile() die Lichter
+    // einsammelt (traverseVisible) – sonst entstehen Programm-
+    // Varianten für eine Lichtzahl, die nie gerendert wird.
+    lightPoolSyncer.invalidate();
+    lightPoolSyncer.sync(scene);
     const compile = (
       gl as unknown as {
         compileAsync?: (
@@ -113,19 +128,48 @@ function AreaSwitchWarmup() {
         ) => Promise<unknown>;
       }
     ).compileAsync;
-    if (compile) {
-      compile.call(gl, scene, camera).catch(() => undefined);
+    if (!compile) return;
+    const startedAt = performance.now();
+    compile
+      .call(gl, scene, camera)
+      .then(() => {
+        perfStats.lastCompileMs = performance.now() - startedAt;
+        perfStats.compileCount += 1;
+      })
+      .catch(() => undefined);
+  }, [gl, scene, camera]);
+
+  useEffect(() => {
+    // Gestaffelte Layer mounten nach 2 bzw. 4 Frames; der
+    // Zweit-Compile nach 6 Frames erfasst sie alle, ein dritter
+    // nach weiteren 54 Frames fängt einen spät geladenen
+    // Expanded-Areas-Chunk ab.
+    recompileCountdownsRef.current = [6, 54];
+    if (firstRef.current) {
+      firstRef.current = false;
+      return;
     }
-  }, [currentArea, gl, scene, camera]);
+    pendingRef.current = { startedAt: performance.now(), frames: 0 };
+    runCompile();
+  }, [currentArea, runCompile]);
 
   useFrame(() => {
     const pending = pendingRef.current;
-    if (!pending) return;
-    pending.frames += 1;
-    if (pending.frames >= 2) {
-      perfStats.lastAreaSwitchMs = performance.now() - pending.startedAt;
-      perfStats.areaSwitchCount += 1;
-      pendingRef.current = null;
+    if (pending) {
+      pending.frames += 1;
+      if (pending.frames >= 2) {
+        perfStats.lastAreaSwitchMs = performance.now() - pending.startedAt;
+        perfStats.areaSwitchCount += 1;
+        pendingRef.current = null;
+      }
+    }
+    const countdowns = recompileCountdownsRef.current;
+    if (countdowns.length > 0) {
+      countdowns[0] -= 1;
+      if (countdowns[0] <= 0) {
+        countdowns.shift();
+        runCompile();
+      }
     }
   }, 3);
 
@@ -246,8 +290,11 @@ function HerbVisualOverlay({
  *   state are area-aware internally), PlantingGhostRing and
  *   WaterSplashEffects (transient interaction feedback in every area),
  *   PostProcessingEffects, and FirstMeadowTerrain — despite the name it
- *   is the terrain of *every* area; its per-area geometry/material are
- *   recreated and disposed on area change inside the component.
+ *   is the terrain of *every* area; its per-area geometry/material come
+ *   from the terrain cache (areas/terrainResources.ts) and are reused
+ *   on re-entry instead of recreated/disposed per switch. The global
+ *   LightPool (lightPool.ts) also lives here and keeps the visible
+ *   point/spot light count constant across areas and toggles.
  *
  * Gebietsspezifisch — content exists only for the active area. These
  * sit in a <Fragment key={currentArea}> below so the whole layer
@@ -269,6 +316,9 @@ export function GardenCanvas() {
   const capabilities = useMemo(() => getGraphicsCapabilities(), []);
   const highQuality = useGameStore((state) => state.highQuality);
   const currentArea = useGameStore((state) => state.currentArea);
+  const unlockedAreas = useGameStore(
+    (state) => state.gardenSave.unlockedAreas,
+  );
   const perfEnabled = usePerfMode();
   const photoModeActive = useGameStore((state) => state.photoModeActive);
   const photoFilter = useGameStore((state) => state.photoFilter);
@@ -311,6 +361,21 @@ export function GardenCanvas() {
       window.clearTimeout(timer);
     };
   }, []);
+
+  // Terrain der freigeschalteten Gebiete idle vorbauen (ein Gebiet
+  // pro Idle-Slice, terrainResources), damit auch der erste Wechsel
+  // in eine Welt keine synchrone Terrain-Generierung bezahlt.
+  // Läuft erneut, wenn ein neues Gebiet freigeschaltet wird.
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void preloadTerrainResources(unlockedAreas, () => cancelled);
+    }, 3000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [unlockedAreas]);
 
   const initialCameraPosition = useMemo(
     () =>
@@ -418,6 +483,9 @@ export function GardenCanvas() {
         />
         <SkyDome detail={qualityProfile.skyDetail} />
         <PhotoCaptureBridge />
+        {/* Konstante Gesamt-Lichtzahl (lightPool.ts): verhindert
+            Shader-Rekompilierung bei Weltwechsel/Lampen-Toggles. */}
+        <LightPool />
         <AreaSwitchWarmup />
         <GardenCamera isSoftwareGl={capabilities.isSoftwareGl} />
         <FirstMeadowTerrain hoverTargetRef={hoverTargetRef} />
@@ -448,27 +516,41 @@ export function GardenCanvas() {
               />
             </Suspense>
           )}
-          {currentArea === 'whispering-brook' && <BrookWaterLife />}
-          <OuterWorldScenery areaId={currentArea} />
-          <HiddenSidePathsLayer areaId={currentArea} />
-          <MagicDetailsLayer areaId={currentArea} />
-          <SpecialContentsLayer areaId={currentArea} />
+          {/*
+            Gestaffeltes Mounten (StaggeredMount): Hauptszenerie und
+            Interaktions-Layer sofort, Kulissen/Ambient-Layer 2 bzw.
+            4 Frames später. Vorher baute ein einziger Commit die
+            komplette Welt synchron in einem Frame (der Hänger);
+            jetzt verteilt sich dieselbe Arbeit über wenige Frames,
+            ohne dass am Ende irgendein Detail fehlt.
+          */}
           <AreaPortalsLayer />
           <TeleportWaystonesLayer />
-          <MemorySpotsLayer />
           <GardenPlantsLayer />
           <GardenDecorationsLayer />
-          <CustomMomentsLayer />
-          <SurprisesLayer />
-          <HiddenEasterEggsLayer />
-          <BotanicalGatherSpotsLayer />
           <WorldThemedDecorAndInteractions areaId={currentArea} />
-          <WorldAmbientThemedProps areaId={currentArea} />
+          <StaggeredMount delayFrames={2}>
+            {currentArea === 'whispering-brook' && <BrookWaterLife />}
+            <OuterWorldScenery areaId={currentArea} />
+            <HiddenSidePathsLayer areaId={currentArea} />
+            <MemorySpotsLayer />
+            <CustomMomentsLayer />
+            <SurprisesLayer />
+          </StaggeredMount>
+          <StaggeredMount delayFrames={4}>
+            <MagicDetailsLayer areaId={currentArea} />
+            <SpecialContentsLayer areaId={currentArea} />
+            <HiddenEasterEggsLayer />
+            <BotanicalGatherSpotsLayer />
+            <WorldAmbientThemedProps areaId={currentArea} />
+          </StaggeredMount>
         </Fragment>
         <GardenCharacter3D />
         {/* Second keyed fragment only to preserve the original render order. */}
         <Fragment key={`${currentArea}-habitats`}>
-          <PetHabitatsAndBowls areaId={currentArea} />
+          <StaggeredMount delayFrames={4}>
+            <PetHabitatsAndBowls areaId={currentArea} />
+          </StaggeredMount>
         </Fragment>
         <GardenPetsLayer />
         <MeadowWildlife />
