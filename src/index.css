@@ -25,7 +25,9 @@
     padding: 0;
     overflow: hidden;
     overscroll-behavior: none;
-    background-color: #e9f0ec;
+    /* Tiefes Gartengrün statt fast Weiß: Kein heller Blitz, bevor
+       Ladebildschirm/Szene stehen (siehe index.html-Splash). */
+    background-color: #1d3b30;
     color: #26332b;
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
@@ -154,4 +156,93 @@
   padding-right: calc(var(--safe-right) + 0.75rem);
   padding-bottom: calc(var(--safe-bottom) + 0.75rem);
   padding-left: calc(var(--safe-left) + 0.75rem);
+}
+
+/*
+ * Ladebildschirm-Animationen (GardenLoadingScreen): nur transform/
+ * opacity weniger SVG-Elemente, damit sie während des Szenenaufbaus
+ * keine Performance kosten. prefers-reduced-motion schaltet sie ab
+ * (zusätzlich zur globalen Regel oben).
+ */
+@keyframes garden-loading-firefly {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-10px);
+  }
+}
+
+@keyframes garden-loading-cloud {
+  from {
+    transform: translateX(-24px);
+  }
+  to {
+    transform: translateX(24px);
+  }
+}
+
+@keyframes garden-loading-lantern {
+  from {
+    transform: rotate(-2.5deg);
+  }
+  to {
+    transform: rotate(2.5deg);
+  }
+}
+
+@keyframes garden-loading-pond-shimmer {
+  0%,
+  100% {
+    opacity: 0.22;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.garden-loading-firefly {
+  animation: garden-loading-firefly 3.6s ease-in-out infinite;
+}
+
+.garden-loading-firefly-delay-1 {
+  animation-delay: 0.9s;
+}
+
+.garden-loading-firefly-delay-2 {
+  animation-delay: 1.8s;
+}
+
+.garden-loading-firefly-delay-3 {
+  animation-delay: 2.6s;
+}
+
+.garden-loading-cloud {
+  animation: garden-loading-cloud 26s ease-in-out infinite alternate;
+}
+
+.garden-loading-cloud-slow {
+  animation-duration: 38s;
+  animation-direction: alternate-reverse;
+}
+
+.garden-loading-lantern {
+  transform-origin: 1108px 512px;
+  animation: garden-loading-lantern 4.5s ease-in-out infinite alternate;
+}
+
+.garden-loading-pond-shimmer {
+  animation: garden-loading-pond-shimmer 5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .garden-loading-firefly,
+  .garden-loading-cloud,
+  .garden-loading-lantern,
+  .garden-loading-pond-shimmer {
+    animation: none;
+  }
 }

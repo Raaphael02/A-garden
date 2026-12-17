@@ -1,6 +1,5 @@
 import { LazyGardenOverlays } from '../LazyGardenOverlays';
 import { TouchControlsOverlay } from '../TouchControlsOverlay';
-import { TeleportTransitionOverlay } from '../TeleportTransitionOverlay';
 import { VanessaWelcomeCard } from '../VanessaWelcomeCard';
 import { LandscapeOrientationPrompt } from '../LandscapeOrientationPrompt';
 
@@ -15,7 +14,7 @@ export function HudOverlays({
       <TouchControlsOverlay houseMenuCollapsed={houseMenuCollapsed} />
       <VanessaWelcomeCard />
       <LazyGardenOverlays />
-      <TeleportTransitionOverlay />
+      {/* Lade-/Teleport-Ansicht: GardenLoadingScreen in App.tsx */}
       <LandscapeOrientationPrompt />
     </>
   );

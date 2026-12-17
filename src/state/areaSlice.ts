@@ -12,6 +12,9 @@ import type {
   GameState,
   GameStateSlice,
 } from './gameStateTypes';
+import type { AreaId } from '../storage/saveSchema';
+import type { GardenAreaDefinition } from '../world/areasCatalog';
+import { loadExpandedAreasModule, useLoadingStore } from './loadingStore';
 
 /** Bereiche und Schnellreise (Teleport). */
 function releaseHeldPaperBoatToSafeWater(boatId: string): void {
@@ -28,9 +31,25 @@ function releaseHeldPaperBoatToSafeWater(boatId: string): void {
 let teleportOutTimer: number | null = null;
 let teleportInTimer: number | null = null;
 
-export const createAreaSlice: GameStateSlice<
-  Pick<
-    GameState,
+
+/**
+ * Weltwechsel mit Ladeansicht: switchArea/unlockArea wechseln das
+ * Gebiet nicht mehr synchron (das zeigte die neue Welt halb aufgebaut
+ * bzw. ohne Kulisse, solange der ExpandedAreasScenery-Chunk noch lud,
+ * und blockierte den ersten Paint der Übergangsansicht). Stattdessen:
+ * 1. Übergangsansicht anzeigen und Paint abwarten (vorherige Welt
+ *    bleibt bis dahin sichtbar bzw. verdeckt),
+ * 2. Weltmodul des Zielgebiets laden (Suspense zeigt nie leer),
+ * 3. erst dann den Wechsel mit exakt denselben Zustands-/Save-Werten
+ *    anwenden wie zuvor.
+ * Die Freigabe der Ansicht (Frames der neuen Welt) übernimmt der
+ * Loading-Controller. Spielstand und Mechaniken bleiben unverändert:
+ * Solange der Wechsel aussteht, ist noch nichts persistiert.
+ */
+let pendingAreaSwitchToken = 0;
+let pendingAreaSwitchTarget: AreaId | null = null;
+
+type AreaSliceKeys =
   | 'currentArea'
   | 'teleportSnapNonce'
   | 'teleportMapOpen'
@@ -41,9 +60,168 @@ export const createAreaSlice: GameStateSlice<
   | 'openTeleportMap'
   | 'closeTeleportMap'
   | 'setTeleportSelectedArea'
-  | 'teleportToWaypoint'
-  >
-> = (set, get) => ({
+  | 'teleportToWaypoint';
+type AreaSliceCreator = GameStateSlice<Pick<GameState, AreaSliceKeys>>;
+type AreaSliceSet = Parameters<AreaSliceCreator>[0];
+type AreaSliceGet = Parameters<AreaSliceCreator>[1];
+
+function afterNextPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'undefined') {
+      setTimeout(resolve, 0);
+      return;
+    }
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => resolve());
+    });
+  });
+}
+
+/** Wendet den Gebietswechsel an (identische Werte wie vor dem Lade-Pass). */
+function applyAreaSwitch(
+  set: AreaSliceSet,
+  get: AreaSliceGet,
+  areaId: AreaId,
+  fromPortalAreaId: AreaId | undefined,
+  areaDef: GardenAreaDefinition,
+  mode: 'switch' | 'unlock',
+): void {
+  const state = get();
+  // Freischaltkosten erst beim Anwenden abbuchen; während der
+  // Ladeansicht ist die Eingabe verdeckt, der Bestand also gleich.
+  let nextInv: Record<string, number> | null = null;
+  if (mode === 'unlock') {
+    const evaluation = evaluateAreaUnlock(areaDef, state.gardenSave);
+    nextInv = { ...state.gardenSave.inventory };
+    for (const item of evaluation.costEntries) {
+      const key = getResourceInventoryKey(item.resId);
+      nextInv[key] = Math.max(0, (nextInv[key] ?? 0) - item.cost);
+    }
+  }
+
+  if (state.heldPaperBoatId) {
+    releaseHeldPaperBoatToSafeWater(state.heldPaperBoatId);
+  }
+  resetCharacterToAreaSpawn(areaId, fromPortalAreaId);
+
+  const now = Date.now();
+  set((prev) => {
+    const prevVisited = prev.gardenSave.visitedAreaIds ?? ['first-meadow'];
+    const nextVisited = prevVisited.includes(areaId)
+      ? prevVisited
+      : [...prevVisited, areaId];
+    return {
+      currentArea: areaId,
+      selectedPlantId: null,
+      selectedDecorationId: null,
+      movingDecorationId: null,
+      breedingSourcePlantId: null,
+      activeMemoryId: null,
+      activeCustomMomentId: null,
+      activeSurpriseId: null,
+      gardenHouseDoorOpen: false,
+      playerInsideGardenHouse: false,
+      gardenHouseFloor: 'ground',
+      houseCustomizerOpen: false,
+      characterPose: 'stand',
+      activePoseTargetLabel: null,
+      activeGardenActivity: 'none',
+      inspectedFeature: null,
+      telescopeModalOpen: false,
+      heldWorldItemId: null,
+      heldPaperBoatId: null,
+      actionFeedback:
+        mode === 'unlock'
+          ? `${areaDef.name} freigeschaltet!`
+          : `${areaDef.name} betreten`,
+      recenterCameraNonce:
+        prev.cameraMode === 'character'
+          ? prev.recenterCameraNonce + 1
+          : prev.recenterCameraNonce,
+      teleportSnapNonce: prev.teleportSnapNonce + 1,
+      gardenSave: {
+        ...prev.gardenSave,
+        lastSavedArea: areaId,
+        ...(mode === 'unlock'
+          ? {
+              unlockedAreas: [...prev.gardenSave.unlockedAreas, areaId],
+              inventory: nextInv ?? prev.gardenSave.inventory,
+            }
+          : {}),
+        visitedAreaIds: nextVisited,
+        updatedAt: now,
+      },
+      saveRevision: prev.saveRevision + 1,
+    };
+  });
+  if (get().cameraMode === 'free') {
+    get().focusCameraPreset('overview');
+  }
+  get().evaluateSurprises();
+}
+
+/**
+ * Plant einen Weltwechsel hinter der Ladeansicht. Gibt true zurück,
+ * wenn der Wechsel angenommen wurde (auch wenn er noch aussteht –
+ * Portal-Checks rufen switchArea jeden Frame, solange die Figur in
+ * der Portalzone steht; der Guard verhindert Doppelwechsel).
+ */
+function scheduleAreaSwitch(
+  set: AreaSliceSet,
+  get: AreaSliceGet,
+  areaId: AreaId,
+  fromPortalAreaId: AreaId | undefined,
+  areaDef: GardenAreaDefinition,
+  mode: 'switch' | 'unlock',
+): boolean {
+  if (pendingAreaSwitchTarget === areaId) return true;
+  if (pendingAreaSwitchTarget !== null) return false;
+
+  const token = ++pendingAreaSwitchToken;
+  pendingAreaSwitchTarget = areaId;
+  const loading = useLoadingStore.getState();
+  loading.beginFlow('area', areaDef.shortName);
+
+  void (async () => {
+    await afterNextPaint();
+    if (token !== pendingAreaSwitchToken) return;
+    loading.complete('veil');
+    try {
+      if (areaId !== 'first-meadow') {
+        await loadExpandedAreasModule();
+      }
+    } catch {
+      if (token !== pendingAreaSwitchToken) return;
+      pendingAreaSwitchTarget = null;
+      loading.fail(
+        `Die Kulisse von ${areaDef.shortName} konnte nicht geladen werden. Du bleibst in deiner bisherigen Welt. Prüfe deine Verbindung und versuche es erneut.`,
+        () => {
+          if (mode === 'unlock') {
+            get().unlockArea(areaId, fromPortalAreaId);
+          } else {
+            get().switchArea(areaId, fromPortalAreaId);
+          }
+        },
+      );
+      return;
+    }
+    if (token !== pendingAreaSwitchToken) return;
+    loading.complete('world-module');
+    pendingAreaSwitchTarget = null;
+    applyAreaSwitch(set, get, areaId, fromPortalAreaId, areaDef, mode);
+    loading.complete('scene-applied');
+  })();
+
+  return true;
+}
+
+/** Bricht einen ausstehenden Weltwechsel ab (z. B. Teleport gewinnt). */
+function cancelPendingAreaSwitch(): void {
+  pendingAreaSwitchToken += 1;
+  pendingAreaSwitchTarget = null;
+}
+
+export const createAreaSlice: AreaSliceCreator = (set, get) => ({
   currentArea: 'first-meadow',
   teleportSnapNonce: 0,
   teleportMapOpen: false,
@@ -57,59 +235,18 @@ export const createAreaSlice: GameStateSlice<
       set({ actionFeedback: `${areaDef.name} ist noch verschlossen.` });
       return false;
     }
-    if (state.currentArea === areaId) return true;
-    if (state.heldPaperBoatId) {
-      releaseHeldPaperBoatToSafeWater(state.heldPaperBoatId);
+    if (state.currentArea === areaId && pendingAreaSwitchTarget === null) {
+      return true;
     }
-
-    resetCharacterToAreaSpawn(areaId, fromPortalAreaId);
-
-    const now = Date.now();
-    set((prev) => {
-      const prevVisited = prev.gardenSave.visitedAreaIds ?? ['first-meadow'];
-      const nextVisited = prevVisited.includes(areaId)
-        ? prevVisited
-        : [...prevVisited, areaId];
-      return {
-        currentArea: areaId,
-        selectedPlantId: null,
-        selectedDecorationId: null,
-        movingDecorationId: null,
-        breedingSourcePlantId: null,
-        activeMemoryId: null,
-        activeCustomMomentId: null,
-        activeSurpriseId: null,
-        gardenHouseDoorOpen: false,
-        playerInsideGardenHouse: false,
-        gardenHouseFloor: 'ground',
-        houseCustomizerOpen: false,
-        characterPose: 'stand',
-        activePoseTargetLabel: null,
-        activeGardenActivity: 'none',
-        inspectedFeature: null,
-        telescopeModalOpen: false,
-        heldWorldItemId: null,
-        heldPaperBoatId: null,
-        actionFeedback: `${areaDef.name} betreten`,
-        recenterCameraNonce:
-          prev.cameraMode === 'character'
-            ? prev.recenterCameraNonce + 1
-            : prev.recenterCameraNonce,
-        teleportSnapNonce: prev.teleportSnapNonce + 1,
-        gardenSave: {
-          ...prev.gardenSave,
-          lastSavedArea: areaId,
-          visitedAreaIds: nextVisited,
-          updatedAt: now,
-        },
-        saveRevision: prev.saveRevision + 1,
-      };
-    });
-    if (get().cameraMode === 'free') {
-      get().focusCameraPreset('overview');
-    }
-    get().evaluateSurprises();
-    return true;
+    // Wechsel hinter der Ladeansicht anwenden (siehe scheduleAreaSwitch).
+    return scheduleAreaSwitch(
+      set,
+      get,
+      areaId,
+      fromPortalAreaId,
+      areaDef,
+      'switch',
+    );
   },
   unlockArea: (areaId, fromPortalAreaId) => {
     const state = get();
@@ -129,65 +266,16 @@ export const createAreaSlice: GameStateSlice<
       return false;
     }
 
-    const nextInv = { ...state.gardenSave.inventory };
-    for (const item of evaluation.costEntries) {
-      const key = getResourceInventoryKey(item.resId);
-      nextInv[key] = Math.max(0, (nextInv[key] ?? 0) - item.cost);
-    }
-
-    if (state.heldPaperBoatId) {
-      releaseHeldPaperBoatToSafeWater(state.heldPaperBoatId);
-    }
-    resetCharacterToAreaSpawn(areaId, fromPortalAreaId);
-
-    const now = Date.now();
-    set((prev) => {
-      const prevVisited = prev.gardenSave.visitedAreaIds ?? ['first-meadow'];
-      const nextVisited = prevVisited.includes(areaId)
-        ? prevVisited
-        : [...prevVisited, areaId];
-      return {
-        currentArea: areaId,
-        selectedPlantId: null,
-        selectedDecorationId: null,
-        movingDecorationId: null,
-        breedingSourcePlantId: null,
-        activeMemoryId: null,
-        activeCustomMomentId: null,
-        activeSurpriseId: null,
-        gardenHouseDoorOpen: false,
-        playerInsideGardenHouse: false,
-        gardenHouseFloor: 'ground',
-        houseCustomizerOpen: false,
-        characterPose: 'stand',
-        activePoseTargetLabel: null,
-        activeGardenActivity: 'none',
-        inspectedFeature: null,
-        telescopeModalOpen: false,
-        heldWorldItemId: null,
-        heldPaperBoatId: null,
-        actionFeedback: `${areaDef.name} freigeschaltet!`,
-        recenterCameraNonce:
-          prev.cameraMode === 'character'
-            ? prev.recenterCameraNonce + 1
-            : prev.recenterCameraNonce,
-        teleportSnapNonce: prev.teleportSnapNonce + 1,
-        gardenSave: {
-          ...prev.gardenSave,
-          lastSavedArea: areaId,
-          unlockedAreas: [...prev.gardenSave.unlockedAreas, areaId],
-          visitedAreaIds: nextVisited,
-          inventory: nextInv,
-          updatedAt: now,
-        },
-        saveRevision: prev.saveRevision + 1,
-      };
-    });
-    if (get().cameraMode === 'free') {
-      get().focusCameraPreset('overview');
-    }
-    get().evaluateSurprises();
-    return true;
+    // Freischaltung + Wechsel hinter der Ladeansicht anwenden; die
+    // Kosten werden erst beim Anwenden abgebucht (applyAreaSwitch).
+    return scheduleAreaSwitch(
+      set,
+      get,
+      areaId,
+      fromPortalAreaId,
+      areaDef,
+      'unlock',
+    );
   },
   openTeleportMap: (areaId) => {
     set((prev) => ({
@@ -211,6 +299,10 @@ export const createAreaSlice: GameStateSlice<
       });
       return false;
     }
+
+    // Ein ausstehender Weltwechsel darf den Teleport nicht später
+    // überschreiben.
+    cancelPendingAreaSwitch();
 
     if (teleportOutTimer !== null) {
       window.clearTimeout(teleportOutTimer);
