@@ -204,6 +204,7 @@ export interface GardenLoadingScreenViewProps {
   flow: LoadingFlow;
   canRetry: boolean;
   onRetry: () => void;
+  errorDetail?: string | null;
 }
 
 /**
@@ -214,6 +215,7 @@ export function GardenLoadingScreenView({
   flow,
   canRetry,
   onRetry,
+  errorDetail,
 }: GardenLoadingScreenViewProps) {
   const percent = loadingPercent(flow);
   const complete = isLoadingComplete(flow);
@@ -240,7 +242,7 @@ export function GardenLoadingScreenView({
     >
       <GardenBackdrop />
       <div className="relative flex h-full flex-col items-center justify-end px-4 pb-[max(2rem,env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))] sm:justify-center">
-        <div className="w-full max-w-md rounded-3xl border border-[#f6ecd7]/20 bg-[#14291f]/78 px-6 py-5 text-center text-[#f6ecd7] shadow-2xl backdrop-blur-md">
+        <div className="w-full max-w-md rounded-3xl border border-[#f6ecd7]/25 bg-[#14291f]/94 px-6 py-5 text-center text-[#f6ecd7] shadow-2xl">
           <p className="font-display text-sm tracking-[0.22em] text-[#f2c879] uppercase">
             A Garden for You
           </p>
@@ -256,6 +258,11 @@ export function GardenLoadingScreenView({
               <p className="mt-1.5 text-xs text-[#f6ecd7]/70">
                 Dein Spielstand ist davon nicht betroffen.
               </p>
+              {errorDetail && (
+                <p className="mt-2 rounded-xl bg-black/25 px-3 py-1.5 font-mono text-[11px] leading-snug break-words text-[#f6ecd7]/75">
+                  {errorDetail}
+                </p>
+              )}
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                 {canRetry && (
                   <button

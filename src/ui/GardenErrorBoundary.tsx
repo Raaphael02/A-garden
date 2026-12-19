@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from 'react';
+import { resetGraphicsCapabilitiesCache } from '../core/graphics';
 import {
   createLoadingFlow,
   failLoadingFlow,
@@ -18,6 +19,18 @@ interface GardenErrorBoundaryProps {
 
 interface GardenErrorBoundaryState {
   hasError: boolean;
+  errorDetail: string | null;
+}
+
+function formatErrorDetail(error: unknown): string {
+  if (error instanceof Error) {
+    const raw = `${error.name}: ${error.message}`.trim();
+    return raw.slice(0, 160);
+  }
+  if (typeof error === 'string' && error.trim().length > 0) {
+    return error.trim().slice(0, 160);
+  }
+  return 'Unbekannter Laufzeitfehler';
 }
 
 /**
@@ -31,21 +44,26 @@ export class GardenErrorBoundary extends Component<
   GardenErrorBoundaryProps,
   GardenErrorBoundaryState
 > {
-  override state: GardenErrorBoundaryState = { hasError: false };
+  override state: GardenErrorBoundaryState = {
+    hasError: false,
+    errorDetail: null,
+  };
 
-  static getDerivedStateFromError(): GardenErrorBoundaryState {
-    return { hasError: true };
+  static getDerivedStateFromError(error: unknown): GardenErrorBoundaryState {
+    return {
+      hasError: true,
+      errorDetail: formatErrorDetail(error),
+    };
   }
 
   override componentDidCatch(error: unknown): void {
-    // Nur Diagnose in der Konsole; die Nutzeransicht bleibt ruhig und
-    // ohne technische Details.
     console.error('A Garden for You: unerwarteter Fehler', error);
   }
 
   private handleRetry = (): void => {
+    resetGraphicsCapabilitiesCache();
     this.props.onRetry?.();
-    this.setState({ hasError: false });
+    this.setState({ hasError: false, errorDetail: null });
   };
 
   override render(): ReactNode {
@@ -68,6 +86,7 @@ export class GardenErrorBoundary extends Component<
           flow={flow}
           canRetry
           onRetry={this.handleRetry}
+          errorDetail={this.state.errorDetail}
         />
       </div>
     );

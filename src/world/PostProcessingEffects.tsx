@@ -233,60 +233,84 @@ export function PostProcessingEffects({
       maxSamples,
     );
 
-    const renderTarget = new THREE.WebGLRenderTarget(width, height, {
-      type: THREE.HalfFloatType,
-      samples: antialias.msaaSamples,
-    });
-    const composer = new EffectComposer(gl, renderTarget);
-    composer.setPixelRatio(pixelRatio);
-    composer.setSize(w, h);
-
-    const renderPass = new RenderPass(scene, camera);
-    const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(
-        Math.max(2, Math.floor(size.width * 0.5)),
-        Math.max(2, Math.floor(size.height * 0.5)),
-      ),
-      // Schwelle über diffuser Weiß-Radianz: nur echte Leuchtquellen
-      // blühen, keine sonnenbeschienenen Weißflächen/Wolken
-      // (lightingCalibration.ts).
-      BLOOM_DEFAULT.strength,
-      BLOOM_DEFAULT.radius,
-      BLOOM_DEFAULT.threshold,
-    );
-    const outputPass = new OutputPass();
-    const smaaPass = antialias.smaa ? new SMAAPass() : null;
-    // Im AA-only-Modus (bloom=false) kein Grading: „Sparsam" soll
-    // günstig bleiben, der Composer liefert dort nur das AA, das
-    // der ohne MSAA erstellte Canvas nicht mehr liefern kann.
-    const gradePass = bloom ? new ShaderPass(COLOR_GRADE_SHADER) : null;
-    // Start direkt auf dem aktuellen Zielwert, damit das Grading beim
-    // Mounten nicht sichtbar einfadet; Wechsel danach dämpft useFrame.
-    const gradeParams = currentColorGradeTarget();
-    if (gradePass) {
-      applyColorGradeParams(gradePass, gradeParams);
-      gradePass.uniforms.uAspect.value =
-        size.height > 0 ? size.width / size.height : 1;
+    let supportsHalfFloatRt: boolean;
+    try {
+      const glCtx = gl.getContext();
+      if (!gl.capabilities.isWebGL2) {
+        supportsHalfFloatRt = Boolean(
+          glCtx.getExtension('EXT_color_buffer_half_float') ||
+            glCtx.getExtension('OES_texture_half_float'),
+        );
+      } else {
+        supportsHalfFloatRt = Boolean(
+          glCtx.getExtension('EXT_color_buffer_float') ||
+            glCtx.getExtension('EXT_color_buffer_half_float'),
+        );
+      }
+    } catch {
+      supportsHalfFloatRt = false;
     }
 
-    composer.addPass(renderPass);
-    if (bloom) composer.addPass(bloomPass);
-    // SMAA arbeitet im linearen Raum und muss VOR dem OutputPass
-    // laufen (Three-Doku); vorher stand es dahinter und seine
-    // Edge-Threshold war im Display-Raum falsch kalibriert.
-    if (smaaPass) composer.addPass(smaaPass);
-    composer.addPass(outputPass);
-    if (gradePass) composer.addPass(gradePass);
+    try {
+      const renderTarget = new THREE.WebGLRenderTarget(width, height, {
+        type: supportsHalfFloatRt
+          ? THREE.HalfFloatType
+          : THREE.UnsignedByteType,
+        samples: supportsHalfFloatRt ? antialias.msaaSamples : 0,
+      });
+      const composer = new EffectComposer(gl, renderTarget);
+      composer.setPixelRatio(pixelRatio);
+      composer.setSize(w, h);
 
-    return {
-      composer,
-      bloomPass,
-      smaaPass,
-      outputPass,
-      gradePass,
-      gradeParams,
-      renderTarget,
-    };
+      const renderPass = new RenderPass(scene, camera);
+      const bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(
+          Math.max(2, Math.floor(size.width * 0.5)),
+          Math.max(2, Math.floor(size.height * 0.5)),
+        ),
+        // Schwelle über diffuser Weiß-Radianz: nur echte Leuchtquellen
+        // blühen, keine sonnenbeschienenen Weißflächen/Wolken
+        // (lightingCalibration.ts).
+        BLOOM_DEFAULT.strength,
+        BLOOM_DEFAULT.radius,
+        BLOOM_DEFAULT.threshold,
+      );
+      const outputPass = new OutputPass();
+      const smaaPass = antialias.smaa ? new SMAAPass() : null;
+      // Im AA-only-Modus (bloom=false) kein Grading: „Sparsam" soll
+      // günstig bleiben, der Composer liefert dort nur das AA, das
+      // der ohne MSAA erstellte Canvas nicht mehr liefern kann.
+      const gradePass = bloom ? new ShaderPass(COLOR_GRADE_SHADER) : null;
+      // Start direkt auf dem aktuellen Zielwert, damit das Grading beim
+      // Mounten nicht sichtbar einfadet; Wechsel danach dämpft useFrame.
+      const gradeParams = currentColorGradeTarget();
+      if (gradePass) {
+        applyColorGradeParams(gradePass, gradeParams);
+        gradePass.uniforms.uAspect.value =
+          size.height > 0 ? size.width / size.height : 1;
+      }
+
+      composer.addPass(renderPass);
+      if (bloom) composer.addPass(bloomPass);
+      // SMAA arbeitet im linearen Raum und muss VOR dem OutputPass
+      // laufen (Three-Doku); vorher stand es dahinter und seine
+      // Edge-Threshold war im Display-Raum falsch kalibriert.
+      if (smaaPass) composer.addPass(smaaPass);
+      composer.addPass(outputPass);
+      if (gradePass) composer.addPass(gradePass);
+
+      return {
+        composer,
+        bloomPass,
+        smaaPass,
+        outputPass,
+        gradePass,
+        gradeParams,
+        renderTarget,
+      };
+    } catch {
+      return null;
+    }
     // `size` only seeds the initial bloom resolution; the resize effect
     // below keeps it in sync, so recreating the composer on resize (by
     // depending on `size`) would be wasteful.

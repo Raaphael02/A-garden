@@ -172,16 +172,27 @@ export function SternenpfadCanvas() {
       ? 1.5
       : 2;
 
+  if (!capabilities.webglSupported || contextLost) {
+    return (
+      <div className="flex h-dvh w-full flex-col items-center justify-center bg-[#0d0b24] px-6 text-center text-[#eef0ff]">
+        <p className="max-w-xs text-sm leading-relaxed">
+          {!capabilities.webglSupported
+            ? 'Dein Browser konnte keinen Grafik-Kontext (WebGL) starten. Schließe ein paar offene Tabs oder öffne den Link in Chrome.'
+            : 'Die Sternenpfad-Ansicht wird kurz neu aufgebaut …'}
+        </p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="mt-4 min-h-[44px] rounded-full bg-[#ffd88a] px-5 py-2 text-xs font-semibold text-[#1a1438]"
+        >
+          Seite neu laden
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="canvas-touch-surface relative h-dvh w-full">
-      {contextLost && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0d0b24]/95 p-6 text-center text-[#eef0ff]">
-          <p className="max-w-xs text-sm">
-            Die Sternenpfad-Ansicht wird kurz neu aufgebaut …
-          </p>
-        </div>
-      )}
-
       <Canvas
         dpr={[1, maxDpr]}
         camera={{

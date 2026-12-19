@@ -1,4 +1,5 @@
 export interface GraphicsCapabilities {
+  webglSupported: boolean;
   isSoftwareGl: boolean;
   isMobile: boolean;
   maxDpr: number;
@@ -9,18 +10,25 @@ export interface GraphicsCapabilities {
 
 let cachedCapabilities: GraphicsCapabilities | null = null;
 
+export function resetGraphicsCapabilitiesCache(): void {
+  cachedCapabilities = null;
+}
+
 export function getGraphicsCapabilities(): GraphicsCapabilities {
   if (cachedCapabilities) {
     return cachedCapabilities;
   }
 
+  let webglSupported = true;
   let isSoftwareGl = false;
 
   if (typeof document !== 'undefined') {
     try {
       const probeCanvas = document.createElement('canvas');
-      const gl = probeCanvas.getContext('webgl2') ?? probeCanvas.getContext('webgl');
+      const gl =
+        probeCanvas.getContext('webgl2') ?? probeCanvas.getContext('webgl');
       if (!gl) {
+        webglSupported = false;
         isSoftwareGl = true;
       } else {
         const ext = gl.getExtension('WEBGL_debug_renderer_info');
@@ -29,17 +37,27 @@ export function getGraphicsCapabilities(): GraphicsCapabilities {
         gl.getExtension('WEBGL_lose_context')?.loseContext();
         isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
       }
+      probeCanvas.width = 0;
+      probeCanvas.height = 0;
     } catch {
+      webglSupported = true;
       isSoftwareGl = false;
     }
   }
 
-  const isMobile =
-    typeof window !== 'undefined' &&
-    (Boolean(window.matchMedia?.('(pointer: coarse)').matches) ||
-      (navigator.maxTouchPoints > 0 && window.innerWidth <= 1180));
+  let isMobile = false;
+  if (typeof window !== 'undefined') {
+    try {
+      isMobile =
+        Boolean(window.matchMedia?.('(pointer: coarse)').matches) ||
+        (navigator.maxTouchPoints > 0 && window.innerWidth <= 1180);
+    } catch {
+      isMobile = false;
+    }
+  }
 
   cachedCapabilities = {
+    webglSupported,
     isSoftwareGl,
     isMobile,
     // Deckel 2,0 auf beiden Plattformen: Vorher mobil 1,5 ×

@@ -436,13 +436,29 @@ export function GardenCanvas() {
   );
   const shadowMapSize = qualityProfile.shadowMapSize;
 
-  if (contextLost) {
+  if (!capabilities.webglSupported || contextLost) {
     return (
-      <div className="flex h-dvh w-full flex-col items-center justify-center bg-[#dcebe6] px-6 text-center text-[#26332b]">
-        <h1 className="font-display text-2xl font-semibold">A Garden for You</h1>
-        <p className="mt-2 max-w-sm text-sm text-[#4a5d51]">
-          Die 3D-Ansicht wurde pausiert. Bitte lade die Seite kurz neu, um den Garten wieder zu öffnen.
+      <div className="flex h-dvh w-full flex-col items-center justify-center bg-[#1d3b30] px-6 text-center text-[#f6ecd7]">
+        <p className="font-display text-xs tracking-[0.2em] text-[#f2c879] uppercase">
+          A Garden for You
         </p>
+        <h1 className="font-display mt-2 text-2xl font-semibold">
+          {!capabilities.webglSupported
+            ? '3D-Ansicht gerade blockiert'
+            : '3D-Ansicht wurde pausiert'}
+        </h1>
+        <p className="mt-2 max-w-sm text-sm leading-relaxed text-[#f6ecd7]/85">
+          {!capabilities.webglSupported
+            ? 'Dein Browser konnte keinen Grafik-Kontext (WebGL) starten. Schließe ein paar offene Tabs oder öffne den Link in Chrome.'
+            : 'Der Browser hat die 3D-Ansicht kurz freigegeben. Lade die Seite neu, um den Garten wieder zu öffnen.'}
+        </p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="mt-5 min-h-[44px] rounded-full bg-[#f2c879] px-5 py-2.5 text-sm font-semibold text-[#26332b] shadow transition hover:bg-[#f7d99a] active:scale-95"
+        >
+          Seite neu laden
+        </button>
       </div>
     );
   }
@@ -468,7 +484,9 @@ export function GardenCanvas() {
           // Framebuffer-Bandbreite auf Tile-GPUs (Android).
           alpha: false,
           stencil: false,
-          powerPreference: 'high-performance',
+          powerPreference: capabilities.isMobile
+            ? 'default'
+            : 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
           // 0,95 statt 1,05: Weißflächen bleiben außerhalb der
           // ACES-Schulter (Begründung/Rechnung: lightingCalibration).

@@ -43,36 +43,60 @@ export function SternenpfadPostProcessing({
       samples = 0;
     }
 
-    const renderTarget = new THREE.WebGLRenderTarget(
-      Math.max(2, Math.floor(w * pixelRatio)),
-      Math.max(2, Math.floor(h * pixelRatio)),
-      {
-        type: THREE.HalfFloatType,
-        samples,
-      },
-    );
+    let supportsHalfFloatRt: boolean;
+    try {
+      const ctx = gl.getContext();
+      if (!gl.capabilities.isWebGL2) {
+        supportsHalfFloatRt = Boolean(
+          ctx.getExtension('EXT_color_buffer_half_float') ||
+            ctx.getExtension('OES_texture_half_float'),
+        );
+      } else {
+        supportsHalfFloatRt = Boolean(
+          ctx.getExtension('EXT_color_buffer_float') ||
+            ctx.getExtension('EXT_color_buffer_half_float'),
+        );
+      }
+    } catch {
+      supportsHalfFloatRt = false;
+    }
 
-    const composer = new EffectComposer(gl, renderTarget);
-    composer.setPixelRatio(pixelRatio);
-    composer.setSize(w, h);
+    try {
+      const renderTarget = new THREE.WebGLRenderTarget(
+        Math.max(2, Math.floor(w * pixelRatio)),
+        Math.max(2, Math.floor(h * pixelRatio)),
+        {
+          type: supportsHalfFloatRt
+            ? THREE.HalfFloatType
+            : THREE.UnsignedByteType,
+          samples: supportsHalfFloatRt ? samples : 0,
+        },
+      );
 
-    const renderPass = new RenderPass(scene, camera);
-    const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(
-        Math.max(2, Math.floor(w * 0.5)),
-        Math.max(2, Math.floor(h * 0.5)),
-      ),
-      0.42,
-      0.56,
-      1.08,
-    );
-    const outputPass = new OutputPass();
+      const composer = new EffectComposer(gl, renderTarget);
+      composer.setPixelRatio(pixelRatio);
+      composer.setSize(w, h);
 
-    composer.addPass(renderPass);
-    composer.addPass(bloomPass);
-    composer.addPass(outputPass);
+      const renderPass = new RenderPass(scene, camera);
+      const bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(
+          Math.max(2, Math.floor(w * 0.5)),
+          Math.max(2, Math.floor(h * 0.5)),
+        ),
+        0.42,
+        0.56,
+        1.08,
+      );
+      const outputPass = new OutputPass();
 
-    return { composer, bloomPass, outputPass, renderTarget };
+      composer.addPass(renderPass);
+      composer.addPass(bloomPass);
+      composer.addPass(outputPass);
+
+      return { composer, bloomPass, outputPass, renderTarget };
+    } catch {
+      return null;
+    }
   }, [enabled, gl, scene, camera, isMobile]);
 
   useEffect(() => {
