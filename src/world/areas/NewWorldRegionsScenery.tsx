@@ -36,7 +36,14 @@ import {
   getSitRootYForSurface,
   SEAT_SURFACE_Y,
 } from '../placementGeometry';
-import { getBrookPebblePlacements } from './brookPebbleLayout';
+import {
+  BROOK_ROWBOAT_CENTER,
+  getBrookPebblePlacements,
+} from './brookPebbleLayout';
+import {
+  composeRowboatWorldMatrix,
+  ROWBOAT_SEAT_YAW,
+} from '../props/rowboatGeometry';
 import {
   SUNLIT_GLADE_BIRCHES,
   WHISPERING_BROOK_TREES,
@@ -521,6 +528,17 @@ export function WhisperingBrookScenery() {
   const splashBoundsReadyRef = useRef(false);
   const mistBoundsReadyRef = useRef(false);
   const splashDummy = useMemo(() => new THREE.Object3D(), []);
+  const boatMatrixScratch = useMemo(
+    () => ({
+      world: new THREE.Matrix4(),
+      inv: new THREE.Matrix4(),
+      pos: new THREE.Vector3(),
+      quat: new THREE.Quaternion(),
+      euler: new THREE.Euler(),
+      scale: new THREE.Vector3(),
+    }),
+    [],
+  );
   const bridgeLanternMat = useMemo(
     () =>
       new THREE.MeshStandardMaterial({
@@ -1461,16 +1479,34 @@ diffuseColor.a *= clamp(radialMask * (0.28 + 0.68 * foamMix), 0.0, 0.92);`,
       ior: 1.333,
     });
     const uTime = { value: 0 };
+    const initialBoatInv = new THREE.Matrix4();
+    composeRowboatWorldMatrix(
+      boatMatrixScratch.world,
+      BROOK_ROWBOAT_CENTER.x,
+      BROOK_ROWBOAT_CENTER.z,
+      getCurrentWaterLevelOffset(),
+      0,
+      boatMatrixScratch.pos,
+      boatMatrixScratch.quat,
+      boatMatrixScratch.euler,
+      boatMatrixScratch.scale,
+      ROWBOAT_SEAT_YAW,
+    );
+    initialBoatInv.copy(boatMatrixScratch.world).invert();
+    const uBoatInvMatrix = { value: initialBoatInv };
     mat.userData.uTime = uTime;
-    mat.customProgramCacheKey = () => 'wb-brook-water-v1';
+    mat.userData.uBoatInvMatrix = uBoatInvMatrix;
+    mat.customProgramCacheKey = () => 'wb-brook-water-v2';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = uTime;
+      shader.uniforms.uBoatInvMatrix = uBoatInvMatrix;
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
           `#include <common>
 uniform float uTime;
-varying vec2 vBrookUv;`,
+varying vec2 vBrookUv;
+varying vec3 vBrookWorldPos;`,
         )
         .replace(
           '#include <uv_vertex>',
@@ -1485,17 +1521,50 @@ float outflowBoost = 1.0 + smoothstep(16.2, 20.6, uv.x) * 0.85;
 float waveL = sin(uv.x * 8.5 + uTime * 2.35 + sin(uv.y * 5.0) * 0.6) * 0.0085
             + cos(uv.x * 14.5 + uTime * 3.45 - uv.y * 6.5) * 0.0055;
 transformed.y += waveL * bankCalm * outflowBoost;`,
+        )
+        .replace(
+          '#include <project_vertex>',
+          `#include <project_vertex>
+vBrookWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
         );
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
           `#include <common>
 uniform float uTime;
-varying vec2 vBrookUv;`,
+uniform mat4 uBoatInvMatrix;
+varying vec2 vBrookUv;
+varying vec3 vBrookWorldPos;`,
         )
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
+vec3 pBoat = (uBoatInvMatrix * vec4(vBrookWorldPos, 1.0)).xyz;
+if (abs(pBoat.x) < 0.48 && abs(pBoat.z) < 1.035 && pBoat.y > -0.17 && pBoat.y < 0.28) {
+  float boatT = pBoat.z / 2.05 + 0.5;
+  if (boatT > 0.002 && boatT < 0.992) {
+    float hb;
+    if (boatT < 0.45) {
+      hb = 0.34 + 0.12 * smoothstep(0.0, 0.45, boatT);
+    } else {
+      float bowT = clamp((boatT - 0.45) / 0.55, 0.0, 1.0);
+      float innerTerm = max(1e-5, 1.0 - pow(max(bowT, 1e-5), 2.1));
+      hb = 0.46 * pow(innerTerm, 0.62) + 0.012 * bowT * (1.0 - bowT);
+    }
+    float dSheer = (boatT - 0.42) / 0.58;
+    float sheerY = 0.2 + 0.05 * (dSheer * dSheer) + max(0.0, boatT - 0.85) * 0.35;
+    float dKeel = (boatT - 0.4) / 0.6;
+    float keelY = -0.15 + 0.05 * (dKeel * dKeel) + smoothstep(0.78, 1.0, boatT) * 0.34 + (1.0 - smoothstep(0.0, 0.18, boatT)) * 0.05;
+    float hHull = max(0.001, sheerY - keelY);
+    if (pBoat.y > keelY - 0.002 && pBoat.y < sheerY) {
+      float normY = clamp((pBoat.y - keelY) / hHull, 0.0, 1.0);
+      float xHull = normY > 0.0001 ? hb * pow(normY, 0.4166667) : 0.0;
+      if (abs(pBoat.x) < max(0.0, xHull - 0.0015)) {
+        discard;
+      }
+    }
+  }
+}
 float centerStream = sin(clamp(vBrookUv.y, 0.0, 1.0) * 3.14159265);
 float threadA = 0.5 + 0.5 * sin(vBrookUv.x * 11.0 + uTime * 3.1 + sin(vBrookUv.y * 9.0 - uTime * 0.9) * 1.1);
 float threadB = 0.5 + 0.5 * cos(vBrookUv.x * 18.0 + uTime * 4.4 - vBrookUv.y * 13.0);
@@ -1506,7 +1575,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, glintCol, clamp(streamShimmer * 0.14 + 
         );
     };
     return mat;
-  }, [brookWaterTex]);
+  }, [boatMatrixScratch, brookWaterTex]);
 
   const poolWaterMat = useMemo(() => {
     const mat = new THREE.MeshPhysicalMaterial({
@@ -1743,6 +1812,21 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
     brookWaterMat.emissiveIntensity = 0.22 + Math.sin(elapsed * 1.9) * 0.05;
     poolWaterMat.emissiveIntensity = 0.25 + Math.cos(elapsed * 2.2) * 0.05;
     brookWaterMat.userData.uTime.value = flowTime;
+    composeRowboatWorldMatrix(
+      boatMatrixScratch.world,
+      BROOK_ROWBOAT_CENTER.x,
+      BROOK_ROWBOAT_CENTER.z,
+      levelOffset,
+      elapsed,
+      boatMatrixScratch.pos,
+      boatMatrixScratch.quat,
+      boatMatrixScratch.euler,
+      boatMatrixScratch.scale,
+      ROWBOAT_SEAT_YAW,
+    );
+    brookWaterMat.userData.uBoatInvMatrix.value
+      .copy(boatMatrixScratch.world)
+      .invert();
     poolWaterMat.userData.uTime.value = flowTime;
     waterfallCurtainMat.userData.uTime.value = flowTime;
     waterfallVeilMat.userData.uTime.value = flowTime;

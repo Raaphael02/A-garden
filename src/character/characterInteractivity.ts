@@ -57,6 +57,7 @@ import {
   STAR_GARDEN_BENCH_POS,
 } from '../world/areas/StarGardenAtmosphere';
 import { getAreaHeight, getFirstMeadowHeight } from '../world/terrainMath';
+import { getCurrentWaterLevelOffset } from '../world/waterLevel';
 import {
   ARMCHAIR_CUSHION_TOP_Y,
   ATTIC_NEST_SEAT_SURFACE_Y,
@@ -1343,10 +1344,11 @@ export function triggerNearestCharacterInteraction(): boolean {
   if (target.kind === 'world-seat') {
     const seat = INTERACTIVE_SEATS.find((s) => s.id === target.id);
     if (seat) {
-      const seatY = resolvePropWorldY(seat.areaId, seat.seatX, seat.seatZ, {
-        absoluteY: seat.absoluteY,
-        yOffset: seat.seatYOffset,
-      });
+      const seatY =
+        resolvePropWorldY(seat.areaId, seat.seatX, seat.seatZ, {
+          absoluteY: seat.absoluteY,
+          yOffset: seat.seatYOffset,
+        }) + (seat.kind === 'rowboat' ? getCurrentWaterLevelOffset() : 0);
       state.sitOnTarget({
         label: seat.title,
         seatX: seat.seatX,

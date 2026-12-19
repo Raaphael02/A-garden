@@ -1,6 +1,7 @@
-import { Check, Lock, X } from 'lucide-react';
+import { Check, Lock, Sparkles, X } from 'lucide-react';
 import { useGameStore } from '../../state/useGameStore';
 import { evaluateAreaUnlock, GARDEN_AREAS_LIST } from '../../world/areasCatalog';
+import { useSternenpfadPortalStore } from '../../worlds/sternenpfad/portalBridge';
 
 /** Gartenbereiche: Übersicht, Betreten und Freischalten. */
 export function HudAreasPanel({ onClose }: { onClose: () => void }) {
@@ -144,6 +145,33 @@ export function HudAreasPanel({ onClose }: { onClose: () => void }) {
                     </div>
                   );
                 })}
+
+                <div className="mt-1 flex items-center justify-between gap-2 rounded-xl border border-[#4f46a8]/25 bg-[#191540] p-2.5 text-[#f0f1ff]">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <Sparkles
+                        className="h-3.5 w-3.5 shrink-0 text-[#ffd88a]"
+                        aria-hidden="true"
+                      />
+                      <h3 className="truncate text-xs font-semibold">
+                        Sternenpfad der Erinnerungen
+                      </h3>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-[#c0c3eb]">
+                      Nebenwelt für Vanessa · Erinnerungsbaum & Ruhebank
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      useSternenpfadPortalStore.getState().enter();
+                      onClose();
+                    }}
+                    className="min-h-[34px] shrink-0 whitespace-nowrap rounded-lg bg-[#ffd88a] px-3 py-1 text-xs font-semibold text-[#1a1438] transition-colors hover:bg-[#ffe5ad]"
+                  >
+                    Betreten
+                  </button>
+                </div>
               </div>
             </div>
   );

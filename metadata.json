@@ -2,5 +2,7 @@
   "name": "A Garden for You",
   "description": "Ein ruhiges, persönliches 3D-Gartenspiel für Vanessa zum Erkunden, Pflanzen und Verweilen.",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

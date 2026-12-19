@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
 import {
+  WATER_LEVEL_MAX_OFFSET,
+  WATER_LEVEL_MIN_OFFSET,
+} from '../waterLevel';
+import {
+  composeRowboatWorldMatrix,
   createRowboatHullGeometry,
   createRowboatStrakeGeometry,
   createRowboatTransomGeometry,
+  getRowboatBobOffset,
+  getRowboatMooringRopePoints,
+  getRowboatWorldY,
+  isPointInsideRowboatHull,
   ROWBOAT_BEAM,
+  ROWBOAT_BOB_AMPLITUDE,
   ROWBOAT_LENGTH,
   ROWBOAT_OAR_LENGTH,
   ROWBOAT_BOW_CLEAT,
@@ -11,7 +22,7 @@ import {
   ROWBOAT_RIB_Z,
   ROWBOAT_SEAT_YAW,
   ROWBOAT_THWARTS,
-  getRowboatMooringRopePoints,
+  ROWBOAT_WATERLINE_BASE_Y,
   transformRowboatLocalToGroup,
   rowboatGunwalePoints,
   rowboatHalfBeamAt,
@@ -147,5 +158,84 @@ describe('Ruderboot-Vertäuung', () => {
       expect(point.y).toBeLessThan(chordY - 0.08);
       expect(point.y).toBeGreaterThan(0.12);
     }
+  });
+});
+
+describe('Ruderboot-Wasserverdrängung (trockener Innenraum)', () => {
+  it('Boot folgt dem dynamischen Bachpegel, Seilende bleibt unter Pfostenspitze', () => {
+    const postTop = ROWBOAT_MOORING_POST.centerY + ROWBOAT_MOORING_POST.height / 2;
+    expect(ROWBOAT_MOORING_POST.attachY + WATER_LEVEL_MAX_OFFSET + ROWBOAT_BOB_AMPLITUDE).toBeLessThan(postTop);
+    expect(getRowboatWorldY(WATER_LEVEL_MIN_OFFSET, 0)).toBeCloseTo(
+      ROWBOAT_WATERLINE_BASE_Y + WATER_LEVEL_MIN_OFFSET,
+      6,
+    );
+    expect(getRowboatWorldY(WATER_LEVEL_MAX_OFFSET, 0)).toBeCloseTo(
+      ROWBOAT_WATERLINE_BASE_Y + WATER_LEVEL_MAX_OFFSET,
+      6,
+    );
+  });
+
+  it('schließt Wasserpunkte im Rumpf-Innenraum bei jedem Pegel, Schaukeln und Wellengang aus', () => {
+    const worldMat = new THREE.Matrix4();
+    const invMat = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const euler = new THREE.Euler();
+    const scale = new THREE.Vector3();
+    const boatX = 5.4;
+    const boatZ = -0.35;
+
+    for (const waterLevel of [WATER_LEVEL_MIN_OFFSET, -0.045, 0, WATER_LEVEL_MAX_OFFSET]) {
+      for (const elapsed of [0, 0.7, 1.4, 2.2, 3.1, 4.5, 5.8]) {
+        composeRowboatWorldMatrix(
+          worldMat,
+          boatX,
+          boatZ,
+          waterLevel,
+          elapsed,
+          pos,
+          quat,
+          euler,
+          scale,
+        );
+        invMat.copy(worldMat).invert();
+
+        const waterYBase = ROWBOAT_WATERLINE_BASE_Y + waterLevel;
+        const bobY = getRowboatBobOffset(elapsed);
+        expect(Math.abs(getRowboatWorldY(waterLevel, elapsed) - waterYBase - bobY)).toBeLessThan(1e-9);
+
+        // Prüfe Bodenbretter- und Bilgenbereich entlang des gesamten Rumpfes.
+        for (const t of [0.12, 0.25, 0.45, 0.65, 0.76]) {
+          for (const s of [-0.45, -0.2, 0, 0.2, 0.45]) {
+            const localHullInner = {
+              x: s * rowboatHalfBeamAt(t) * 0.85,
+              y: -0.045,
+              z: (t - 0.5) * ROWBOAT_LENGTH,
+            };
+            const worldCenter = new THREE.Vector3(
+              localHullInner.x,
+              localHullInner.y,
+              localHullInner.z,
+            ).applyMatrix4(worldMat);
+
+            for (const wave of [-0.015, 0, 0.015]) {
+              const waterPtWorld = new THREE.Vector3(
+                worldCenter.x,
+                waterYBase + wave,
+                worldCenter.z,
+              );
+              const waterPtBoat = waterPtWorld.applyMatrix4(invMat);
+              expect(isPointInsideRowboatHull(waterPtBoat)).toBe(true);
+            }
+          }
+        }
+      }
+    }
+
+    // Wasser direkt außerhalb des Rumpfs und unter dem Bugsteven bleibt sichtbar.
+    expect(isPointInsideRowboatHull({ x: 0.52, y: 0, z: 0 })).toBe(false);
+    expect(isPointInsideRowboatHull({ x: -0.52, y: 0, z: 0 })).toBe(false);
+    expect(isPointInsideRowboatHull({ x: 0, y: 0, z: -1.06 })).toBe(false);
+    expect(isPointInsideRowboatHull({ x: 0, y: -0.02, z: 0.92 })).toBe(false);
   });
 });

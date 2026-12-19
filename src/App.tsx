@@ -1,4 +1,4 @@
-import { Profiler, type ReactNode } from 'react';
+import { lazy, Profiler, Suspense, type ReactNode } from 'react';
 import { GardenHud } from './ui/GardenHud';
 import { GardenErrorBoundary } from './ui/GardenErrorBoundary';
 import { GardenLoadingScreen } from './ui/GardenLoadingScreen';
@@ -7,6 +7,12 @@ import { PerfOverlay } from './perf/PerfOverlay';
 import { isPerfModeEnabled, recordProfilerRender } from './perf/perfMode';
 import { useGardenPersistence } from './storage/useGardenPersistence';
 import { useGrowthSimulation } from './growth/useGrowthSimulation';
+import { useSternenpfadPortalStore } from './worlds/sternenpfad/portalBridge';
+
+const LazySternenpfadWorld = lazy(async () => {
+  const mod = await import('./worlds/sternenpfad');
+  return { default: mod.SternenpfadWorld };
+});
 
 /**
  * Keeps store subscriptions for persistence and growth inside a leaf
@@ -63,32 +69,51 @@ export default function App() {
   // einem farbigen Platzhalter – keine weiße/leere Fläche.
   const { GardenCanvasComponent, prepareSceneRemount } =
     useGardenLoadingController();
+  const sternenpfadActive = useSternenpfadPortalStore((s) => s.active);
+  const exitSternenpfad = useSternenpfadPortalStore((s) => s.exit);
 
   return (
     <main
       className="relative h-dvh w-full overflow-hidden"
-      style={{ backgroundColor: '#1d3b30' }}
+      style={{ backgroundColor: sternenpfadActive ? '#100d29' : '#1d3b30' }}
     >
       <GardenErrorBoundary onRetry={prepareSceneRemount}>
         <GardenRuntimeControllers />
-        <PerfProfiler id="GardenCanvas">
-          {GardenCanvasComponent ? (
-            <GardenCanvasComponent />
-          ) : (
-            <div
-              aria-hidden="true"
-              className="h-dvh w-full"
-              style={{
-                background:
-                  'linear-gradient(180deg, #17352b 0%, #2e5d4b 45%, #7fae8b 78%, #e8d9ae 100%)',
-              }}
-            />
-          )}
-        </PerfProfiler>
-        <PerfProfiler id="GardenHud">
-          <GardenHud />
-        </PerfProfiler>
-        <PerfOverlay />
+        {sternenpfadActive ? (
+          <Suspense
+            fallback={
+              <div
+                aria-busy="true"
+                className="flex h-dvh w-full items-center justify-center bg-[#100d29] text-sm text-[#d9dcff]"
+              >
+                Sternenpfad der Erinnerungen öffnet sich …
+              </div>
+            }
+          >
+            <LazySternenpfadWorld onExit={exitSternenpfad} />
+          </Suspense>
+        ) : (
+          <>
+            <PerfProfiler id="GardenCanvas">
+              {GardenCanvasComponent ? (
+                <GardenCanvasComponent />
+              ) : (
+                <div
+                  aria-hidden="true"
+                  className="h-dvh w-full"
+                  style={{
+                    background:
+                      'linear-gradient(180deg, #17352b 0%, #2e5d4b 45%, #7fae8b 78%, #e8d9ae 100%)',
+                  }}
+                />
+              )}
+            </PerfProfiler>
+            <PerfProfiler id="GardenHud">
+              <GardenHud />
+            </PerfProfiler>
+            <PerfOverlay />
+          </>
+        )}
       </GardenErrorBoundary>
       <GardenLoadingScreen />
     </main>

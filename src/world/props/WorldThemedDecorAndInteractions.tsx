@@ -88,7 +88,11 @@ import {
   ORCHID_LEAVES,
   ORCHID_STEM_POINTS,
 } from '../placementGeometry';
-import { ROWBOAT_MOORING_POST } from './rowboatGeometry';
+import {
+  getRowboatBobOffset,
+  getRowboatRollAngle,
+  ROWBOAT_MOORING_POST,
+} from './rowboatGeometry';
 import { getArchaeologySite } from '../archaeology';
 import { getRuinWeathering } from '../monumentRuins';
 import { SprayMistParticles } from './SprayMistParticles';
@@ -2118,17 +2122,19 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
   useFrame(({ clock }) => {
     const t = clock.getElapsedTime();
     if (boatRef.current) {
-      boatRef.current.position.y = Math.sin(t * 1.45) * 0.025;
-      boatRef.current.rotation.z = Math.sin(t * 1.1) * 0.032;
+      boatRef.current.position.y =
+        getCurrentWaterLevelOffset() + getRowboatBobOffset(t);
+      boatRef.current.rotation.z = getRowboatRollAngle(t);
     }
   });
 
   const handleSit = makeClickHandler(
     () => {
+      const waterShift = def.kind === 'rowboat' ? getCurrentWaterLevelOffset() : 0;
       sitOnTarget({
         label: def.title,
         seatX: def.seatX,
-        seatY: y + def.seatYOffset,
+        seatY: y + def.seatYOffset + waterShift,
         seatZ: def.seatZ,
         seatYaw: def.seatYaw,
         returnX: def.returnX,

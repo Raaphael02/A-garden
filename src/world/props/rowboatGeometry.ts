@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { clampWaterLevelOffset } from '../waterLevel';
 
 /**
  * rowboatGeometry.ts — echtes kleines Ruderboot statt Box-Rumpf
@@ -36,12 +37,18 @@ export const ROWBOAT_OAR_LENGTH = 1.55;
  * deshalb invers transformiert werden. Früher endete ein bootlokal
  * geschätztes Seil frei über dem Wasser statt am Pfosten.
  */
+export const ROWBOAT_WATERLINE_BASE_Y = -0.18;
+export const ROWBOAT_BOB_AMPLITUDE = 0.025;
+export const ROWBOAT_BOB_SPEED = 1.45;
+export const ROWBOAT_ROLL_AMPLITUDE = 0.032;
+export const ROWBOAT_ROLL_SPEED = 1.1;
+
 export const ROWBOAT_SEAT_YAW = -1.55;
 export const ROWBOAT_MOORING_POST = {
   x: -0.45,
   z: 0.85,
-  centerY: 0.18,
-  height: 1.1,
+  centerY: 0.22,
+  height: 1.18,
   attachY: 0.62,
 } as const;
 export const ROWBOAT_BOW_CLEAT = { x: 0, y: 0.3, z: 0.92 } as const;
@@ -291,4 +298,66 @@ export const ROWBOAT_RIB_Z = [-0.78, -0.42, -0.05, 0.32, 0.66] as const;
 /** Stations-t zu einem z-Wert (für Spanten/Sitzbreiten). */
 export function rowboatStationAtZ(z: number): number {
   return Math.min(1, Math.max(0, z / ROWBOAT_LENGTH + 0.5));
+}
+
+export function getRowboatBobOffset(elapsedSec: number): number {
+  return Math.sin(elapsedSec * ROWBOAT_BOB_SPEED) * ROWBOAT_BOB_AMPLITUDE;
+}
+
+export function getRowboatRollAngle(elapsedSec: number): number {
+  return Math.sin(elapsedSec * ROWBOAT_ROLL_SPEED) * ROWBOAT_ROLL_AMPLITUDE;
+}
+
+export function getRowboatWorldY(
+  waterLevelOffset: number = 0,
+  elapsedSec: number = 0,
+): number {
+  return (
+    ROWBOAT_WATERLINE_BASE_Y +
+    clampWaterLevelOffset(waterLevelOffset) +
+    getRowboatBobOffset(elapsedSec)
+  );
+}
+
+export function composeRowboatWorldMatrix(
+  target: THREE.Matrix4,
+  boatX: number,
+  boatZ: number,
+  waterLevelOffset: number,
+  elapsedSec: number,
+  scratchPos: THREE.Vector3,
+  scratchQuat: THREE.Quaternion,
+  scratchEuler: THREE.Euler,
+  scratchScale: THREE.Vector3,
+  seatYaw: number = ROWBOAT_SEAT_YAW,
+): THREE.Matrix4 {
+  scratchPos.set(
+    boatX,
+    getRowboatWorldY(waterLevelOffset, elapsedSec),
+    boatZ,
+  );
+  scratchEuler.set(0, seatYaw, getRowboatRollAngle(elapsedSec), 'XYZ');
+  scratchQuat.setFromEuler(scratchEuler);
+  scratchScale.set(1, 1, 1);
+  return target.compose(scratchPos, scratchQuat, scratchScale);
+}
+
+/**
+ * Exaktes Gegenstück zum Fragment-Shader-Cutout auf der Bachoberfläche:
+ * Prüft in bootlokalen Koordinaten, ob ein Wasserpunkt innerhalb der
+ * offenen Rumpfschale liegt (zwischen Kiel und Dollbord, innerhalb von
+ * Heckspiegel und Steven). Wasser außerhalb des Rumpfs sowie unter dem
+ * ansteigenden Bug-Kiel bleibt vollständig sichtbar.
+ */
+export function isPointInsideRowboatHull(point: RowboatPoint): boolean {
+  const t = point.z / ROWBOAT_LENGTH + 0.5;
+  if (t <= 0.002 || t >= 0.992) return false;
+  const hb = rowboatHalfBeamAt(t);
+  const sheerY = rowboatSheerYAt(t);
+  const keelY = rowboatKeelYAt(t);
+  const h = Math.max(0.001, sheerY - keelY);
+  if (point.y <= keelY - 0.002 || point.y >= sheerY) return false;
+  const normY = Math.min(1, Math.max(0, (point.y - keelY) / h));
+  const xHull = normY > 0.0001 ? hb * Math.pow(normY, 1 / 2.4) : 0;
+  return Math.abs(point.x) < Math.max(0, xHull - 0.0015);
 }
