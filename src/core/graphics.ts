@@ -1,3 +1,12 @@
+import {
+  classifyDeviceTier,
+  resolveQualityOverride,
+  type DeviceTier,
+  type QualityOverride,
+} from './deviceTier';
+
+export type { DeviceTier, QualityOverride } from './deviceTier';
+
 export interface GraphicsCapabilities {
   webglSupported: boolean;
   isSoftwareGl: boolean;
@@ -6,6 +15,19 @@ export interface GraphicsCapabilities {
   shadowMapSize: number;
   shadowsEnabled: boolean;
   antialias: boolean;
+  /** UNMASKED_RENDERER_WEBGL (leer, wenn nicht verfügbar). */
+  renderer: string;
+  /**
+   * Geräteklasse aus `deviceTier.ts`: „low" = Low-End-Profil
+   * (Galaxy-A05s-Klasse), „high" = bisheriges Verhalten
+   * (Xiaomi-14T-Pro-Klasse und Desktop). Enthält bereits eine
+   * manuelle Übersteuerung (`?quality=low|high`), falls gesetzt.
+   */
+  deviceTier: DeviceTier;
+  /** Erkennungsgrund für das Perf-Overlay. */
+  deviceTierReason: string;
+  /** Wirksame manuelle Übersteuerung (`auto` = Erkennung). */
+  qualityOverride: QualityOverride;
 }
 
 let cachedCapabilities: GraphicsCapabilities | null = null;
@@ -21,6 +43,7 @@ export function getGraphicsCapabilities(): GraphicsCapabilities {
 
   let webglSupported = true;
   let isSoftwareGl = false;
+  let renderer = '';
 
   if (typeof document !== 'undefined') {
     try {
@@ -33,9 +56,9 @@ export function getGraphicsCapabilities(): GraphicsCapabilities {
       } else {
         const ext = gl.getExtension('WEBGL_debug_renderer_info');
         const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-        const gpu = String(gl.getParameter(param) ?? '');
+        renderer = String(gl.getParameter(param) ?? '');
         gl.getExtension('WEBGL_lose_context')?.loseContext();
-        isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+        isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(renderer);
       }
       probeCanvas.width = 0;
       probeCanvas.height = 0;
@@ -56,10 +79,47 @@ export function getGraphicsCapabilities(): GraphicsCapabilities {
     }
   }
 
+  // Geräteklasse (deviceTier.ts): Renderer-String wurde bisher nur
+  // für Software-GL gelesen und verworfen; jetzt entscheidet er
+  // (plus RAM/Kerne als Fallback), ob ein Handy das Low-End-Profil
+  // bekommt. Manuelle Übersteuerung ?quality=low|high|auto gewinnt
+  // und wird getrennt vom Spielstand persistiert.
+  const qualityOverride =
+    typeof window !== 'undefined'
+      ? resolveQualityOverride(window.location.search)
+      : 'auto';
+  const nav =
+    typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { deviceMemory?: number })
+      : undefined;
+  const classification = classifyDeviceTier({
+    renderer,
+    isMobile,
+    isSoftwareGl,
+    deviceMemoryGb: nav?.deviceMemory,
+    hardwareConcurrency: nav?.hardwareConcurrency,
+    devicePixelRatio:
+      typeof window !== 'undefined' ? window.devicePixelRatio : undefined,
+    screenCssWidth:
+      typeof window !== 'undefined' ? window.innerWidth : undefined,
+    screenCssHeight:
+      typeof window !== 'undefined' ? window.innerHeight : undefined,
+  });
+  const deviceTier: DeviceTier =
+    qualityOverride === 'auto' ? classification.tier : qualityOverride;
+  const deviceTierReason =
+    qualityOverride === 'auto'
+      ? classification.reason
+      : `manuell ?quality=${qualityOverride} (erkannt: ${classification.tier}, ${classification.reason})`;
+
   cachedCapabilities = {
     webglSupported,
     isSoftwareGl,
     isMobile,
+    renderer,
+    deviceTier,
+    deviceTierReason,
+    qualityOverride,
     // Deckel 2,0 auf beiden Plattformen: Vorher mobil 1,5 ×
     // Composer-Skalierung 0,85 = effektiv 1,275 bei Geräte-DPR
     // ~2,6-3,0 — die Szene wurde auf weniger als der halben
@@ -68,8 +128,19 @@ export function getGraphicsCapabilities(): GraphicsCapabilities {
     // senkt bei anhaltend langsamen Frames stufenweise ab, aber
     // nie unter 1,0. initialAdaptiveDpr klemmt zusätzlich auf die
     // echte Geräte-DPR (kein Supersampling auf DPR-1-Desktops).
-    maxDpr: isSoftwareGl ? 1 : 2,
-    shadowMapSize: isSoftwareGl ? 512 : isMobile ? 1024 : 2048,
+    // Low-End-Geräte (A05s-Klasse) starten mit Deckel 1,25 statt 2:
+    // 786×1746 → 491×1091 Renderpixel (−61 % Fragmentlast) auf
+    // einem 393×873-CSS-Viewport; die adaptive Leiter darf dort
+    // weiter bis 0,8 absenken (Profil minDpr). High-End/Desktop
+    // unverändert Deckel 2.
+    maxDpr: isSoftwareGl ? 1 : deviceTier === 'low' ? 1.25 : 2,
+    shadowMapSize: isSoftwareGl
+      ? 512
+      : deviceTier === 'low'
+        ? 512
+        : isMobile
+          ? 1024
+          : 2048,
     shadowsEnabled: !isSoftwareGl,
     antialias: !isSoftwareGl,
   };
@@ -149,15 +220,56 @@ export interface GraphicsQualityProfile {
    * Sternen-Layer 3/4 (Desktop).
    */
   skyDetail: number;
+  /**
+   * DPR-Deckel der adaptiven Leiter für dieses Profil. High/Medium
+   * unverändert 2; Low-End 1,25; „Sparsam"/Software-GL 1.
+   */
+  maxDpr: number;
+  /**
+   * Boden der adaptiven Leiter. Nur Low-End darf unter die
+   * CSS-Auflösung (0,8), und auch dort nur nach anhaltend
+   * langsamen Frames — Start ist immer maxDpr.
+   */
+  minDpr: number;
+  /**
+   * Konstantes Lichtpool-Ziel (lightPool.ts). High/Medium wie
+   * bisher 13 Point + 1 Spot; Low-End 4 + 1, weil jedes echte
+   * PointLight im Forward-Rendering jedes Fragment aller
+   * beleuchteten Materialien verteuert.
+   */
+  lightPoolPointTarget: number;
+  lightPoolSpotTarget: number;
+  /**
+   * true nur im Low-End-Profil: Überschüssige echte Lichter werden
+   * nach Priorität (Intensität/Nähe) unterdrückt statt als
+   * Overflow die Shader neu zu kompilieren; Emissive/Halo der
+   * betroffenen Lampen bleibt sichtbar.
+   */
+  enforceLightBudget: boolean;
+  /**
+   * Bloom-Pass des Composers. Low-End: aus (UnrealBloom-Mips sind
+   * Bandbreite, die der Adreno 610 nicht hat; Farbgrading + MSAA
+   * bleiben). Sonst wie bisher an `highQuality` gekoppelt.
+   */
+  bloomEnabled: boolean;
+  /**
+   * Schattenkarte nur jeden n-ten Frame neu rendern (1 = bisher).
+   * Low-End 2: halbiert den Schatten-Pass (1116 castShadow-
+   * Stellen), Schatten hinkt maximal einen Frame hinterher.
+   */
+  shadowUpdateIntervalFrames: number;
+  /** Anteil der Wetter-Partikel (Regen/Schnee/Blätter). */
+  particleDensityScale: number;
 }
 
 export function resolveGraphicsQualityProfile(
   capabilities: Pick<
     GraphicsCapabilities,
     'isMobile' | 'isSoftwareGl' | 'shadowMapSize'
-  >,
+  > & { deviceTier?: DeviceTier },
   highQuality: boolean,
 ): GraphicsQualityProfile {
+  const isLowEndDevice = capabilities.deviceTier === 'low';
   if (capabilities.isSoftwareGl || !highQuality) {
     return {
       tier: 'low',
@@ -176,6 +288,49 @@ export function resolveGraphicsQualityProfile(
       postSmaa: false,
       postResolutionScale: 1,
       skyDetail: 0,
+      maxDpr: 1,
+      minDpr: 1,
+      // „Sparsam" auf einem Low-End-Gerät bekommt zusätzlich das
+      // kleine Lichtbudget; sonst bleibt die Lichtzahl wie bisher.
+      lightPoolPointTarget: isLowEndDevice ? 4 : 13,
+      lightPoolSpotTarget: 1,
+      enforceLightBudget: isLowEndDevice,
+      bloomEnabled: false,
+      shadowUpdateIntervalFrames: 1,
+      particleDensityScale: 0.62,
+    };
+  }
+  if (isLowEndDevice) {
+    // Low-End-Profil (Galaxy-A05s-Klasse, hohe Qualität an):
+    // Tier „low", damit alle tier-abhängigen Konsumenten
+    // (Vegetationsdichte, Tier-/Partikel-Budgets, Baum-Detail)
+    // automatisch ihre kleinste Stufe nehmen. Schatten und
+    // Farbgrading bleiben an — nur kleiner/seltener; Bloom aus.
+    // Keine Inhalte entfernt, keine Collider/Interaktionen berührt.
+    return {
+      tier: 'low',
+      shadowMapSize: 512,
+      shadowRadius: 2.4,
+      shadowNormalBias: 0.03,
+      // Engerer Frustum: feinere Texel bei 512er-Map und weniger
+      // Caster im Schatten-Pass.
+      shadowCameraExtent: 12,
+      contactShadowOpacity: 0.42,
+      vegetationDensityScale: 0.35,
+      grassBladesPerCluster: 4,
+      textureAnisotropy: 4,
+      postSamples: 2,
+      postSmaa: false,
+      postResolutionScale: 1,
+      skyDetail: 0,
+      maxDpr: 1.25,
+      minDpr: 0.8,
+      lightPoolPointTarget: 4,
+      lightPoolSpotTarget: 1,
+      enforceLightBudget: true,
+      bloomEnabled: false,
+      shadowUpdateIntervalFrames: 2,
+      particleDensityScale: 0.4,
     };
   }
   if (capabilities.isMobile) {
@@ -199,6 +354,14 @@ export function resolveGraphicsQualityProfile(
       postSamples: 2,
       postSmaa: false,
       postResolutionScale: 1,
+      maxDpr: 2,
+      minDpr: 1,
+      lightPoolPointTarget: 13,
+      lightPoolSpotTarget: 1,
+      enforceLightBudget: false,
+      bloomEnabled: true,
+      shadowUpdateIntervalFrames: 1,
+      particleDensityScale: 0.62,
       // 0,5 statt 0: Android bekam bisher nur die Wolken-Makroform
       // (blobbig, ohne Selbstbeschattung/Altocumulus). Die zwei
       // zusätzlichen FBM-Samples laufen nur über dem Horizont und
@@ -224,6 +387,14 @@ export function resolveGraphicsQualityProfile(
     postSmaa: true,
     postResolutionScale: 1,
     skyDetail: 1,
+    maxDpr: 2,
+    minDpr: 1,
+    lightPoolPointTarget: 13,
+    lightPoolSpotTarget: 1,
+    enforceLightBudget: false,
+    bloomEnabled: true,
+    shadowUpdateIntervalFrames: 1,
+    particleDensityScale: 1,
   };
 }
 

@@ -30,8 +30,21 @@ import {
  * als Sicherheitsnetz im Syncer-Intervall; dazwischen nur
  * Vorfahren-Checks der bekannten Lichter.
  */
-export function LightPool() {
+interface LightPoolProps {
+  /** Konstantes Pool-Ziel aus dem Qualitätsprofil (graphics.ts). */
+  targetPoint?: number;
+  targetSpot?: number;
+  /** Low-End-Budget erzwingen (überschüssige Lichter unterdrücken). */
+  enforceBudget?: boolean;
+}
+
+export function LightPool({
+  targetPoint = TARGET_POINT_LIGHTS,
+  targetSpot = TARGET_SPOT_LIGHTS,
+  enforceBudget = false,
+}: LightPoolProps) {
   const scene = useThree((state) => state.scene);
+  const camera = useThree((state) => state.camera);
   const currentArea = useGameStore((state) => state.currentArea);
   const decorations = useGameStore(
     (state) => state.gardenSave.decorations,
@@ -69,6 +82,13 @@ export function LightPool() {
     lightPoolSyncer.invalidate();
   }, [decorations, toggledWorldLights]);
 
+  // Profil-Ziel (Tier-Wechsel/Laufzeit-Absenkung) auch für den
+  // compileAsync-Warmup hinterlegen, der sync() ohne Optionen ruft.
+  useEffect(() => {
+    lightPoolSyncer.configure({ targetPoint, targetSpot, enforceBudget });
+    lightPoolSyncer.invalidate();
+  }, [targetPoint, targetSpot, enforceBudget]);
+
   useFrame(() => {
     const countdowns = rescanCountdownsRef.current;
     if (countdowns.length > 0) {
@@ -78,13 +98,20 @@ export function LightPool() {
         lightPoolSyncer.invalidate();
       }
     }
-    const result = lightPoolSyncer.sync(scene);
+    const result = lightPoolSyncer.sync(scene, {
+      targetPoint,
+      targetSpot,
+      enforceBudget,
+      cameraPosition: camera.position,
+    });
     perfStats.realPointLights = result.real.point;
     perfStats.realSpotLights = result.real.spot;
     perfStats.totalPointLights = result.totalPoint;
     perfStats.totalSpotLights = result.totalSpot;
     perfStats.lightPoolOverflow =
       result.overflowPoint + result.overflowSpot;
+    perfStats.suppressedPointLights = result.suppressedPoint;
+    perfStats.suppressedSpotLights = result.suppressedSpot;
   }, 0.5);
 
   return <primitive object={fillerGroup} />;

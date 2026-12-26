@@ -166,11 +166,16 @@ export function SternenpfadCanvas() {
   const selectSlot = useSternenpfadStore((s) => s.selectSlot);
 
   const bloomEnabled = !capabilities.isSoftwareGl;
+  // Low-End-Geräte (A05s-Klasse): DPR-Deckel 1,1 statt 1,5.
+  // Bloom bleibt (Identität dieser Welt, nur 2 PointLights),
+  // die Pixelzahl sinkt um ~46 %.
   const maxDpr = capabilities.isSoftwareGl
     ? 1
-    : capabilities.isMobile
-      ? 1.5
-      : 2;
+    : capabilities.deviceTier === 'low'
+      ? 1.1
+      : capabilities.isMobile
+        ? 1.5
+        : 2;
 
   if (!capabilities.webglSupported || contextLost) {
     return (

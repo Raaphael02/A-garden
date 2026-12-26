@@ -367,6 +367,7 @@ export function AtmosphereGroundEffects() {
       isMobile: capabilities.isMobile,
       isSoftwareGl: capabilities.isSoftwareGl,
       highQuality: state.highQuality,
+      deviceTier: capabilities.deviceTier,
     });
     const playerX = characterMotionState.x;
     const playerZ = characterMotionState.z;

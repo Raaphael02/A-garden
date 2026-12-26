@@ -282,6 +282,35 @@ function HerbVisualOverlay({
 }
 
 /**
+ * Schattenkarte im Low-End-Profil nur jeden zweiten Frame neu
+ * rendern (Profil shadowUpdateIntervalFrames). Der Schatten-Pass
+ * zeichnet alle Caster (1116 castShadow-Stellen) in die Map;
+ * halbierte Rate = halbe Kosten, Schatten hinkt maximal einen
+ * Frame hinterher. High/Medium: Intervall 1 = Three-Default
+ * (autoUpdate), unverändert.
+ */
+function ShadowUpdateThrottle({ intervalFrames }: { intervalFrames: number }) {
+  /* eslint-disable react-hooks/immutability -- R3F: gl.shadowMap wird
+     imperativ gesteuert (wie onCreated oben), kein React-State. */
+  const gl = useThree((state) => state.gl);
+  const frameRef = useRef(0);
+  useEffect(() => {
+    gl.shadowMap.autoUpdate = intervalFrames <= 1;
+    if (intervalFrames > 1) gl.shadowMap.needsUpdate = true;
+    return () => {
+      gl.shadowMap.autoUpdate = true;
+    };
+  }, [gl, intervalFrames]);
+  useFrame(() => {
+    if (intervalFrames <= 1) return;
+    frameRef.current += 1;
+    gl.shadowMap.needsUpdate = frameRef.current % intervalFrames === 0;
+  }, 0.5);
+  /* eslint-enable react-hooks/immutability */
+  return null;
+}
+
+/**
  * World-layer classification (see docs/performance.md):
  *
  * Global — mounted once for the whole session, area changes only update
@@ -337,11 +366,23 @@ export function GardenCanvas() {
   // zurücksetzt. Geändert wird sie nur bei Stufenwechseln des Reglers
   // (mit Abkühlzeit), nicht pro Frame. Obergrenze bleibt wie bisher
   // capabilities.maxDpr bzw. 1 bei „Sparsam".
+  // Geräteklasse (deviceTier.ts): Low-End-Profil für A05s-Klasse,
+  // bisheriges Profil für 14T-Pro-Klasse/Desktop. Laufzeit-
+  // Absenkung nur bei automatischer High-Erkennung, wenn die
+  // DPR-Leiter am Boden trotzdem anhaltend langsam bleibt.
+  const [runtimeDemoted, setRuntimeDemoted] = useState(false);
+  const activeDeviceTier = runtimeDemoted
+    ? 'low'
+    : capabilities.deviceTier;
+  const activeDeviceTierReason = runtimeDemoted
+    ? 'Laufzeit-Absenkung (anhaltend langsam am DPR-Boden)'
+    : capabilities.deviceTierReason;
   const [adaptiveDpr, setAdaptiveDpr] = useState(() =>
     initialAdaptiveDpr(
-      useGameStore.getState().highQuality
-        ? getGraphicsCapabilities().maxDpr
-        : 1,
+      resolveGraphicsQualityProfile(
+        getGraphicsCapabilities(),
+        useGameStore.getState().highQuality,
+      ).maxDpr,
     ),
   );
   const handleAdaptiveDprChange = useCallback((dpr: number) => {
@@ -409,8 +450,13 @@ export function GardenCanvas() {
     };
   }, []);
 
+  const qualityProfile = resolveGraphicsQualityProfile(
+    { ...capabilities, deviceTier: activeDeviceTier },
+    highQuality,
+  );
   const shadowsEnabled = capabilities.shadowsEnabled && highQuality;
-  const bloomEnabled = highQuality && !capabilities.isSoftwareGl;
+  const bloomEnabled =
+    highQuality && !capabilities.isSoftwareGl && qualityProfile.bloomEnabled;
   // Canvas antialiasing only affects the default framebuffer. While
   // Bloom is active the scene renders into the composer's render
   // target (MSAA samples from the quality profile: 4 + SMAA on
@@ -425,16 +471,32 @@ export function GardenCanvas() {
   // composer. See docs/performance.md.
   const initialBloomEnabled = useMemo(
     () =>
-      useGameStore.getState().highQuality && !capabilities.isSoftwareGl,
+      useGameStore.getState().highQuality &&
+      !capabilities.isSoftwareGl &&
+      resolveGraphicsQualityProfile(capabilities, true).bloomEnabled,
     [capabilities],
   );
   const canvasAntialias = capabilities.antialias && !initialBloomEnabled;
-  const maxDpr = highQuality ? capabilities.maxDpr : 1;
-  const qualityProfile = resolveGraphicsQualityProfile(
-    capabilities,
-    highQuality,
-  );
+  const maxDpr = qualityProfile.maxDpr;
   const shadowMapSize = qualityProfile.shadowMapSize;
+  // Composer läuft bei hoher Qualität immer (Low-End: Grading+MSAA
+  // ohne Bloom) und als AA-only, wenn in derselben Sitzung von
+  // Bloom auf „Sparsam" geschaltet wurde (Canvas ohne MSAA).
+  const composerEnabled =
+    (highQuality && !capabilities.isSoftwareGl) ||
+    (initialBloomEnabled && !highQuality);
+
+  useEffect(() => {
+    perfStats.deviceTier = activeDeviceTier;
+    perfStats.deviceTierReason = activeDeviceTierReason;
+    perfStats.qualityOverride = capabilities.qualityOverride;
+    perfStats.renderer = capabilities.renderer;
+  }, [
+    activeDeviceTier,
+    activeDeviceTierReason,
+    capabilities.qualityOverride,
+    capabilities.renderer,
+  ]);
 
   if (!capabilities.webglSupported || contextLost) {
     return (
@@ -528,7 +590,14 @@ export function GardenCanvas() {
         <PhotoCaptureBridge />
         {/* Konstante Gesamt-Lichtzahl (lightPool.ts): verhindert
             Shader-Rekompilierung bei Weltwechsel/Lampen-Toggles. */}
-        <LightPool />
+        <LightPool
+          targetPoint={qualityProfile.lightPoolPointTarget}
+          targetSpot={qualityProfile.lightPoolSpotTarget}
+          enforceBudget={qualityProfile.enforceLightBudget}
+        />
+        <ShadowUpdateThrottle
+          intervalFrames={qualityProfile.shadowUpdateIntervalFrames}
+        />
         <AreaSwitchWarmup />
         <GardenCamera isSoftwareGl={capabilities.isSoftwareGl} />
         <FirstMeadowTerrain hoverTargetRef={hoverTargetRef} />
@@ -606,10 +675,9 @@ export function GardenCanvas() {
         <PlantingGhostRing hoverTargetRef={hoverTargetRef} />
         <WaterSplashEffects />
         <PostProcessingEffects
-          enabled={
-            bloomEnabled || (initialBloomEnabled && !highQuality)
-          }
+          enabled={composerEnabled}
           bloom={bloomEnabled}
+          grading={highQuality && !capabilities.isSoftwareGl}
           isMobile={capabilities.isMobile}
           samples={qualityProfile.postSamples}
           smaa={qualityProfile.postSmaa}
@@ -618,7 +686,14 @@ export function GardenCanvas() {
         {!capabilities.isSoftwareGl && (
           <AdaptiveDprController
             maxDpr={maxDpr}
+            minDpr={qualityProfile.minDpr}
             onDprChange={handleAdaptiveDprChange}
+            onSustainedSlowAtFloor={
+              capabilities.qualityOverride === 'auto' &&
+              activeDeviceTier === 'high'
+                ? () => setRuntimeDemoted(true)
+                : undefined
+            }
           />
         )}
         {perfEnabled && <PerfProbe />}

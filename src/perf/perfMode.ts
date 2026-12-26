@@ -90,6 +90,18 @@ export interface PerfStats {
   totalSpotLights: number;
   /** Echte Lichter über dem Pool-Ziel (0 = Pool hält die Zahl konstant). */
   lightPoolOverflow: number;
+  /** Im Low-End-Budget unterdrückte echte PointLights. */
+  suppressedPointLights: number;
+  /** Im Low-End-Budget unterdrückte echte SpotLights. */
+  suppressedSpotLights: number;
+  /** Aktive Geräteklasse („low" | „high" | "" = noch nicht gesetzt). */
+  deviceTier: string;
+  /** Erkennungsgrund der Geräteklasse (deviceTier.ts). */
+  deviceTierReason: string;
+  /** Manuelle Quality-Übersteuerung („auto" | „low" | „high"). */
+  qualityOverride: string;
+  /** WebGL-Renderer-String des Geräts. */
+  renderer: string;
   /** Dauer des letzten compileAsync-Warmups, ms (0 = noch keiner). */
   lastCompileMs: number;
   /** Anzahl compileAsync-Warmups seit Start. */
@@ -112,6 +124,12 @@ export const perfStats: PerfStats = {
   totalPointLights: 0,
   totalSpotLights: 0,
   lightPoolOverflow: 0,
+  suppressedPointLights: 0,
+  suppressedSpotLights: 0,
+  deviceTier: '',
+  deviceTierReason: '',
+  qualityOverride: 'auto',
+  renderer: '',
   lastCompileMs: 0,
   compileCount: 0,
 };
@@ -132,6 +150,8 @@ export function resetPerfStats(): void {
   perfStats.totalPointLights = 0;
   perfStats.totalSpotLights = 0;
   perfStats.lightPoolOverflow = 0;
+  perfStats.suppressedPointLights = 0;
+  perfStats.suppressedSpotLights = 0;
   perfStats.lastCompileMs = 0;
   perfStats.compileCount = 0;
 }

@@ -6,7 +6,9 @@ import {
   TARGET_SPOT_LIGHTS,
   countVisibleLights,
   fillerCountFor,
+  lightPriorityScore,
   markAsLightPoolFiller,
+  selectKeptLightIndices,
   syncLightPool,
 } from './lightPool';
 
@@ -193,5 +195,93 @@ describe('LightPoolSyncer (Cache-Pfad pro Frame)', () => {
     syncer.invalidate();
     expect(syncer.sync(scene).real.point).toBe(2);
     expect(syncer.sync(scene).totalPoint).toBe(TARGET_POINT_LIGHTS);
+  });
+});
+
+
+describe('Low-End-Lichtbudget (4 Point + 1 Spot)', () => {
+  const lowOptions = {
+    targetPoint: 4,
+    targetSpot: 1,
+    enforceBudget: true,
+    cameraPosition: { x: 0, y: 2, z: 0 },
+  };
+
+  it('priorisiert nahe/starke Lichter, ferne/schwache fallen zuerst', () => {
+    const near = { intensity: 1, distance: 6, distanceToCamera: 2, wasKept: false };
+    const far = { intensity: 1, distance: 6, distanceToCamera: 20, wasKept: false };
+    const off = { intensity: 0, distance: 6, distanceToCamera: 1, wasKept: false };
+    expect(lightPriorityScore(near)).toBeGreaterThan(lightPriorityScore(far));
+    expect(lightPriorityScore(off)).toBe(0);
+    expect(selectKeptLightIndices([far, near, off], 1)).toEqual(new Set([1]));
+    // Hysterese: sichtbares Licht schlägt gleich starken Herausforderer.
+    const kept = { ...near, wasKept: true };
+    expect(selectKeptLightIndices([near, kept], 1)).toEqual(new Set([1]));
+  });
+
+  it('hält die Gesamtzahl konstant auf 4+1, auch bei 13 echten Lichtern', () => {
+    const { scene, realLights } = buildScene(13, 1);
+    realLights.forEach((light, i) => light.position.set(i * 3, 1, 0));
+    const syncer = new LightPoolSyncer();
+    const result = syncer.sync(scene, lowOptions);
+    expect(result.totalPoint).toBe(4);
+    expect(result.totalSpot).toBe(1);
+    expect(result.real.point).toBe(4);
+    expect(result.suppressedPoint).toBe(9);
+    expect(result.overflowPoint).toBe(0);
+    // Die vier nächsten Lichter bleiben sichtbar.
+    expect(realLights.slice(0, 4).every((l) => l.visible)).toBe(true);
+    expect(realLights.slice(4, 13).every((l) => !l.visible)).toBe(true);
+    // Wiederholter Sync (Cache-Pfad) bleibt stabil, kein Flackern.
+    const again = syncer.sync(scene, lowOptions);
+    expect(again.totalPoint).toBe(4);
+    expect(again.suppressedPoint).toBe(9);
+  });
+
+  it('folgt der Kamera und stellt Unterdrückte wieder her', () => {
+    const { scene, realLights } = buildScene(6, 0);
+    realLights.forEach((light, i) => light.position.set(i * 10, 1, 0));
+    const syncer = new LightPoolSyncer();
+    syncer.sync(scene, lowOptions);
+    expect(realLights[0].visible).toBe(true);
+    expect(realLights[5].visible).toBe(false);
+    // Kamera ans andere Ende: Auswahl dreht sich um.
+    const moved = syncer.sync(scene, {
+      ...lowOptions,
+      cameraPosition: { x: 50, y: 2, z: 0 },
+    });
+    expect(moved.totalPoint).toBe(4);
+    expect(realLights[5].visible).toBe(true);
+    expect(realLights[0].visible).toBe(false);
+    // Budget aus (Tier-Wechsel): alle echten Lichter wieder sichtbar.
+    const restored = syncer.sync(scene, {
+      targetPoint: TARGET_POINT_LIGHTS,
+      targetSpot: TARGET_SPOT_LIGHTS,
+      enforceBudget: false,
+    });
+    expect(restored.suppressedPoint).toBe(0);
+    expect(realLights.every((l) => l.visible)).toBe(true);
+    expect(restored.totalPoint).toBe(TARGET_POINT_LIGHTS);
+  });
+
+  it('versteckte Teilbäume sind keine Budget-Kandidaten', () => {
+    const { scene, areaGroup, realLights } = buildScene(5, 0);
+    const hiddenGroup = new THREE.Group();
+    hiddenGroup.visible = false;
+    const hiddenLight = new THREE.PointLight(0xb9f5e6, 5);
+    hiddenGroup.add(hiddenLight);
+    areaGroup.add(hiddenGroup);
+    const syncer = new LightPoolSyncer();
+    const result = syncer.sync(scene, lowOptions);
+    expect(result.totalPoint).toBe(4);
+    expect(result.suppressedPoint).toBe(1);
+    expect(hiddenLight.visible).toBe(true);
+    // Teilbaum wird sichtbar: starkes Licht verdrängt das schwächste.
+    hiddenGroup.visible = true;
+    syncer.invalidate();
+    const after = syncer.sync(scene, lowOptions);
+    expect(after.totalPoint).toBe(4);
+    expect(after.suppressedPoint).toBe(2);
+    expect(realLights.filter((l) => l.visible).length).toBe(3);
   });
 });

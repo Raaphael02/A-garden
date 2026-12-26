@@ -1,0 +1,293 @@
+/**
+ * Geräteklasse (Low-End vs. High-End) für die Qualitätsprofile.
+ *
+ * Hintergrund (26.12.2026): Raphael spielt auf einem Xiaomi 14T Pro
+ * (Dimensity-9300+-Klasse, Immortalis-G720), Vanessa auf einem
+ * Galaxy A05s (Snapdragon 680, Adreno 610) — dort hängt/laggt das
+ * Spiel stark. Bisher bekamen alle Handys dasselbe „medium"-Profil
+ * (DPR-Deckel 2, 13 PointLights, 1024er-Schattenkarte, Bloom,
+ * Anisotropie 16), weil `resolveGraphicsQualityProfile` nur
+ * mobil/Desktop und die Nutzereinstellung „Sparsam" kannte.
+ *
+ * Diese Datei ist reine Logik ohne React/three.js (deterministisch
+ * testbar, gleiches Muster wie `src/perf/adaptiveQuality.ts`):
+ *
+ * - {@link classifyDeviceTier}: belastbare Signale in dieser
+ *   Reihenfolge: WebGL-Renderer-String (GPU-Familie/Modell),
+ *   `navigator.deviceMemory`, `hardwareConcurrency`, Bildschirm-
+ *   Pixel. Bewusst KEINE User-Agent-Modellnamen (Chrome friert die
+ *   UA ein, Modellnamen sind unzuverlässig).
+ * - Manuelle Übersteuerung `?quality=low|high|auto` zum Testen auf
+ *   beiden Handys; persistiert unter einem eigenen localStorage-Key
+ *   (getrennt vom Spielstand UND von den Settings, Muster wie der
+ *   Audio-Mixer-Key). Das Save-Format bleibt unverändert.
+ * - Laufzeit-Absenkung ({@link stepTierDemotion}): Ein als „high"
+ *   eingestuftes, aber unbekanntes Gerät, das trotz DPR am
+ *   Leiterboden anhaltend langsam bleibt, wird für die Sitzung auf
+ *   „low" abgesenkt. Nur einmal pro Sitzung, nur abwärts (kein
+ *   Pendeln), transiente Einbrüche zählen nicht.
+ */
+
+export type DeviceTier = 'low' | 'high';
+export type QualityOverride = 'auto' | DeviceTier;
+
+export interface DeviceSignals {
+  /** UNMASKED_RENDERER_WEBGL, falls verfügbar (sonst leer). */
+  renderer: string;
+  isMobile: boolean;
+  isSoftwareGl: boolean;
+  /** navigator.deviceMemory in GiB (Chrome: 0.25…8, sonst undefined). */
+  deviceMemoryGb?: number;
+  /** navigator.hardwareConcurrency, falls vorhanden. */
+  hardwareConcurrency?: number;
+  /** Geräte-DPR (window.devicePixelRatio). */
+  devicePixelRatio?: number;
+  /** CSS-Breite/-Höhe des Viewports. */
+  screenCssWidth?: number;
+  screenCssHeight?: number;
+}
+
+export interface DeviceTierClassification {
+  tier: DeviceTier;
+  /** Kurzer, overlay-tauglicher Erkennungsgrund (Deutsch). */
+  reason: string;
+}
+
+/**
+ * GPU-Familien, die für dieses Spiel als Low-End gelten. Die Szene
+ * ist Forward-Rendering mit vielen PointLights, MSAA-Composer und
+ * Schattenkarte — Entry-/untere Mittelklasse-GPUs (Adreno 610 des
+ * Galaxy A05s ist der Referenzfall) schaffen das bei DPR 2 nicht.
+ *
+ * Adreno-Nummern: 5xx/6xx unterhalb 660 = Snapdragon 6xx/7xx bis
+ * 778G-Klasse → low. 660 (888), 7xx (8 Gen 1+) und 8xx → high.
+ * Mali: G5x/G57/G68 (Entry), G610/G615 (untere Mittelklasse) → low;
+ * G7xx und Immortalis (Dimensity 9000+/9300+, z. B. G720 des
+ * 14T Pro) → high. PowerVR GE/GT-Entry und Xclipse 5xx → low.
+ */
+function classifyRenderer(renderer: string): DeviceTierClassification | null {
+  const gpu = renderer.trim();
+  if (!gpu) return null;
+
+  const adreno = /adreno(?:\s*\(tm\))?\s*(\d{3})/i.exec(gpu);
+  if (adreno) {
+    const model = Number(adreno[1]);
+    return model >= 660
+      ? { tier: 'high', reason: `GPU Adreno ${model}` }
+      : { tier: 'low', reason: `GPU Adreno ${model} (Low-End)` };
+  }
+  // Maskierte Strings wie „Adreno (TM) 6xx" – Familie reicht.
+  if (/adreno/i.test(gpu)) {
+    return /adreno(?:\s*\(tm\))?\s*[78]/i.test(gpu)
+      ? { tier: 'high', reason: 'GPU Adreno 7xx/8xx' }
+      : { tier: 'low', reason: 'GPU Adreno (Low-End-Familie)' };
+  }
+
+  if (/immortalis/i.test(gpu)) {
+    return { tier: 'high', reason: 'GPU Immortalis' };
+  }
+  const mali = /mali[-\s]?g(\d{2,3})/i.exec(gpu);
+  if (mali) {
+    const model = Number(mali[1]);
+    // G710/G715/G720/G925 = Flaggschiff-Klasse; G610/G615 und
+    // alles Zweistellige (G52/G57/G68 …) = Entry/Mittelklasse.
+    return model >= 700
+      ? { tier: 'high', reason: `GPU Mali-G${model}` }
+      : { tier: 'low', reason: `GPU Mali-G${model} (Low-End)` };
+  }
+  if (/mali/i.test(gpu)) {
+    return { tier: 'low', reason: 'GPU Mali (Low-End-Familie)' };
+  }
+
+  if (/powervr|imgtec/i.test(gpu)) {
+    return { tier: 'low', reason: 'GPU PowerVR (Low-End)' };
+  }
+  const xclipse = /xclipse\s*(\d{3})/i.exec(gpu);
+  if (xclipse) {
+    const model = Number(xclipse[1]);
+    return model >= 900
+      ? { tier: 'high', reason: `GPU Xclipse ${model}` }
+      : { tier: 'low', reason: `GPU Xclipse ${model} (Low-End)` };
+  }
+
+  // Desktop-/Apple-GPUs: bisheriges Verhalten (high) erhalten.
+  if (
+    /apple|nvidia|geforce|radeon|amd|intel|iris|arc|rtx|gtx/i.test(gpu)
+  ) {
+    return { tier: 'high', reason: 'GPU Desktop/Apple' };
+  }
+  return null;
+}
+
+/**
+ * Klassifikation aus allen Signalen. Desktop bleibt immer „high"
+ * (bisheriges Verhalten, keine pauschale Verschlechterung);
+ * Software-GL ist ohnehin schon der sparsamste Pfad und wird als
+ * „low" geführt. Unbekannte Mobilgeräte: deviceMemory entscheidet
+ * (≤ 4 GiB → low, das A05s meldet 4; ≥ 8 GiB → high, das 14T Pro
+ * meldet 8), danach Kernzahl, sonst vorsichtig „high" mit
+ * Laufzeit-Absenkung als Sicherheitsnetz — ein unbekanntes starkes
+ * Gerät darf nicht ohne Beleg auf Low-End gedrosselt werden.
+ */
+export function classifyDeviceTier(
+  signals: DeviceSignals,
+): DeviceTierClassification {
+  if (signals.isSoftwareGl) {
+    return { tier: 'low', reason: 'Software-GL' };
+  }
+  const byRenderer = classifyRenderer(signals.renderer);
+  if (byRenderer) return byRenderer;
+  if (!signals.isMobile) {
+    return { tier: 'high', reason: 'Desktop' };
+  }
+  const memory = signals.deviceMemoryGb;
+  if (typeof memory === 'number' && Number.isFinite(memory) && memory > 0) {
+    return memory <= 4
+      ? { tier: 'low', reason: `RAM ${memory} GiB (Low-End)` }
+      : { tier: 'high', reason: `RAM ${memory} GiB` };
+  }
+  const cores = signals.hardwareConcurrency;
+  if (typeof cores === 'number' && Number.isFinite(cores) && cores > 0) {
+    return cores <= 4
+      ? { tier: 'low', reason: `${cores} CPU-Kerne (Low-End)` }
+      : { tier: 'high', reason: `${cores} CPU-Kerne, GPU unbekannt` };
+  }
+  return { tier: 'high', reason: 'GPU unbekannt, Laufzeit-Prüfung aktiv' };
+}
+
+/** Eigener Key, getrennt von Spielstand (`agfy_*_save`) und Settings. */
+export const QUALITY_OVERRIDE_STORAGE_KEY = 'agfy_quality_override_v1';
+
+export function parseQualityOverride(
+  search: string,
+): QualityOverride | null {
+  try {
+    const value = new URLSearchParams(search).get('quality');
+    if (value === 'low' || value === 'high' || value === 'auto') {
+      return value;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+interface OverrideStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+function defaultStorage(): OverrideStorage | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function loadPersistedQualityOverride(
+  storage: OverrideStorage | null = defaultStorage(),
+): QualityOverride {
+  try {
+    const raw = storage?.getItem(QUALITY_OVERRIDE_STORAGE_KEY);
+    if (raw === 'low' || raw === 'high') return raw;
+  } catch {
+    return 'auto';
+  }
+  return 'auto';
+}
+
+export function persistQualityOverride(
+  override: QualityOverride,
+  storage: OverrideStorage | null = defaultStorage(),
+): void {
+  try {
+    if (!storage) return;
+    if (override === 'auto') {
+      storage.removeItem(QUALITY_OVERRIDE_STORAGE_KEY);
+    } else {
+      storage.setItem(QUALITY_OVERRIDE_STORAGE_KEY, override);
+    }
+  } catch {
+    // Privater Modus/Quota: Übersteuerung gilt dann nur für die Sitzung.
+  }
+}
+
+/**
+ * Wirksame Übersteuerung beim Start: URL-Parameter gewinnt und wird
+ * persistiert (damit der Test auf dem Handy Reloads überlebt, ohne
+ * die URL jedes Mal anzufassen); `?quality=auto` löscht sie wieder.
+ * Ohne URL-Parameter gilt der persistierte Wert, sonst „auto".
+ */
+export function resolveQualityOverride(
+  search: string,
+  storage: OverrideStorage | null = defaultStorage(),
+): QualityOverride {
+  const fromUrl = parseQualityOverride(search);
+  if (fromUrl !== null) {
+    persistQualityOverride(fromUrl, storage);
+    return fromUrl;
+  }
+  return loadPersistedQualityOverride(storage);
+}
+
+/**
+ * Laufzeit-Absenkung als Sicherheitsnetz für falsch/unbekannt
+ * eingestufte Geräte: Erst wenn die adaptive DPR-Leiter bereits am
+ * Boden ist UND die Frames trotzdem anhaltend langsam bleiben, wird
+ * das Tier für die Sitzung auf „low" gesenkt. Die DPR-Leiter allein
+ * ist der erste Regler; das Tier wechselt nur, wenn sie nachweislich
+ * nicht reicht. Hysterese gegen Transienten: EMA wie in
+ * adaptiveQuality.ts, Mindestdauer im langsamen Bereich, Warmup.
+ */
+export const DEMOTION_WARMUP_SEC = 8;
+export const DEMOTION_SLOW_FRAME_MS = 26;
+export const DEMOTION_SUSTAIN_SEC = 5;
+
+export interface TierDemotionState {
+  elapsedSec: number;
+  emaMs: number | null;
+  slowAtFloorSec: number;
+  demoted: boolean;
+}
+
+export function createTierDemotionState(): TierDemotionState {
+  return { elapsedSec: 0, emaMs: null, slowAtFloorSec: 0, demoted: false };
+}
+
+/**
+ * Ein Frame-Schritt. `atDprFloor` = adaptive Leiter ist an der
+ * untersten Stufe. Gibt true zurück genau in dem Frame, in dem die
+ * Absenkung ausgelöst wird (danach nie wieder).
+ */
+export function stepTierDemotion(
+  state: TierDemotionState,
+  frameMs: number,
+  atDprFloor: boolean,
+): boolean {
+  if (state.demoted) return false;
+  if (!Number.isFinite(frameMs) || frameMs <= 0) return false;
+  const countedMs = Math.min(frameMs, 50);
+  const dtSec = countedMs / 1000;
+  state.elapsedSec += dtSec;
+  const alpha = 1 - Math.exp(-dtSec / 0.5);
+  state.emaMs =
+    state.emaMs === null
+      ? countedMs
+      : state.emaMs + (countedMs - state.emaMs) * alpha;
+  if (state.elapsedSec < DEMOTION_WARMUP_SEC) return false;
+  if (atDprFloor && state.emaMs > DEMOTION_SLOW_FRAME_MS) {
+    state.slowAtFloorSec += dtSec;
+    if (state.slowAtFloorSec >= DEMOTION_SUSTAIN_SEC) {
+      state.demoted = true;
+      return true;
+    }
+  } else {
+    state.slowAtFloorSec = 0;
+  }
+  return false;
+}

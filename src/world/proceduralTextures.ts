@@ -179,12 +179,20 @@ export const ALL_PROCEDURAL_SURFACE_KINDS = Object.keys(
 /** Auflösung je Gerät: Mobil/Software-GL halbiert die großen Sets. */
 export function resolveProceduralTextureSize(
   kind: ProceduralSurfaceKind,
-  capabilities: { isMobile: boolean; isSoftwareGl: boolean },
+  capabilities: {
+    isMobile: boolean;
+    isSoftwareGl: boolean;
+    deviceTier?: 'low' | 'high';
+  },
 ): number {
   const spec = PROCEDURAL_SURFACE_CATALOG[kind];
-  return capabilities.isMobile || capabilities.isSoftwareGl
-    ? spec.mobileSize
-    : spec.desktopSize;
+  const size =
+    capabilities.isMobile || capabilities.isSoftwareGl
+      ? spec.mobileSize
+      : spec.desktopSize;
+  // Low-End (A05s-Klasse): Boden-Sets 768 → 512 gedeckelt
+  // (−56 % Texel/VRAM je Set), kleinere Sets unverändert.
+  return capabilities.deviceTier === 'low' ? Math.min(size, 512) : size;
 }
 
 /**
@@ -260,8 +268,13 @@ export function getProceduralTextureCacheStats(): ProceduralTextureCacheStats {
 export function resolveProceduralTextureAnisotropy(capabilities: {
   isMobile: boolean;
   isSoftwareGl: boolean;
+  deviceTier?: 'low' | 'high';
 }): number {
   if (capabilities.isSoftwareGl) return 4;
+  // Low-End: 4 statt 16 — Anisotropie 16 kostet an flachen
+  // Winkeln (Boden/Pfade, fast immer im Bild) ein Vielfaches der
+  // Textur-Bandbreite; 4 hält die Richtungsschärfe weitgehend.
+  if (capabilities.deviceTier === 'low') return 4;
   if (capabilities.isMobile) return 16;
   return 16;
 }
@@ -2214,7 +2227,7 @@ export function getBotanicalLeafSprayTextureSet(
     }
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 16;
+    tex.anisotropy = proceduralTextureAnisotropy();
     map = tex;
   }
   const set = {

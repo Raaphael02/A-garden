@@ -58,7 +58,12 @@ const terrainCache = new AreaResourceCache<TerrainResources>(
 );
 
 export function terrainSegments(): number {
-  return getGraphicsCapabilities().isMobile ? 192 : 224;
+  const capabilities = getGraphicsCapabilities();
+  // Low-End: 128 Segmente (16,6k statt 37,2k Vertices, 32k statt
+  // 73k Dreiecke je Gebiet) — Höhenfeld bleibt gleich, nur das
+  // Raster wird gröber.
+  if (capabilities.deviceTier === 'low') return 128;
+  return capabilities.isMobile ? 192 : 224;
 }
 
 interface TerrainBuildState {

@@ -1408,7 +1408,11 @@ function createDogTagGeometry(): THREE.BufferGeometry {
 
 function radialSegs(): number {
   const caps = getGraphicsCapabilities();
-  return caps.isSoftwareGl ? 16 : caps.isMobile ? 22 : 30;
+  return caps.isSoftwareGl || caps.deviceTier === 'low'
+    ? 16
+    : caps.isMobile
+      ? 22
+      : 30;
 }
 
 function createRabbitBodyGeometry(): THREE.BufferGeometry {

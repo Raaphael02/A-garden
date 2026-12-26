@@ -681,10 +681,14 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       // Hash-Sortierung: Kürzung dünnt räumlich gleichmäßig aus.
       mesh.count = groundScatterDrawCount(
         bucket.length,
-        highQuality && !capabilities.isMobile ? 1 : 0.65,
+        capabilities.deviceTier === 'low'
+          ? 0.4
+          : highQuality && !capabilities.isMobile
+            ? 1
+            : 0.65,
       );
     });
-  }, [grassBuckets, capabilities.isMobile, highQuality]);
+  }, [grassBuckets, capabilities.isMobile, capabilities.deviceTier, highQuality]);
 
   useEffect(() => {
     const mesh = mushroomRef.current;

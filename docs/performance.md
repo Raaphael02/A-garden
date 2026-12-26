@@ -516,3 +516,67 @@ Wiedereintritt, Misses nur beim allerersten Betreten (bzw. gar
 nicht nach Idle-Preload); Weltwechsel 5–10× wiederholen –
 Wiederholungen müssen deutlich schneller sein als der erste
 Wechsel und nicht wachsen.
+
+## 9. Geräteklassen: Low-End-Profil (26.12.2026)
+
+Zwei Zielgeräte: Xiaomi 14T Pro (Dimensity-9300+-Klasse,
+Immortalis-G720) mit voller bisheriger Qualität und Galaxy A05s
+(Snapdragon 680, Adreno 610), auf dem das Spiel stark hing/laggte.
+Vorher bekamen alle Handys dasselbe „medium"-Profil (DPR-Deckel 2,
+13 PointLights + 1 Spot, 1024er-Schattenkarte jeden Frame, Bloom,
+Anisotropie 16, Vegetation 0,55).
+
+**Erkennung** (`src/core/deviceTier.ts`, rein/testbar): WebGL-
+Renderer-String (GPU-Familie/Modell; Adreno < 660, Mali-G5x/G6xx,
+PowerVR = low; Adreno ≥ 660/7xx, Mali-G7xx/Immortalis, Desktop/
+Apple = high), Fallback `deviceMemory` (≤ 4 GiB low, ≥ 8 high),
+dann Kernzahl. Keine User-Agent-Modellnamen. Desktop bleibt immer
+high. Manuelle Übersteuerung `?quality=low|high|auto` (persistiert
+unter eigenem localStorage-Key `agfy_quality_override_v1`, getrennt
+von Spielstand und Settings; `auto` löscht sie). Sicherheitsnetz:
+Ein automatisch als high erkanntes Gerät, das trotz DPR-Leiter am
+Boden anhaltend > 26 ms/Frame bleibt (Warmup 8 s + 5 s Sustain),
+wird für die Sitzung auf low abgesenkt — nur einmal, nur abwärts,
+nie gegen eine manuelle Übersteuerung.
+
+**Low-End-Profil** (hohe Qualität an; „Sparsam" bleibt orthogonal
+und bekommt auf Low-End-Geräten zusätzlich das kleine Lichtbudget):
+
+| Stellschraube | High-End-Handy (unverändert) | Low-End |
+| --- | --- | --- |
+| DPR-Deckel / Leiterboden | 2 / 1,0 | 1,25 / 0,8 |
+| Lichtpool-Ziel (konstant) | 13 Point + 1 Spot | 4 Point + 1 Spot, Budget erzwungen |
+| Schattenkarte / Frustum / Update | 1024 / ±15 m / jeden Frame | 512 / ±12 m / jeden 2. Frame |
+| Bloom | an | aus (Grading + MSAA 2 bleiben) |
+| Textur-Anisotropie / Größen-Cap | 16 / 768 | 4 / 512 |
+| Vegetationsdichte / Gras-Halme | 0,55 / 5 | 0,35 / 4 |
+| Wetter-Partikel | 0,62 | 0,4 |
+| Terrain-Segmente | 192 | 128 |
+| Sky-Detail | 0,5 | 0 |
+| Sternenpfad-DPR-Deckel | 1,5 | 1,1 (Bloom bleibt) |
+
+Lichtbudget: Überschüssige echte PointLights werden nach Priorität
+(Intensität × Nähe zur Kamera relativ zur Reichweite, Hysterese
+gegen Pendeln) unterdrückt (`visible=false`); Emissive/Halo der
+Lampen bleibt, die Gesamtzahl bleibt konstant 4+1, also keine
+Shader-Rekompilierung bei Gebietswechseln/Toggles innerhalb des
+Tiers. Auf High-End wird nichts unterdrückt (Overflow wird wie
+bisher nur gemeldet).
+
+Proxy-Rechnung (393×873 CSS-Viewport, keine Geräte-Messung):
+Renderpixel 786×1746 → 491×1091 (−61 %); Lichtauswertungen pro
+Frame grob Pixel × PointLights: 17,8 Mio → 2,1 Mio (−88 %);
+Schatten-Texel pro Sekunde −87 % (512², halbe Rate); Terrain
+73k → 32k Dreiecke je Gebiet.
+
+**Verifikation:** Tier-Klassifikation (A05s low, 14T Pro high),
+Override/Persistenz, Laufzeit-Absenkung, Low-/High-Profilwerte,
+DPR-Leiter inkl. Erholung nach Transienten und Lichtbudget
+(Konstanz, Kamera-Folge, Wiederherstellung) sind unit-getestet.
+Geräte-FPS sind damit NICHT bewiesen — das entscheidet die
+Testroute auf beiden Handys mit `?perf=1` (Overlay zeigt jetzt
+Geräteklasse + Grund + Override und unterdrückte Lichter):
+A05s `?perf=1` (muss „low (GPU Adreno 610)" zeigen, DPR ≤ 1,25,
+Lichter gesamt 4+1), 14T Pro `?perf=1` („high", DPR bis 2, Lichter
+13+1), Gegenprobe `?quality=high` auf dem A05s bzw.
+`?quality=low` auf dem 14T Pro, danach `?quality=auto`.
