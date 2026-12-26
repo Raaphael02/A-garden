@@ -7,7 +7,10 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { playThunderRumble } from '../audio/gentleSounds';
-import { getGraphicsCapabilities } from '../core/graphics';
+import {
+  getGraphicsCapabilities,
+  resolveGraphicsQualityProfile,
+} from '../core/graphics';
 import { characterMotionState } from '../character/characterState';
 import { useGameStore } from '../state/useGameStore';
 import type { AreaId } from '../storage/saveSchema';
@@ -131,6 +134,15 @@ interface MoteState {
 
 export function WeatherAtmosphere() {
   const capabilities = useMemo(() => getGraphicsCapabilities(), []);
+  const highQuality = useGameStore((state) => state.highQuality);
+  // Partikeldichte aus dem Qualitätsprofil (Low-End 0,4 statt
+  // mobil 0,62; Desktop/high unverändert 1).
+  const particleDensityScale = useMemo(
+    () =>
+      resolveGraphicsQualityProfile(capabilities, highQuality)
+        .particleDensityScale,
+    [capabilities, highQuality],
+  );
   const rainMeshRef = useRef<THREE.InstancedMesh>(null);
   const rippleMeshRef = useRef<THREE.InstancedMesh>(null);
   const moteMeshRef = useRef<THREE.InstancedMesh>(null);
@@ -580,8 +592,7 @@ export function WeatherAtmosphere() {
     const fade = fadeRef.current;
     const rainMesh = rainMeshRef.current;
     const rippleMesh = rippleMeshRef.current;
-    const densityFactor =
-      capabilities.isMobile || !state.highQuality ? 0.62 : 1.0;
+    const densityFactor = particleDensityScale;
 
     if (fade < 0.01) {
       if (rainMesh) rainMesh.visible = false;

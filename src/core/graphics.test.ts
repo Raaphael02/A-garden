@@ -164,3 +164,49 @@ describe('resolveComposerPixelRatio', () => {
     expect(resolveComposerPixelRatio(1.5, false, Number.NaN)).toBeCloseTo(1.5);
   });
 });
+
+describe('Low-End-Profil (Galaxy-A05s-Klasse)', () => {
+  const lowEnd = { ...mobile, deviceTier: 'low' as const, shadowMapSize: 512 };
+  const highEndPhone = { ...mobile, deviceTier: 'high' as const };
+
+  it('senkt DPR/Lichter/Schatten/Bloom nur auf Low-End-Geräten', () => {
+    const p = resolveGraphicsQualityProfile(lowEnd, true);
+    expect(p.tier).toBe('low');
+    expect(p.maxDpr).toBe(1.25);
+    expect(p.minDpr).toBe(0.8);
+    expect(p.lightPoolPointTarget).toBe(4);
+    expect(p.lightPoolSpotTarget).toBe(1);
+    expect(p.enforceLightBudget).toBe(true);
+    expect(p.shadowMapSize).toBe(512);
+    expect(p.shadowUpdateIntervalFrames).toBe(2);
+    expect(p.bloomEnabled).toBe(false);
+    expect(p.textureAnisotropy).toBe(4);
+    expect(p.vegetationDensityScale).toBeLessThan(0.55);
+    expect(p.particleDensityScale).toBeLessThan(0.62);
+    // AA bleibt echt (MSAA 2 im Grading-Composer).
+    expect(p.postSamples).toBe(2);
+  });
+
+  it('lässt das High-End-Handy (14T-Pro-Klasse) exakt wie bisher', () => {
+    const p = resolveGraphicsQualityProfile(highEndPhone, true);
+    const before = resolveGraphicsQualityProfile(mobile, true);
+    expect(p).toEqual(before);
+    expect(p.maxDpr).toBe(2);
+    expect(p.minDpr).toBe(1);
+    expect(p.lightPoolPointTarget).toBe(13);
+    expect(p.enforceLightBudget).toBe(false);
+    expect(p.bloomEnabled).toBe(true);
+    expect(p.shadowMapSize).toBe(1024);
+    expect(p.shadowUpdateIntervalFrames).toBe(1);
+  });
+
+  it('„Sparsam" auf Low-End bekommt zusätzlich das kleine Lichtbudget', () => {
+    const p = resolveGraphicsQualityProfile(lowEnd, false);
+    expect(p.maxDpr).toBe(1);
+    expect(p.lightPoolPointTarget).toBe(4);
+    expect(p.enforceLightBudget).toBe(true);
+    const sparseHigh = resolveGraphicsQualityProfile(highEndPhone, false);
+    expect(sparseHigh.lightPoolPointTarget).toBe(13);
+    expect(sparseHigh.enforceLightBudget).toBe(false);
+  });
+});

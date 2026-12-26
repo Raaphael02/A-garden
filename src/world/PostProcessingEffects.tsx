@@ -156,6 +156,13 @@ interface PostProcessingEffectsProps {
    * Canvas ohne MSAA erstellt wurde (GardenCanvas).
    */
   bloom?: boolean;
+  /**
+   * Farbgrading-Pass. Default: wie `bloom`. Low-End-Profil setzt
+   * bloom=false, grading=true (Grading ist ein Fullscreen-Quad,
+   * Bloom sind fünf Mip-Blur-Stufen); AA-only („Sparsam" nach
+   * Bloom-Start) setzt beides false.
+   */
+  grading?: boolean;
   /** MSAA-Samples des Render-Targets (Qualitätsprofil, core/graphics). */
   samples?: number;
   /** SMAA zusätzlich zum MSAA (Qualitätsprofil, nur high). */
@@ -186,6 +193,7 @@ export function PostProcessingEffects({
   enabled,
   isMobile,
   bloom = true,
+  grading,
   samples,
   smaa,
   resolutionScale,
@@ -280,7 +288,7 @@ export function PostProcessingEffects({
       // Im AA-only-Modus (bloom=false) kein Grading: „Sparsam" soll
       // günstig bleiben, der Composer liefert dort nur das AA, das
       // der ohne MSAA erstellte Canvas nicht mehr liefern kann.
-      const gradePass = bloom ? new ShaderPass(COLOR_GRADE_SHADER) : null;
+      const gradePass = (grading ?? bloom) ? new ShaderPass(COLOR_GRADE_SHADER) : null;
       // Start direkt auf dem aktuellen Zielwert, damit das Grading beim
       // Mounten nicht sichtbar einfadet; Wechsel danach dämpft useFrame.
       const gradeParams = currentColorGradeTarget();
@@ -315,7 +323,7 @@ export function PostProcessingEffects({
     // below keeps it in sync, so recreating the composer on resize (by
     // depending on `size`) would be wasteful.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, gl, scene, camera, isMobile, bloom, samples, smaa, resolutionScale]);
+  }, [enabled, gl, scene, camera, isMobile, bloom, grading, samples, smaa, resolutionScale]);
 
   useEffect(() => {
     if (!composerBundle) return;

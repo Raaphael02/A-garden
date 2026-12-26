@@ -63,14 +63,19 @@ const UP_FAILURE_WINDOW_SEC = 15;
  * unter {@link MIN_ADAPTIVE_DPR} (außer das Maximum selbst liegt
  * darunter, dann bleibt es bei genau dieser einen Stufe).
  */
-export function buildDprLadder(maxDpr: number): number[] {
-  if (!Number.isFinite(maxDpr) || maxDpr <= MIN_ADAPTIVE_DPR) {
+export function buildDprLadder(
+  maxDpr: number,
+  minDpr: number = MIN_ADAPTIVE_DPR,
+): number[] {
+  const floor =
+    Number.isFinite(minDpr) && minDpr > 0 ? minDpr : MIN_ADAPTIVE_DPR;
+  if (!Number.isFinite(maxDpr) || maxDpr <= floor) {
     return [Number.isFinite(maxDpr) && maxDpr > 0 ? maxDpr : 1];
   }
   const ladder: number[] = [];
   for (const fraction of LADDER_FRACTIONS) {
     const value =
-      Math.round(Math.max(MIN_ADAPTIVE_DPR, maxDpr * fraction) * 1000) / 1000;
+      Math.round(Math.max(floor, maxDpr * fraction) * 1000) / 1000;
     if (ladder.length === 0 || value < ladder[ladder.length - 1] - 1e-9) {
       ladder.push(value);
     }
@@ -94,9 +99,12 @@ export interface AdaptiveDprState {
   secSinceUp: number | null;
 }
 
-export function createAdaptiveDprState(maxDpr: number): AdaptiveDprState {
+export function createAdaptiveDprState(
+  maxDpr: number,
+  minDpr: number = MIN_ADAPTIVE_DPR,
+): AdaptiveDprState {
   return {
-    ladder: buildDprLadder(maxDpr),
+    ladder: buildDprLadder(maxDpr, minDpr),
     index: 0,
     emaMs: null,
     elapsedSec: 0,
@@ -111,6 +119,11 @@ export function createAdaptiveDprState(maxDpr: number): AdaptiveDprState {
 
 export function currentAdaptiveDpr(state: AdaptiveDprState): number {
   return state.ladder[state.index];
+}
+
+/** Leiter ist an der untersten Stufe (weitere Entlastung nur per Tier). */
+export function isAtDprFloor(state: AdaptiveDprState): boolean {
+  return state.index >= state.ladder.length - 1;
 }
 
 /**

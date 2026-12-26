@@ -34,6 +34,12 @@ interface OverlaySnapshot {
   totalPointLights: number;
   totalSpotLights: number;
   lightPoolOverflow: number;
+  suppressedPointLights: number;
+  suppressedSpotLights: number;
+  deviceTier: string;
+  deviceTierReason: string;
+  qualityOverride: string;
+  renderer: string;
   lastCompileMs: number;
   compileCount: number;
   terrainCacheEntries: number;
@@ -61,6 +67,12 @@ function takeSnapshot(): OverlaySnapshot {
     totalPointLights: perfStats.totalPointLights,
     totalSpotLights: perfStats.totalSpotLights,
     lightPoolOverflow: perfStats.lightPoolOverflow,
+    suppressedPointLights: perfStats.suppressedPointLights,
+    suppressedSpotLights: perfStats.suppressedSpotLights,
+    deviceTier: perfStats.deviceTier,
+    deviceTierReason: perfStats.deviceTierReason,
+    qualityOverride: perfStats.qualityOverride,
+    renderer: perfStats.renderer,
     lastCompileMs: perfStats.lastCompileMs,
     compileCount: perfStats.compileCount,
     terrainCacheEntries: terrainCache.entries,
@@ -125,12 +137,18 @@ export function PerfOverlay() {
       dpr: Number(snapshot.dpr.toFixed(3)),
       lastAreaSwitchMs: Number(snapshot.lastAreaSwitchMs.toFixed(1)),
       areaSwitchCount: snapshot.areaSwitchCount,
+      deviceTier: snapshot.deviceTier,
+      deviceTierReason: snapshot.deviceTierReason,
+      qualityOverride: snapshot.qualityOverride,
+      renderer: snapshot.renderer,
       lights: {
         realPoint: snapshot.realPointLights,
         realSpot: snapshot.realSpotLights,
         totalPoint: snapshot.totalPointLights,
         totalSpot: snapshot.totalSpotLights,
         poolOverflow: snapshot.lightPoolOverflow,
+        suppressedPoint: snapshot.suppressedPointLights,
+        suppressedSpot: snapshot.suppressedSpotLights,
       },
       shaderCompile: {
         lastMs: Number(snapshot.lastCompileMs.toFixed(1)),
@@ -164,6 +182,14 @@ export function PerfOverlay() {
   const rows: Array<[string, string]> = snapshot.hasSample
     ? [
         ['Gebiet', currentArea],
+        [
+          'Geräteklasse',
+          `${snapshot.deviceTier || '?'} (${snapshot.deviceTierReason || 'unbekannt'})${
+            snapshot.qualityOverride !== 'auto'
+              ? ` Override=${snapshot.qualityOverride}`
+              : ''
+          }`,
+        ],
         ['FPS (avg)', snapshot.fps.toFixed(1)],
         ['Frame avg', `${snapshot.avgMs.toFixed(2)} ms`],
         ['Frame p95', `${snapshot.p95Ms.toFixed(2)} ms`],
@@ -191,6 +217,10 @@ export function PerfOverlay() {
             snapshot.lightPoolOverflow > 0
               ? ` OVERFLOW +${snapshot.lightPoolOverflow}`
               : ''
+          }${
+            snapshot.suppressedPointLights + snapshot.suppressedSpotLights > 0
+              ? ` (Budget: -${snapshot.suppressedPointLights}P/-${snapshot.suppressedSpotLights}S)`
+              : ''
           }`,
         ],
         [
@@ -204,7 +234,13 @@ export function PerfOverlay() {
           `${snapshot.terrainCacheEntries} Gebiete, ${snapshot.terrainCacheHits} Hits, ${snapshot.terrainCacheMisses} Misses`,
         ],
       ]
-    : [['Gebiet', currentArea]];
+    : [
+        ['Gebiet', currentArea],
+        [
+          'Geräteklasse',
+          `${snapshot.deviceTier || '?'} (${snapshot.deviceTierReason || 'unbekannt'})`,
+        ],
+      ];
 
   return (
     <div

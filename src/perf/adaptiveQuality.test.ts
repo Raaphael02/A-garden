@@ -117,3 +117,28 @@ describe('stepAdaptiveDpr', () => {
     expect(state.elapsedSec).toBe(0);
   });
 });
+
+describe('Low-End-Leiter und Erholung nach Transienten', () => {
+  it('baut die Low-End-Leiter 1,25 → 0,8', () => {
+    expect(buildDprLadder(1.25, 0.8)).toEqual([1.25, 1.1, 0.95, 0.813]);
+  });
+
+  it('hängt nach einem transienten Einbruch nicht dauerhaft unten', () => {
+    const state = createAdaptiveDprState(2);
+    const run = (frameMs: number, seconds: number) => {
+      let dpr = currentAdaptiveDpr(state);
+      const frames = Math.round((seconds * 1000) / frameMs);
+      for (let i = 0; i < frames; i += 1) {
+        dpr = stepAdaptiveDpr(state, frameMs);
+      }
+      return dpr;
+    };
+    run(16.7, 3);
+    // Transient: 3 s schwere Frames senken die Stufe.
+    const dipped = run(30, 3);
+    expect(dipped).toBeLessThan(2);
+    // Danach stabil 60 fps: Leiter steigt wieder bis zum Maximum.
+    const recovered = run(16.7, 30);
+    expect(recovered).toBe(2);
+  });
+});

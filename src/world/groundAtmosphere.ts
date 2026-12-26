@@ -47,6 +47,13 @@ const REDUCED_COUNTS: GroundEffectCounts = {
   leaves: 48,
   godRays: 4,
 };
+/** Low-End-Geräte (A05s-Klasse): wie Software-GL-Stufe. */
+const LOW_END_COUNTS: GroundEffectCounts = {
+  puddles: 16,
+  cloudShadows: 4,
+  leaves: 28,
+  godRays: 3,
+};
 
 /**
  * Gibt geteilte Konstanten-Objekte zurück (läuft pro Frame in
@@ -56,9 +63,13 @@ export function getGroundEffectCounts(options: {
   isMobile: boolean;
   isSoftwareGl: boolean;
   highQuality: boolean;
+  deviceTier?: 'low' | 'high';
 }): GroundEffectCounts {
   if (options.isSoftwareGl) {
     return SOFTWARE_GL_COUNTS;
+  }
+  if (options.deviceTier === 'low') {
+    return LOW_END_COUNTS;
   }
   if (options.isMobile || !options.highQuality) {
     return REDUCED_COUNTS;

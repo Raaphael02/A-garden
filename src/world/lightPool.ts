@@ -73,7 +73,7 @@ export interface LightCounts {
 }
 
 export interface LightPoolSyncResult {
-  /** Echte sichtbare Lichter (ohne Füller). */
+  /** Echte sichtbare Lichter (ohne Füller, ohne unterdrückte). */
   real: LightCounts;
   /** Eingeblendete Füller-Lichter. */
   fillerPoint: number;
@@ -84,6 +84,78 @@ export interface LightPoolSyncResult {
   /** Echte Lichter über dem Ziel (0 im Normalbetrieb). */
   overflowPoint: number;
   overflowSpot: number;
+  /**
+   * Im Low-End-Budget unterdrückte echte Lichter (visible=false,
+   * Emissive/Halo bleibt). 0, wenn das Budget nicht erzwungen wird.
+   */
+  suppressedPoint: number;
+  suppressedSpot: number;
+}
+
+export interface LightPoolOptions {
+  targetPoint?: number;
+  targetSpot?: number;
+  /**
+   * Low-End-Budget erzwingen: echte Lichter über dem Ziel werden
+   * nach Priorität unterdrückt, statt als Overflow alle Shader
+   * neu zu kompilieren. Aus = bisheriges Verhalten (Overflow wird
+   * nur gemeldet, kein echtes Licht abgeschaltet).
+   */
+  enforceBudget?: boolean;
+  /** Kameraposition für die Priorisierung (Nähe), falls bekannt. */
+  cameraPosition?: { x: number; y: number; z: number } | null;
+}
+
+export interface LightBudgetCandidate {
+  intensity: number;
+  /** three.js `distance` (0 = unbegrenzt). */
+  distance: number;
+  distanceToCamera: number;
+  /** War im letzten Sync sichtbar (Hysterese gegen Flackern). */
+  wasKept: boolean;
+}
+
+/**
+ * Priorität eines echten Lichts im Low-End-Budget: Intensität,
+ * gedämpft durch Kamera-Distanz relativ zur Reichweite. Lichter
+ * außerhalb ihrer Reichweite tragen nichts bei und fallen zuerst;
+ * ausgeschaltete (Intensität 0) ebenso. Bereits sichtbare Lichter
+ * bekommen einen Hysterese-Bonus, damit die Auswahl beim Laufen
+ * nicht zwischen zwei ähnlich starken Lampen pendelt (sichtbares
+ * An-/Ausgehen des Lichtwurfs, auch wenn die Gesamtzahl konstant
+ * bleibt und nichts rekompiliert).
+ */
+export function lightPriorityScore(candidate: LightBudgetCandidate): number {
+  const intensity = Math.max(0, candidate.intensity);
+  if (intensity === 0) return 0;
+  const dist = Math.max(0, candidate.distanceToCamera);
+  let falloff: number;
+  if (candidate.distance > 0) {
+    const reach = candidate.distance * 1.5;
+    falloff = Math.max(0, 1 - dist / reach);
+  } else {
+    falloff = 1 / (1 + dist * 0.08);
+  }
+  const hysteresis = candidate.wasKept ? 1.25 : 1;
+  return intensity * falloff * hysteresis;
+}
+
+/** Indizes der Kandidaten, die im Budget sichtbar bleiben. */
+export function selectKeptLightIndices(
+  candidates: readonly LightBudgetCandidate[],
+  budget: number,
+): ReadonlySet<number> {
+  if (budget <= 0) return new Set();
+  if (candidates.length <= budget) {
+    return new Set(candidates.map((_, index) => index));
+  }
+  const ranked = candidates
+    .map((candidate, index) => ({
+      index,
+      score: lightPriorityScore(candidate),
+    }))
+    .sort((a, b) => b.score - a.score || a.index - b.index);
+  return new Set(ranked.slice(0, budget).map((entry) => entry.index));
 }
 
 /**
@@ -134,8 +206,12 @@ const realOtherLights: THREE.Light[] = [];
  * sichtbar werden (Dachboden-Cutaway, Traumzustand, ZoneStreaming).
  */
 const visibilityStack: boolean[] = [];
+const NO_SUPPRESSED: ReadonlySet<THREE.Light> = new Set();
 
-function collectLights(root: THREE.Object3D): LightCounts {
+function collectLights(
+  root: THREE.Object3D,
+  suppressed: ReadonlySet<THREE.Light> = NO_SUPPRESSED,
+): LightCounts {
   const counts: LightCounts = {
     point: 0,
     spot: 0,
@@ -150,12 +226,21 @@ function collectLights(root: THREE.Object3D): LightCounts {
   traversalStack.length = 0;
   visibilityStack.length = 0;
   traversalStack.push(root);
-  visibilityStack.push(root.visible);
+  // Stack führt die Sichtbarkeit der VORFAHREN (ohne das Objekt
+  // selbst), damit ein vom Budget unterdrücktes Licht (eigenes
+  // visible=false) als Kandidat erkennbar bleibt, während ein
+  // versteckter Teilbaum (Dachboden/Traumzustand) weiter zählt
+  // wie in three.js' projectObject: gar nicht.
+  visibilityStack.push(true);
 
   while (traversalStack.length > 0) {
     const object = traversalStack.pop() as THREE.Object3D;
-    const visibleInScene = visibilityStack.pop() as boolean;
+    const ancestorsVisible = visibilityStack.pop() as boolean;
+    const visibleInScene = ancestorsVisible && object.visible;
     if ((object as THREE.Light).isLight) {
+      const light = object as THREE.Light;
+      const isCandidate =
+        ancestorsVisible && (object.visible || suppressed.has(light));
       if (isLightPoolFiller(object)) {
         if ((object as THREE.PointLight).isPointLight) {
           fillerPoints.push(object as THREE.PointLight);
@@ -163,10 +248,10 @@ function collectLights(root: THREE.Object3D): LightCounts {
           fillerSpots.push(object as THREE.SpotLight);
         }
       } else if ((object as THREE.PointLight).isPointLight) {
-        if (visibleInScene) counts.point += 1;
+        if (isCandidate) counts.point += 1;
         realPointLights.push(object as THREE.PointLight);
       } else if ((object as THREE.SpotLight).isSpotLight) {
-        if (visibleInScene) counts.spot += 1;
+        if (isCandidate) counts.spot += 1;
         realSpotLights.push(object as THREE.SpotLight);
       } else if ((object as THREE.DirectionalLight).isDirectionalLight) {
         if (visibleInScene) counts.directional += 1;
@@ -180,7 +265,7 @@ function collectLights(root: THREE.Object3D): LightCounts {
     for (let i = children.length - 1; i >= 0; i -= 1) {
       const child = children[i];
       traversalStack.push(child);
-      visibilityStack.push(visibleInScene && child.visible);
+      visibilityStack.push(visibleInScene);
     }
   }
   return counts;
@@ -191,45 +276,169 @@ export function countVisibleLights(root: THREE.Object3D): LightCounts {
   return collectLights(root);
 }
 
+const worldPositionScratch = new THREE.Vector3();
+
+function distanceToCamera(
+  light: THREE.Light,
+  cameraPosition: LightPoolOptions['cameraPosition'],
+): number {
+  if (!cameraPosition) return 0;
+  light.getWorldPosition(worldPositionScratch);
+  const dx = worldPositionScratch.x - cameraPosition.x;
+  const dy = worldPositionScratch.y - cameraPosition.y;
+  const dz = worldPositionScratch.z - cameraPosition.z;
+  return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+/**
+ * Budget-Auswahl auf einer Kandidatenliste: setzt `visible` der
+ * echten Lichter (behalten = true, unterdrückt = false) und pflegt
+ * die Unterdrückt-Menge des Syncers. Nur Lichter, die der Pool
+ * selbst unterdrückt hat, werden wieder eingeblendet — fremde
+ * visible-Zustände (versteckte Teilbäume) bleiben unberührt, weil
+ * sie gar nicht erst Kandidaten sind.
+ */
+function applyLightBudget<T extends THREE.PointLight | THREE.SpotLight>(
+  candidates: readonly T[],
+  budget: number,
+  options: LightPoolOptions,
+  suppressed: Set<THREE.Light>,
+): { kept: number; suppressedCount: number } {
+  if (!options.enforceBudget) {
+    for (const light of candidates) {
+      if (suppressed.has(light)) {
+        light.visible = true;
+        suppressed.delete(light);
+      }
+    }
+    return { kept: candidates.length, suppressedCount: 0 };
+  }
+  const infos: LightBudgetCandidate[] = candidates.map((light) => ({
+    intensity: light.intensity,
+    distance: light.distance,
+    distanceToCamera: distanceToCamera(light, options.cameraPosition),
+    wasKept: light.visible && !suppressed.has(light),
+  }));
+  const keptIndices = selectKeptLightIndices(infos, budget);
+  let kept = 0;
+  let suppressedCount = 0;
+  candidates.forEach((light, index) => {
+    if (keptIndices.has(index)) {
+      light.visible = true;
+      suppressed.delete(light);
+      kept += 1;
+    } else {
+      light.visible = false;
+      suppressed.add(light);
+      suppressedCount += 1;
+    }
+  });
+  return { kept, suppressedCount };
+}
+
+function buildSyncResult(
+  real: LightCounts,
+  points: readonly THREE.PointLight[],
+  spots: readonly THREE.SpotLight[],
+  options: Required<Pick<LightPoolOptions, 'targetPoint' | 'targetSpot'>> &
+    LightPoolOptions,
+  suppressed: Set<THREE.Light>,
+  candidatePoint: readonly THREE.PointLight[],
+  candidateSpot: readonly THREE.SpotLight[],
+): LightPoolSyncResult {
+  const pointBudget = applyLightBudget(
+    candidatePoint,
+    options.targetPoint,
+    options,
+    suppressed,
+  );
+  const spotBudget = applyLightBudget(
+    candidateSpot,
+    options.targetSpot,
+    options,
+    suppressed,
+  );
+  const keptReal: LightCounts = {
+    point: pointBudget.kept,
+    spot: spotBudget.kept,
+    directional: real.directional,
+    hemisphere: real.hemisphere,
+  };
+  const wantFillerPoint = Math.min(
+    points.length,
+    fillerCountFor(keptReal.point, options.targetPoint),
+  );
+  for (let i = 0; i < points.length; i += 1) {
+    points[i].visible = i < wantFillerPoint;
+  }
+  const wantFillerSpot = Math.min(
+    spots.length,
+    fillerCountFor(keptReal.spot, options.targetSpot),
+  );
+  for (let i = 0; i < spots.length; i += 1) {
+    spots[i].visible = i < wantFillerSpot;
+  }
+  return {
+    real: keptReal,
+    fillerPoint: wantFillerPoint,
+    fillerSpot: wantFillerSpot,
+    totalPoint: keptReal.point + wantFillerPoint,
+    totalSpot: keptReal.spot + wantFillerSpot,
+    overflowPoint: options.enforceBudget
+      ? 0
+      : Math.max(0, keptReal.point - options.targetPoint),
+    overflowSpot: options.enforceBudget
+      ? 0
+      : Math.max(0, keptReal.spot - options.targetSpot),
+    suppressedPoint: pointBudget.suppressedCount,
+    suppressedSpot: spotBudget.suppressedCount,
+  };
+}
+
+function resolveOptions(
+  options: LightPoolOptions,
+): Required<Pick<LightPoolOptions, 'targetPoint' | 'targetSpot'>> &
+  LightPoolOptions {
+  return {
+    ...options,
+    targetPoint: options.targetPoint ?? TARGET_POINT_LIGHTS,
+    targetSpot: options.targetSpot ?? TARGET_SPOT_LIGHTS,
+  };
+}
+
 /**
  * Stellt die konstante Gesamt-Lichtzahl her: blendet so viele
  * Füller ein/aus, dass echte + Füller = Ziel ergibt. Muss vor dem
  * Render laufen, der die neue Szene zeigt (LightPool-Komponente,
  * Priorität 0.5) und zusätzlich vor compileAsync, damit der
  * Warmup nicht für eine falsche Lichtzahl vorkompiliert.
+ *
+ * Einmal-Aufruf ohne Syncer-Zustand (Tests/Proben); der
+ * Produktionspfad ist {@link LightPoolSyncer}, der Unterdrückte
+ * über Frames hinweg kennt.
  */
 export function syncLightPool(
   root: THREE.Object3D,
-  targetPoint: number = TARGET_POINT_LIGHTS,
-  targetSpot: number = TARGET_SPOT_LIGHTS,
+  options: LightPoolOptions = {},
 ): LightPoolSyncResult {
-  const real = collectLights(root);
-
-  const wantFillerPoint = Math.min(
-    fillerPoints.length,
-    fillerCountFor(real.point, targetPoint),
+  const resolved = resolveOptions(options);
+  const suppressed = new Set<THREE.Light>();
+  const real = collectLights(root, suppressed);
+  const candidatePoint = realPointLights.filter((light) =>
+    isVisibleInScene(light, root),
   );
-  for (let i = 0; i < fillerPoints.length; i += 1) {
-    fillerPoints[i].visible = i < wantFillerPoint;
-  }
-
-  const wantFillerSpot = Math.min(
-    fillerSpots.length,
-    fillerCountFor(real.spot, targetSpot),
+  const candidateSpot = realSpotLights.filter((light) =>
+    isVisibleInScene(light, root),
   );
-  for (let i = 0; i < fillerSpots.length; i += 1) {
-    fillerSpots[i].visible = i < wantFillerSpot;
-  }
-
-  return {
+  return buildSyncResult(
     real,
-    fillerPoint: wantFillerPoint,
-    fillerSpot: wantFillerSpot,
-    totalPoint: real.point + wantFillerPoint,
-    totalSpot: real.spot + wantFillerSpot,
-    overflowPoint: Math.max(0, real.point - targetPoint),
-    overflowSpot: Math.max(0, real.spot - targetSpot),
-  };
+    fillerPoints,
+    fillerSpots,
+    resolved,
+    suppressed,
+    candidatePoint,
+    candidateSpot,
+  );
 }
 
 /** Sichtbar in der Szene = eigene + alle Vorfahren-`visible` und an root gehängt. */
@@ -246,36 +455,23 @@ function isVisibleInScene(
   return false;
 }
 
-function applyFillerVisibility(
-  real: LightCounts,
-  points: readonly THREE.PointLight[],
-  spots: readonly THREE.SpotLight[],
-  targetPoint: number,
-  targetSpot: number,
-): LightPoolSyncResult {
-  const wantFillerPoint = Math.min(
-    points.length,
-    fillerCountFor(real.point, targetPoint),
-  );
-  for (let i = 0; i < points.length; i += 1) {
-    points[i].visible = i < wantFillerPoint;
+/**
+ * Kandidat für das Budget: an root gehängt, alle Vorfahren sichtbar
+ * und selbst sichtbar oder vom Pool unterdrückt.
+ */
+function isCandidateInScene(
+  light: THREE.Light,
+  root: THREE.Object3D,
+  suppressed: ReadonlySet<THREE.Light>,
+): boolean {
+  if (!light.visible && !suppressed.has(light)) return false;
+  let node: THREE.Object3D | null = light.parent;
+  while (node !== null) {
+    if (!node.visible) return false;
+    if (node === root) return true;
+    node = node.parent;
   }
-  const wantFillerSpot = Math.min(
-    spots.length,
-    fillerCountFor(real.spot, targetSpot),
-  );
-  for (let i = 0; i < spots.length; i += 1) {
-    spots[i].visible = i < wantFillerSpot;
-  }
-  return {
-    real,
-    fillerPoint: wantFillerPoint,
-    fillerSpot: wantFillerSpot,
-    totalPoint: real.point + wantFillerPoint,
-    totalSpot: real.spot + wantFillerSpot,
-    overflowPoint: Math.max(0, real.point - targetPoint),
-    overflowSpot: Math.max(0, real.spot - targetSpot),
-  };
+  return false;
 }
 
 /**
@@ -288,7 +484,9 @@ function applyFillerVisibility(
  * FULL_SCAN_INTERVAL_FRAMES – dazwischen prüft der Syncer nur die
  * Vorfahren-Sichtbarkeit der bekannten Lichter (~14 Stück), was
  * die useFrame-Toggles (Dachboden, Traumzustand, ZoneStreaming)
- * exakt abdeckt.
+ * exakt abdeckt. Die Budget-Auswahl selbst läuft jeden Sync auf
+ * den gecachten Kandidaten (≤ ~17 Lichter), damit die Priorität
+ * der Kamera folgen kann, ohne die Gesamtzahl zu ändern.
  */
 export const LIGHT_POOL_FULL_SCAN_INTERVAL_FRAMES = 180;
 
@@ -299,34 +497,62 @@ export class LightPoolSyncer {
   private cachedFillerPoints: THREE.PointLight[] = [];
   private cachedFillerSpots: THREE.SpotLight[] = [];
   private framesSinceFullScan = Number.POSITIVE_INFINITY;
+  private readonly suppressed = new Set<THREE.Light>();
+  private options: LightPoolOptions = {};
 
   /** Nächster Sync macht einen Voll-Scan (Szene hat sich geändert). */
   invalidate(): void {
     this.framesSinceFullScan = Number.POSITIVE_INFINITY;
   }
 
+  /**
+   * Ziel/Budget setzen, ohne zu synchronisieren. Die LightPool-
+   * Komponente konfiguriert hiermit das Profil-Ziel, damit auch
+   * der compileAsync-Warmup (sync ohne Optionen) für dieselbe
+   * konstante Lichtzahl vorkompiliert.
+   */
+  configure(options: LightPoolOptions): void {
+    this.options = { ...this.options, ...options };
+  }
+
   sync(
     root: THREE.Object3D,
-    targetPoint: number = TARGET_POINT_LIGHTS,
-    targetSpot: number = TARGET_SPOT_LIGHTS,
+    options?: LightPoolOptions,
   ): LightPoolSyncResult {
+    if (options) this.configure(options);
+    const resolved = resolveOptions(this.options);
     this.framesSinceFullScan += 1;
     if (
       this.framesSinceFullScan >= LIGHT_POOL_FULL_SCAN_INTERVAL_FRAMES
     ) {
       this.framesSinceFullScan = 0;
-      const real = collectLights(root);
+      const real = collectLights(root, this.suppressed);
       this.cachedRealPoints = [...realPointLights];
       this.cachedRealSpots = [...realSpotLights];
       this.cachedRealOther = [...realOtherLights];
       this.cachedFillerPoints = [...fillerPoints];
       this.cachedFillerSpots = [...fillerSpots];
-      return applyFillerVisibility(
+      // Unterdrückte, die es nicht mehr gibt (Unmount), vergessen.
+      for (const light of this.suppressed) {
+        if (
+          !this.cachedRealPoints.includes(light as THREE.PointLight) &&
+          !this.cachedRealSpots.includes(light as THREE.SpotLight)
+        ) {
+          this.suppressed.delete(light);
+        }
+      }
+      return buildSyncResult(
         real,
         this.cachedFillerPoints,
         this.cachedFillerSpots,
-        targetPoint,
-        targetSpot,
+        resolved,
+        this.suppressed,
+        this.cachedRealPoints.filter((light) =>
+          isCandidateInScene(light, root, this.suppressed),
+        ),
+        this.cachedRealSpots.filter((light) =>
+          isCandidateInScene(light, root, this.suppressed),
+        ),
       );
     }
 
@@ -336,12 +562,6 @@ export class LightPoolSyncer {
       directional: 0,
       hemisphere: 0,
     };
-    for (const light of this.cachedRealPoints) {
-      if (isVisibleInScene(light, root)) real.point += 1;
-    }
-    for (const light of this.cachedRealSpots) {
-      if (isVisibleInScene(light, root)) real.spot += 1;
-    }
     for (const light of this.cachedRealOther) {
       if (!isVisibleInScene(light, root)) continue;
       if ((light as THREE.DirectionalLight).isDirectionalLight) {
@@ -350,12 +570,18 @@ export class LightPoolSyncer {
         real.hemisphere += 1;
       }
     }
-    return applyFillerVisibility(
+    return buildSyncResult(
       real,
       this.cachedFillerPoints,
       this.cachedFillerSpots,
-      targetPoint,
-      targetSpot,
+      resolved,
+      this.suppressed,
+      this.cachedRealPoints.filter((light) =>
+        isCandidateInScene(light, root, this.suppressed),
+      ),
+      this.cachedRealSpots.filter((light) =>
+        isCandidateInScene(light, root, this.suppressed),
+      ),
     );
   }
 }

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { characterMotionState } from '../character/characterState';
+import { getGraphicsCapabilities } from '../core/graphics';
 import { useGameStore } from '../state/useGameStore';
 import type { AreaId } from '../storage/saveSchema';
 import {
@@ -591,7 +592,8 @@ function DreamGrove({ highQuality }: { highQuality: boolean }) {
   const lightRef = useRef<THREE.PointLight>(null);
   const ringRefs = useRef<Array<THREE.Mesh | null>>([]);
   const orbRefs = useRef<Array<THREE.Mesh | null>>([]);
-  const particleCount = highQuality ? 110 : 40;
+  const particleCount =
+    highQuality && getGraphicsCapabilities().deviceTier !== 'low' ? 110 : 40;
 
   const particleGeometry = useMemo(() => {
     const positions = new Float32Array(particleCount * 3);
