@@ -51,6 +51,14 @@ export interface DeviceTierClassification {
   tier: DeviceTier;
   /** Kurzer, overlay-tauglicher Erkennungsgrund (Deutsch). */
   reason: string;
+  /**
+   * true, wenn das Tier nur aus schwachen Signalen geraten ist
+   * (maskierter/unbekannter Renderer). Solche Geräte starten mit
+   * DPR 1,0 statt am Deckel und erholen sich per Leiter, wenn sie
+   * stark sind; schwache fängt die Laufzeit-Absenkung. Bekannte
+   * GPUs (Adreno 610, Immortalis) sind nie uncertain.
+   */
+  uncertain?: boolean;
 }
 
 /**
@@ -120,14 +128,61 @@ function classifyRenderer(renderer: string): DeviceTierClassification | null {
 }
 
 /**
+ * Physische Display-Pixel in Megapixeln aus CSS-Größe × Geräte-DPR².
+ * Referenzwerte (27.12.2026): Xiaomi 14T Pro in Brave 375×672 CSS
+ * bei DPR 3,25 ≈ 2,66 MP (Panel 1220×2712 ≈ 3,31 MP); Galaxy A05s
+ * Viewport 384×716 bei Geräte-DPR 2,8125, also 1080-px-Panel
+ * (1080×2400 ≈ 2,59 MP) — NICHT 720p. Display-Pixel allein trennen
+ * ein maskiertes A05s deshalb nicht vom 14T Pro; sie taugen nur an
+ * den Extremen (≤1,3 MP Einsteiger-Panel → low, ≥2 MP kein
+ * Low-Beleg). Dazwischen entscheidet die Laufzeit-Absenkung:
+ * Start-high-Fehler korrigieren sich in Sekunden, Start-low-Fehler
+ * nie (keine Promotion).
+ */
+export function physicalDisplayMegapixels(
+  signals: DeviceSignals,
+): number | null {
+  const { screenCssWidth: w, screenCssHeight: h, devicePixelRatio: dpr } =
+    signals;
+  if (
+    typeof w !== 'number' ||
+    typeof h !== 'number' ||
+    typeof dpr !== 'number' ||
+    !Number.isFinite(w) ||
+    !Number.isFinite(h) ||
+    !Number.isFinite(dpr) ||
+    w <= 0 ||
+    h <= 0 ||
+    dpr <= 0
+  ) {
+    return null;
+  }
+  return (w * h * dpr * dpr) / 1_000_000;
+}
+
+/** Ab hier gilt ein Mobil-Display als Flaggschiff-Klasse. */
+export const HIGH_DISPLAY_MEGAPIXELS = 2;
+/** Bis hier gilt ein Mobil-Display als Einsteiger-Klasse. */
+export const LOW_DISPLAY_MEGAPIXELS = 1.3;
+
+/**
  * Klassifikation aus allen Signalen. Desktop bleibt immer „high"
- * (bisheriges Verhalten, keine pauschale Verschlechterung);
- * Software-GL ist ohnehin schon der sparsamste Pfad und wird als
- * „low" geführt. Unbekannte Mobilgeräte: deviceMemory entscheidet
- * (≤ 4 GiB → low, das A05s meldet 4; ≥ 8 GiB → high, das 14T Pro
- * meldet 8), danach Kernzahl, sonst vorsichtig „high" mit
- * Laufzeit-Absenkung als Sicherheitsnetz — ein unbekanntes starkes
- * Gerät darf nicht ohne Beleg auf Low-End gedrosselt werden.
+ * (bisheriges Verhalten); Software-GL ist ohnehin schon der
+ * sparsamste Pfad und wird als „low" geführt.
+ *
+ * Bekannte GPU (Renderer-String) entscheidet allein — Adreno 610
+ * bleibt low, Immortalis high, egal was RAM/Display sagen.
+ *
+ * Maskierter/unbekannter Renderer (z. B. Brave meldet nur „Brave"
+ * und deckelt deviceMemory auf 4 GiB — so wurde das 14T Pro am
+ * 27.12.2026 fälschlich als low eingestuft): deviceMemory ≤ 4 ist
+ * dann KEIN Low-Beleg mehr, sondern ein schwaches Signal. Die
+ * Reihenfolge ist Display-Pixel (nicht deckelbar) → RAM nur an den
+ * Extremen (≥ 8 high, ≤ 2 low) → Kernzahl → vorsichtig „high" mit
+ * Laufzeit-Absenkung als Sicherheitsnetz: Ein unbekanntes starkes
+ * Gerät darf nicht ohne Beleg gedrosselt werden, ein unbekanntes
+ * schwaches wird nach anhaltend langsamen Frames am DPR-Boden
+ * abgesenkt (stepTierDemotion).
  */
 export function classifyDeviceTier(
   signals: DeviceSignals,
@@ -140,19 +195,57 @@ export function classifyDeviceTier(
   if (!signals.isMobile) {
     return { tier: 'high', reason: 'Desktop' };
   }
+  const masked = signals.renderer.trim() !== '';
   const memory = signals.deviceMemoryGb;
-  if (typeof memory === 'number' && Number.isFinite(memory) && memory > 0) {
-    return memory <= 4
-      ? { tier: 'low', reason: `RAM ${memory} GiB (Low-End)` }
-      : { tier: 'high', reason: `RAM ${memory} GiB` };
-  }
+  const hasMemory =
+    typeof memory === 'number' && Number.isFinite(memory) && memory > 0;
   const cores = signals.hardwareConcurrency;
-  if (typeof cores === 'number' && Number.isFinite(cores) && cores > 0) {
-    return cores <= 4
-      ? { tier: 'low', reason: `${cores} CPU-Kerne (Low-End)` }
-      : { tier: 'high', reason: `${cores} CPU-Kerne, GPU unbekannt` };
+  const hasCores =
+    typeof cores === 'number' && Number.isFinite(cores) && cores > 0;
+
+  const megapixels = physicalDisplayMegapixels(signals);
+  if (megapixels !== null) {
+    const mp = megapixels.toFixed(2).replace('.', ',');
+    if (megapixels >= HIGH_DISPLAY_MEGAPIXELS) {
+      return {
+        tier: 'high',
+        uncertain: true,
+        reason: `Display ${mp} MP${masked ? ', Renderer maskiert' : ''}${
+          hasMemory && memory <= 4 ? `, RAM ${memory} GiB ignoriert` : ''
+        }`,
+      };
+    }
+    if (megapixels <= LOW_DISPLAY_MEGAPIXELS) {
+      return {
+        tier: 'low',
+        uncertain: true,
+        reason: `Display ${mp} MP (Low-End)${masked ? ', Renderer maskiert' : ''}`,
+      };
+    }
   }
-  return { tier: 'high', reason: 'GPU unbekannt, Laufzeit-Prüfung aktiv' };
+  if (hasMemory && memory >= 8) {
+    return { tier: 'high', uncertain: true, reason: `RAM ${memory} GiB` };
+  }
+  if (hasMemory && memory <= 2) {
+    return { tier: 'low', uncertain: true, reason: `RAM ${memory} GiB (Low-End)` };
+  }
+  if (hasCores && cores <= 4) {
+    return { tier: 'low', uncertain: true, reason: `${cores} CPU-Kerne (Low-End)` };
+  }
+  if (hasMemory && memory <= 4 && hasCores && cores <= 6) {
+    return {
+      tier: 'low',
+      uncertain: true,
+      reason: `RAM ${memory} GiB + ${cores} Kerne (Low-End)`,
+    };
+  }
+  return {
+    tier: 'high',
+    uncertain: true,
+    reason: masked
+      ? 'Renderer maskiert, Laufzeit-Prüfung aktiv'
+      : 'GPU unbekannt, Laufzeit-Prüfung aktiv',
+  };
 }
 
 /** Eigener Key, getrennt von Spielstand (`agfy_*_save`) und Settings. */
@@ -172,6 +265,21 @@ export function parseQualityOverride(
   return null;
 }
 
+/**
+ * Persistierte Übersteuerung läuft nach 7 Tagen ab: Ein einmal zum
+ * Testen gesetztes ?quality=low darf das Gerät nicht dauerhaft und
+ * unsichtbar drosseln. Format JSON {value, expiresAt}; das alte
+ * Klartext-Format („low"/„high") wird einmalig übernommen und mit
+ * Ablauf neu geschrieben (abwärtskompatibel, kein harter Bruch).
+ */
+export const QUALITY_OVERRIDE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface QualityOverrideInfo {
+  override: QualityOverride;
+  /** Ablaufzeitpunkt (epoch ms), null bei „auto". */
+  expiresAt: number | null;
+}
+
 interface OverrideStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -189,31 +297,79 @@ function defaultStorage(): OverrideStorage | null {
   return null;
 }
 
-export function loadPersistedQualityOverride(
+export function loadPersistedQualityOverrideInfo(
   storage: OverrideStorage | null = defaultStorage(),
-): QualityOverride {
+  nowMs: number = Date.now(),
+): QualityOverrideInfo {
   try {
     const raw = storage?.getItem(QUALITY_OVERRIDE_STORAGE_KEY);
-    if (raw === 'low' || raw === 'high') return raw;
+    if (raw === 'low' || raw === 'high') {
+      // Altformat: übernehmen und mit Ablauf migrieren.
+      const expiresAt = nowMs + QUALITY_OVERRIDE_TTL_MS;
+      try {
+        storage?.setItem(
+          QUALITY_OVERRIDE_STORAGE_KEY,
+          JSON.stringify({ value: raw, expiresAt }),
+        );
+      } catch {
+        // Migration ist best effort.
+      }
+      return { override: raw, expiresAt };
+    }
+    if (raw) {
+      const parsed = JSON.parse(raw) as {
+        value?: unknown;
+        expiresAt?: unknown;
+      };
+      if (
+        (parsed.value === 'low' || parsed.value === 'high') &&
+        typeof parsed.expiresAt === 'number' &&
+        Number.isFinite(parsed.expiresAt)
+      ) {
+        if (parsed.expiresAt > nowMs) {
+          return { override: parsed.value, expiresAt: parsed.expiresAt };
+        }
+        // Abgelaufen: aufräumen, damit nichts Stales zurückbleibt.
+        try {
+          storage?.removeItem(QUALITY_OVERRIDE_STORAGE_KEY);
+        } catch {
+          // best effort
+        }
+      }
+    }
   } catch {
-    return 'auto';
+    return { override: 'auto', expiresAt: null };
   }
-  return 'auto';
+  return { override: 'auto', expiresAt: null };
+}
+
+export function loadPersistedQualityOverride(
+  storage: OverrideStorage | null = defaultStorage(),
+  nowMs: number = Date.now(),
+): QualityOverride {
+  return loadPersistedQualityOverrideInfo(storage, nowMs).override;
 }
 
 export function persistQualityOverride(
   override: QualityOverride,
   storage: OverrideStorage | null = defaultStorage(),
-): void {
+  nowMs: number = Date.now(),
+): number | null {
   try {
-    if (!storage) return;
+    if (!storage) return null;
     if (override === 'auto') {
       storage.removeItem(QUALITY_OVERRIDE_STORAGE_KEY);
-    } else {
-      storage.setItem(QUALITY_OVERRIDE_STORAGE_KEY, override);
+      return null;
     }
+    const expiresAt = nowMs + QUALITY_OVERRIDE_TTL_MS;
+    storage.setItem(
+      QUALITY_OVERRIDE_STORAGE_KEY,
+      JSON.stringify({ value: override, expiresAt }),
+    );
+    return expiresAt;
   } catch {
     // Privater Modus/Quota: Übersteuerung gilt dann nur für die Sitzung.
+    return null;
   }
 }
 
@@ -221,18 +377,28 @@ export function persistQualityOverride(
  * Wirksame Übersteuerung beim Start: URL-Parameter gewinnt und wird
  * persistiert (damit der Test auf dem Handy Reloads überlebt, ohne
  * die URL jedes Mal anzufassen); `?quality=auto` löscht sie wieder.
- * Ohne URL-Parameter gilt der persistierte Wert, sonst „auto".
+ * Ohne URL-Parameter gilt der persistierte Wert (mit Ablauf, siehe
+ * {@link QUALITY_OVERRIDE_TTL_MS}), sonst „auto".
  */
+export function resolveQualityOverrideInfo(
+  search: string,
+  storage: OverrideStorage | null = defaultStorage(),
+  nowMs: number = Date.now(),
+): QualityOverrideInfo {
+  const fromUrl = parseQualityOverride(search);
+  if (fromUrl !== null) {
+    const expiresAt = persistQualityOverride(fromUrl, storage, nowMs);
+    return { override: fromUrl, expiresAt };
+  }
+  return loadPersistedQualityOverrideInfo(storage, nowMs);
+}
+
 export function resolveQualityOverride(
   search: string,
   storage: OverrideStorage | null = defaultStorage(),
+  nowMs: number = Date.now(),
 ): QualityOverride {
-  const fromUrl = parseQualityOverride(search);
-  if (fromUrl !== null) {
-    persistQualityOverride(fromUrl, storage);
-    return fromUrl;
-  }
-  return loadPersistedQualityOverride(storage);
+  return resolveQualityOverrideInfo(search, storage, nowMs).override;
 }
 
 /**
@@ -244,9 +410,9 @@ export function resolveQualityOverride(
  * nicht reicht. Hysterese gegen Transienten: EMA wie in
  * adaptiveQuality.ts, Mindestdauer im langsamen Bereich, Warmup.
  */
-export const DEMOTION_WARMUP_SEC = 8;
+export const DEMOTION_WARMUP_SEC = 5;
 export const DEMOTION_SLOW_FRAME_MS = 26;
-export const DEMOTION_SUSTAIN_SEC = 5;
+export const DEMOTION_SUSTAIN_SEC = 3;
 
 export interface TierDemotionState {
   elapsedSec: number;
@@ -272,9 +438,11 @@ export function stepTierDemotion(
   if (state.demoted) return false;
   if (!Number.isFinite(frameMs) || frameMs <= 0) return false;
   const countedMs = Math.min(frameMs, 50);
-  const dtSec = countedMs / 1000;
+  // Timer in echter Zeit (wie adaptiveQuality.ts), EMA gekappt:
+  // Bei 15 fps dauerte Warmup+Sustain sonst 13 s statt 10,4 s real.
+  const dtSec = Math.min(frameMs, 250) / 1000;
   state.elapsedSec += dtSec;
-  const alpha = 1 - Math.exp(-dtSec / 0.5);
+  const alpha = 1 - Math.exp(-countedMs / 1000 / 0.5);
   state.emaMs =
     state.emaMs === null
       ? countedMs

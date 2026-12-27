@@ -46,6 +46,7 @@ import {
 } from './architectureDetail';
 import { FallenLogsLayer, PavilionProp } from './props/QualityProps';
 import { CrystalMaterial, PropMaterial } from './props/PropMaterials';
+import { isLowEndTier } from './buildingMaterials';
 import { rockKindForArea } from './rockGeometries';
 import { groundHash2 } from './groundScatter';
 import { RockInstances } from './props/RockInstances';
@@ -1026,6 +1027,13 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
   // 2 Busch-, Farn- und Blumenvarianten – weiterhin instanziert,
   // also nur wenige Draw-Calls mehr, dafür Fern-LOD (detail 1)
   // bei den Kronen statt Nahdetail auf 30-85 m Distanz.
+  // Low-End-Fern-LOD: Der Horizontwald (27–85 m, im Nebel) war
+  // mit ~375k Dreiecken aller Instanzen der größte Einzelposten
+  // der 1,25 Mio. im A05s-Export. Im Low-Tier gröbere Geometrie
+  // bei gleicher Instanzenzahl/Silhouette (Stamm/Krone detail 0,
+  // weniger Blätter/Sprays, Busch detail 0, Blumen detail 0,
+  // Felsen detail 1); High/Medium unverändert.
+  const lowTier = useMemo(() => isLowEndTier(), []);
   const treeGeos = useMemo(() => {
     const species: TreeSpeciesKind[] =
       areaId === 'sunlit-glade'
@@ -1039,38 +1047,53 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         species: kind,
         trunk: createSculptedTreeTrunkGeometry(41 + idx * 13.7, {
           species: kind,
-          detail: 1,
+          detail: lowTier ? 0 : 1,
         }),
         // Fern-LOD-Krone (detail 1) + Blattspray-Schale auf demselben
         // Lobe-Layout (gleicher Seed): Silhouetten-Detail am Horizont,
         // ohne Nahdetail-Krone (detail 2 / leafCount 140) auf 30-85 m.
-        crown: createSculptedTreeCrownGeometry(crownSeed, 1.05, 1, {
-          species: kind,
-          leafCount: 30,
-        }),
+        crown: createSculptedTreeCrownGeometry(
+          crownSeed,
+          1.05,
+          lowTier ? 0 : 1,
+          {
+            species: kind,
+            leafCount: lowTier ? 14 : 30,
+          },
+        ),
         spray: createCrownLeafSprayShellGeometry(
           resolveCrownLobeLayout(crownSeed, kind, 1.05),
           crownSeed,
-          44,
+          lowTier ? 24 : 44,
           kind === 'birch' ? 0.56 : 0.64,
         ),
       };
     });
-  }, [areaId]);
+  }, [areaId, lowTier]);
   const shrubGeos = useMemo(
     () => [
-      createOrganicShrubGeometry(47, 2, { leafCount: 26 }),
-      createOrganicShrubGeometry(59.4, 2, { leafCount: 26 }),
+      createOrganicShrubGeometry(47, lowTier ? 0 : 2, {
+        leafCount: lowTier ? 10 : 26,
+      }),
+      createOrganicShrubGeometry(59.4, lowTier ? 0 : 2, {
+        leafCount: lowTier ? 10 : 26,
+      }),
     ],
-    [],
+    [lowTier],
   );
   const flowerGeos = useMemo(
-    () => [createWildflowerSprayGeometry(1), createWildflowerSprayGeometry(8.6)],
-    [],
+    () => [
+      createWildflowerSprayGeometry(1, lowTier ? 0 : 1),
+      createWildflowerSprayGeometry(8.6, lowTier ? 0 : 1),
+    ],
+    [lowTier],
   );
   const fernGeos = useMemo(
-    () => [createOrganicFernGeometry(6, 2.2), createOrganicFernGeometry(8, 7.9)],
-    [],
+    () => [
+      createOrganicFernGeometry(lowTier ? 4 : 6, 2.2),
+      createOrganicFernGeometry(lowTier ? 5 : 8, 7.9),
+    ],
+    [lowTier],
   );
 
   useEffect(() => {
@@ -1272,7 +1295,7 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         radius={0.62}
         seedBase={53 + palette.seed / 100}
         variantCount={6}
-        detail={2}
+        detail={lowTier ? 1 : 2}
         form="cluster"
       />
 
@@ -1298,7 +1321,7 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         radius={0.34}
         seedBase={59}
         variantCount={4}
-        detail={2}
+        detail={lowTier ? 1 : 2}
         form="pebble"
         castShadow={false}
       />

@@ -7,6 +7,7 @@ import {
 } from 'react';
 import { useGameStore } from '../state/useGameStore';
 import { getGardenArea } from '../world/areasCatalog';
+import { getGraphicsCapabilities } from '../core/graphics';
 import {
   isLoadingComplete,
   loadExpandedAreasModule,
@@ -34,8 +35,28 @@ import {
  * hinterlassen.
  */
 
-/** Frames, die nach dem Aufbau laufen müssen, bevor enthüllt wird. */
+/**
+ * Frames, die nach dem Aufbau laufen müssen, bevor enthüllt wird.
+ * Low-End wartet länger: Stagger-Layer mounten Frame 2/4, der
+ * Zweit-Compile läuft Frame 6 (GardenCanvas AreaSwitchWarmup) —
+ * bei 3 Frames wurde enthüllt, bevor Layer+Compile durch waren,
+ * und ihre Arbeit landete als sichtbarer Hänger im Gameplay. Bei
+ * 15 fps kostet das ~0,27 s mehr Schleier, bei 60 fps ~0,07 s.
+ * High-End unverändert 3. Die rAF-Zählung ist nicht frame-synchron
+ * zum Canvas, die 7 sind deshalb eine Näherung mit Puffer.
+ */
 const REQUIRED_FRAMES = 3;
+const REQUIRED_FRAMES_LOW_END = 7;
+
+function requiredFrames(): number {
+  try {
+    return getGraphicsCapabilities().deviceTier === 'low'
+      ? REQUIRED_FRAMES_LOW_END
+      : REQUIRED_FRAMES;
+  } catch {
+    return REQUIRED_FRAMES;
+  }
+}
 /** Ausblenddauer der Übergangsansicht (CSS duration-500 + Puffer). */
 const VEIL_FADE_MS = 560;
 
@@ -156,7 +177,7 @@ export function useGardenLoadingController(): GardenLoadingController {
         return;
       }
       frames += 1;
-      if (frames >= REQUIRED_FRAMES) {
+      if (frames >= requiredFrames()) {
         framesCountingForRef.current = null;
         complete(framesMilestoneId);
         return;

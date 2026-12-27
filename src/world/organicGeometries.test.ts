@@ -19,6 +19,7 @@ import {
   createSculptedTreeCrownGeometry,
   createSculptedTreeTrunkGeometry,
   createTaperedBranchGeometry,
+  createWildflowerSprayGeometry,
   crownLobeShade,
   createTreeRootCollarGeometry,
   resolveCrownLobeLayout,
@@ -421,5 +422,36 @@ describe('vegetation quality pass (Teilbereich C)', () => {
     // Vorher: alle Blätter identische Vertexfarben (wenige Werte)
     expect(greens.size).toBeGreaterThan(30);
     shell.dispose();
+  });
+});
+
+describe('Low-End-Fern-LOD (detail 0)', () => {
+  const tris = (geo: THREE.BufferGeometry) =>
+    (geo.index ? geo.index.count : geo.attributes.position.count) / 3;
+
+  it('trunk detail 0 has far fewer triangles than detail 1, same height', () => {
+    const lod = createSculptedTreeTrunkGeometry(41, {
+      species: 'generic',
+      detail: 0,
+    });
+    const near = createSculptedTreeTrunkGeometry(41, {
+      species: 'generic',
+      detail: 1,
+    });
+    expect(tris(lod)).toBeLessThan(tris(near) * 0.65);
+    const lodBounds = bounds(lod);
+    const nearBounds = bounds(near);
+    expect(lodBounds.maxY).toBeCloseTo(nearBounds.maxY, 1);
+    lod.dispose();
+    near.dispose();
+  });
+
+  it('wildflower spray detail 0 is about a third of detail 1', () => {
+    const lod = createWildflowerSprayGeometry(1, 0);
+    const near = createWildflowerSprayGeometry(1, 1);
+    expect(tris(lod)).toBeLessThan(tris(near) * 0.5);
+    expect(bounds(lod).maxY).toBeGreaterThan(0.1);
+    lod.dispose();
+    near.dispose();
   });
 });

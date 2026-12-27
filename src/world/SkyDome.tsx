@@ -677,9 +677,20 @@ export function SkyDome({ detail = 1 }: { detail?: number }) {
     };
   }, [skyMaterial]);
 
+  // renderOrder hoch in der opaken Liste statt -10: Vorher wurde
+  // der Himmel als Erstes fullscreen geschadet und danach fast
+  // komplett von der Szene überzeichnet (Overdraw des teuersten
+  // Fragment-Shaders der Szene). Jetzt rendern erst alle opaken
+  // Objekte (renderOrder < 10) und schreiben Tiefe; der Himmel
+  // (depthWrite=false, Tiefe wird getestet) schadet nur noch die
+  // tatsächlich sichtbaren Himmelpixel. Transparente Objekte
+  // rendert Three immer nach der opaken Liste, also auch nach
+  // dem Himmel — Bild identisch. Low-Detail (detail=0) bekommt
+  // zusätzlich eine gröbere Kugel: Die Richtung wird im
+  // Fragment-Shader normalisiert, der Farbverlauf bleibt gleich.
   return (
-    <mesh material={skyMaterial} renderOrder={-10}>
-      <sphereGeometry args={[120, 48, 32]} />
+    <mesh material={skyMaterial} renderOrder={10}>
+      <sphereGeometry args={detail > 0 ? [120, 48, 32] : [120, 24, 16]} />
     </mesh>
   );
 }

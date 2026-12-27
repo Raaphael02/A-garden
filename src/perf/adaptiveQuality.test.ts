@@ -142,3 +142,58 @@ describe('Low-End-Leiter und Erholung nach Transienten', () => {
     expect(recovered).toBe(2);
   });
 });
+
+describe('Severe-EMA-Beschleunigung und Low-Start (27.12.2026)', () => {
+  it('Low-Leiter mit Start 1,0: Startstufe in der Leiter, Deckel bleibt', () => {
+    expect(buildDprLadder(1.25, 0.8, 1)).toEqual([1.25, 1.1, 1, 0.95, 0.813]);
+    const state = createAdaptiveDprState(1.25, 0.8, 1);
+    expect(currentAdaptiveDpr(state)).toBe(1);
+    expect(state.index).toBe(2);
+  });
+
+  it('bei ~15 fps (66 ms) in wenigen Sekunden am Boden statt ~11 s', () => {
+    const state = createAdaptiveDprState(1.25, 0.8, 1);
+    // Warmup 1,5 s + Sustain 0,6 s + Doppelstufe -> Boden.
+    const dpr = runFrames(state, 66, 3);
+    expect(dpr).toBe(0.813);
+    expect(state.index).toBe(state.ladder.length - 1);
+  });
+
+  it('vom Deckel (ohne Startstufe) ebenfalls schnell am Boden', () => {
+    const state = createAdaptiveDprState(1.25, 0.8);
+    expect(runFrames(state, 66, 4)).toBe(0.813);
+  });
+
+  it('Timer laufen in echter Zeit, nicht in gekappter', () => {
+    const state = createAdaptiveDprState(1.35);
+    runFrames(state, 200, 1); // 5 Frames à 200 ms = 1 s real
+    expect(state.elapsedSec).toBeCloseTo(1, 5);
+    // EMA-Eingang bleibt gekappt: EMA nähert sich 50, nicht 200.
+    expect(state.emaMs).not.toBeNull();
+    expect(state.emaMs as number).toBeLessThanOrEqual(50);
+  });
+
+  it('einzelne 250-ms-Spitze senkt trotz echter Timerzeit nicht ab', () => {
+    const state = createAdaptiveDprState(1.25, 0.8, 1);
+    runFrames(state, 16.7, 3);
+    stepAdaptiveDpr(state, 250);
+    expect(runFrames(state, 16.7, 3)).toBe(1);
+    expect(state.index).toBe(2);
+  });
+
+  it('normale Langsamkeit (33 ms) behält Einzelstufe + 2,5-s-Cooldown', () => {
+    const state = createAdaptiveDprState(1.35);
+    runFrames(state, 16.7, 2);
+    expect(runFrames(state, 33, 2)).toBe(1.188); // genau eine Stufe
+    expect(state.index).toBe(1);
+    // Cooldown unverändert: 1 s später noch keine zweite Stufe.
+    expect(runFrames(state, 33, 1)).toBe(1.188);
+    expect(state.index).toBe(1);
+  });
+
+  it('Low-Start erholt sich bei stabilen Frames bis zum Deckel', () => {
+    const state = createAdaptiveDprState(1.25, 0.8, 1);
+    expect(runFrames(state, 16.7, 40)).toBe(1.25);
+    expect(state.index).toBe(0);
+  });
+});

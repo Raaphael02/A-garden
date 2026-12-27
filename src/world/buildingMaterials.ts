@@ -210,6 +210,38 @@ export function isBuildingSurface(kind: AnySurfaceKind): kind is BuildingSurface
   return BUILDING_KINDS.has(kind);
 }
 
+/**
+ * Physical→Standard im Low-End-Tier (Paket A, zweiter Low-End-
+ * Pass): Sheen/Clearcoat/Iridescence zwingen den
+ * MeshPhysicalMaterial-Shader (eigene Programmvariante, mehr
+ * Fragment-Arbeit je Licht) — bei 258–269 Programmen im Export
+ * und 4+1 Lichtern auf dem Adreno 610 ist das Fragment-Budget
+ * der Engpass. Im Low-Tier werden die drei Features auf 0
+ * geklemmt; die vorhandene Verzweigung in BuildingMaterial/
+ * PropMaterial fällt dann auf MeshStandardMaterial zurück.
+ * Glas/Kristall/Laternenglas bleiben Physical (dort trägt
+ * Clearcoat/IOR die Optik, wenige Flächen). High/Medium:
+ * Werte unverändert. Keine Aufrufstelle ändert sich.
+ */
+export interface PhysicalFeatures {
+  sheen: number;
+  clearcoat: number;
+  iridescence: number;
+}
+
+export function clampPhysicalFeaturesForTier(
+  features: PhysicalFeatures,
+  lowTier: boolean,
+): PhysicalFeatures {
+  if (!lowTier) return features;
+  return { sheen: 0, clearcoat: 0, iridescence: 0 };
+}
+
+/** Low-End-Geräteklasse (A05s) aus den Capabilities. */
+export function isLowEndTier(): boolean {
+  return getGraphicsCapabilities().deviceTier === 'low';
+}
+
 /** Auflösung je Gerät (Mobil/Software-GL = kleinere Stufe). */
 export function resolveBuildingTextureSize(
   kind: BuildingSurfaceKind,

@@ -14,6 +14,8 @@ import { useMemo } from 'react';
 import * as THREE from 'three';
 import {
   capSunlitAlbedo,
+  clampPhysicalFeaturesForTier,
+  isLowEndTier,
   GLASS_SPECS,
   materialRoughnessFor,
   repeatForSize,
@@ -98,8 +100,18 @@ export function BuildingMaterial({
     surface,
     roughness ?? spec.roughAvg,
   );
-  const effectiveSheen = sheen ?? spec.sheen;
-  const effectiveClearcoat = clearcoat ?? spec.clearcoat;
+  // Low-Tier: Sheen/Clearcoat auf 0 → Standard-Shader statt
+  // Physical (buildingMaterials.ts, clampPhysicalFeaturesForTier).
+  const clamped = clampPhysicalFeaturesForTier(
+    {
+      sheen: sheen ?? spec.sheen,
+      clearcoat: clearcoat ?? spec.clearcoat,
+      iridescence: 0,
+    },
+    isLowEndTier(),
+  );
+  const effectiveSheen = clamped.sheen;
+  const effectiveClearcoat = clamped.clearcoat;
   const common = {
     color: cappedColor,
     map: useMap ? tex.map : undefined,

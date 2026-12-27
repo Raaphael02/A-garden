@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getGrowthStage, getPlantMoistureRatio } from '../growth/growthEngine';
@@ -418,7 +418,7 @@ function BlossomHead({
   );
 }
 
-export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
+export const FlowerPlant3D = memo(function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
   const bank = useMemo(() => getFlowerGeometryBank(), []);
   const foliageTex = useMemo(() => getProceduralTextureSet('foliage', 1, 1), []);
   const soilTex = useMemo(() => getProceduralTextureSet('earth', 1, 1), []);
@@ -991,4 +991,4 @@ export function FlowerPlant3D({ plant }: FlowerPlant3DProps) {
       </group>
     </group>
   );
-}
+});

@@ -224,17 +224,17 @@ export function MeadowPerimeterScenery() {
         return {
           trunk: createSculptedTreeTrunkGeometry(1.7 + idx * 6.3, {
             species,
-            detail: tier === 'low' ? 1 : 2,
+            detail: tier === 'low' ? 0 : 2,
           }),
           crown: createSculptedTreeCrownGeometry(crownSeed, 1.0, tier === 'low' ? 1 : 2, {
             species,
-            leafCount: tier === 'high' ? 150 : tier === 'medium' ? 85 : 40,
+            leafCount: tier === 'high' ? 150 : tier === 'medium' ? 85 : 20,
             leafLength: bucket.kind === 'birch' ? 0.16 : 0.19,
           }),
           spray: createCrownLeafSprayShellGeometry(
             resolveCrownLobeLayout(crownSeed, species, 1.0),
             crownSeed,
-            tier === 'high' ? 60 : tier === 'medium' ? 38 : 22,
+            tier === 'high' ? 60 : tier === 'medium' ? 38 : 14,
             species === 'birch' ? 0.56 : 0.64,
           ),
         };
@@ -253,7 +253,7 @@ export function MeadowPerimeterScenery() {
     () =>
       bushBuckets.map((_, idx) =>
         createOrganicShrubGeometry(3.1 + idx * 8.7, tier === 'low' ? 1 : 2, {
-          leafCount: tier === 'high' ? 64 : tier === 'medium' ? 38 : 16,
+          leafCount: tier === 'high' ? 64 : tier === 'medium' ? 38 : 10,
         }),
       ),
     [bushBuckets, tier],

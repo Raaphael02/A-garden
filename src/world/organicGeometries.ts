@@ -998,7 +998,9 @@ export function createSculptedTreeTrunkGeometry(
   const leanAmp = species === 'conifer' ? 0.03 : species === 'willow' ? 0.13 : 0.09;
   const leanX = (rand() * 2 - 1) * leanAmp;
   const leanZ = (rand() * 2 - 1) * leanAmp;
-  const radial = detail >= 2 ? 11 : 8;
+  // detail 0 = Fern-LOD fürs Low-End-Profil (Horizontwald):
+  // weniger Segmente, gleiche Wuchsform/Silhouette.
+  const radial = detail >= 2 ? 11 : detail === 1 ? 8 : 6;
 
   // Stamm mit leichter S-Kurve statt gerader Röhre
   parts.push(
@@ -1013,7 +1015,7 @@ export function createSculptedTreeTrunkGeometry(
       params.trunkRadius,
       params.trunkRadius * 0.38,
       {
-        tubularSegments: detail >= 2 ? 16 : 10,
+        tubularSegments: detail >= 2 ? 16 : detail === 1 ? 10 : 7,
         radialSegments: radial,
         rootFlare: 0.55,
         ridgeAmplitude:
@@ -1080,8 +1082,8 @@ export function createSculptedTreeTrunkGeometry(
         boughRadius * 1.22,
         boughRadius * 0.32,
         {
-          tubularSegments: detail >= 2 ? 9 : 6,
-          radialSegments: detail >= 2 ? 8 : 6,
+          tubularSegments: detail >= 2 ? 9 : detail === 1 ? 6 : 4,
+          radialSegments: detail >= 2 ? 8 : detail === 1 ? 6 : 5,
           ridgeAmplitude: 0.04,
           seed: seed + b * 1.3,
           mossAmount: 0.25,
@@ -1111,8 +1113,8 @@ export function createSculptedTreeTrunkGeometry(
           boughRadius * 0.42,
           0.012,
           {
-            tubularSegments: 6,
-            radialSegments: 6,
+            tubularSegments: detail === 0 ? 4 : 6,
+            radialSegments: detail === 0 ? 4 : 6,
             ridgeAmplitude: 0.03,
             seed: seed + b * 2.1 + tw,
           },
@@ -1174,8 +1176,8 @@ export function createSculptedTreeTrunkGeometry(
         params.trunkRadius * 0.42,
         0.018,
         {
-          tubularSegments: 8,
-          radialSegments: 7,
+          tubularSegments: detail === 0 ? 5 : 8,
+          radialSegments: detail === 0 ? 5 : 7,
           ridgeAmplitude: 0.05,
           seed: seed + r * 0.7,
           mossAmount: 0.9,
@@ -1681,10 +1683,14 @@ export function createLavenderClusterGeometry(
  */
 export function createWildflowerSprayGeometry(
   seed = 1,
+  detail = 1,
 ): THREE.BufferGeometry {
   const rand = vegetationRandom(seed * 43 + 9);
   const parts: THREE.BufferGeometry[] = [];
-  const blossomCount = 3 + Math.floor(rand() * 2);
+  // detail 0 = Low-End-Fern-LOD (Horizont-Blumenkolonien):
+  // 2 Blüten, 5 Petalen, gröbere Mitte (~1/3 der Dreiecke),
+  // gleiche Farben/Größe. Default 1 unverändert.
+  const blossomCount = detail === 0 ? 2 : 3 + Math.floor(rand() * 2);
 
   const tinted = (geo: THREE.BufferGeometry, r: number, g: number, b: number) => {
     const count = geo.attributes.position.count;
@@ -1706,7 +1712,7 @@ export function createWildflowerSprayGeometry(
     const h = 0.19 + rand() * 0.09;
     const tilt = (rand() * 2 - 1) * 0.16;
 
-    const petalCount = 5 + Math.floor(rand() * 3);
+    const petalCount = detail === 0 ? 5 : 5 + Math.floor(rand() * 3);
     for (let p = 0; p < petalCount; p++) {
       const petalAng = (p / petalCount) * Math.PI * 2 + rand() * 0.15;
       const petal = createLeafBladeGeometry(0.055, 0.04);
@@ -1716,7 +1722,10 @@ export function createWildflowerSprayGeometry(
       petal.translate(x, h + 0.004, z);
       parts.push(petal);
     }
-    const center = new THREE.SphereGeometry(0.016, 8, 6);
+    const center =
+      detail === 0
+        ? new THREE.SphereGeometry(0.016, 5, 4)
+        : new THREE.SphereGeometry(0.016, 8, 6);
     center.scale(1, 0.62, 1);
     center.translate(x, h + 0.008, z);
     parts.push(tinted(center, 0.95, 0.72, 0.34));

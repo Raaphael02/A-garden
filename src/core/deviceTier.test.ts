@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   QUALITY_OVERRIDE_STORAGE_KEY,
+  QUALITY_OVERRIDE_TTL_MS,
   classifyDeviceTier,
   createTierDemotionState,
   loadPersistedQualityOverride,
   parseQualityOverride,
   persistQualityOverride,
+  physicalDisplayMegapixels,
   resolveQualityOverride,
+  resolveQualityOverrideInfo,
   stepTierDemotion,
   type DeviceSignals,
 } from './deviceTier';
@@ -61,12 +64,25 @@ describe('classifyDeviceTier', () => {
   });
 
   it('fällt bei unbekannter GPU auf RAM/Kerne zurück', () => {
+    // RAM 4 allein ist KEIN Low-Beleg mehr (Brave deckelt
+    // deviceMemory auf 4, 14T-Pro-Fehlklassifikation 27.12.2026).
     expect(
       classifyDeviceTier({ ...base, renderer: '', deviceMemoryGb: 4 }).tier,
-    ).toBe('low');
+    ).toBe('high');
     expect(
       classifyDeviceTier({ ...base, renderer: '', deviceMemoryGb: 8 }).tier,
     ).toBe('high');
+    expect(
+      classifyDeviceTier({ ...base, renderer: '', deviceMemoryGb: 2 }).tier,
+    ).toBe('low');
+    expect(
+      classifyDeviceTier({
+        ...base,
+        renderer: '',
+        deviceMemoryGb: 4,
+        hardwareConcurrency: 6,
+      }).tier,
+    ).toBe('low');
     expect(
       classifyDeviceTier({ ...base, renderer: '', hardwareConcurrency: 4 })
         .tier,
@@ -74,6 +90,123 @@ describe('classifyDeviceTier', () => {
     // Unbekannt ohne Signale: nicht ohne Beleg drosseln,
     // Laufzeit-Absenkung ist das Sicherheitsnetz.
     expect(classifyDeviceTier({ ...base, renderer: '' }).tier).toBe('high');
+  });
+
+  it('14T Pro in Brave: maskierter Renderer + RAM 4 bleibt high', () => {
+    // Exakte Messwerte 27.12.2026: renderer "Brave", RAM 4 GiB,
+    // Viewport 375×672, DPR 3,25 (≈2,66 MP physisch).
+    const result = classifyDeviceTier({
+      ...base,
+      renderer: 'Brave',
+      deviceMemoryGb: 4,
+      hardwareConcurrency: 8,
+      devicePixelRatio: 3.25,
+      screenCssWidth: 375,
+      screenCssHeight: 672,
+    });
+    expect(result.tier).toBe('high');
+    expect(result.reason).toContain('MP');
+    expect(result.reason).toContain('ignoriert');
+  });
+
+  it('A05s maskiert: Display trennt nicht, uncertain + Demotion-Netz', () => {
+    // Echte A05s-Werte (Samsung-Export 27.12.2026): Viewport
+    // 384×716, Geräte-DPR 2,8125 → 1080×2400-Panel ≈ 2,59 MP,
+    // also fast 14T-Pro-Niveau. Maskiert ist es von einem starken
+    // Gerät nicht unterscheidbar: Start high, aber uncertain
+    // (Start-DPR 1,0) und die Laufzeit-Absenkung senkt es nach
+    // anhaltend langsamen Frames am DPR-Boden auf low. Mit echtem
+    // Adreno-610-String (Samsung Browser) bleibt es sofort low.
+    const masked = classifyDeviceTier({
+      ...base,
+      renderer: 'Brave',
+      deviceMemoryGb: 4,
+      hardwareConcurrency: 8,
+      devicePixelRatio: 2.8125,
+      screenCssWidth: 384,
+      screenCssHeight: 854,
+    });
+    expect(masked.tier).toBe('high');
+    expect(masked.uncertain).toBe(true);
+    const known = classifyDeviceTier({
+      ...base,
+      renderer: 'Adreno (TM) 610',
+      devicePixelRatio: 2.8125,
+      screenCssWidth: 384,
+      screenCssHeight: 854,
+    });
+    expect(known.tier).toBe('low');
+    expect(known.uncertain).toBeUndefined();
+  });
+
+  it('Einsteiger-Panel (≤1,3 MP) maskiert bleibt sofort low', () => {
+    const result = classifyDeviceTier({
+      ...base,
+      renderer: 'Brave',
+      hardwareConcurrency: 8, // Firefox: kein deviceMemory
+      devicePixelRatio: 2,
+      screenCssWidth: 360,
+      screenCssHeight: 800,
+    });
+    expect(result.tier).toBe('low');
+    expect(result.uncertain).toBe(true);
+  });
+
+  it('bekannte GPU schlägt Display/RAM (Adreno 610 bleibt low)', () => {
+    const result = classifyDeviceTier({
+      ...base,
+      renderer: 'Adreno (TM) 610',
+      deviceMemoryGb: 8,
+      devicePixelRatio: 3,
+      screenCssWidth: 412,
+      screenCssHeight: 915,
+    });
+    expect(result.tier).toBe('low');
+  });
+
+  it('maskiert + wenige Kerne/niedrige Auflösung ist low, viele Kerne/hohe Auflösung high', () => {
+    expect(
+      classifyDeviceTier({
+        ...base,
+        renderer: 'Brave',
+        deviceMemoryGb: 4,
+        hardwareConcurrency: 4,
+        devicePixelRatio: 2,
+        screenCssWidth: 360,
+        screenCssHeight: 800,
+      }).tier,
+    ).toBe('low');
+    expect(
+      classifyDeviceTier({
+        ...base,
+        renderer: 'Brave',
+        deviceMemoryGb: 4,
+        hardwareConcurrency: 8,
+        devicePixelRatio: 3,
+        screenCssWidth: 412,
+        screenCssHeight: 915,
+      }).tier,
+    ).toBe('high');
+  });
+
+  it('physicalDisplayMegapixels rechnet CSS × DPR²', () => {
+    expect(
+      physicalDisplayMegapixels({
+        ...base,
+        devicePixelRatio: 3.25,
+        screenCssWidth: 375,
+        screenCssHeight: 672,
+      }),
+    ).toBeCloseTo(2.66, 2);
+    expect(physicalDisplayMegapixels({ ...base })).toBeNull();
+    expect(
+      physicalDisplayMegapixels({
+        ...base,
+        devicePixelRatio: 0,
+        screenCssWidth: 360,
+        screenCssHeight: 800,
+      }),
+    ).toBeNull();
   });
 
   it('Desktop bleibt high, Software-GL low', () => {
@@ -124,6 +257,37 @@ describe('Quality-Übersteuerung (?quality=)', () => {
     expect(QUALITY_OVERRIDE_STORAGE_KEY).not.toContain('save');
   });
 
+  it('persistierte Übersteuerung läuft nach 7 Tagen ab', () => {
+    const storage = fakeStorage();
+    const t0 = 1_800_000_000_000;
+    const info = resolveQualityOverrideInfo('?quality=low', storage, t0);
+    expect(info.override).toBe('low');
+    expect(info.expiresAt).toBe(t0 + QUALITY_OVERRIDE_TTL_MS);
+    // Kurz vor Ablauf gilt sie noch, danach auto + aufgeräumt.
+    expect(
+      resolveQualityOverride('', storage, t0 + QUALITY_OVERRIDE_TTL_MS - 1),
+    ).toBe('low');
+    expect(
+      resolveQualityOverride('', storage, t0 + QUALITY_OVERRIDE_TTL_MS + 1),
+    ).toBe('auto');
+    expect(storage.map.size).toBe(0);
+  });
+
+  it('Altformat (Klartext) wird übernommen und mit Ablauf migriert', () => {
+    const storage = fakeStorage();
+    storage.map.set(QUALITY_OVERRIDE_STORAGE_KEY, 'low');
+    const t0 = 1_800_000_000_000;
+    expect(loadPersistedQualityOverride(storage, t0)).toBe('low');
+    const raw = storage.map.get(QUALITY_OVERRIDE_STORAGE_KEY) ?? '';
+    expect(JSON.parse(raw)).toEqual({
+      value: 'low',
+      expiresAt: t0 + QUALITY_OVERRIDE_TTL_MS,
+    });
+    expect(
+      loadPersistedQualityOverride(storage, t0 + QUALITY_OVERRIDE_TTL_MS + 1),
+    ).toBe('auto');
+  });
+
   it('überlebt kaputten Storage ohne zu werfen', () => {
     const broken = {
       getItem: () => {
@@ -157,7 +321,7 @@ describe('Laufzeit-Absenkung (stepTierDemotion)', () => {
   }
 
   it('senkt erst nach Warmup + anhaltend langsam am DPR-Boden ab', () => {
-    // 30 fps (33 ms) am Boden: nach 8 s Warmup + 5 s Sustain feuert es.
+    // 30 fps (33 ms) am Boden: nach 5 s Warmup + 3 s Sustain feuert es.
     const { fired } = runFrames(33, 20, true);
     expect(fired).toBe(true);
   });

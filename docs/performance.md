@@ -580,3 +580,40 @@ A05s `?perf=1` (muss „low (GPU Adreno 610)" zeigen, DPR ≤ 1,25,
 Lichter gesamt 4+1), 14T Pro `?perf=1` („high", DPR bis 2, Lichter
 13+1), Gegenprobe `?quality=high` auf dem A05s bzw.
 `?quality=low` auf dem 14T Pro, danach `?quality=auto`.
+
+## 10. Zweiter Low-End-Pass: CPU, Draw Calls, Dreiecke (2026-12-27)
+
+Geräte-Messung nach PR #18 (first-meadow, `?perf=1`-Export):
+Galaxy A05s (Samsung Browser, Low-Tier korrekt aktiv) 6,1 FPS,
+Frame-Ø 163 ms, 432 Draw Calls, 1,25 Mio. Dreiecke, DPR 0,95;
+Xiaomi 14T Pro (Brave) 21,5 FPS, 321 Draw Calls, 1,19 Mio.
+Dreiecke, DPR am Boden 0,813 — dort fälschlich als low
+klassifiziert (maskierter Renderer „Brave", `deviceMemory` 4 GiB).
+Fill-Rate war nicht der Engpass; Dreieck-/CPU-Last schon.
+
+Maßnahmen: Transmission am Honigglas entfernt (zweiter kompletter
+Opaque-Pass, alle Tiers); Haus-Interior im Low-Tier nur bei
+Kamera-Nähe/Figur drinnen; Composer-Output+Grade im Low-Tier ein
+Pass, kein doppeltes MSAA; zentrales Schatten-Caster-Budget Low
+(Sub-Texel, Transparente, Blattspray-Shells, Fern-Instanzen raus);
+Physical-Materialien Low ohne Sheen/Clearcoat/Iridescence;
+SkyDome nach opaken Objekten; Fern-LOD-Geometrien (OuterWorld,
+Perimeter, Hero-Baum), Terrain Low 112 Segmente, Gras-Halme 3.
+DPR-Leiter: Timer in Echtzeit, Severe-Cooldown 0,8 s, Doppelstufe
+> 45 ms, Low-Start-DPR 1,0 (Boden 0,813 in ~2,1 s statt ~11 s,
+Proxy-Simulation). Tier-Erkennung: bekannte GPU entscheidet
+(Adreno 610 → low), RAM ≤ 4 GiB allein ist kein Low-Beleg mehr
+(Brave-Deckung), maskierte Renderer starten ggf. high+unsicher mit
+schnellerer Demotion; Override läuft nach 7 Tagen ab. Overlay
+zeigt Build-ID, CPU-ms, Hitch-Max/-Zähler ungekappt, Renderer,
+Leiterstand. Preload-Disziplin Low (Texturen/Chunk/Terrain später
+und nur idle), Veil Low 7 Frames, Erststart-Compile sofort.
+CPU: Pflanzen memoisiert, Wachstumstick Low alle 5 s (zeitbasiert
+integriert, Ergebnis gleich), OBB-Collider gecacht,
+Joystick-Knob per Ref statt Re-Render pro Pointermove.
+
+Zielwerte Low (Proxy, Geräte-Export entscheidet): Dreiecke
+Richtung ≤ 300k, Draw Calls deutlich unter 200 inkl. Schattenpass.
+Nicht bewiesen, bis der nächste `?perf=1`-Export von beiden
+Geräten vorliegt (Build-ID, CPU avg/p95, Hitch-Max, Leiterstand,
+Dreiecke/Calls mitschicken).
