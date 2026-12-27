@@ -671,7 +671,7 @@ function DistantMonument({
 
   return (
     <ZoneStreamingSection centerX={x} centerZ={z} loadRadius={58}>
-      <StaticBatch batchKey={areaId} position={[x, y, z]} rotation={[0, rotY, 0]} scale={monumentScale}>
+      <StaticBatch batchKey={areaId} cacheId="outer-monument" position={[x, y, z]} rotation={[0, rotY, 0]} scale={monumentScale}>
         <InstancedBoxes items={plinthDetail.foundation} surface="stone" tint={style.stoneTint} roughness={0.94} />
         <InstancedBoxes items={plinthDetail.moss} surface="moss" tint={style.mossTint} roughness={0.96} castShadow={false} />
 
@@ -999,7 +999,7 @@ function DistantHillPavilion({
     <ZoneStreamingSection centerX={x} centerZ={z} loadRadius={62}>
       {/* Skala je Welt (Punkt 11): kein identischer Pavillon überall;
           Pfosten-Collider nutzen dieselbe Skala. */}
-      <StaticBatch batchKey={areaId} position={[x, y, z]} rotation={[0, rotY, 0]} scale={getPavilionScale(areaId)}>
+      <StaticBatch batchKey={areaId} cacheId="outer-pavilion" position={[x, y, z]} rotation={[0, rotY, 0]} scale={getPavilionScale(areaId)}>
         {/* Paket D: Plankendeck, gedrechselte Pfosten, Ringbalken,
             Schindeldach und Schmiedelaterne statt Achteck-Scheibe,
             glatter Zylinderpfosten und flachem Kegel */}
@@ -1290,7 +1290,11 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         ),
       )}
 
-      {/* Outer Shrubs, Wildflower Colonies, Ferns & Weathered Rocks */}
+      {/* Outer Shrubs, Wildflower Colonies, Ferns & Weathered Rocks.
+          Low: Büsche (r 22,5–66 m) ohne Schatten — außerhalb der
+          ±12-m-Schattenkarte, aber Sektor-Sphären erzwangen den
+          Schatten-Pass, sobald ein Sektor unter der Fern-Instanz-
+          Schwelle (24 m) des Schattenbudgets lag (Paket C). */}
       {shrubGeos.map((geo, idx) =>
         sectors.shrubs[idx].map((shrubs, sectorIdx) =>
           shrubs.length > 0 ? (
@@ -1299,7 +1303,7 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
               ref={(el) => {
                 shrubRefs.current[idx * SECTOR_COUNT + sectorIdx] = el;
               }}
-              args={[geo, sharedCanopyMaterial(areaId, '#ffffff'), shrubs.length]} castShadow receiveShadow />
+              args={[geo, sharedCanopyMaterial(areaId, '#ffffff'), shrubs.length]} castShadow={!lowTier} receiveShadow />
           ) : null,
         ),
       )}

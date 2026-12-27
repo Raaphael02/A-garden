@@ -8,7 +8,9 @@ import {
 } from './adaptiveQuality';
 import { isPerfModeEnabled, perfStats } from './perfMode';
 import {
+  consumeLearnedHighConfirmation,
   createTierDemotionState,
+  grantTierDemotionGrace,
   stepTierDemotion,
   type TierDemotionState,
 } from '../core/deviceTier';
@@ -40,12 +42,28 @@ interface AdaptiveDprControllerProps {
    */
   startDpr?: number;
   /**
-   * Laufzeit-Absenkung (deviceTier.ts): Feuert einmalig, wenn die
-   * Leiter am Boden ist und Frames trotzdem anhaltend langsam
-   * bleiben. Nur setzen, wenn das Tier automatisch als „high"
-   * erkannt wurde — manuelle Übersteuerung wird nie überstimmt.
+   * Laufzeit-Absenkung (deviceTier.ts): Feuert einmalig mit dem
+   * Grund, wenn die Leiter am Boden ist und Frames trotzdem
+   * anhaltend langsam bleiben oder die CPU anhaltend über dem
+   * Frame-Budget liegt. Nur setzen, wenn das Tier automatisch als
+   * „high" erkannt wurde — manuelle Übersteuerung wird nie
+   * überstimmt. Ist der Callback gesetzt, misst der Controller
+   * zusätzlich die CPU-Zeit pro Frame (Priorität 0 → 2, wie
+   * PerfProbe); ohne Callback kostet die Demotion nichts.
    */
-  onSustainedSlowAtFloor?: () => void;
+  onSustainedSlowAtFloor?: (reason: string) => void;
+  /**
+   * Anhaltend schnelle High-Sitzung (deviceTier.ts): Feuert
+   * einmalig, wenn „high" als gelerntes Tier persistiert werden
+   * darf. Nur zusammen mit der Demotion setzen (Auto + high).
+   */
+  onSustainedHighConfirmed?: () => void;
+  /**
+   * Gebiets-ID: Wechsel gewährt der Demotion eine kurze Grace
+   * (Compile-/Mount-Hitches des Wechsels lösen keine Absenkung
+   * aus, echte Überlast im neuen Gebiet schon, deviceTier.ts).
+   */
+  demotionGraceKey?: string;
 }
 
 /**
@@ -77,6 +95,8 @@ export function AdaptiveDprController({
   minDpr,
   startDpr,
   onSustainedSlowAtFloor,
+  onSustainedHighConfirmed,
+  demotionGraceKey,
 }: AdaptiveDprControllerProps) {
   const stateRef = useRef<AdaptiveDprState | null>(null);
   const appliedRef = useRef<number | null>(null);
@@ -85,6 +105,27 @@ export function AdaptiveDprController({
   useEffect(() => {
     demotionCallbackRef.current = onSustainedSlowAtFloor;
   }, [onSustainedSlowAtFloor]);
+  const highConfirmedCallbackRef = useRef(onSustainedHighConfirmed);
+  useEffect(() => {
+    highConfirmedCallbackRef.current = onSustainedHighConfirmed;
+  }, [onSustainedHighConfirmed]);
+  // CPU-Zeit des Vorframes (Priorität 2 misst, Priorität 0 wertet
+  // im nächsten Frame aus). 0 = kein Sample.
+  const cpuStartRef = useRef(0);
+  const lastCpuMsRef = useRef(0);
+  const graceKeyRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    // Erster Key = Startgebiet (Warmup deckt es ab), danach jeder
+    // Wechsel = Grace gegen Compile-/Mount-Hitches.
+    if (
+      graceKeyRef.current !== undefined &&
+      demotionGraceKey !== undefined &&
+      demotionGraceKey !== graceKeyRef.current
+    ) {
+      grantTierDemotionGrace(demotionRef.current);
+    }
+    graceKeyRef.current = demotionGraceKey;
+  }, [demotionGraceKey]);
 
   // Qualitätswechsel (neue Obergrenze): Regler frisch aufsetzen und
   // wieder bei der vollen Auflösung der Stufe starten — wie bisher
@@ -100,6 +141,12 @@ export function AdaptiveDprController({
   useFrame((_, delta) => {
     const state = stateRef.current;
     if (!state) return;
+    // CPU-Messstart nur, wenn die Demotion scharf ist (Callback
+    // gesetzt); sonst bleibt der Controller bei wenigen
+    // Rechenoperationen pro Frame.
+    if (demotionCallbackRef.current) {
+      cpuStartRef.current = performance.now();
+    }
     const frameMs = delta * 1000;
     const dpr = stepAdaptiveDpr(state, frameMs);
     if (dpr !== appliedRef.current) {
@@ -113,13 +160,36 @@ export function AdaptiveDprController({
       perfStats.dprAtFloor = isAtDprFloor(state);
       perfStats.dprEmaMs = state.emaMs ?? 0;
     }
-    if (
-      demotionCallbackRef.current &&
-      stepTierDemotion(demotionRef.current, frameMs, isAtDprFloor(state))
-    ) {
-      demotionCallbackRef.current();
+    if (demotionCallbackRef.current) {
+      const demoted = stepTierDemotion(
+        demotionRef.current,
+        frameMs,
+        isAtDprFloor(state),
+        lastCpuMsRef.current > 0 ? lastCpuMsRef.current : undefined,
+      );
+      if (demoted) {
+        demotionCallbackRef.current(demotionRef.current.demotionReason);
+      } else if (
+        highConfirmedCallbackRef.current &&
+        consumeLearnedHighConfirmation(demotionRef.current)
+      ) {
+        highConfirmedCallbackRef.current();
+      }
     }
   });
+
+  // CPU-Zeit bis nach dem Render-Submit (Priorität 1 rendert,
+  // PostProcessingEffects). Ein Priorität->0-Subscriber schaltet
+  // R3Fs Auto-Render ab — der Composer-Pfad rendert selbst (wie
+  // PerfProbe, die dieselbe Priorität nutzt), also kein
+  // Verhaltenswechsel. Ohne scharfe Demotion ist das ein No-op.
+  useFrame(() => {
+    if (cpuStartRef.current > 0) {
+      const cpuMs = performance.now() - cpuStartRef.current;
+      if (cpuMs > 0 && cpuMs < 1000) lastCpuMsRef.current = cpuMs;
+      cpuStartRef.current = 0;
+    }
+  }, 2);
 
   return null;
 }

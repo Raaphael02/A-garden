@@ -801,10 +801,13 @@ export function createFallenLeafGeometry(seed = 1): THREE.BufferGeometry {
  */
 export function createShrubAccentClusterGeometry(
   seed = 1,
+  // Low-End-LOD (Perf-Pass 4, Paket C): weniger Knospen je Busch
+  // (11 → 6 ≈ −45 % Dreiecke), Default unverändert.
+  budCount = 11,
 ): THREE.BufferGeometry {
   const rand = vegetationRandom(seed * 19 + 5);
   const parts: THREE.BufferGeometry[] = [];
-  const count = 11;
+  const count = Math.max(1, Math.round(budCount));
   for (let i = 0; i < count; i++) {
     const theta = rand() * Math.PI * 2;
     const yDir = -0.15 + rand() * 1.1;

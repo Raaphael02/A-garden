@@ -973,7 +973,7 @@ export function GardenHouseScene() {
 
   return (
     <group position={[GARDEN_HOUSE_CENTER.x, groundY, GARDEN_HOUSE_CENTER.z]}>
-      <StaticBatch batchKey={houseBatchKey}>
+      <StaticBatch batchKey={houseBatchKey} cacheId="house-1">
       {/* Stone Cottage Foundation with deep terrain skirt (top at local y = 0.36) */}
       <mesh position={[0, 0.08, 0]} castShadow receiveShadow>
         <boxGeometry
@@ -1376,7 +1376,7 @@ export function GardenHouseScene() {
         onClick={handleDoorClick}
         {...pointerHandlers}
       >
-        <StaticBatch batchKey={houseBatchKey}>
+        <StaticBatch batchKey={houseBatchKey} cacheId="house-2">
           <GardenHouseDoorLeaf glassEmissive={lightPalette.emissive} />
         {/* Scharnierrollen exakt auf der Drehachse */}
         {GARDEN_HOUSE_DOOR_HINGE_YS.map((hy) => (
@@ -1417,12 +1417,12 @@ export function GardenHouseScene() {
         </mesh>
         <WindowSurround width={1.24} height={0.8} color={wallPalette.trim} />
         <group ref={southWinLeftRef} name={NO_STATIC_BATCH_NAME} position={[-0.62, 0, 0.02]}>
-          <StaticBatch batchKey={houseBatchKey} position={[0.295, 0, 0]}>
+          <StaticBatch batchKey={houseBatchKey} cacheId="house-3" position={[0.295, 0, 0]}>
             <CasementSash width={0.57} height={0.77} frameColor={wallPalette.trim} glassEmissive={lightPalette.emissive} handleSide={1} />
           </StaticBatch>
         </group>
         <group ref={southWinRightRef} name={NO_STATIC_BATCH_NAME} position={[0.62, 0, 0.02]}>
-          <StaticBatch batchKey={houseBatchKey} position={[-0.295, 0, 0]}>
+          <StaticBatch batchKey={houseBatchKey} cacheId="house-4" position={[-0.295, 0, 0]}>
             <CasementSash width={0.57} height={0.77} frameColor={wallPalette.trim} glassEmissive={lightPalette.emissive} handleSide={-1} />
           </StaticBatch>
         </group>
@@ -1547,7 +1547,7 @@ export function GardenHouseScene() {
           </mesh>
           <WindowSurround width={0.76} height={0.78} color={wallPalette.trim} axis="x" />
           <group ref={refObj} name={NO_STATIC_BATCH_NAME} position={[0.02, 0, -0.37]}>
-            <StaticBatch batchKey={houseBatchKey} position={[0, 0, 0.37]}>
+            <StaticBatch batchKey={houseBatchKey} cacheId="house-5" position={[0, 0, 0.37]}>
               <CasementSash width={0.74} height={0.76} frameColor={wallPalette.trim} glassEmissive={lightPalette.emissive} axis="x" />
             </StaticBatch>
           </group>
@@ -1604,7 +1604,7 @@ export function GardenHouseScene() {
         </mesh>
         <WindowSurround width={0.68} height={0.72} color={wallPalette.trim} axis="x" />
         <group ref={westWinRef} name={NO_STATIC_BATCH_NAME} position={[-0.02, 0, -0.33]}>
-          <StaticBatch batchKey={houseBatchKey} position={[0, 0, 0.33]}>
+          <StaticBatch batchKey={houseBatchKey} cacheId="house-6" position={[0, 0, 0.33]}>
             <CasementSash width={0.66} height={0.7} frameColor={wallPalette.trim} glassEmissive={lightPalette.emissive} axis="x" />
           </StaticBatch>
         </group>
@@ -1648,7 +1648,7 @@ export function GardenHouseScene() {
 
       {/* Atmospheric Attic Loft (stays solid when upstairs, lifts with roof when downstairs) */}
       <group ref={atticGroupRef} name={NO_STATIC_BATCH_NAME} position={[0, GARDEN_HOUSE_ATTIC_FLOOR_LOCAL_Y, 0]}>
-        <StaticBatch batchKey={houseBatchKey}>
+        <StaticBatch batchKey={houseBatchKey} cacheId="house-7">
         {/* Honey-pine attic floorboards with ladder hatch cut-out detail */}
         <mesh position={[0, -0.025, 0]} receiveShadow castShadow>
           <boxGeometry
@@ -2017,7 +2017,7 @@ export function GardenHouseScene() {
 
       {/* Watertight Pitched Cottage Roof & Sealed North/South Gable Walls */}
       <group ref={roofGroupRef} name={NO_STATIC_BATCH_NAME} position={[0, wallTopY, 0]}>
-        <StaticBatch batchKey={houseBatchKey}>
+        <StaticBatch batchKey={houseBatchKey} cacheId="house-8">
         {/* Main Extruded Roof Shell */}
         <mesh geometry={roofSpecs.roofGeometry} castShadow receiveShadow>
           <BuildingMaterial surface="roof-tile" color="#8a5f47" worldUv roughness={0.86} />

@@ -1565,6 +1565,17 @@ export function getBuildingTextureSet(
 }
 
 /**
+ * Ob das Basis-Set einer eigenen Oberfläche in Geräteauflösung
+ * schon generiert ist (Perf-Pass 4, Paket A: Prepare-/Preload-
+ * Planung je Gebiet, ohne Generierung auszulösen). Additive
+ * Schnittstelle zu Paket C.
+ */
+export function hasBuildingTextureSet(kind: BuildingSurfaceKind): boolean {
+  const size = resolveBuildingTextureSize(kind, getGraphicsCapabilities());
+  return TEXTURE_CACHE.has(`${kind}:${size}:1x1`);
+}
+
+/**
  * Einheitlicher Zugriff für eigene und vorhandene Oberflächen.
  * Bei eigenen Oberflächen zeigen Roughness- und AO-Map auf dieselbe
  * ORM-Textur (ein Upload statt zwei).

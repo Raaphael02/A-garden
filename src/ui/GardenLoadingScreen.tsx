@@ -308,6 +308,7 @@ export function GardenLoadingScreenView({
               </div>
               <p className="mt-1 text-left text-xs text-[#f6ecd7]/60">
                 Schritt {Math.min(doneCount + 1, totalCount)} von {totalCount}
+                {flow.phaseDetail ? ` · ${flow.phaseDetail}` : ''}
               </p>
             </>
           )}

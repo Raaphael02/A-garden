@@ -3694,6 +3694,7 @@ export function WorldThemedDecorAndInteractions({
         <StaticBatch
           key={def.id}
           batchKey={`${def.id}|${toggledWorldLights[def.id] ?? def.defaultOn ?? true}`}
+          cacheId={`themed-${def.id}`}
         >
           <InteractiveLightProp def={def} />
         </StaticBatch>
@@ -3702,6 +3703,7 @@ export function WorldThemedDecorAndInteractions({
         <StaticBatch
           key={def.id}
           batchKey={`${def.id}|${Boolean(openedWorldObjects[def.id])}`}
+          cacheId={`themed-${def.id}`}
         >
           <InteractiveOpenableProp def={def} />
         </StaticBatch>
@@ -3710,12 +3712,13 @@ export function WorldThemedDecorAndInteractions({
         <StaticBatch
           key={def.id}
           batchKey={`${def.id}|${Boolean(activatedMechanisms[def.id])}`}
+          cacheId={`themed-${def.id}`}
         >
           <InteractiveMechanismProp def={def} />
         </StaticBatch>
       ))}
       {seats.map((def) => (
-        <StaticBatch key={def.id} batchKey={def.id}>
+        <StaticBatch key={def.id} batchKey={def.id} cacheId={`themed-${def.id}`}>
           <InteractiveSeatProp def={def} />
         </StaticBatch>
       ))}
@@ -3723,6 +3726,7 @@ export function WorldThemedDecorAndInteractions({
         <StaticBatch
           key={def.id}
           batchKey={`${def.id}|${gatherSpotTimestamps[def.id] ?? 0}`}
+          cacheId={`themed-${def.id}`}
         >
           <InteractiveGatherProp def={def} />
         </StaticBatch>
@@ -3739,7 +3743,7 @@ export function WorldThemedDecorAndInteractions({
         );
       })}
       {inspectables.map((def) => (
-        <StaticBatch key={def.id} batchKey={def.id}>
+        <StaticBatch key={def.id} batchKey={def.id} cacheId={`themed-${def.id}`}>
           <InteractiveInspectableProp def={def} />
         </StaticBatch>
       ))}

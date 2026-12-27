@@ -15,6 +15,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
   applyRuntimeTierDemotion,
+  confirmLearnedHighTier,
   getGraphicsCapabilities,
   resolveGraphicsQualityProfile,
 } from '../core/graphics';
@@ -84,14 +85,19 @@ import {
   usePerfMode,
 } from '../perf/perfMode';
 import { StaggeredMount } from '../perf/StaggeredMount';
-import { preloadProceduralTextureSets } from './proceduralTextures';
+import {
+  areaSwitchAppliedAtMs,
+  currentAreaSwitchRecord,
+  noteSceneCommitted,
+  noteSwitchFrame,
+  registerCompilePromise,
+} from '../perf/areaSwitch';
 import { LightPool } from './LightPool';
 import { ShadowBudget } from './ShadowBudget';
 import { lightPoolSyncer } from './lightPool';
-import {
-  clearTerrainResourcesForTierChange,
-  preloadTerrainResources,
-} from './areas/terrainResources';
+import { clearStaticBatchCache } from './staticBatchCache';
+import { AreaPreloadController } from './AreaPreloadController';
+import { clearTerrainResourcesForTierChange } from './areas/terrainResources';
 
 /**
  * The expanded regions are by far the largest scenery modules. Loading them
@@ -141,8 +147,16 @@ function AreaSwitchWarmup({
   const firstRef = useRef(true);
   /** Programmzahl nach dem letzten Compile (Tor für den 3. Compile). */
   const programsAtLastCompileRef = useRef(-1);
+  /**
+   * Enthüllungs-Gate (Perf-Pass 4, Paket A): Löst erst, wenn der
+   * Zweit-Compile (Frame 6, erfasst Stagger-Layer) fertig ist —
+   * vorher wurde nach 3/7 Frames enthüllt, egal ob Shader bereit
+   * waren, und der Rest kompilierte als Hänger im Gameplay.
+   */
+  const compileGateResolveRef = useRef<(() => void) | null>(null);
+  const compileGateStartedAtRef = useRef(0);
 
-  const runCompile = useCallback(() => {
+  const runCompile = useCallback((): Promise<void> => {
     // Konstante Lichtzahl herstellen, bevor compile() die Lichter
     // einsammelt (traverseVisible) – sonst entstehen Programm-
     // Varianten für eine Lichtzahl, die nie gerendert wird.
@@ -156,9 +170,9 @@ function AreaSwitchWarmup({
         ) => Promise<unknown>;
       }
     ).compileAsync;
-    if (!compile) return;
+    if (!compile) return Promise.resolve();
     const startedAt = performance.now();
-    compile
+    return compile
       .call(gl, scene, camera)
       .then(() => {
         perfStats.lastCompileMs = performance.now() - startedAt;
@@ -168,6 +182,18 @@ function AreaSwitchWarmup({
       .catch(() => undefined);
   }, [gl, scene, camera]);
 
+  const resolveCompileGate = useCallback(() => {
+    const resolve = compileGateResolveRef.current;
+    if (!resolve) return;
+    compileGateResolveRef.current = null;
+    const record = currentAreaSwitchRecord();
+    if (record && compileGateStartedAtRef.current > 0) {
+      record.compileMs =
+        performance.now() - compileGateStartedAtRef.current;
+    }
+    resolve();
+  }, []);
+
   useEffect(() => {
     // Gestaffelte Layer mounten nach 2 bzw. 4 Frames; der
     // Zweit-Compile nach 6 Frames erfasst sie alle, ein dritter
@@ -175,19 +201,34 @@ function AreaSwitchWarmup({
     // Expanded-Areas-Chunk ab (nur, wenn seitdem neue Programme
     // entstanden sind, siehe useFrame unten).
     recompileCountdownsRef.current = [6, 54];
+    // Commit der neuen Szene an die Registry melden (Batch-Gate-
+    // Karenz + Mount-Zeit des Wechsel-Records).
+    noteSceneCommitted();
+    const record = currentAreaSwitchRecord();
+    const appliedAt = areaSwitchAppliedAtMs();
+    if (record && appliedAt > 0 && record.mountMs < 0) {
+      record.mountMs = Math.max(0, performance.now() - appliedAt);
+    }
+    compileGateStartedAtRef.current = performance.now();
+    registerCompilePromise(
+      new Promise<void>((resolve) => {
+        compileGateResolveRef.current = resolve;
+      }),
+    );
     if (firstRef.current) {
       firstRef.current = false;
       // Auch der Erststart kompiliert sofort (statt erst Frame 6,
       // also nach der Enthüllung): Der Lade-Schleier steht noch,
       // compileAsync läuft parallel statt als Hänger im Gameplay.
-      runCompile();
+      void runCompile();
       return;
     }
     pendingRef.current = { startedAt: performance.now(), frames: 0 };
-    runCompile();
+    void runCompile();
   }, [currentArea, densityTier, runCompile]);
 
   useFrame(() => {
+    noteSwitchFrame();
     const pending = pendingRef.current;
     if (pending) {
       pending.frames += 1;
@@ -211,12 +252,17 @@ function AreaSwitchWarmup({
         // Neue Materialien mit bekanntem Programm initialisiert
         // weiterhin ihr erster sichtbarer Frame.
         const programsNow = gl.info.programs?.length ?? -1;
-        if (
+        const shouldCompile =
           !isLateCompile ||
           programsAtLastCompileRef.current < 0 ||
-          programsNow > programsAtLastCompileRef.current
-        ) {
-          runCompile();
+          programsNow > programsAtLastCompileRef.current;
+        if (shouldCompile) {
+          const compileDone = runCompile();
+          if (!isLateCompile) {
+            // Zweit-Compile fertig = Shader der neuen Welt bereit,
+            // Enthüllungs-Gate öffnen.
+            void compileDone.then(resolveCompileGate);
+          }
         }
       }
     }
@@ -399,9 +445,6 @@ export function GardenCanvas() {
   const capabilities = useMemo(() => getGraphicsCapabilities(), []);
   const highQuality = useGameStore((state) => state.highQuality);
   const currentArea = useGameStore((state) => state.currentArea);
-  const unlockedAreas = useGameStore(
-    (state) => state.gardenSave.unlockedAreas,
-  );
   const perfEnabled = usePerfMode();
   const photoModeActive = useGameStore((state) => state.photoModeActive);
   const photoFilter = useGameStore((state) => state.photoFilter);
@@ -415,14 +458,17 @@ export function GardenCanvas() {
   // Geräteklasse (deviceTier.ts): Low-End-Profil für A05s-Klasse,
   // bisheriges Profil für 14T-Pro-Klasse/Desktop. Laufzeit-
   // Absenkung nur bei automatischer High-Erkennung, wenn die
-  // DPR-Leiter am Boden trotzdem anhaltend langsam bleibt.
-  const [runtimeDemoted, setRuntimeDemoted] = useState(false);
-  const activeDeviceTier = runtimeDemoted
+  // DPR-Leiter am Boden trotzdem anhaltend langsam bleibt oder
+  // die CPU anhaltend über dem Frame-Budget liegt; das Ergebnis
+  // wird als gelerntes Tier persistiert (nächster Start direkt
+  // richtig, deviceTier.ts).
+  const [runtimeDemotionReason, setRuntimeDemotionReason] =
+    useState<string | null>(null);
+  const activeDeviceTier = runtimeDemotionReason
     ? 'low'
     : capabilities.deviceTier;
-  const activeDeviceTierReason = runtimeDemoted
-    ? 'Laufzeit-Absenkung (anhaltend langsam am DPR-Boden)'
-    : capabilities.deviceTierReason;
+  const activeDeviceTierReason =
+    runtimeDemotionReason ?? capabilities.deviceTierReason;
   const [adaptiveDpr, setAdaptiveDpr] = useState(() => {
     const caps = getGraphicsCapabilities();
     return initialAdaptiveDpr(
@@ -464,19 +510,29 @@ export function GardenCanvas() {
    * Gebietswechsels (StaggeredMount verteilt Sekundär-Layer über
    * 2/4 Frames, AreaSwitchWarmup kompiliert Shader async vor).
    */
-  const handleSustainedSlowAtFloor = useCallback(() => {
-    const reason =
-      'Laufzeit-Absenkung (anhaltend langsam am DPR-Boden)';
-    if (!applyRuntimeTierDemotion(reason)) return;
+  const handleSustainedSlowAtFloor = useCallback((reason?: string) => {
+    const demotionReason =
+      reason || 'Laufzeit-Absenkung (anhaltend langsam am DPR-Boden)';
+    if (!applyRuntimeTierDemotion(demotionReason)) return;
     clearTerrainResourcesForTierChange();
+    // Batch-Ergebnisse sind tier-gebunden (Dichte gebacken); der
+    // Key enthält das Tier zwar, aber alte Einträge würden nur
+    // Speicher halten (Schnittstelle Paket B, staticBatchCache.ts).
+    clearStaticBatchCache();
     recordTierTransition(
       perfStats,
       'high',
       'low',
-      reason,
+      demotionReason,
       performance.now() / 1000,
     );
-    setRuntimeDemoted(true);
+    setRuntimeDemotionReason(demotionReason);
+  }, []);
+  // Anhaltend schnelle High-Sitzung: „high" lernen, damit der
+  // nächste Start den unsicheren Start-DPR überspringt. Eine
+  // spätere Demotion derselben Sitzung überschreibt es mit low.
+  const handleSustainedHighConfirmed = useCallback(() => {
+    confirmLearnedHighTier();
   }, []);
   const hoverTargetRef = useRef<PlantingHoverTarget>({
     x: 0,
@@ -484,96 +540,22 @@ export function GardenCanvas() {
     visible: false,
   });
 
-  // Idle-Preload: Expanded-Areas-Chunk und alle prozeduralen
-  // Textursets gestaffelt vorab erzeugen, damit der erste
-  // Weltwechsel weder Chunk-Laden noch synchrone
-  // Texturgenerierung bezahlen muss. Start erst nach kurzer
-  // Anlaufzeit, damit der erste Frame nicht konkurriert.
-  //
-  // Mobil-Disziplin (Messungen 27.12.2026: 14T Pro High 25 Sets,
-  // 72,8 s kumulierte Generierung, 135 MB geschätzt; A05s Low
-  // 19 Sets, 10,7 s): Alle 25 Kinds fix 3 s nach Start ins
-  // Gameplay zu generieren ist auf Mobilgeräten eine
-  // Hänger-Serie plus Heiz-/Speicherdruck, auch idle-gestaffelt
-  // (der requestIdleCallback-Timeout erzwingt die Slices; der
-  // Deadline-Guard in preloadProceduralTextureSets verhindert
-  // das jetzt, aber Startzeitpunkt und Umfang bleiben falsch).
-  // Mobil (auch High-Tier) generiert deshalb wie Low-End erst,
-  // wenn mehr als die Startwelt freigeschaltet ist, startet
-  // später und mit großzügigem Idle-Timeout (nur echte
-  // Leerlaufzeit); was bis zum Wechsel fehlt, entsteht dann
-  // synchron unter dem Übergangs-Schleier statt als Hänger im
-  // Gameplay. Desktop unverändert.
-  const hasUnlockedBeyondStart = unlockedAreas.length > 1;
-  const isLowEndTier = activeDeviceTier === 'low';
-  const preloadDiscipline = isLowEndTier || capabilities.isMobile;
-  useEffect(() => {
-    if (preloadDiscipline && !hasUnlockedBeyondStart) return;
-    let cancelled = false;
-    const timer = window.setTimeout(
-      () => {
-        void preloadProceduralTextureSets(
-          undefined,
-          () => cancelled,
-          preloadDiscipline ? 30_000 : undefined,
-        );
-      },
-      preloadDiscipline ? 15_000 : 3000,
-    );
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [preloadDiscipline, hasUnlockedBeyondStart]);
-
-  // Terrain der freigeschalteten Gebiete idle vorbauen (ein Gebiet
-  // pro Idle-Slice, terrainResources), damit auch der erste Wechsel
-  // in eine Welt keine synchrone Terrain-Generierung bezahlt.
-  // Läuft erneut, wenn ein neues Gebiet freigeschaltet wird.
-  useEffect(() => {
-    let cancelled = false;
-    const timer = window.setTimeout(
-      () => {
-        void preloadTerrainResources(unlockedAreas, () => cancelled);
-      },
-      // Mobil: Terrain-Slices konkurrieren sonst mit dem Anlauf
-      // (Finish generiert ggf. ein Boden-Texturset synchron).
-      preloadDiscipline ? 10_000 : 3000,
-    );
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [unlockedAreas, preloadDiscipline]);
-
+  // Nachbar-Preload (Perf-Pass 4, Paket A): Ersetzt die früheren
+  // drei getrennten Idle-Effekte (alle 25 Textur-Kinds, Terrain
+  // aller freigeschalteten Gebiete, Chunk-Warmup). Die liefen auf
+  // Mobilgeräten praktisch nie (requestIdleCallback-Timeout +
+  // Deadline-Guard = endloser Aufschub im Gameplay), also bezahlte
+  // der Erstbesuch alles synchron im Mount-Commit. Jetzt lädt
+  // AreaPreloadController nur die direkten Nachbarn
+  // (areaConnections) in echten Idle-Slices mit Last-Guard;
+  // was fehlt, erzeugt die Prepare-Phase gesliced hinter dem Veil
+  // (areaPrepare.ts). Kein Duplikat-System daneben.
   const initialCameraPosition = useMemo(
     () =>
       useGameStore.getState().savedCameraPose?.position ??
       CAMERA_PRESETS.overview.position,
     [],
   );
-
-  // Warm the expanded scenery module once idle after initial first-meadow paint
-  // so area transitions do not stall or fail on stale dev-server sessions.
-  useEffect(() => {
-    let cancelled = false;
-    const warm = () => {
-      if (!cancelled) {
-        void loadExpandedAreasScenery().catch(() => {
-          // Handled safely with retry/recovery when the player switches areas.
-        });
-      }
-    };
-    // Low-End: Chunk erst laden, wenn er gebraucht werden kann
-    // (mehr als Startwelt freigeschaltet) und deutlich später;
-    // ein Wechsel davor lädt ihn unter dem Schleier (lazyWithRetry).
-    if (isLowEndTier && !hasUnlockedBeyondStart) return;
-    const timer = window.setTimeout(warm, isLowEndTier ? 8000 : 1400);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [isLowEndTier, hasUnlockedBeyondStart]);
 
   const qualityProfile = resolveGraphicsQualityProfile(
     { ...capabilities, deviceTier: activeDeviceTier },
@@ -632,9 +614,17 @@ export function GardenCanvas() {
     perfStats.qualityOverrideExpiresAt =
       capabilities.qualityOverrideExpiresAt ?? 0;
     perfStats.renderer = capabilities.renderer;
+    // Gelerntes Tier steht im (mutierten) Capabilities-Cache;
+    // der Effekt läuft bei Tier-Wechsel erneut und liest es frisch.
+    perfStats.learnedTier = capabilities.learnedTier ?? '';
+    perfStats.learnedTierSource = capabilities.learnedTierSource;
+    perfStats.learnedTierExpiresAt =
+      capabilities.learnedTierExpiresAt ?? 0;
+    perfStats.deviceTierSource = capabilities.deviceTierSource;
   }, [
     activeDeviceTier,
     activeDeviceTierReason,
+    capabilities,
     capabilities.qualityOverride,
     capabilities.qualityOverrideExpiresAt,
     capabilities.renderer,
@@ -757,6 +747,8 @@ export function GardenCanvas() {
           }
         />
         <AreaSwitchWarmup densityTier={activeDeviceTier} />
+        {/* Nachbar-Gebiete im Idle vorladen (AreaPreloadController). */}
+        <AreaPreloadController densityTier={activeDeviceTier} />
         <GardenCamera isSoftwareGl={capabilities.isSoftwareGl} />
         <FirstMeadowTerrain
           key={`terrain-${activeDeviceTier}`}
@@ -799,18 +791,21 @@ export function GardenCanvas() {
             </DynamicImportBoundary>
           )}
           {/*
-            Gestaffeltes Mounten (StaggeredMount): Hauptszenerie und
-            Interaktions-Layer sofort, Kulissen/Ambient-Layer 2 bzw.
-            4 Frames später. Vorher baute ein einziger Commit die
-            komplette Welt synchron in einem Frame (der Hänger);
-            jetzt verteilt sich dieselbe Arbeit über wenige Frames,
-            ohne dass am Ende irgendein Detail fehlt.
+            Gestaffeltes Mounten (StaggeredMount): Hauptszenerie
+            sofort, Interaktions-Layer 1 Frame, Kulissen/Ambient
+            2 bzw. 4 Frames später (Perf-Pass 4 A: Interaktions-
+            Layer waren Teil des synchronen Mount-Commits; Portal-
+            Trigger sind datengetrieben in GardenCharacter3D, die
+            Layer selbst nur Darstellung/Klickziele hinter dem Veil).
+            Dieselbe Szene am Ende, Arbeit über Frames verteilt.
           */}
-          <AreaPortalsLayer />
-          <TeleportWaystonesLayer />
-          <GardenPlantsLayer />
-          <GardenDecorationsLayer />
-          <WorldThemedDecorAndInteractions areaId={currentArea} />
+          <StaggeredMount delayFrames={1}>
+            <AreaPortalsLayer />
+            <TeleportWaystonesLayer />
+            <GardenPlantsLayer />
+            <GardenDecorationsLayer />
+            <WorldThemedDecorAndInteractions areaId={currentArea} />
+          </StaggeredMount>
           <StaggeredMount delayFrames={2}>
             {currentArea === 'whispering-brook' && <BrookWaterLife />}
             <OuterWorldScenery areaId={currentArea} />
@@ -869,6 +864,15 @@ export function GardenCanvas() {
                 ? handleSustainedSlowAtFloor
                 : undefined
             }
+            onSustainedHighConfirmed={
+              shouldArmTierDemotion(
+                capabilities.qualityOverride,
+                activeDeviceTier,
+              ) && capabilities.isMobile
+                ? handleSustainedHighConfirmed
+                : undefined
+            }
+            demotionGraceKey={currentArea}
           />
         )}
         {perfEnabled && <PerfProbe />}

@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  LEARNED_TIER_STORAGE_KEY,
+  LEARNED_TIER_TTL_MS,
   QUALITY_OVERRIDE_STORAGE_KEY,
   QUALITY_OVERRIDE_TTL_MS,
   classifyDeviceTier,
+  clearLearnedTier,
+  consumeLearnedHighConfirmation,
   densityRemountKey,
+  deviceFingerprint,
+  fingerprintMatches,
+  grantTierDemotionGrace,
+  loadLearnedTier,
+  persistLearnedTier,
+  resolveStartTier,
   shouldArmTierDemotion,
   createTierDemotionState,
   loadPersistedQualityOverride,
@@ -14,6 +24,7 @@ import {
   resolveQualityOverrideInfo,
   stepTierDemotion,
   type DeviceSignals,
+  type LearnedTierRecord,
 } from './deviceTier';
 
 const base: DeviceSignals = {
@@ -380,5 +391,329 @@ describe('Demotion-Scharfschaltung + Remount-Key (Perf-Pass 3 C)', () => {
     }
     expect(fired).toBe(1);
     expect(shouldArmTierDemotion('auto', 'low')).toBe(false);
+  });
+});
+
+describe('Frühe Demotion (Perf-Pass 4 B)', () => {
+  /** Simuliert konstante Frames; gibt Feuer-Zeitpunkt (s) oder null. */
+  function fireAtSec(
+    frameMs: number,
+    seconds: number,
+    atFloor: boolean,
+    cpuMs?: number,
+    state = createTierDemotionState(),
+  ): number | null {
+    const frames = Math.round((seconds * 1000) / frameMs);
+    for (let i = 0; i < frames; i += 1) {
+      if (stepTierDemotion(state, frameMs, atFloor, cpuMs)) {
+        return state.elapsedSec;
+      }
+    }
+    return null;
+  }
+
+  it('severe Überlast am Boden: Entscheidung in < 15 s (statt 168 s)', () => {
+    // 50 ms Frames (20 fps) am DPR-Boden: Warmup 2,5 s + Severe-
+    // Sustain 1,5 s → Feuer bei ~4 s.
+    const state = createTierDemotionState();
+    const at = fireAtSec(50, 30, true, undefined, state);
+    expect(at).not.toBeNull();
+    expect(at as number).toBeLessThan(15);
+    expect(at as number).toBeLessThan(6);
+    expect(state.demotionReason).toContain('DPR-Boden');
+  });
+
+  it('moderate Überlast am Boden feuert nach akkumuliertem Sustain', () => {
+    // 33 ms (30 fps): kein Severe, moderater Pfad ~6,5 s.
+    const at = fireAtSec(33, 30, true);
+    expect(at).not.toBeNull();
+    expect(at as number).toBeLessThan(15);
+  });
+
+  it('CPU-gebunden feuert auch ohne DPR-Boden (DPR senkt keine CPU)', () => {
+    // Frames 50 ms, CPU 60 ms, Leiter noch nicht am Boden:
+    // CPU-EMA > 33 ms für 2 s nach Warmup → ~4,5 s.
+    const state = createTierDemotionState();
+    const at = fireAtSec(50, 30, false, 60, state);
+    expect(at).not.toBeNull();
+    expect(at as number).toBeLessThan(15);
+    expect(state.demotionReason).toContain('CPU-gebunden');
+  });
+
+  it('keine Demotion auf starkem Desktop (60 fps, niedrige CPU)', () => {
+    expect(fireAtSec(16.7, 120, true, 8)).toBeNull();
+    expect(fireAtSec(16.7, 120, false, 8)).toBeNull();
+  });
+
+  it('keine Demotion bei Einzel-Hitch / kurzem Compile-Einbruch', () => {
+    const state = createTierDemotionState();
+    // 10 s schnell, dann 1 s schwere Frames (Gebietswechsel-
+    // Compile), dann wieder schnell: kein Sustain wird gefüllt.
+    expect(fireAtSec(16.7, 10, true, 8, state)).toBeNull();
+    expect(fireAtSec(80, 1, true, 70, state)).toBeNull();
+    expect(fireAtSec(16.7, 30, true, 8, state)).toBeNull();
+  });
+
+  it('Decay statt Hard-Reset: unterbrochene Überlast summiert sich', () => {
+    const state = createTierDemotionState();
+    // Moderate Überlast in zwei Blöcken mit kurzer Erholung
+    // dazwischen (Leiter-Probe nach oben): alte Regel resettete
+    // auf 0 und feuerte nie; jetzt zerfällt der Zähler nur halb.
+    expect(fireAtSec(33, 5, true, undefined, state)).toBeNull();
+    expect(fireAtSec(16.7, 2, false, undefined, state)).toBeNull();
+    const at = fireAtSec(33, 10, true, undefined, state);
+    expect(at).not.toBeNull();
+  });
+
+  it('Grace nach Gebietswechsel verzögert, verhindert aber nicht', () => {
+    const state = createTierDemotionState();
+    expect(fireAtSec(16.7, 10, true, 8, state)).toBeNull();
+    grantTierDemotionGrace(state);
+    // Schwere Frames während der Grace (Compile): kein Feuer.
+    expect(fireAtSec(50, 1.5, true, 60, state)).toBeNull();
+    // Bleibt es schwer, feuert es kurz nach Grace-Ende (< 15 s
+    // nach Überlast-Beginn im neuen Gebiet).
+    const at = fireAtSec(50, 15, true, 60, state);
+    expect(at).not.toBeNull();
+    expect((at as number) - 10).toBeLessThan(15);
+  });
+
+  it('anhaltend schnell bestätigt gelerntes high genau einmal', () => {
+    const state = createTierDemotionState();
+    fireAtSec(16.7, 30, false, 8, state);
+    expect(consumeLearnedHighConfirmation(state)).toBe(true);
+    expect(consumeLearnedHighConfirmation(state)).toBe(false);
+    // Langsame Sitzung bestätigt nichts:
+    const slow = createTierDemotionState();
+    fireAtSec(33, 30, false, undefined, slow);
+    expect(consumeLearnedHighConfirmation(slow)).toBe(false);
+  });
+});
+
+describe('Gelerntes Tier (Perf-Pass 4 B)', () => {
+  // 14T Pro in Brave: maskierter Renderer, RAM-Meldung schwankt.
+  const brave14T: DeviceSignals = {
+    renderer: 'Brave',
+    isMobile: true,
+    isSoftwareGl: false,
+    deviceMemoryGb: 8,
+    hardwareConcurrency: 7,
+    devicePixelRatio: 3.25,
+    screenCssWidth: 375,
+    screenCssHeight: 672,
+  };
+  const t0 = 1_800_000_000_000;
+
+  function learnedRecord(
+    tier: 'low' | 'high',
+    signals: DeviceSignals = brave14T,
+  ): LearnedTierRecord {
+    return {
+      tier,
+      source: tier === 'low' ? 'runtime-demotion' : 'sustained-high',
+      reason: 'Test',
+      learnedAt: t0,
+      expiresAt: t0 + LEARNED_TIER_TTL_MS,
+      fingerprint: deviceFingerprint(signals),
+    };
+  }
+
+  it('persistiert getrennt vom Save/Override und lädt wieder', () => {
+    const storage = fakeStorage();
+    const record = persistLearnedTier(
+      'low',
+      'runtime-demotion',
+      'CPU-gebunden',
+      brave14T,
+      storage,
+      t0,
+    );
+    expect(record?.expiresAt).toBe(t0 + LEARNED_TIER_TTL_MS);
+    expect([...storage.map.keys()]).toEqual([LEARNED_TIER_STORAGE_KEY]);
+    expect(LEARNED_TIER_STORAGE_KEY).not.toContain('save');
+    const loaded = loadLearnedTier(brave14T, storage, t0 + 1000);
+    expect(loaded?.tier).toBe('low');
+    expect(loaded?.source).toBe('runtime-demotion');
+  });
+
+  it('läuft nach 30 Tagen ab (Probe über die Klassifikation)', () => {
+    const storage = fakeStorage();
+    persistLearnedTier('low', 'runtime-demotion', 'x', brave14T, storage, t0);
+    expect(
+      loadLearnedTier(brave14T, storage, t0 + LEARNED_TIER_TTL_MS - 1)?.tier,
+    ).toBe('low');
+    expect(
+      loadLearnedTier(brave14T, storage, t0 + LEARNED_TIER_TTL_MS + 1),
+    ).toBeNull();
+    expect(storage.map.size).toBe(0);
+  });
+
+  it('toleriert RAM-/Kern-Meldeschwankungen desselben Geräts', () => {
+    const storage = fakeStorage();
+    // Gelernt mit RAM 4 / 8 Kernen, nächster Start meldet 8 / 7:
+    persistLearnedTier(
+      'low',
+      'runtime-demotion',
+      'x',
+      { ...brave14T, deviceMemoryGb: 4, hardwareConcurrency: 8 },
+      storage,
+      t0,
+    );
+    expect(loadLearnedTier(brave14T, storage, t0 + 1000)?.tier).toBe('low');
+  });
+
+  it('invalidiert bei Hardware-Wechsel-Signalen', () => {
+    const stored = deviceFingerprint(brave14T);
+    // Anderer Renderer (anderes Gerät/Browser-Update unmaskiert):
+    expect(
+      fingerprintMatches(
+        stored,
+        deviceFingerprint({ ...brave14T, renderer: 'Adreno (TM) 610' }),
+      ),
+    ).toBe(false);
+    // Andere Display-Klasse:
+    expect(
+      fingerprintMatches(
+        stored,
+        deviceFingerprint({
+          ...brave14T,
+          screenCssWidth: 360,
+          screenCssHeight: 800,
+          devicePixelRatio: 2,
+        }),
+      ),
+    ).toBe(false);
+    // RAM weit daneben (≤2 statt ≤8) und Kerne weit daneben:
+    expect(
+      fingerprintMatches(
+        stored,
+        deviceFingerprint({ ...brave14T, deviceMemoryGb: 2 }),
+      ),
+    ).toBe(false);
+    expect(
+      fingerprintMatches(
+        stored,
+        deviceFingerprint({ ...brave14T, hardwareConcurrency: 4 }),
+      ),
+    ).toBe(false);
+    // Desktop statt Mobil:
+    expect(
+      fingerprintMatches(
+        stored,
+        deviceFingerprint({ ...brave14T, isMobile: false }),
+      ),
+    ).toBe(false);
+
+    const storage = fakeStorage();
+    persistLearnedTier('low', 'runtime-demotion', 'x', brave14T, storage, t0);
+    expect(
+      loadLearnedTier(
+        { ...brave14T, renderer: 'Mali-G720-Immortalis MC12' },
+        storage,
+        t0 + 1000,
+      ),
+    ).toBeNull();
+    expect(storage.map.size).toBe(0);
+  });
+
+  it('clearLearnedTier löscht (Reset per ?quality=auto)', () => {
+    const storage = fakeStorage();
+    persistLearnedTier('low', 'runtime-demotion', 'x', brave14T, storage, t0);
+    clearLearnedTier(storage);
+    expect(loadLearnedTier(brave14T, storage, t0 + 1000)).toBeNull();
+  });
+
+  it('überlebt kaputten Storage ohne zu werfen', () => {
+    const broken = {
+      getItem: () => {
+        throw new Error('denied');
+      },
+      setItem: () => {
+        throw new Error('denied');
+      },
+      removeItem: () => {
+        throw new Error('denied');
+      },
+    };
+    expect(loadLearnedTier(brave14T, broken, t0)).toBeNull();
+    expect(
+      persistLearnedTier('low', 'runtime-demotion', 'x', brave14T, broken, t0),
+    ).toBeNull();
+    expect(() => clearLearnedTier(broken)).not.toThrow();
+    const garbage = fakeStorage();
+    garbage.map.set(LEARNED_TIER_STORAGE_KEY, '{"tier":"ultra"}');
+    expect(loadLearnedTier(brave14T, garbage, t0)).toBeNull();
+    expect(garbage.map.size).toBe(0);
+  });
+
+  it('Vorrang: Override schlägt gelerntes Tier', () => {
+    const classification = classifyDeviceTier(brave14T);
+    expect(classification.tier).toBe('high');
+    expect(classification.uncertain).toBe(true);
+    // ?quality=high trotz gelerntem low:
+    expect(
+      resolveStartTier(classification, 'high', learnedRecord('low'), false)
+        .tier,
+    ).toBe('high');
+    // ?quality=low trotz gelerntem high:
+    expect(
+      resolveStartTier(classification, 'low', learnedRecord('high'), false)
+        .tier,
+    ).toBe('low');
+    expect(
+      resolveStartTier(classification, 'high', learnedRecord('low'), false)
+        .source,
+    ).toBe('override');
+  });
+
+  it('gelerntes low schlägt Heuristik und bekannte High-GPU', () => {
+    // Maskiert/unsicher high → gelernt low baut direkt low:
+    const masked = classifyDeviceTier(brave14T);
+    const fromLearned = resolveStartTier(
+      masked,
+      'auto',
+      learnedRecord('low'),
+      false,
+    );
+    expect(fromLearned.tier).toBe('low');
+    expect(fromLearned.source).toBe('learned');
+    expect(fromLearned.uncertain).toBe(false);
+    // Bekannte High-GPU (Immortalis), Szene war trotzdem zu teuer:
+    const knownHigh = classifyDeviceTier({
+      ...brave14T,
+      renderer: 'Mali-G720-Immortalis MC12',
+    });
+    expect(knownHigh.uncertain).toBeUndefined();
+    expect(
+      resolveStartTier(knownHigh, 'auto', learnedRecord('low'), false).tier,
+    ).toBe('low');
+  });
+
+  it('gelerntes high schlägt Heuristik, nie bekannte Low-GPU/Software-GL', () => {
+    const masked = classifyDeviceTier(brave14T);
+    const fromLearned = resolveStartTier(
+      masked,
+      'auto',
+      learnedRecord('high'),
+      false,
+    );
+    expect(fromLearned.tier).toBe('high');
+    expect(fromLearned.uncertain).toBe(false);
+    // A05s (Adreno 610) bleibt low, egal was gelernt wäre:
+    const a05s = classifyDeviceTier({
+      ...brave14T,
+      renderer: 'Adreno (TM) 610',
+    });
+    expect(
+      resolveStartTier(a05s, 'auto', learnedRecord('high'), false).tier,
+    ).toBe('low');
+    // Software-GL bleibt low:
+    expect(
+      resolveStartTier(masked, 'auto', learnedRecord('high'), true).tier,
+    ).toBe('low');
+    // Ohne Gelerntes: Heuristik unverändert uncertain.
+    const heuristic = resolveStartTier(masked, 'auto', null, false);
+    expect(heuristic.tier).toBe('high');
+    expect(heuristic.uncertain).toBe(true);
   });
 });

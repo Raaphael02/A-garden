@@ -276,7 +276,7 @@ export function BotanicalGatherSpotsLayer() {
   if (spots.length === 0) return null;
 
   return (
-    <StaticBatch batchKey={currentArea} cellSizeM={12}>
+    <StaticBatch batchKey={currentArea} cacheId="botanical" cellSizeM={12}>
       {spots.map((spot) => (
         <GatherSpotMesh key={spot.id} spot={spot} />
       ))}

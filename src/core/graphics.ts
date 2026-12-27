@@ -1,8 +1,16 @@
 import {
   classifyDeviceTier,
+  clearLearnedTier,
+  loadLearnedTier,
+  parseQualityOverride,
+  persistLearnedTier,
   resolveQualityOverrideInfo,
+  resolveStartTier,
+  type DeviceSignals,
   type DeviceTier,
+  type LearnedTierRecord,
   type QualityOverride,
+  type StartTierSource,
 } from './deviceTier';
 
 export type { DeviceTier, QualityOverride } from './deviceTier';
@@ -33,8 +41,17 @@ export interface GraphicsCapabilities {
   /**
    * Tier nur aus schwachen Signalen geraten (maskierter Renderer):
    * Start-DPR 1,0 + Laufzeit-Absenkung als Netz (deviceTier.ts).
+   * Gelerntes Tier/Override sind Belege und nie uncertain.
    */
   deviceTierUncertain: boolean;
+  /** Woher das Start-Tier stammt (Override/gelernt/erkannt). */
+  deviceTierSource: StartTierSource;
+  /** Gelerntes Tier dieses Geräts/Browsers, null = nichts gelernt. */
+  learnedTier: DeviceTier | null;
+  /** Quelle des gelernten Tiers ('' = keins). */
+  learnedTierSource: string;
+  /** Ablauf des gelernten Tiers (epoch ms), null = keins. */
+  learnedTierExpiresAt: number | null;
 }
 
 let cachedCapabilities: GraphicsCapabilities | null = null;
@@ -59,6 +76,14 @@ let cachedCapabilities: GraphicsCapabilities | null = null;
  */
 let runtimeDemotionReason: string | null = null;
 
+/**
+ * Signale der letzten Klassifikation (Fingerprint fürs gelernte
+ * Tier, deviceTier.ts). Wird bei jeder Cache-Erzeugung gesetzt,
+ * damit Demotion/Bestätigung ohne erneute Geräteabfrage lernen
+ * können.
+ */
+let lastDeviceSignals: DeviceSignals | null = null;
+
 export function resetGraphicsCapabilitiesCache(): void {
   cachedCapabilities = null;
   // runtimeDemotionReason bleibt absichtlich stehen (s. o.).
@@ -68,6 +93,19 @@ export function resetGraphicsCapabilitiesCache(): void {
 export function resetRuntimeTierDemotionForTests(): void {
   runtimeDemotionReason = null;
   cachedCapabilities = null;
+}
+
+/**
+ * Gelerntes Tier in den Capabilities-Cache spiegeln (Overlay liest
+ * von dort; nach Demotion/Bestätigung ohne Neustart aktuell).
+ */
+function mirrorLearnedTier(
+  capabilities: GraphicsCapabilities,
+  record: LearnedTierRecord | null,
+): void {
+  capabilities.learnedTier = record?.tier ?? null;
+  capabilities.learnedTierSource = record?.source ?? '';
+  capabilities.learnedTierExpiresAt = record?.expiresAt ?? null;
 }
 
 /**
@@ -89,10 +127,54 @@ export function applyRuntimeTierDemotion(reason: string): boolean {
   capabilities.deviceTier = 'low';
   capabilities.deviceTierReason = reason;
   capabilities.deviceTierUncertain = false;
+  capabilities.deviceTierSource = 'runtime-demotion';
   // Abgeleitete Deckel mitziehen, damit kein Leser (z. B.
   // Sternenpfad-Canvas, Terrain) High-Werte aus dem Cache nimmt.
   capabilities.maxDpr = Math.min(capabilities.maxDpr, 1.25);
   capabilities.shadowMapSize = Math.min(capabilities.shadowMapSize, 512);
+  // Gelerntes Tier (nur mobil, nur Auto-Sitzung — Override ist
+  // oben schon ausgeschlossen): Der nächste Start baut direkt
+  // low, statt high zu bauen, zu laggen und umzubauen. Desktop
+  // lernt nichts (dort ist high der Normalfall, eine Demotion
+  // eher ein transienter Engpass als ein Gerätebeweis).
+  if (capabilities.isMobile && lastDeviceSignals) {
+    mirrorLearnedTier(
+      capabilities,
+      persistLearnedTier(
+        'low',
+        'runtime-demotion',
+        reason,
+        lastDeviceSignals,
+      ),
+    );
+  }
+  return true;
+}
+
+/**
+ * Anhaltend schnelle High-Sitzung bestätigen (deviceTier.ts,
+ * consumeLearnedHighConfirmation): „high" als gelerntes Tier
+ * persistieren, damit ein unsicher erkanntes Gerät beim nächsten
+ * Start nicht wieder mit Start-DPR 1,0 beginnt. Nur mobil + Auto;
+ * eine spätere Demotion derselben Sitzung überschreibt es mit low.
+ * Idempotent; true, wenn persistiert wurde.
+ */
+export function confirmLearnedHighTier(): boolean {
+  const capabilities = getGraphicsCapabilities();
+  if (capabilities.qualityOverride !== 'auto') return false;
+  if (capabilities.deviceTier !== 'high') return false;
+  if (!capabilities.isMobile || !lastDeviceSignals) return false;
+  // Auch bei bereits gelerntem high neu persistieren: Die
+  // Bestätigung frischt die 30-Tage-TTL auf, solange das Gerät
+  // high Sitzung für Sitzung nachweislich schafft.
+  const record = persistLearnedTier(
+    'high',
+    'sustained-high',
+    'anhaltend schnell in high',
+    lastDeviceSignals,
+  );
+  if (!record) return false;
+  mirrorLearnedTier(capabilities, record);
   return true;
 }
 
@@ -144,16 +226,24 @@ export function getGraphicsCapabilities(): GraphicsCapabilities {
   // (plus RAM/Kerne als Fallback), ob ein Handy das Low-End-Profil
   // bekommt. Manuelle Übersteuerung ?quality=low|high|auto gewinnt
   // und wird getrennt vom Spielstand persistiert.
+  const search =
+    typeof window !== 'undefined' ? window.location.search : '';
   const overrideInfo =
     typeof window !== 'undefined'
-      ? resolveQualityOverrideInfo(window.location.search)
+      ? resolveQualityOverrideInfo(search)
       : { override: 'auto' as const, expiresAt: null };
   const qualityOverride = overrideInfo.override;
+  // Explizites ?quality=auto ist der Reset/Probe-Start: löscht
+  // Override (resolveQualityOverrideInfo) UND gelerntes Tier,
+  // damit ein gelerntes low jederzeit manuell geprüft werden kann.
+  if (parseQualityOverride(search) === 'auto') {
+    clearLearnedTier();
+  }
   const nav =
     typeof navigator !== 'undefined'
       ? (navigator as Navigator & { deviceMemory?: number })
       : undefined;
-  const classification = classifyDeviceTier({
+  const signals: DeviceSignals = {
     renderer,
     isMobile,
     isSoftwareGl,
@@ -172,19 +262,31 @@ export function getGraphicsCapabilities(): GraphicsCapabilities {
       typeof window !== 'undefined'
         ? window.screen?.height || window.innerHeight
         : undefined,
-  });
-  let deviceTier: DeviceTier =
-    qualityOverride === 'auto' ? classification.tier : qualityOverride;
-  let deviceTierReason =
-    qualityOverride === 'auto'
-      ? classification.reason
-      : `manuell ?quality=${qualityOverride} (erkannt: ${classification.tier}, ${classification.reason})`;
+  };
+  lastDeviceSignals = signals;
+  const classification = classifyDeviceTier(signals);
+  // Gelerntes Tier (deviceTier.ts): Vorrang Override > Software-GL
+  // > gelerntes low > bekannte GPU > gelerntes high > Heuristik.
+  // Auch bei aktivem Override laden (Overlay zeigt es; der
+  // Override gewinnt in resolveStartTier trotzdem).
+  const learned =
+    typeof window !== 'undefined' ? loadLearnedTier(signals) : null;
+  const startTier = resolveStartTier(
+    classification,
+    qualityOverride,
+    learned,
+    isSoftwareGl,
+  );
+  let deviceTier: DeviceTier = startTier.tier;
+  let deviceTierReason = startTier.reason;
+  let deviceTierSource: StartTierSource = startTier.source;
   // Sitzungs-Absenkung überlebt Cache-Resets (Error-Boundary-Retry):
   // Neu-Klassifikation darf ein bereits abgesenktes Gerät nicht
   // wieder als „high" in die Szene lassen. Override gewinnt weiter.
   if (runtimeDemotionReason !== null && qualityOverride === 'auto') {
     deviceTier = 'low';
     deviceTierReason = runtimeDemotionReason;
+    deviceTierSource = 'runtime-demotion';
   }
 
   cachedCapabilities = {
@@ -197,9 +299,11 @@ export function getGraphicsCapabilities(): GraphicsCapabilities {
     qualityOverride,
     qualityOverrideExpiresAt: overrideInfo.expiresAt,
     deviceTierUncertain:
-      qualityOverride === 'auto' &&
-      runtimeDemotionReason === null &&
-      classification.uncertain === true,
+      runtimeDemotionReason === null && startTier.uncertain,
+    deviceTierSource,
+    learnedTier: learned?.tier ?? null,
+    learnedTierSource: learned?.source ?? '',
+    learnedTierExpiresAt: learned?.expiresAt ?? null,
     // Deckel 2,0 auf beiden Plattformen: Vorher mobil 1,5 ×
     // Composer-Skalierung 0,85 = effektiv 1,275 bei Geräte-DPR
     // ~2,6-3,0 — die Szene wurde auf weniger als der halben

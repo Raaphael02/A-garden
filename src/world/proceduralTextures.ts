@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { getGraphicsCapabilities } from '../core/graphics';
+import { AREA_GROUND_PROFILES } from './areaGroundProfile';
+import type { AreaId } from '../storage/saveSchema';
 
 /**
  * Prozedurale PBR-Textur-Engine (Paket A: Textur-/Materialüberarbeitung).
@@ -190,9 +192,13 @@ export function resolveProceduralTextureSize(
     capabilities.isMobile || capabilities.isSoftwareGl
       ? spec.mobileSize
       : spec.desktopSize;
-  // Low-End (A05s-Klasse): Boden-Sets 768 → 512 gedeckelt
-  // (−56 % Texel/VRAM je Set), kleinere Sets unverändert.
-  return capabilities.deviceTier === 'low' ? Math.min(size, 512) : size;
+  // Low-End (A05s-Klasse, Perf-Pass 4 Paket C konsequent):
+  // Boden-Sets (mobil 768) → 512, alle übrigen Sets → max. 384
+  // (Hero 512 → 384 = −44 % Texel/VRAM/Generierungszeit je Set;
+  // Glas 256 bleibt). Boden bleibt die größte Stufe, weil er
+  // bildfüllend und im flachen Winkel gesehen wird.
+  if (capabilities.deviceTier !== 'low') return size;
+  return spec.mobileSize >= 768 ? Math.min(size, 512) : Math.min(size, 384);
 }
 
 /**
@@ -209,6 +215,71 @@ export function estimateProceduralTextureSetBytes(size: number): number {
   const full = size * size * 4 * (4 / 3);
   const height = (size / 2) * (size / 2) * 4 * (4 / 3);
   return Math.round(full * 3 + height);
+}
+
+/**
+ * Sticky-Größe (Perf-Pass 4, Paket C): Nach einer Laufzeit-
+ * Demotion (high → low) fordern neue Konsumenten kleinere Sets
+ * an, als schon generiert im Cache liegen. Vorher war das ein
+ * Cache-Miss und generierte dasselbe Kind ein zweites Mal
+ * (Sekunden CPU + zweites GPU-Set, das alte blieb referenziert) —
+ * Teil der gemessenen 24 Generationen/57,9 s/107 MB. Jetzt wird
+ * das kleinste bereits generierte Set mit Größe ≥ Anforderung
+ * wiederverwendet; nur wenn keins existiert, wird in der
+ * angeforderten (Low-)Größe generiert. Reine Funktion für Tests.
+ */
+export function resolveReusableTextureBaseSize(
+  cachedSizes: readonly number[],
+  requestedSize: number,
+): number | null {
+  let best: number | null = null;
+  for (const size of cachedSizes) {
+    if (size >= requestedSize && (best === null || size < best)) {
+      best = size;
+    }
+  }
+  return best;
+}
+
+/**
+ * Reine Terrain-Kinds: nur als Boden-Textur ihrer Welt benutzt
+ * (kein Material-Konsument außerhalb von areaGroundProfile).
+ * Moss/Earth/Slate sind dagegen auch Material-Oberflächen in
+ * allen Welten und werden immer vorgeladen.
+ */
+const PURE_TERRAIN_KINDS: readonly ProceduralSurfaceKind[] = [
+  'meadow',
+  'leaf-litter',
+  'dry-grass',
+  'wet-earth',
+  'brook-bank',
+];
+
+/**
+ * Preload-Umfang (Perf-Pass 4, Paket C): Vorher generierte der
+ * Idle-Preload alle 25 Kinds, auch die 768er-Boden-Sets
+ * verschlossener Welten (je ≈9,8 MB geschätzt und auf dem Handy
+ * Sekunden Generierung; brook-bank war im Desktop-Bun-Profil mit
+ * 1,8 s das teuerste Kind überhaupt) und 'sand', das gar keinen
+ * Konsumenten hat. Jetzt: alle Material-Kinds plus die
+ * Terrain-Kinds der freigeschalteten Welten. Was fehlt, entsteht
+ * wie bisher synchron unter dem Übergangs-Schleier beim ersten
+ * Betreten (und wird ab dann mit vorgeladen, sobald die Welt
+ * freigeschaltet ist).
+ */
+export function proceduralTextureKindsForUnlockedAreas(
+  unlockedAreaIds: readonly string[],
+): ProceduralSurfaceKind[] {
+  const neededTerrain = new Set<ProceduralSurfaceKind>();
+  for (const areaId of unlockedAreaIds) {
+    const profile = AREA_GROUND_PROFILES[areaId as AreaId];
+    if (profile) neededTerrain.add(profile.textureKind);
+  }
+  return ALL_PROCEDURAL_SURFACE_KINDS.filter(
+    (kind) =>
+      kind !== 'sand' &&
+      (!PURE_TERRAIN_KINDS.includes(kind) || neededTerrain.has(kind)),
+  );
 }
 
 interface TextureCacheEntry {
@@ -1989,6 +2060,19 @@ export function getProceduralTextureSet(
   const baseKey = `${kind}:${size}:1x1`;
   let baseEntry = TEXTURE_CACHE.get(baseKey);
   if (!baseEntry) {
+    // Sticky: größeres Set desselben Kinds wiederverwenden statt
+    // nach Demotion kleiner neu zu generieren (s. o.).
+    const reusableSize = resolveReusableTextureBaseSize(
+      [...TEXTURE_CACHE.values()]
+        .filter((entry) => entry.kind === kind)
+        .map((entry) => entry.size),
+      size,
+    );
+    if (reusableSize !== null) {
+      baseEntry = TEXTURE_CACHE.get(`${kind}:${reusableSize}:1x1`);
+    }
+  }
+  if (!baseEntry) {
     const startedAt =
       typeof performance !== 'undefined' ? performance.now() : 0;
     baseEntry = {
@@ -2030,7 +2114,7 @@ export function getProceduralTextureSet(
     metalnessMap: orm,
     heightMap: cloneWithRepeat(baseEntry.set.heightMap, false),
   };
-  TEXTURE_CACHE.set(key, { set: repeated, kind, size });
+  TEXTURE_CACHE.set(key, { set: repeated, kind, size: baseEntry.size });
   return repeated;
 }
 
@@ -2185,6 +2269,18 @@ export function getBotanicalLeafSprayTextureSet(
 }
 
 /**
+ * Ob das Basis-Set eines Kinds in Geräteauflösung schon generiert
+ * ist (Perf-Pass 4, Paket A: Prepare-/Preload-Planung je Gebiet,
+ * ohne Generierung auszulösen). Additive Schnittstelle zu Paket C.
+ */
+export function hasProceduralTextureSet(
+  kind: ProceduralSurfaceKind,
+): boolean {
+  const size = resolveProceduralTextureSize(kind, getGraphicsCapabilities());
+  return TEXTURE_CACHE.has(`${kind}:${size}:1x1`);
+}
+
+/**
  * Erzeugt fehlende Basis-Textursets gestaffelt in Idle-Zeiten, damit
  * ein späterer Weltwechsel keine synchrone Generierung mehr auslöst
  * (GPU-Upload passiert weiterhin beim ersten Rendern). Ein Set pro
@@ -2202,7 +2298,16 @@ export function preloadProceduralTextureSets(
 ): Promise<number> {
   const missing = kinds.filter((kind) => {
     const size = resolveProceduralTextureSize(kind, getGraphicsCapabilities());
-    return !TEXTURE_CACHE.has(`${kind}:${size}:1x1`);
+    // Sticky: Ein größeres vorhandenes Set zählt als vorhanden,
+    // sonst generierte der Preload nach Demotion alles kleiner neu.
+    return (
+      resolveReusableTextureBaseSize(
+        [...TEXTURE_CACHE.values()]
+          .filter((entry) => entry.kind === kind)
+          .map((entry) => entry.size),
+        size,
+      ) === null
+    );
   });
   if (missing.length === 0 || typeof window === 'undefined') {
     return Promise.resolve(0);

@@ -58,8 +58,15 @@ import {
   getScaledWaterLevelOffset,
 } from '../waterLevel';
 import { getFireflyActivity } from '../wildlifeActivity';
-import { MEMORY_FOREST_TREES } from '../sceneryTreeLayout';
 import { ExpandedAreasDecorations } from './ExpandedAreasDecorations';
+import {
+  createMemoryForestTreeGeometries,
+  groupMemoryForestTrees,
+  memoryForestTreePlacements,
+  memoryForestTreeSpecies,
+  type MemoryForestTreeGroup,
+} from './memoryForestTrees';
+import { isLowEndTier } from '../buildingMaterials';
 import { TeacupModel, TeapotModel } from '../props/ObjectAuditModels';
 import { StarGardenAtmosphere } from './StarGardenAtmosphere';
 import { ZoneStreamingSection } from './ZoneStreamingSection';
@@ -134,18 +141,54 @@ function seededRand(seedStart: number) {
   };
 }
 
+type MemoryForestTreeMeshRefs = Map<
+  string,
+  {
+    trunk: THREE.InstancedMesh | null;
+    crown: THREE.InstancedMesh | null;
+    spray: THREE.InstancedMesh | null;
+  }
+>;
+
+/** Ref-Callback-Fabrik (außerhalb der Komponente, Lint react-hooks/refs). */
+function memoryForestTreeRefSetter(
+  refs: { current: MemoryForestTreeMeshRefs },
+  key: string,
+  part: 'trunk' | 'crown' | 'spray',
+) {
+  return (el: THREE.InstancedMesh | null) => {
+    let entry = refs.current.get(key);
+    if (!entry) {
+      entry = { trunk: null, crown: null, spray: null };
+      refs.current.set(key, entry);
+    }
+    entry[part] = el;
+  };
+}
+
 function MemoryForestScenery() {
   const fernMeshRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
+  const treeMeshRefs = useRef<MemoryForestTreeMeshRefs>(new Map());
+  // Low-End-LOD + Instancing (Perf-Pass 4, Paket C; Begründung und
+  // Proxys: areas/memoryForestTrees.ts). High bleibt bildgleich.
+  const lowTier = useMemo(() => isLowEndTier(), []);
 
-  // Positionen aus sceneryTreeLayout (dieselbe Quelle wie die
-  // Collider in worldCollision – vorher fehlten alle 28).
-  const treeSpecs = useMemo(
-    () =>
-      MEMORY_FOREST_TREES.map((tree) => ({
-        ...tree,
-        y: getAreaHeight('memory-forest', tree.x, tree.z) - 0.12,
-      })),
+  const treeGroups = useMemo(
+    () => groupMemoryForestTrees(memoryForestTreePlacements()),
     [],
+  );
+  // High: ein Geometrie-Satz für beide Ringe (gleiche Parameter).
+  // Low: innen/außen getrennt (detail 1 vs. Fern-LOD).
+  const innerTreeGeos = useMemo(
+    () => createMemoryForestTreeGeometries('inner', lowTier),
+    [lowTier],
+  );
+  const outerTreeGeos = useMemo(
+    () =>
+      lowTier
+        ? createMemoryForestTreeGeometries('outer', lowTier)
+        : innerTreeGeos,
+    [lowTier, innerTreeGeos],
   );
 
   const boulders = useMemo(() => {
@@ -186,43 +229,6 @@ function MemoryForestScenery() {
     () => [createOrganicFernGeometry(6, 3.1), createOrganicFernGeometry(8, 9.7)],
     [],
   );
-  // Varianten statt eines Stamms + zwei Kronen für alle 28 Bäume:
-  // 3 Stämme (Eiche/Generisch) × 4 Kronen mit Einzelblatt-Hülle,
-  // deterministisch je Baum kombiniert (keine Extra-Draw-Calls,
-  // nur mehr Geometrie-Vielfalt im Speicher).
-  // Reconcile: Geminis Blattspray-Schicht bleibt erhalten, wird aber je
-  // Kronen-Variante mit identischem Seed/Art/Skala erzeugt (statt nur
-  // für seine zwei generischen Kronen), damit Hülle und Krone decken.
-  const treeTrunkGeos = useMemo(
-    () => [
-      createSculptedTreeTrunkGeometry(11, { species: 'oak' }),
-      createSculptedTreeTrunkGeometry(23.4),
-      createSculptedTreeTrunkGeometry(37.8, { species: 'oak' }),
-    ],
-    [],
-  );
-  const treeCrownGeos = useMemo(
-    () =>
-      [3, 9.6, 17.2, 26.9].map((seed, idx) =>
-        createSculptedTreeCrownGeometry(seed, 1.02, 2, {
-          species: idx % 2 === 0 ? 'oak' : 'generic',
-          leafCount: 72,
-        }),
-      ),
-    [],
-  );
-  const treeSprayGeos = useMemo(
-    () =>
-      [3, 9.6, 17.2, 26.9].map((seed, idx) =>
-        createCrownLeafSprayShellGeometry(
-          resolveCrownLobeLayout(seed, idx % 2 === 0 ? 'oak' : 'generic', 1.02),
-          seed,
-          idx % 2 === 0 ? 46 : 44,
-          idx % 2 === 0 ? 0.58 : 0.56,
-        )
-      ),
-    [],
-  );
   // Paket B: je Fels/Trittstein ein eigenes Sandstein-Modell.
   const boulderGeos = useMemo(
     () =>
@@ -259,6 +265,35 @@ function MemoryForestScenery() {
   const fernMat = sharedLeafBladeMaterial('memory-forest', '#f2efe8');
 
   useEffect(() => {
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    for (const group of treeGroups) {
+      const meshes = treeMeshRefs.current.get(group.key);
+      if (!meshes) continue;
+      group.trees.forEach((tree, i) => {
+        dummy.position.set(tree.x, tree.y, tree.z);
+        dummy.rotation.set(tree.tiltX, tree.rotY, tree.tiltZ);
+        dummy.scale.set(tree.scaleX, tree.scaleY, tree.scaleZ);
+        dummy.updateMatrix();
+        meshes.trunk?.setMatrixAt(i, dummy.matrix);
+        meshes.crown?.setMatrixAt(i, dummy.matrix);
+        meshes.spray?.setMatrixAt(i, dummy.matrix);
+        // Kronenfarbe als Instanzfarbe statt Materialfarbe
+        // (Material Weiß wie im Horizontwald, Wert identisch).
+        color.set(tree.canopyColor);
+        meshes.crown?.setColorAt(i, color);
+        meshes.spray?.setColorAt(i, color);
+      });
+      for (const mesh of [meshes.trunk, meshes.crown, meshes.spray]) {
+        if (!mesh) continue;
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        mesh.computeBoundingSphere();
+      }
+    }
+  }, [treeGroups]);
+
+  useEffect(() => {
     const meshes = fernMeshRefs.current;
     if (!meshes[0] || !meshes[1]) return;
     const rand = seededRand(8119);
@@ -289,68 +324,94 @@ function MemoryForestScenery() {
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
     }
+  }, []);
 
+  useEffect(() => {
     return () => {
       fernGeos.forEach((geo) => geo.dispose());
-      treeTrunkGeos.forEach((geo) => geo.dispose());
-      treeCrownGeos.forEach((geo) => geo.dispose());
-      treeSprayGeos.forEach((geo) => geo.dispose());
+      const geoSets =
+        outerTreeGeos === innerTreeGeos
+          ? [innerTreeGeos]
+          : [innerTreeGeos, outerTreeGeos];
+      for (const geos of geoSets) {
+        geos.trunkGeos.forEach((geo) => geo.dispose());
+        geos.crownGeos.forEach((geo) => geo.dispose());
+        geos.sprayGeos.forEach((geo) => geo.dispose());
+      }
       boulderGeos.forEach((geo) => geo.dispose());
       mossCapGeos.forEach((geo) => geo.dispose());
       stepStoneGeos.forEach((geo) => geo.dispose());
     };
   }, [
     fernGeos,
-    fernMat,
-    treeTrunkGeos,
-    treeCrownGeos,
-    treeSprayGeos,
+    innerTreeGeos,
+    outerTreeGeos,
     boulderGeos,
     mossCapGeos,
     stepStoneGeos,
   ]);
 
+  const renderTreeGroup = (group: MemoryForestTreeGroup) => {
+    const geos = group.ring === 'inner' ? innerTreeGeos : outerTreeGeos;
+    const species = memoryForestTreeSpecies(group.variant);
+    const setRef = (part: 'trunk' | 'crown' | 'spray') =>
+      memoryForestTreeRefSetter(treeMeshRefs, group.key, part);
+    return (
+      <group key={`forest-trees-${group.key}`}>
+        <instancedMesh
+          ref={setRef('trunk')}
+          args={[
+            geos.trunkGeos[group.variant % geos.trunkGeos.length],
+            sharedBarkMaterial('memory-forest', species, '#7c6652'),
+            group.trees.length,
+          ]}
+          castShadow
+          receiveShadow
+        />
+        <instancedMesh
+          ref={setRef('crown')}
+          args={[
+            geos.crownGeos[group.variant],
+            sharedCanopyMaterial('memory-forest', '#ffffff'),
+            group.trees.length,
+          ]}
+          castShadow
+          receiveShadow
+        />
+        <instancedMesh
+          ref={setRef('spray')}
+          args={[
+            geos.sprayGeos[group.variant],
+            sharedLeafSprayMaterial('memory-forest', species, '#ffffff'),
+            group.trees.length,
+          ]}
+          customDepthMaterial={sharedLeafSprayDepthMaterial(species, 1.6, 4.6)}
+          castShadow
+          receiveShadow
+        />
+      </group>
+    );
+  };
+
   return (
     <group>
-      {/* Sculpted Woodland Trees (inner + streamed outer horizon) */}
-      {treeSpecs.map((tree, idx) => {
-        const variation = vegetationPlacementVariation(idx * 3.7 + 11, 4);
-        const treeEl = (
-          <group
-            key={`forest-tree-${idx}`}
-            position={[tree.x, tree.y, tree.z]}
-            rotation={[variation.tiltX, tree.rotY, variation.tiltZ]}
-            scale={[
-              tree.scale * variation.scaleX,
-              tree.scale * variation.scaleY,
-              tree.scale * variation.scaleZ,
-            ]}
+      {/* Sculpted Woodland Trees, instanziert je Ring/Quadrant/Variante
+          (memoryForestTrees.ts); Außenring weiter distanzgestreamt,
+          jetzt je Gruppe statt je Baum. */}
+      {treeGroups.map((group) =>
+        group.ring === 'outer' ? (
+          <ZoneStreamingSection
+            key={`forest-stream-${group.key}`}
+            centerX={group.centerX}
+            centerZ={group.centerZ}
+            loadRadius={30}
           >
-            <mesh geometry={treeTrunkGeos[variation.variant % treeTrunkGeos.length]} material={sharedBarkMaterial('memory-forest', variation.variant % 2 === 0 ? 'oak' : 'generic', '#7c6652')} castShadow receiveShadow />
-            <mesh geometry={treeCrownGeos[variation.variant]} material={sharedCanopyMaterial('memory-forest', tree.canopyColor)} castShadow receiveShadow />
-            <mesh
-              geometry={treeSprayGeos[variation.variant]}
-              material={sharedLeafSprayMaterial('memory-forest', variation.variant % 2 === 0 ? 'oak' : 'generic', tree.canopyColor)}
-              customDepthMaterial={sharedLeafSprayDepthMaterial(variation.variant % 2 === 0 ? 'oak' : 'generic', 1.6, 4.6)}
-              castShadow
-              receiveShadow
-            />
-          </group>
-        );
-        if (Math.hypot(tree.x, tree.z) > 22) {
-          return (
-            <ZoneStreamingSection
-              key={`forest-stream-${idx}`}
-              centerX={tree.x}
-              centerZ={tree.z}
-              loadRadius={30}
-            >
-              {treeEl}
-            </ZoneStreamingSection>
-          );
-        }
-        return treeEl;
-      })}
+            {renderTreeGroup(group)}
+          </ZoneStreamingSection>
+        ) : (
+          renderTreeGroup(group)
+        ),
+      )}
 
       {/* Weathered Mossy Sandstone Boulders */}
       {boulders.map((b, idx) => (
@@ -417,7 +478,10 @@ function MemoryForestScenery() {
         </mesh>
       ))}
 
-      {/* Instanced Organic Woodland Ferns */}
+      {/* Instanced Organic Woodland Ferns. Low: kein Schatten — der
+          Ring (r 10,8–16,6 m) liegt fast immer außerhalb der
+          ±12-m-Schattenkarte, seine Bounding-Sphere erzwingt aber
+          jeden Schatten-Pass (≈4,7k Dreiecke + 2 Calls). */}
       {fernGeos.map((geo, idx) => (
         <instancedMesh
           key={`forest-fern-${idx}`}
@@ -425,7 +489,7 @@ function MemoryForestScenery() {
             fernMeshRefs.current[idx] = el;
           }}
           args={[geo, fernMat, 14]}
-          castShadow
+          castShadow={!lowTier}
           receiveShadow
         />
       ))}
@@ -2806,10 +2870,27 @@ export function ExpandedAreasScenery({
   isSoftwareGl: boolean;
 }) {
   const highQuality = useGameStore((s) => s.highQuality);
+  // Zustands-Flags, die das Aussehen von Kulissen-Teilen ändern
+  // (Baumhaus-Läden/Bodenklappe, Quell-Aktivierung): Sie gehören in
+  // den batchKey, damit Batch-Cache (Perf-Pass 4 A) und Rebake bei
+  // Änderung korrekt invalidieren statt ein altes Bild zu zeigen.
+  const shutterOpen = useGameStore((s) =>
+    Boolean(s.openedWorldObjects['open-th-shutter']),
+  );
+  const floorboardOpen = useGameStore((s) =>
+    Boolean(s.openedWorldObjects['open-th-floorboard']),
+  );
+  const springActive = useGameStore((s) =>
+    Boolean(s.activatedMechanisms['mech-sec-moonwell']),
+  );
   if (areaId === 'first-meadow') return null;
 
   return (
-    <StaticBatch batchKey={`${areaId}|${isSoftwareGl}|${highQuality}`} cellSizeM={12}>
+    <StaticBatch
+      batchKey={`${areaId}|${isSoftwareGl}|${highQuality}|${shutterOpen ? 1 : 0}${floorboardOpen ? 1 : 0}${springActive ? 1 : 0}`}
+      cacheId="expanded-scenery"
+      cellSizeM={12}
+    >
       {areaId === 'memory-forest' && <MemoryForestScenery />}
       {areaId === 'evening-field' && <EveningFieldScenery />}
       {areaId === 'star-garden' && <StarGardenScenery />}

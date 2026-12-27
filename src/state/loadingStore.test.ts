@@ -11,6 +11,7 @@ import {
   loadingPercent,
   resetMilestones,
   retryLoadingFlow,
+  setPhaseDetail,
   useLoadingStore,
   type LoadingFlow,
 } from './loadingStore';
@@ -60,20 +61,20 @@ describe('loadingPercent (echte Meilensteine, keine Fake-Prozente)', () => {
       flow = completeMilestone(flow, milestone.id) ?? flow;
       seen.push(loadingPercent(flow));
     }
-    // 6 Meilensteine: 0, 1/6, 2/6, ... 6/6 – keine Zwischenwerte.
-    expect(seen).toEqual([0, 17, 33, 50, 67, 83, 100]);
+    // 9 Meilensteine: 0, 1/9, 2/9, ... 9/9 – keine Zwischenwerte.
+    expect(seen).toEqual([0, 11, 22, 33, 44, 56, 67, 78, 89, 100]);
     expect(isLoadingComplete(flow)).toBe(true);
     expect(currentMilestone(flow)).toBeNull();
   });
 
-  it('steigt beim Weltwechsel in Viertelschritten', () => {
+  it('steigt beim Weltwechsel nur in Meilenstein-Schritten', () => {
     let flow = createLoadingFlow('area', 'Sternengarten');
     const seen = [loadingPercent(flow)];
     for (const milestone of AREA_MILESTONES) {
       flow = completeMilestone(flow, milestone.id) ?? flow;
       seen.push(loadingPercent(flow));
     }
-    expect(seen).toEqual([0, 25, 50, 75, 100]);
+    expect(seen).toEqual([0, 14, 29, 43, 57, 71, 86, 100]);
   });
 
   it('zählt abgeschlossene Meilensteine unabhängig von der Reihenfolge', () => {
@@ -82,7 +83,7 @@ describe('loadingPercent (echte Meilensteine, keine Fake-Prozente)', () => {
     flow = completeMilestone(flow, 'save') ?? flow;
     flow = completeMilestone(flow, 'canvas-chunk') ?? flow;
     expect(completedMilestoneCount(flow)).toBe(2);
-    expect(loadingPercent(flow)).toBe(33);
+    expect(loadingPercent(flow)).toBe(22);
     // Aktuelle Phase ist der erste offene Meilenstein.
     expect(currentMilestone(flow)?.id).toBe('shell');
   });
@@ -109,7 +110,7 @@ describe('loadingPercent (echte Meilensteine, keine Fake-Prozente)', () => {
     expect(once).not.toBe(flow);
     expect(completeMilestone(once, 'veil')).toBe(once);
     expect(completeMilestone(once, 'gibt-es-nicht')).toBe(once);
-    expect(loadingPercent(once)).toBe(25);
+    expect(loadingPercent(once)).toBe(14);
     expect(completeMilestone(null, 'veil')).toBeNull();
   });
 
@@ -120,6 +121,7 @@ describe('loadingPercent (echte Meilensteine, keine Fake-Prozente)', () => {
         kind: 'initial',
         targetLabel: null,
         milestones: [],
+        phaseDetail: null,
         error: null,
         startedAt: 0,
       }),
@@ -138,7 +140,7 @@ describe('Fehlerpfad', () => {
       'Die Gartenwelt konnte nicht geladen werden.',
     );
     expect(failed?.error).toContain('nicht geladen');
-    expect(loadingPercent(failed)).toBe(33);
+    expect(loadingPercent(failed)).toBe(22);
     expect(completedMilestoneCount(failed)).toBe(2);
     expect(isLoadingComplete(failed)).toBe(false);
   });
@@ -165,9 +167,14 @@ describe('Fehlerpfad', () => {
 
   it('resetMilestones öffnet nur die benannten Phasen wieder', () => {
     const flow = completeAll(createLoadingFlow('initial', null));
-    const reset = resetMilestones(flow, ['scene-mounted', 'first-frames']);
-    expect(completedMilestoneCount(reset)).toBe(4);
-    expect(loadingPercent(reset)).toBe(67);
+    const reset = resetMilestones(flow, [
+      'scene-mounted',
+      'batch',
+      'compile',
+      'first-frames',
+    ]);
+    expect(completedMilestoneCount(reset)).toBe(5);
+    expect(loadingPercent(reset)).toBe(56);
     expect(currentMilestone(reset)?.id).toBe('scene-mounted');
     // Nichts zu resetten -> gleiche Referenz.
     expect(resetMilestones(reset, ['scene-mounted'])).toBe(reset);
@@ -192,13 +199,13 @@ describe('useLoadingStore', () => {
 
     store.complete('veil');
     store.complete('veil');
-    expect(loadingPercent(useLoadingStore.getState().flow)).toBe(25);
+    expect(loadingPercent(useLoadingStore.getState().flow)).toBe(14);
 
     const retry = vi.fn();
     store.fail('Die Kulisse konnte nicht geladen werden.', retry);
     expect(useLoadingStore.getState().canRetry).toBe(true);
     expect(useLoadingStore.getState().flow?.error).toContain('Kulisse');
-    expect(loadingPercent(useLoadingStore.getState().flow)).toBe(25);
+    expect(loadingPercent(useLoadingStore.getState().flow)).toBe(14);
 
     store.retry();
     expect(retry).toHaveBeenCalledTimes(1);
@@ -224,5 +231,46 @@ describe('useLoadingStore', () => {
     store.retry();
     expect(retry).not.toHaveBeenCalled();
     store.clearFlow();
+  });
+});
+
+describe('Prepare/Batch/Compile-Meilensteine (Perf-Pass 4 A)', () => {
+  it('Weltwechsel: Prepare vor Scene-Applied, Batch/Compile vor Frames', () => {
+    expect(AREA_MILESTONES.map((m) => m.id)).toEqual([
+      'veil',
+      'world-module',
+      'prepare',
+      'scene-applied',
+      'batch',
+      'compile',
+      'frames',
+    ]);
+  });
+
+  it('Erststart: Prepare vor Scene-Mounted, Batch/Compile vor Frames', () => {
+    expect(INITIAL_MILESTONES.map((m) => m.id)).toEqual([
+      'shell',
+      'save',
+      'canvas-chunk',
+      'world-module',
+      'prepare',
+      'scene-mounted',
+      'batch',
+      'compile',
+      'first-frames',
+    ]);
+  });
+
+  it('Phasen-Detail ist echter Zwischenschritt und wird bei Abschluss gelöscht', () => {
+    let flow = createLoadingFlow('area', 'Erinnerungswald');
+    flow = setPhaseDetail(flow, 'Textur leaf-litter (3/7)') ?? flow;
+    expect(flow.phaseDetail).toBe('Textur leaf-litter (3/7)');
+    // Gleiches Detail: gleiche Referenz (kein Re-Render).
+    expect(setPhaseDetail(flow, 'Textur leaf-litter (3/7)')).toBe(flow);
+    // Prozent bleibt Meilenstein-Anteil, Detail erfindet nichts.
+    expect(loadingPercent(flow)).toBe(0);
+    flow = completeMilestone(flow, 'prepare') ?? flow;
+    expect(flow.phaseDetail).toBeNull();
+    expect(setPhaseDetail(null, 'x')).toBeNull();
   });
 });

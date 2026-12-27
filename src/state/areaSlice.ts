@@ -14,6 +14,12 @@ import type {
 } from './gameStateTypes';
 import type { AreaId } from '../storage/saveSchema';
 import type { GardenAreaDefinition } from '../world/areasCatalog';
+import {
+  beginAreaSwitchRecord,
+  discardAreaSwitchRecord,
+  markAreaSwitchApplied,
+} from '../perf/areaSwitch';
+import { prepareAreaResources } from '../world/areaPrepare';
 import { loadExpandedAreasModule, useLoadingStore } from './loadingStore';
 
 /** Bereiche und Schnellreise (Teleport). */
@@ -181,11 +187,22 @@ function scheduleAreaSwitch(
   pendingAreaSwitchTarget = areaId;
   const loading = useLoadingStore.getState();
   loading.beginFlow('area', areaDef.shortName);
+  // Phasen-Messung (Perf-Pass 4, Paket A): Erstbesuch der Sitzung
+  // vs. Wiederbesuch + Zeiten je Phase fürs Perf-Overlay.
+  const visitedEver = get().gardenSave.visitedAreaIds;
+  const record = beginAreaSwitchRecord(
+    areaId,
+    mode,
+    visitedEver ? !visitedEver.includes(areaId) : null,
+  );
 
   void (async () => {
+    const veilStart = performance.now();
     await afterNextPaint();
     if (token !== pendingAreaSwitchToken) return;
+    record.veilMs = performance.now() - veilStart;
     loading.complete('veil');
+    const moduleStart = performance.now();
     try {
       if (areaId !== 'first-meadow') {
         await loadExpandedAreasModule();
@@ -193,6 +210,7 @@ function scheduleAreaSwitch(
     } catch {
       if (token !== pendingAreaSwitchToken) return;
       pendingAreaSwitchTarget = null;
+      discardAreaSwitchRecord();
       loading.fail(
         `Die Kulisse von ${areaDef.shortName} konnte nicht geladen werden. Du bleibst in deiner bisherigen Welt. Prüfe deine Verbindung und versuche es erneut.`,
         () => {
@@ -206,8 +224,30 @@ function scheduleAreaSwitch(
       return;
     }
     if (token !== pendingAreaSwitchToken) return;
+    record.moduleMs = performance.now() - moduleStart;
     loading.complete('world-module');
+    // Prepare-Phase: fehlende Texturen/Terrain gesliced hinter dem
+    // Veil erzeugen, bevor die Welt wechselt (areaPrepare.ts).
+    // Vorher bezahlte der Mount-Commit sie synchron (Erstbesuch-
+    // Freeze). Abbruch nur durch einen neueren Wechsel/Teleport.
+    const prepared = await prepareAreaResources(areaId, {
+      isCancelled: () => token !== pendingAreaSwitchToken,
+      onDetail: (detail) => {
+        if (token === pendingAreaSwitchToken) {
+          loading.setPhaseDetail(detail);
+        }
+      },
+    });
+    if (token !== pendingAreaSwitchToken || prepared.cancelled) return;
+    record.textureMs = prepared.textureMs;
+    record.terrainMs = prepared.terrainMs;
+    record.textureKindsGenerated = [
+      ...prepared.textureKindsGenerated,
+      ...prepared.buildingKindsGenerated,
+    ];
+    loading.complete('prepare');
     pendingAreaSwitchTarget = null;
+    markAreaSwitchApplied();
     applyAreaSwitch(set, get, areaId, fromPortalAreaId, areaDef, mode);
     loading.complete('scene-applied');
   })();
@@ -322,8 +362,51 @@ export const createAreaSlice: AreaSliceCreator = (set, get) => ({
       },
     });
 
-    teleportOutTimer = window.setTimeout(() => {
+    // Prepare-Phase wie beim Weltwechsel (Perf-Pass 4, Paket A):
+    // Fehlende Texturen/Terrain des Zielgebiets gesliced hinter dem
+    // Veil erzeugen, statt sie im Apply-Commit synchron zu bezahlen.
+    // Die bisherige Mindest-Ausblendzeit (230 ms) bleibt; der
+    // Loading-Controller führt den Flow (beginFlow bei fading-out)
+    // und gibt erst nach Batch/Compile/Frames frei.
+    const visitedEver = state.gardenSave.visitedAreaIds;
+    const record = beginAreaSwitchRecord(
+      waypoint.areaId,
+      'teleport',
+      visitedEver ? !visitedEver.includes(waypoint.areaId) : null,
+    );
+    const teleportToken = ++pendingAreaSwitchToken;
+    // Wie beim Weltwechsel: Ziel blockieren, damit ein paralleler
+    // switchArea (HUD) den Teleport nicht halb abbricht und die
+    // Transition in fading-out hängen bleibt.
+    pendingAreaSwitchTarget = waypoint.areaId;
+    const loading = useLoadingStore.getState();
+    void (async () => {
+      const [prepared] = await Promise.all([
+        prepareAreaResources(waypoint.areaId, {
+          isCancelled: () => teleportToken !== pendingAreaSwitchToken,
+          onDetail: (detail) => {
+            if (teleportToken === pendingAreaSwitchToken) {
+              loading.setPhaseDetail(detail);
+            }
+          },
+        }),
+        new Promise((resolve) => {
+          teleportOutTimer = window.setTimeout(resolve, 230);
+        }),
+      ]);
       teleportOutTimer = null;
+      if (teleportToken !== pendingAreaSwitchToken || prepared.cancelled) {
+        return;
+      }
+      pendingAreaSwitchTarget = null;
+      record.textureMs = prepared.textureMs;
+      record.terrainMs = prepared.terrainMs;
+      record.textureKindsGenerated = [
+        ...prepared.textureKindsGenerated,
+        ...prepared.buildingKindsGenerated,
+      ];
+      loading.complete('prepare');
+      markAreaSwitchApplied();
       const latest = get();
       if (latest.heldPaperBoatId) {
         releaseHeldPaperBoatToSafeWater(latest.heldPaperBoatId);
@@ -391,7 +474,7 @@ export const createAreaSlice: AreaSliceCreator = (set, get) => ({
         teleportInTimer = null;
         set({ teleportTransition: null });
       }, 340);
-    }, 230);
+    })();
 
     return true;
   },
