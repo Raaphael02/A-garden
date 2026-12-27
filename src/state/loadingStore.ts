@@ -29,6 +29,12 @@ export interface LoadingFlow {
   /** Zielgebiet (Weltwechsel/Teleport), beim Erststart null. */
   targetLabel: string | null;
   milestones: LoadingMilestone[];
+  /**
+   * Detail der laufenden Phase (z. B. „Textur leaf-litter (3/7)"),
+   * nur echte Zwischenschritte der Prepare-Phase, keine Prozent-
+   * Interpolation. Null = kein Detail.
+   */
+  phaseDetail: string | null;
   /** Verständliche Fehlermeldung, solange ein Ladefehler anliegt. */
   error: string | null;
   startedAt: number;
@@ -49,7 +55,12 @@ interface MilestoneDefinition {
  * - canvas-chunk: GardenCanvas-Chunk (Three/R3F/Szene) geladen.
  * - world-module: Kulissenmodul der Startwelt bereit (bei der Ersten
  *   Wiese Teil des Canvas-Chunks, sonst ExpandedAreasScenery-Chunk).
+ * - prepare: Texturen/Terrain der Startwelt sind gesliced erzeugt
+ *   (areaPrepare.ts), bevor die Szene mountet — sonst bezahlte der
+ *   Mount-Commit die Generierung synchron (Erststart-Hänger).
  * - scene-mounted: WebGL-Canvas existiert im DOM.
+ * - batch: StaticBatch-Backen der Szene ist fertig (Registry-Gate).
+ * - compile: Shader-Warmup (compileAsync) ist fertig.
  * - first-frames: Mehrere Animationsframes sind nach dem Aufbau
  *   durchgelaufen, die Szene ist also darstellbar (blockierende
  *   Shader-Kompilierung würde die Frames sichtbar verzögern).
@@ -59,7 +70,10 @@ export const INITIAL_MILESTONES: readonly MilestoneDefinition[] = [
   { id: 'save', label: 'Spielstand wird gelesen' },
   { id: 'canvas-chunk', label: 'Gartenwelt wird geladen' },
   { id: 'world-module', label: 'Weltmodul wird vorbereitet' },
+  { id: 'prepare', label: 'Texturen und Boden werden vorbereitet' },
   { id: 'scene-mounted', label: 'Szene wird aufgebaut' },
+  { id: 'batch', label: 'Kulisse wird verfeinert' },
+  { id: 'compile', label: 'Licht und Schatten werden vorbereitet' },
   { id: 'first-frames', label: 'Erstes Bild wird gezeichnet' },
 ];
 
@@ -69,15 +83,23 @@ export const INITIAL_MILESTONES: readonly MilestoneDefinition[] = [
  *   (die vorherige Welt bleibt bis dahin sichtbar bzw. verdeckt).
  * - world-module: Kulissenmodul des Zielgebiets ist geladen, damit
  *   die Suspense-Grenze in GardenCanvas nie eine leere Kulisse zeigt.
+ * - prepare: Fehlende Texturen/Terrain des Zielgebiets sind
+ *   gesliced erzeugt, bevor die Welt wechselt (areaPrepare.ts) —
+ *   der Mount bezahlt dann keine synchrone Generierung mehr.
  * - scene-applied: currentArea ist auf das Zielgebiet gewechselt,
  *   der Szenenaufbau läuft/ist committet.
- * - frames: Frames der neuen Welt laufen (inkl. Shader-Warmup aus
- *   AreaSwitchWarmup), erst dann wird die Ansicht freigegeben.
+ * - batch: StaticBatch-Backen fertig (oder Cache-Hit).
+ * - compile: Shader-Warmup (compileAsync) fertig.
+ * - frames: Frames der neuen Welt laufen, erst dann wird die
+ *   Ansicht freigegeben.
  */
 export const AREA_MILESTONES: readonly MilestoneDefinition[] = [
   { id: 'veil', label: 'Übergang wird vorbereitet' },
   { id: 'world-module', label: 'Weltmodul wird vorbereitet' },
+  { id: 'prepare', label: 'Texturen und Boden werden vorbereitet' },
   { id: 'scene-applied', label: 'Neue Welt wird aufgebaut' },
+  { id: 'batch', label: 'Kulisse wird verfeinert' },
+  { id: 'compile', label: 'Licht und Schatten werden vorbereitet' },
   { id: 'frames', label: 'Erstes Bild der neuen Welt' },
 ];
 
@@ -95,6 +117,7 @@ export function createLoadingFlow(
       ...definition,
       status: 'pending' as const,
     })),
+    phaseDetail: null,
     error: null,
     startedAt: now,
   };
@@ -117,12 +140,24 @@ export function completeMilestone(
   if (!target || target.status === 'done') return flow;
   return {
     ...flow,
+    // Phasen-Detail gehört zur laufenden Phase; mit ihrem Abschluss
+    // ist es erledigt statt als Altlast stehen zu bleiben.
+    phaseDetail: null,
     milestones: flow.milestones.map((milestone) =>
       milestone.id === milestoneId
         ? { ...milestone, status: 'done' as const }
         : milestone,
     ),
   };
+}
+
+/** Detail der laufenden Phase setzen (echte Zwischenschritte). */
+export function setPhaseDetail(
+  flow: LoadingFlow | null,
+  detail: string | null,
+): LoadingFlow | null {
+  if (!flow || flow.phaseDetail === detail) return flow;
+  return { ...flow, phaseDetail: detail };
 }
 
 /** Setzt benannte Meilensteine zurück (z. B. Canvas-Remount nach Fehler). */
@@ -232,6 +267,7 @@ interface LoadingStoreState {
   canRetry: boolean;
   beginFlow: (kind: LoadingFlowKind, targetLabel: string | null) => void;
   complete: (milestoneId: string) => void;
+  setPhaseDetail: (detail: string | null) => void;
   fail: (message: string, retry?: () => void) => void;
   retry: () => void;
   resetMilestones: (milestoneIds: readonly string[]) => void;
@@ -258,6 +294,12 @@ export const useLoadingStore = create<LoadingStoreState>()((set, get) => ({
   },
   complete: (milestoneId) => {
     const flow = completeMilestone(get().flow, milestoneId);
+    if (flow !== get().flow) {
+      set({ flow });
+    }
+  },
+  setPhaseDetail: (detail) => {
+    const flow = setPhaseDetail(get().flow, detail);
     if (flow !== get().flow) {
       set({ flow });
     }

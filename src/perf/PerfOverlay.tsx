@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { useGameStore } from '../state/useGameStore';
 import { getProceduralTextureCacheStats } from '../world/proceduralTextures';
 import { getTerrainCacheStats } from '../world/areas/terrainResources';
+import { areaLabel } from './areaSwitch';
+import type { AreaSwitchRecord } from './perfMode';
 import {
   BUILD_ID,
   installPerfModeShortcut,
@@ -56,6 +58,10 @@ interface OverlaySnapshot {
   dprAtFloor: boolean;
   dprEmaMs: number;
   qualityOverrideExpiresAt: number;
+  learnedTier: string;
+  learnedTierSource: string;
+  learnedTierExpiresAt: number;
+  deviceTierSource: string;
   deviceMemoryGb: number;
   hardwareConcurrency: number;
   startDeviceTier: string;
@@ -76,6 +82,19 @@ interface OverlaySnapshot {
   terrainCacheEntries: number;
   terrainCacheHits: number;
   terrainCacheMisses: number;
+  lastAreaSwitch: AreaSwitchRecord | null;
+  preloadAreasPrepared: string[];
+  preloadSlicesRun: number;
+  preloadSlicesDeferred: number;
+  preloadRunsAborted: number;
+  preloadTextureKinds: number;
+  preloadTerrains: number;
+  preloadShaderWarmups: number;
+  batchCacheEntries: number;
+  batchCacheMb: number;
+  batchCacheHits: number;
+  batchCacheMisses: number;
+  batchCacheEvictions: number;
   hasSample: boolean;
   profilerLines: string[];
 }
@@ -121,6 +140,10 @@ function takeSnapshot(): OverlaySnapshot {
     dprAtFloor: perfStats.dprAtFloor,
     dprEmaMs: perfStats.dprEmaMs,
     qualityOverrideExpiresAt: perfStats.qualityOverrideExpiresAt,
+    learnedTier: perfStats.learnedTier,
+    learnedTierSource: perfStats.learnedTierSource,
+    learnedTierExpiresAt: perfStats.learnedTierExpiresAt,
+    deviceTierSource: perfStats.deviceTierSource,
     startDeviceTier: perfStats.startDeviceTier,
     tierChangeCount: perfStats.tierChangeCount,
     lastTierChangeReason: perfStats.lastTierChangeReason,
@@ -136,6 +159,21 @@ function takeSnapshot(): OverlaySnapshot {
     terrainCacheEntries: terrainCache.entries,
     terrainCacheHits: terrainCache.hits,
     terrainCacheMisses: terrainCache.misses,
+    lastAreaSwitch: perfStats.lastAreaSwitch
+      ? { ...perfStats.lastAreaSwitch }
+      : null,
+    preloadAreasPrepared: [...perfStats.preload.areasPrepared],
+    preloadSlicesRun: perfStats.preload.slicesRun,
+    preloadSlicesDeferred: perfStats.preload.slicesDeferred,
+    preloadRunsAborted: perfStats.preload.runsAborted,
+    preloadTextureKinds: perfStats.preload.textureKindsGenerated,
+    preloadTerrains: perfStats.preload.terrainsBuilt,
+    preloadShaderWarmups: perfStats.preload.shaderWarmups,
+    batchCacheEntries: perfStats.batchCache.entries,
+    batchCacheMb: perfStats.batchCache.estimatedBytes / (1024 * 1024),
+    batchCacheHits: perfStats.batchCache.hits,
+    batchCacheMisses: perfStats.batchCache.misses,
+    batchCacheEvictions: perfStats.batchCache.evictions,
     drawCalls: perfStats.drawCalls,
     triangles: perfStats.triangles,
     geometries: perfStats.geometries,
@@ -184,6 +222,7 @@ export function PerfOverlay() {
     const payload = {
       buildId: BUILD_ID,
       area: currentArea,
+      areaLabel: areaLabel(currentArea),
       fps: Number(snapshot.fps.toFixed(1)),
       frameAvgMs: Number(snapshot.avgMs.toFixed(2)),
       frameP95Ms: Number(snapshot.p95Ms.toFixed(2)),
@@ -247,6 +286,13 @@ export function PerfOverlay() {
               snapshot.drawCalls - snapshot.shadowDrawCallsEstimate,
             )
           : null,
+      deviceTierSource: snapshot.deviceTierSource || null,
+      learnedTier: snapshot.learnedTier || null,
+      learnedTierSource: snapshot.learnedTierSource || null,
+      learnedTierExpiresAt:
+        snapshot.learnedTierExpiresAt > 0
+          ? new Date(snapshot.learnedTierExpiresAt).toISOString()
+          : null,
       qualityOverride: snapshot.qualityOverride,
       qualityOverrideExpiresAt:
         snapshot.qualityOverrideExpiresAt > 0
@@ -281,6 +327,57 @@ export function PerfOverlay() {
         cachedSets: snapshot.cachedTextureSets,
         estimatedMb: Number(snapshot.estimatedTextureMb.toFixed(1)),
       },
+      // Perf-Pass 4, Paket A (additiv): letzter Wechsel mit
+      // Phasen-Zeiten, Historie, Nachbar-Preload, Batch-Cache.
+      areaSwitch: snapshot.lastAreaSwitch
+        ? {
+            ...snapshot.lastAreaSwitch,
+            veilMs: Math.round(snapshot.lastAreaSwitch.veilMs),
+            moduleMs: Math.round(snapshot.lastAreaSwitch.moduleMs),
+            textureMs: Math.round(snapshot.lastAreaSwitch.textureMs),
+            terrainMs: Math.round(snapshot.lastAreaSwitch.terrainMs),
+            mountMs: Math.round(snapshot.lastAreaSwitch.mountMs),
+            batchMs: Math.round(snapshot.lastAreaSwitch.batchMs),
+            compileMs: Math.round(snapshot.lastAreaSwitch.compileMs),
+            revealMs: Math.round(snapshot.lastAreaSwitch.revealMs),
+            totalMs: Math.round(snapshot.lastAreaSwitch.totalMs),
+            atSec: Number(snapshot.lastAreaSwitch.atSec.toFixed(1)),
+          }
+        : null,
+      areaSwitchHistory: perfStats.areaSwitchHistory.map((record) => ({
+        areaId: record.areaId,
+        areaNumber: record.areaNumber,
+        kind: record.kind,
+        firstVisitSession: record.firstVisitSession,
+        firstVisitEver: record.firstVisitEver,
+        totalMs: Math.round(record.totalMs),
+        textureMs: Math.round(record.textureMs),
+        terrainMs: Math.round(record.terrainMs),
+        mountMs: Math.round(record.mountMs),
+        batchMs: Math.round(record.batchMs),
+        compileMs: Math.round(record.compileMs),
+        textureKindsGenerated: record.textureKindsGenerated,
+        batchCacheHits: record.batchCacheHits,
+        batchCacheMisses: record.batchCacheMisses,
+        gateTimedOut: record.gateTimedOut,
+        atSec: Number(record.atSec.toFixed(1)),
+      })),
+      preload: {
+        areasPrepared: snapshot.preloadAreasPrepared,
+        slicesRun: snapshot.preloadSlicesRun,
+        slicesDeferred: snapshot.preloadSlicesDeferred,
+        runsAborted: snapshot.preloadRunsAborted,
+        textureKindsGenerated: snapshot.preloadTextureKinds,
+        terrainsBuilt: snapshot.preloadTerrains,
+        shaderWarmups: snapshot.preloadShaderWarmups,
+      },
+      batchCache: {
+        entries: snapshot.batchCacheEntries,
+        estimatedMb: Number(snapshot.batchCacheMb.toFixed(1)),
+        hits: snapshot.batchCacheHits,
+        misses: snapshot.batchCacheMisses,
+        evictions: snapshot.batchCacheEvictions,
+      },
       userAgent: navigator.userAgent,
       devicePixelRatio: window.devicePixelRatio,
       viewport: [window.innerWidth, window.innerHeight],
@@ -294,9 +391,11 @@ export function PerfOverlay() {
     }
   };
 
+  const lastSwitch = snapshot.lastAreaSwitch;
+  const phaseText = (ms: number) => (ms < 0 ? '—' : `${ms.toFixed(0)}`);
   const rows: Array<[string, string]> = snapshot.hasSample
     ? [
-        ['Gebiet', currentArea],
+        ['Gebiet', areaLabel(currentArea)],
         ['Build', BUILD_ID],
         [
           'Geräteklasse',
@@ -354,6 +453,30 @@ export function PerfOverlay() {
           })`,
         ],
         [
+          'Gelerntes Tier',
+          snapshot.learnedTier
+            ? `${snapshot.learnedTier} (${snapshot.learnedTierSource || '?'}${
+                snapshot.learnedTierExpiresAt > 0
+                  ? `, bis ${new Date(
+                      snapshot.learnedTierExpiresAt,
+                    ).toLocaleDateString('de-DE')}`
+                  : ''
+              })`
+            : '—',
+        ],
+        ...(snapshot.lastTierChangeReason
+          ? [
+              [
+                'Demotion',
+                `${snapshot.lastTierChangeReason}${
+                  snapshot.lastTierChangeAtSec >= 0
+                    ? ` @ ${snapshot.lastTierChangeAtSec.toFixed(1)} s`
+                    : ''
+                }`,
+              ] as [string, string],
+            ]
+          : []),
+        [
           'Szene Meshes/Instanzen',
           `${snapshot.sceneVisibleMeshes}/${snapshot.sceneMeshes} sichtbar, ${snapshot.sceneInstancedMeshes} Instanced (${snapshot.sceneInstances.toLocaleString('de-DE')} Inst.)`,
         ],
@@ -376,6 +499,30 @@ export function PerfOverlay() {
           snapshot.areaSwitchCount > 0
             ? `${snapshot.lastAreaSwitchMs.toFixed(0)} ms (#${snapshot.areaSwitchCount})`
             : '—',
+        ],
+        [
+          'Letzter Wechsel',
+          lastSwitch
+            ? `${lastSwitch.areaNumber} · ${lastSwitch.areaId} ${
+                lastSwitch.firstVisitSession
+                  ? 'ERSTBESUCH (Sitzung)'
+                  : 'Wiederbesuch'
+              } gesamt ${phaseText(lastSwitch.totalMs)} ms`
+            : '—',
+        ],
+        [
+          'Wechsel-Phasen ms',
+          lastSwitch
+            ? `Veil ${phaseText(lastSwitch.veilMs)} Modul ${phaseText(lastSwitch.moduleMs)} Textur ${phaseText(lastSwitch.textureMs)} Terrain ${phaseText(lastSwitch.terrainMs)} Mount ${phaseText(lastSwitch.mountMs)} Batch ${phaseText(lastSwitch.batchMs)} Compile ${phaseText(lastSwitch.compileMs)}`
+            : '—',
+        ],
+        [
+          'Preload (Nachbarn)',
+          `${snapshot.preloadAreasPrepared.length} Gebiete, ${snapshot.preloadTextureKinds} Texturen, ${snapshot.preloadTerrains} Terrain, ${snapshot.preloadShaderWarmups} Shader, Slices ${snapshot.preloadSlicesRun}/${snapshot.preloadSlicesDeferred} defer`,
+        ],
+        [
+          'Batch-Cache',
+          `${snapshot.batchCacheEntries} Einträge, ${snapshot.batchCacheMb.toFixed(1)} MB, ${snapshot.batchCacheHits} Hits/${snapshot.batchCacheMisses} Misses`,
         ],
         [
           'Textur-Cache',
@@ -407,7 +554,7 @@ export function PerfOverlay() {
       ]
     : [
         ['Build', BUILD_ID],
-        ['Gebiet', currentArea],
+        ['Gebiet', areaLabel(currentArea)],
         [
           'Geräteklasse',
           `${snapshot.deviceTier || '?'} (${snapshot.deviceTierReason || 'unbekannt'})`,

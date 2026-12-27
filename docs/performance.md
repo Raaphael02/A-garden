@@ -703,3 +703,320 @@ Paket C: siehe §11 (wirksame Demotion, Overlay).
 Verifikation integriert: 1.158/1.158 Tests, Lint und Build grün.
 Keine Geräte-FPS bewiesen; Testroute: beide Handys `?perf=1`,
 first-meadow, Export mit Build-ID/Tier-Wechsel/Hitch-Phase.
+
+## 13. Perf-Pass 4, Paket A: Weltwechsel-Hänger / Erstbesuch (2026-12-27)
+
+Messung 14T Pro (Brave, buildId `7120d04`): Erstbesuch einer neuen
+Welt 13–15 s Ladezeit (Hitch-Max 14,0 s, Phase area-switch),
+Wiederbesuch 2,79 s. Welt 2 (memory-forest) sehr laggy, Welt 3
+(evening-field) kaum. Gerätezeiten sind damit die Baseline; alle
+folgenden Zahlen sind Code-Proxys, keine neue Geräte-Messung.
+
+### Inventar: Was blockierte synchron beim Erstbesuch?
+
+| Phase | Vorher (synchron im Mount-Commit hinter dem Veil) | Proxy |
+| --- | --- | --- |
+| Veil/Modul | Veil-Paint abgewartet, Expanded-Chunk awaitet | Chunk 117 kB / 31 kB gzip — nicht die Ursache |
+| Texturen | Fehlende Kinds generierten synchron in `useMemo` beim Mount (25 prozedurale + 26 Building-Kinds, je eigener Cache ohne Preload für Building) | Mobil-High: Boden-Set 768², Hero 512², Mid 384²; gemessen 0,5–3 s/Set, kumuliert 57,9–72,8 s / 107–135 MB für alle Sets. Memory-Forest-Erstbesuch: ~5–8 neue Kinds (leaf-litter 768, moss 768, stone/bark/limestone 512 …) ≈ 8–14 s — Hauptursache, erklärt 13–15 s und warum Welt 3 danach kaum noch zahlte (Kinds schon gecacht) |
+| Terrain | Cache vorhanden, aber Idle-Vorbau lief praktisch nie (s. u.) → 192²-Segmente synchron im Render | 37.249 Vertices Höhen-/Farb-Loop + Normalen, ~40–110 ms Proxy |
+| Mount | Haupt-Kulisse + Portale/Wegsteine/Pflanzen/Deko/Themen-Layer in einem Commit; Kulissen 129+28 Mesh-JSX (Expanded+Decorations), Themen 328, Laufzeit-Instanzen über Maps ein Vielfaches; organische Geometrien in `useMemo` neu erzeugt | Tausende React/R3F-Objekte + Geometrie-/Material-Konstruktion in einem Frame |
+| StaticBatch | Komplettes Backen aller Batches synchron in `useLayoutEffect`, bei jedem Wechsel neu (Dispose beim Verlassen) | Vertexfarb-Loop + Klonen + Merge über die gemergte Dreieckszahl (High ~1 Mio.+) |
+| Shader | compileAsync nach Wechsel, aber Enthüllung nach 3/7 Frames unabhängig vom Compile-Ende; Terrain-Programm-Key je Welt, neue Materialvarianten | Rest kompilierte als Hänger im Gameplay |
+| PMREM | Nur beim Canvas-Mount (Tag+Nacht), **nicht** pro Wechsel | 0 beim Wechsel |
+| Layouts | Baum-Layouts modulweit beim Chunk-Import; Platzierungen/Geometrien in `useMemo` pro Mount | Teil der Mount-Kosten |
+
+Kernursache, warum der vorhandene Idle-Preload nicht rettete:
+Mobil startete der Textur-Preload nach 15 s mit
+`requestIdleCallback`-Timeout 30 s, und der Deadline-Guard
+(Pass 3 B) verwarf jeden timeout-erzwungenen Slice als „kein
+Leerlauf". Im Gameplay feuert rIC aber praktisch nur per Timeout —
+also endloser Aufschub, Preload lief nie. Terrain-Preload
+(Timeout 2 s + gleicher Guard) ebenso. Nur der Chunk-Warmup
+(setTimeout ohne Guard) lief. Wiederbesuch 2,79 s = Unmount/
+Dispose + Remount + komplettes Neu-Backen + Geometrie-Regenerierung
++ erste Frames, ohne Textur-/Terrain-Generierung (Caches warm).
+
+### Änderungen
+
+- **Prepare-Phase hinter dem Veil** (`src/world/areaPrepare.ts`,
+  Meilenstein `prepare`): Fehlende Textur-/Building-Kinds und
+  Terrain des Zielgebiets werden vor dem `currentArea`-Wechsel
+  gesliced erzeugt (ein Kind = ein Slice, Paint + ehrliches
+  Phasen-Detail dazwischen, Terrain in 4096-Vertex-Scheiben).
+  Gilt für Switch, Unlock, Teleport und Erststart (Canvas mountet
+  erst nach Prepare der Startwelt). Kein Weißbild: Veil steht vor
+  jeder Arbeit, Prozent bleibt Meilenstein-Anteil.
+- **Nachbar-Preload im Idle** (`AreaPreloadController.tsx`, ersetzt
+  die drei alten Idle-Effekte): Nur direkte Portal-Nachbarn
+  (areaConnections, nur freigeschaltete), nach Ruhephase, in echten
+  Idle-Slices mit Deadline- + Last-Guard (Frame-EMA, Bewegung,
+  Tab-Sichtbarkeit, Lade-Flow; `shouldRunIdleSlice`). Modul,
+  Texturen, Terrain, Shader-Warmup über Dummy-Szene mit
+  Lichtpool-Lichtzahl + echtem Terrain-Material. Abbruch bei
+  Wechsel/Tier/Unlock/Flow. StaticBatch wird nicht vorgebakt
+  (erforderte Mounten der Nachbar-Kulisse mit Raycast-/Effekt-
+  Risiken); stattdessen Cache + geslicetes Backen.
+- **StaticBatch gesliced + Cache** (`planStaticBatch`,
+  `staticBatchCache.ts`): Gruppen in Zeit-Slices (28 ms hinter
+  Veil, 8 ms Gameplay), Originale sichtbar bis ihre Gruppe
+  gemergt ist. Ergebnis-Cache je cacheId+batchKey+Tier+HQ+Zelle+
+  Transform mit Pfad-/Struktur-Validierung, LRU 32 MB/96 Einträge,
+  inUse-Schutz. Cache-Ids an Gebiets-Kulissen (Expanded, Hidden,
+  Special, Ambient, Botanical, Outer, Perimeter, Star, Haus,
+  Themen-Props je def.id); zustandsabhängige Batches (Pflanzen,
+  Deko, Charakter, Pets) bleiben uncached.
+- **Mount-Staging**: Interaktions-Layer 1 Frame nach Haupt-Kulisse
+  (Portal-Trigger sind datengetrieben), Kulissen/Ambient wie
+  bisher 2/4 Frames.
+- **Enthüllungs-Gates** (Meilensteine `batch`/`compile`): Veil
+  öffnet erst, wenn Backen fertig und Zweit-Compile (Frame 6)
+  durch ist, plus Frames-Gate; Sicherheits-Timeout 25 s mit
+  ehrlicher Markierung (`gateTimedOut`) statt Hängens.
+- **Overlay additiv**: Gebiet als „Nummer · id" (1 first-meadow,
+  2 memory-forest, 3 evening-field, Rest Katalogreihenfolge),
+  letzter Wechsel mit Erstbesuch (Sitzung)/Wiederbesuch und
+  Phasen-Zeiten (Veil/Modul/Textur/Terrain/Mount/Batch/Compile),
+  Wechsel-Historie, Preload- und Batch-Cache-Statistik im JSON.
+  Bestehende Export-Felder unverändert.
+
+### Proxys vorher/nachher (keine Gerätezeit bewiesen)
+
+- Erstbesuch: Textur-/Terrain-Arbeit bleibt gleich groß, läuft
+  aber gesliced mit Fortschritt statt als ein 14-s-Frame; mit
+  gelaufenem Nachbar-Preload ist sie beim Wechsel bereits erledigt
+  (Prepare ≈ Prüfung). Mount-Commit ohne Interaktions-Layer und
+  ohne Generierung; Backen in ≤28-ms-Slices.
+- Wiederbesuch: Backen der Kulissen-Batches entfällt bei
+  Cache-Hit (nur Anhängen + Verstecken), Prepare ≈ 0 ms; übrig
+  bleiben Mount/Dispose/Geometrie-Regenerierung/erste Frames —
+  die 2,79 s sollten deutlich sinken, Betrag misst das Overlay
+  (Mount/Batch-Phasen).
+- Speicher: Batch-Cache ≤ 32 MB Proxy zusätzlich; Nachbar-Preload
+  erzeugt nur Kinds der Nachbarn statt aller 25 (weniger
+  Heiz-/VRAM-Druck als der alte Desktop-Plan, auf Mobil vorher
+  effektiv 0, weil er nie lief).
+
+### Schnittstellen zu Paket B (Tier) und C (Texturen)
+
+- B: Nur `getGraphicsCapabilities().deviceTier` wird gelesen
+  (Cache-Key, Preload-Neustart, Warmup-Lichtziel über
+  `resolveGraphicsQualityProfile`). Demotion ruft zusätzlich
+  `clearStaticBatchCache()` (GardenCanvas); Korrektheit hängt
+  nicht daran, der Key enthält das Tier.
+- C: Additive Prädikate `hasProceduralTextureSet` /
+  `hasBuildingTextureSet` plus bestehende Generatoren;
+  `createTerrainBuildJob`/`getCachedTerrainResources` in
+  terrainResources. Ein Kind = ein Slice; chunkweise Generierung
+  innerhalb eines Kinds wäre ein C-API, das Prepare/Preload ohne
+  Umbau aufnehmen (Schritte sind Funktionen). Kind-Listen je
+  Gebiet stehen in `src/perf/areaSwitch.ts` und sind aus den
+  Kulissen-Dateien abgeleitet; Lücken zeigt das Overlay
+  (generierte Kinds je Wechsel + Textur-Cache-Generierungen).
+
+### Risiken / unverifiziert
+
+- Keine Gerätezeit gemessen: Ob Erstbesuch-Veil, Wiederbesuch und
+  Preload auf 14T Pro/A05s wie prognostiziert ausfallen, zeigt erst
+  der `?perf=1`-Export (areaSwitch-Phasen, preload, batchCache).
+- Plan-Sammlung des Batchings (Traverse + Material-Signaturen)
+  bleibt synchron im Layout-Effekt; bei sehr großen Bäumen kann
+  sie selbst > 28 ms kosten (Mount-Phase im Overlay).
+- Ein Textur-Kind blockiert weiterhin monolithisch (bis ~5 s
+  Boden-Set mobil-high Proxy), nur eben mit gepaintetem Veil und
+  Detail statt Freeze ohne Fortschritt. Idle-Generierung eines
+  Kinds friert bei Eingabe entsprechend ein — deshalb nur bei
+  stehendem Charakter + gesunder Frame-EMA; Restrisiko bleibt,
+  bis Paket C chunkweise generiert.
+- Shader-Warmup-Dummy-Szene: compileAsync auf Fremdszene während
+  des Render-Loops ist auf dem Gerät unverifiziert (Programm-
+  Varianten sind Proxy: Lichtzahl/Fog/Env/Terrain echt, übrige
+  Varianten repräsentativ).
+- Batch-Cache-Validierung fängt Strukturänderungen, aber keine
+  reine Farb-/Materialänderung bei gleicher Struktur und gleichem
+  batchKey — der batchKey-Vertrag bleibt die Garantie (für
+  ExpandedAreasScenery um Shutter/Floorboard/Spring-Flags
+  ergänzt).
+
+Testroute: `?perf=1`, frisch laden, 30 s in Welt 1 stehen
+(Preload läuft), dann Welt 2 betreten (Erstbesuch: Veil mit
+Prepare-Detail, kein Freeze), zurück und erneut Welt 2
+(Wiederbesuch: Batch-Cache-Hits, Phasen im Export), Welt 3
+ebenfalls; JSON exportieren (areaSwitchHistory, preload,
+batchCache, hitches.maxPhase).
+## 14. Frühe Demotion + gelerntes Tier (Perf-Pass 4, Paket B)
+
+Messung 14T Pro (Brave, Build `7120d04`, memory-forest): Start
+high, Demotion erst bei 168,6 s, danach 31,7 fps, Frame-Ø
+31,5 ms, CPU-Ø 29,0 ms, 430 Calls, 784k Dreiecke, DPR-Boden
+0,813. Ursache der späten Demotion: Die alte Regel (Warmup 5 s +
+Frame-EMA > 26 ms am DPR-Boden + 3 s Sustain, Hard-Reset bei
+jedem Nicht-Boden-/schnellen Frame) feuert nur bei
+ununterbrochener Überlast am Boden; in leichteren Gebieten
+klettert die Leiter wieder hoch und die Beweislage geht verloren.
+
+Neue Demotion (`stepTierDemotion`, Warmup 2,5 s gegen
+Compile-/Upload-Frames, EMA-Hysterese, Sustain-Zähler zerfallen
+mit halber Rate statt Hard-Reset, 2 s Grace nach Gebietswechsel
+gegen Compile-/Mount-Hitches):
+
+- Severe: Frame-EMA > 40 ms (< 25 fps) am DPR-Boden, 1,5 s
+  Sustain → Entscheidung ~4 s nach Überlast-Beginn. 66 ms
+  (2× 33-ms-Budget) wäre zu lax — schon 31,5 ms Frame-Ø fühlte
+  sich „sehr laggy" an.
+- Moderat: Frame-EMA > 26 ms am DPR-Boden, 4 s akkumuliert
+  → ~6,5 s.
+- CPU-gebunden: CPU-EMA > 33 ms (30-fps-Budget) für 2 s,
+  unabhängig vom DPR-Boden → ~4,5 s. DPR-Senkung kann
+  Main-Thread-Arbeit nicht senken, nur die Szenen-Dichte.
+  CPU-Messung im `AdaptiveDprController` (Priorität 0→2 wie
+  PerfProbe), nur wenn die Demotion scharf ist (Auto + high);
+  `?quality=high` wird weiterhin nie demotiert, starke
+  Geräte/Desktop (EMA ~16,7 ms) erreichen keine Schwelle,
+  Einzel-Hitches füllen keinen Sustain (EMA-Eingang gekappt).
+
+Gelerntes Tier (`agfy_learned_tier_v1`, getrennt von
+Spielstand/Settings/Override, nur mobil + Auto-Sitzung):
+Demotion persistiert `low`, anhaltend schnelle High-Sitzung
+(EMA ≤ 20 ms, 20 s akkumuliert) persistiert `high`. Nächster
+Start baut direkt richtig. Ablauf 30 Tage = Probe über die
+Klassifikation (gelerntes low wird innerhalb der TTL nie durch
+die leichte Szene widerlegt). Fingerprint aus Renderer,
+Mobil-Flag, Display-Klasse (0,5-MP-Schritte), RAM-Bucket und
+Kernzahl; Hardware-Wechsel-Signale invalidieren, Melde-
+Schwankungen desselben Geräts (Brave: RAM 4↔8 GiB, 7↔8 Kerne)
+nicht. Vorrang: Override > Software-GL > gelerntes low >
+bekannte GPU/Desktop > gelerntes high > Heuristik.
+`?quality=auto` löscht Override und gelerntes Tier (Reset/
+Probe-Start). Overlay/Export zusätzlich: `deviceTierSource`,
+`learnedTier`/`learnedTierSource`/`learnedTierExpiresAt`,
+Demotion-Grund + Zeitpunkt (vorhanden: `tierTransitions`).
+
+Risiko Fehl-Demotion: Ein starkes Gerät mit anhaltend schweren
+Frames nur in einem Gebiet (z. B. Welt 2) wird demotiert und
+lernt low für 30 Tage — gewollt, solange die High-Szene dort
+nachweislich zu teuer ist; nach einem Perf-Pass, der High
+billiger macht, bleibt low bis Ablauf oder `?quality=auto`/
+`?quality=high`. Geräte-FPS sind damit nicht bewiesen;
+Testroute: 14T Pro Brave `?perf=1` (erster Start: Demotion
+< 15 s mit Grund im Export, zweiter Start: direkt low,
+„gelernt low"), Gegenprobe `?quality=auto` (Probe-Start high),
+A05s unverändert low (Adreno 610).
+## 15. Perf-Pass 4, Paket C: Erinnerungswald + Texturen (2026-12-27)
+
+Baseline (14T Pro, Brave, buildId `7120d04`, memory-forest nach
+Demotion auf low): 31,7 FPS, Frame-Ø 31,5 ms, p95 49,6 ms,
+CPU-Ø 29,0 ms (Render-Submit/Backpressure, §12), 430 Calls
+(Main ~295 + Schatten ~135), 783.719 Dreiecke, 684 sichtbare
+Meshes, Texturen 215, Programme 336, Textur-Cache 24
+Generationen/57,9 s/107 MB geschätzt. Welt 2 „sehr laggy",
+Welt 3 (evening-field) kaum — Inventar erklärt den Unterschied:
+Nur der Erinnerungswald hat 28 nahe Bäume in Nahdetail ohne
+Tier-LOD, dazu die höchsten OuterWorld-Zahlen (96 Bäume/76 Farne
+gegen 76/42 im Abendfeld).
+
+Inventar memory-forest (Proxys aus Geometrie-/Codezählung, keine
+Geräte-Messung; „alle" = ohne Frustum-/Schatten-Culling):
+
+| Layer | Calls (alle) | Dreiecke (alle) | Anmerkung |
+| --- | ---: | ---: | --- |
+| Waldbäume 28× (Stamm/Krone/Spray) | 84 | 195.308 | Stamm detail 2 ≈3,9k, Krone detail 2/leaf72 ≈3,2k je Baum, auch im Low-Tier; Kronen/Sprays wegen Wind-Shader (lokale Koordinaten) nicht mergebar |
+| Wald-Rest (Farne/Felsen/Trittsteine) | ~8 | ~8k | Farne 2 InstancedMeshes mit Schatten |
+| ExpandedAreasDecorations | ~25 | ~75k | Blumen-Spray 704×48=33,8k + Schatten, Pilze 252×48=12,1k + Schatten, Büsche 3×3,3k, Gras/Moos/Felsen/Kies instanziert |
+| OuterWorld (Low-LOD vorhanden) | ~90 | ~165k | Bäume 96×≈1,07k=102k, Büsche 760×56=42,6k, Blumen/Farne/Felsen; Sektor-Culling zeichnet nur einen Teil |
+| Terrain (Low 112 Segmente) | 1 | 25k | |
+| Übrige Layer (Themen-Props 9, Portale, Magie, Spezial, Fauna, Charakter, Wetter …) | Rest | Rest | überwiegend StaticBatch/instanziert; 684 sichtbare Meshes sind größtenteils versteckte Batch-Originale + Kleinteile, nicht 684 Calls |
+
+Maßnahmen Paket C:
+
+- **Waldbäume instanziert + Low-LOD** (`areas/memoryForestTrees.ts`):
+  Gruppen Ring (innen ≤22 m/außen) × Quadrant × Formvariante =
+  16 Gruppen × 3 Teile = 48 InstancedMeshes statt 84 Einzel-Meshes
+  (gezeichnet nur der Frustum-Anteil, Proxy ~54 → ~25 Baum-Calls).
+  Instancing statt Merging, weil der Wind-Shader lokale
+  Positionen braucht — Bewegung bleibt exakt. Kronenfarbe als
+  Instanzfarbe (Material Weiß wie Horizontwald). High-Geometrie
+  unverändert (detail 2/leafCount 72/Spray 46/44). Low: innen
+  detail 1/leafCount 36/Spray 28, außen Stamm detail −1, Krone
+  detail 0/leafCount 12, Spray 16. Proxy alle Bäume:
+  195.308 → 59.896 Dreiecke (−69 %; innen 82.700 → 40.104,
+  außen 112.608 → 19.792). Außen-Streaming jetzt 9 statt 16
+  useFrame-Abonnements (Gruppen-Schwerpunkt statt Einzelbaum).
+  Schatten Low: Außen-Instanzen fallen unter die Fern-Instanz-
+  Regel des Schattenbudgets (>24 m, wie Horizontwald), Spray-
+  Shells waren schon unterdrückt, Innen-Bäume werfen weiter.
+- **Decorations Low-LOD/Schatten** (alle erweiterten Welten, nur
+  Low): Blumen-Spray detail 0 (704 → 220 Dreiecke), Busch
+  detail 1/leafCount 20 (1.560 → 1.040), Akzentcluster 6 statt
+  11 Knospen (1.760 → 960), Felsen detail 2 statt 3. Pilze/
+  Blumen/Busch-Akzente/Farne (Wald) und Horizont-Büsche werfen
+  im Low-Tier keinen Schatten mehr (klein bzw. außerhalb der
+  ±12-m-Schattenkarte, Ring-/Sektor-Sphären erzwangen den
+  Schatten-Pass trotzdem). Proxy Schatten-Ersparnis allein
+  Blumen+Pilze ≈ 23k Dreiecke + 2 Calls je Schatten-Update.
+- **Per-Frame-JS**: Laternen-Glühen in ExpandedAreasDecorations
+  von Voll-Atmosphärenauflösung pro Frame auf 10 Hz +
+  `getLanternGlowFactor` (per Test exakt gleich). Übrige
+  useFrame der Welt (Portale/Themen/Magie/Fauna) sind klein
+  bzw. schon gedrosselt und blieben unverändert.
+- **Texturen — keine Neugenerierung nach Demotion** (Sticky-
+  Größe): Fordert ein Konsument nach high→low ein kleineres Set
+  an, als schon generiert vorliegt, wird das vorhandene größere
+  wiederverwendet statt dasselbe Kind ein zweites Mal zu
+  generieren (zweites GPU-Set + Sekunden CPU). Das war Teil der
+  24 Generationen/57,9 s.
+- **Texturen — Low-Größen konsequent**: Boden 512 (wie bisher),
+  übrige Sets max. 384 (Hero 512 → 384 = −44 % Texel/VRAM/
+  Generierung), Glas 256. High unverändert.
+- **Texturen — Preload-Umfang**: Idle-Preload generiert nur noch
+  Material-Kinds + Terrain-Kinds freigeschalteter Welten statt
+  aller 25 Sets. Boden-Sets verschlossener Welten (je ≈9,8 MB
+  geschätzt, brook-bank im Desktop-Profil teuerstes Kind) und
+  das konsumentenlose `sand` entfallen. Proxy Schätzung:
+  alle 25 Sets mobil-high 135,1 MB → 3 freigeschaltete Welten
+  105,9 MB (high) bzw. 61,7 MB (low-Größen). Fehlende Sets
+  entstehen wie bisher synchron unter dem Übergangs-Schleier
+  beim ersten Betreten; Idle-Disziplin/Deadline-Guard
+  unverändert (Schnittstelle zu Paket A: nur der `kinds`-
+  Parameter des Preload-Aufrufs in GardenCanvas).
+- **Session-Cache (IndexedDB/Cache API) geprüft und abgelehnt**:
+  `getProceduralTextureSet` ist synchron und wird im Render/
+  useMemo konsumiert; ein asynchroner Cache bräuchte Platzhalter
+  + Material-Tausch oder einen blockierenden Hydrations-Schritt
+  vor dem ersten Frame. Die Sets der Startwelt werden ohnehin
+  synchron gebraucht, bevor eine IDB-Lesung fertig wäre — der
+  Cache könnte nur Preload-Kinds sparen, die jetzt schon nur in
+  echter Idle-Zeit entstehen. Dazu PNG-Encode/-Decode von
+  3 Canvases je Kind (rauschige Albedo komprimiert schlecht,
+  Größenordnung 1–2 MB je Set, 25–50 MB gesamt, Quota/Eviction
+  geräteabhängig) und Build-Invalidierung (BUILD_ID ist im
+  Dev-Build konstant — veraltete Texturen nach Generator-
+  Änderung wären ohne manuelle Versionspflege möglich). Nutzen/
+  Risiko steht in keinem Verhältnis zu Sticky-Größe +
+  Preload-Umfang; bei Bedarf später als reiner Preload-Hydrator
+  mit Versionskonstante nachrüstbar.
+
+Proxy-Erwartung memory-forest Low (keine Geräte-Messung):
+Dreiecke −135k (Bäume) −23k (Blumen/Pilze-Schatten) −weitere
+Schatten-/Detailposten, Calls Main −~30 (Bäume), Schatten
+−~15–25 (Außenbäume/Farne/Blumen/Pilze/Büsche). Ob damit das
+Low-Ziel (<200 Calls/≤300k Dreiecke inkl. Schatten) erreicht
+wird, entscheidet der nächste `?perf=1`-Export; die übrigen
+Layer (OuterWorld-Sektoren, Themen-Props, Fauna/Charakter)
+bleiben die nächsten Posten, falls nicht.
+
+Verifikation: neue Tests memoryForestTrees (Gruppierung,
+High-Detail unverändert, Low-Proxy <75k) und
+proceduralTextures (Low-Kappen, Sticky, Preload-Umfang);
+Gesamt-Tests/Lint/Build siehe Commit. Geräte-FPS und Sicht
+(Wind-Bewegung der instanzierten Kronen, Low-LOD-Silhouette,
+fehlende Low-Schatten) sind damit NICHT bewiesen.
+
+## 16. Perf-Pass 4: Integration A+B+C (2026-12-27)
+
+Basis `main` `7120d04` (Merge PR #20), lokale Commits A `539ba4c`, B `c7860db`, C `6bfc3b6` auf `feat/perf4-area-switch-cpu`, kein Push/PR/Merge ohne Raphaels Anweisung. Ausgangsmessung 14T Pro Brave, memory-forest (Welt 2; Welt 1 first-meadow, Welt 3 evening-field) nach Demotion: 31,7 FPS, frameAvg 31,5 ms, cpuAvg 29,0 ms, 430 Calls (Main ~295 + Schatten ~135), 783.719 Tris, Demotion erst bei 168,6 s, Erstbesuch neue Welt 13–15 s (Hitch-Max 14,0 s area-switch), Wiederbesuch 2,79 s, Texturen 57,9 s/107 MB.
+
+Integration: Paket Cs Preload-Umfang (nur freigeschaltete Welten) ist durch Paket As Nachbar-Preload (nur direkte Portal-Nachbarn, Idle-Slices mit Last-Guard) ersetzt — engerer Umfang, gleiches Ziel; Cs Sticky-Größe und Low-Texturgrößen bleiben wirksam. Paket Bs gelerntes low bleibt bis TTL (30 Tage) oder `?quality=auto`/`?quality=high` bestehen, auch wenn A/C die Szene billiger machen (bewusst, sonst wäre Lernen bei jedem Deploy wertlos).
+
+Verifikation Integration: 1.213/1.213 Tests (98 Dateien), Lint und Build grün. Geräte-FPS/-Zeiten und Sicht unbewiesen.
+
+Testroute (ersetzt frühere Routen): 14T Pro Brave `?perf=1&quality=auto`: Welt 1 30 s stehen (Demotion < 15 s mit Grund oder direkt „gelernt low“ beim 2. Start) → Welt 2 Erstbesuch (Veil-Fortschritt, kein Freeze; Export mit `areaSwitchHistory`/Phasen) → zurück Welt 1 → Welt 2 Wiederbesuch (Phasen Mount/Batch) → Welt 3; Exporte pro Welt. A05s `?perf=1`: Start low, Welt 1→2→1→2→3, Exporte mit Switch-Phasen, Calls/Tris/CPU in Welt 2. Sicht: Erinnerungswald-Kronen/Wind, Low-Schatten, Texturschärfe Low.

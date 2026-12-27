@@ -799,7 +799,7 @@ export function MeadowPerimeterScenery() {
   });
 
   return (
-    <StaticBatch batchKey={tier} cellSizeM={12}>
+    <StaticBatch batchKey={tier} cacheId="meadow-perimeter" cellSizeM={12}>
       {/* Bäume je Art instanziert: Stamm mit Ästen/Wurzeln und
           Krone mit Blatt-Hülle, Wind/Gegenlicht im Shader */}
       {treeBuckets.map((bucket, bucketIdx) =>

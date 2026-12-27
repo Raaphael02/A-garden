@@ -22,10 +22,16 @@
  *   (getrennt vom Spielstand UND von den Settings, Muster wie der
  *   Audio-Mixer-Key). Das Save-Format bleibt unverändert.
  * - Laufzeit-Absenkung ({@link stepTierDemotion}): Ein als „high"
- *   eingestuftes, aber unbekanntes Gerät, das trotz DPR am
- *   Leiterboden anhaltend langsam bleibt, wird für die Sitzung auf
- *   „low" abgesenkt. Nur einmal pro Sitzung, nur abwärts (kein
- *   Pendeln), transiente Einbrüche zählen nicht.
+ *   eingestuftes Gerät, das trotz DPR am Leiterboden anhaltend
+ *   langsam bleibt (oder CPU-gebunden über dem Frame-Budget liegt),
+ *   wird für die Sitzung auf „low" abgesenkt. Nur einmal pro
+ *   Sitzung, nur abwärts (kein Pendeln), transiente Einbrüche
+ *   zählen nicht.
+ * - Gelerntes Tier ({@link loadLearnedTier}): Das Ergebnis einer
+ *   Demotion (oder einer anhaltend schnellen High-Sitzung) wird
+ *   geräte-/browsergebunden persistiert, damit der nächste Start
+ *   direkt mit der richtigen Dichte baut statt erst nach der
+ *   Demotion umzubauen. Eigener Key, getrennt vom Spielstand.
  */
 
 export type DeviceTier = 'low' | 'high';
@@ -403,33 +409,124 @@ export function resolveQualityOverride(
 
 /**
  * Laufzeit-Absenkung als Sicherheitsnetz für falsch/unbekannt
- * eingestufte Geräte: Erst wenn die adaptive DPR-Leiter bereits am
- * Boden ist UND die Frames trotzdem anhaltend langsam bleiben, wird
- * das Tier für die Sitzung auf „low" gesenkt. Die DPR-Leiter allein
- * ist der erste Regler; das Tier wechselt nur, wenn sie nachweislich
- * nicht reicht. Hysterese gegen Transienten: EMA wie in
- * adaptiveQuality.ts, Mindestdauer im langsamen Bereich, Warmup.
+ * eingestufte Geräte und für bekannte High-Geräte, deren Szene in
+ * High-Dichte schlicht zu teuer ist (14T Pro, Build 7120d04:
+ * Demotion erst bei 168,6 s, Welt 2 bis dahin sehr laggy; danach
+ * 31,7 fps/430 Calls/784k Dreiecke in low).
+ *
+ * Warum so spät? Die alte Regel (Warmup 5 s + EMA > 26 ms am
+ * DPR-Boden + 3 s Sustain, bei jedem Nicht-Boden- oder schnellen
+ * Frame hart auf 0 zurückgesetzt) feuert nur bei ununterbrochener
+ * Überlast am Boden. In leichteren Gebieten klettert die Leiter
+ * wieder hoch (Stabil-Probe), die EMA bleibt ≤ 26 ms oder der
+ * Sustain-Zähler wird zurückgesetzt — die Beweislage geht verloren,
+ * statt sich zu summieren.
+ *
+ * Drei Pfade, alle nach kurzem Warmup (Shader-Compile/Textur-
+ * Uploads der ersten Frames zählen nicht) und mit EMA-Hysterese:
+ * - Severe: EMA > 40 ms (< 25 fps, deutlich über dem 33-ms-Budget
+ *   für 30 fps) am DPR-Boden für 1,5 s. Die Leiter ist erschöpft,
+ *   es gibt keinen anderen Regler — längeres Warten verlängert nur
+ *   die Lag-Phase. (2× 33 ms = 66 ms als Schwelle wäre zu lax:
+ *   schon 31,5 ms Frame-Ø fühlte sich in Welt 2 „sehr laggy" an.)
+ * - Moderat: EMA > 26 ms (< ~38 fps) am DPR-Boden, 4 s akkumuliert.
+ *   Der Zähler zerfällt bei Entlastung mit halber Rate statt hart
+ *   zu resetten: Kurze Erholung oder eine Leiter-Probe nach oben
+ *   löscht die Beweislage nicht, anhaltend schnelle Frames schon.
+ * - CPU-gebunden: CPU-EMA > 33 ms für 2 s, unabhängig vom
+ *   DPR-Boden. Main-Thread-Arbeit (Draw-Call-Submit, Sim) über dem
+ *   30-fps-Budget kann die DPR-Leiter prinzipiell nicht senken —
+ *   nur die Szenen-Dichte (Tier) hilft. Gemessen 80,2 ms CPU-Ø in
+ *   High-Dichte vs. 29,0 ms nach Demotion (14T Pro). Ohne
+ *   CPU-Sample (cpuMs undefined) ist der Pfad inaktiv.
+ *
+ * Ziel: Entscheidung < 15 s nach Überlast-Beginn (severe ~4 s,
+ * CPU ~4,5 s, moderat ~6,5 s ab Start; nach Gebietswechsel plus
+ * Grace, s. grantTierDemotionGrace). Starke Geräte/Desktop
+ * (EMA ~16,7 ms) erreichen keine Schwelle; Einzel-Hitches werden
+ * im EMA-Eingang gekappt und können keinen Sustain füllen.
  */
-export const DEMOTION_WARMUP_SEC = 5;
+export const DEMOTION_WARMUP_SEC = 2.5;
 export const DEMOTION_SLOW_FRAME_MS = 26;
-export const DEMOTION_SUSTAIN_SEC = 3;
+export const DEMOTION_SUSTAIN_SEC = 4;
+export const DEMOTION_SEVERE_FRAME_MS = 40;
+export const DEMOTION_SEVERE_SUSTAIN_SEC = 1.5;
+export const DEMOTION_CPU_FRAME_MS = 33;
+export const DEMOTION_CPU_SUSTAIN_SEC = 2;
+/** Zerfallsrate der Sustain-Zähler bei Entlastung (× Echtzeit). */
+export const DEMOTION_DECAY_RATE = 0.5;
+/** Grace nach Gebietswechsel (Compile/Staggered-Mount-Hitch). */
+export const DEMOTION_AREA_GRACE_SEC = 2;
+/**
+ * Anhaltend schnelle High-Sitzung (EMA ≤ 20 ms, akkumuliert):
+ * danach darf „high" als gelerntes Tier persistiert werden
+ * (consumeLearnedHighConfirmation). 20 s in einem leichten Gebiet
+ * beweisen kein schweres Gebiet — das gelernte high überspringt
+ * nur den unsicheren Start-DPR, die Demotion bleibt scharf und
+ * überschreibt es bei Überlast sofort mit low.
+ */
+export const LEARNED_HIGH_CONFIRM_SEC = 20;
+export const LEARNED_HIGH_STABLE_FRAME_MS = 20;
 
 export interface TierDemotionState {
   elapsedSec: number;
   emaMs: number | null;
+  cpuEmaMs: number | null;
   slowAtFloorSec: number;
+  severeAtFloorSec: number;
+  cpuBoundSec: number;
+  /** Restliche Grace-Zeit (Gebietswechsel), s. */
+  graceSec: number;
+  stableHighSec: number;
+  highConfirmed: boolean;
   demoted: boolean;
+  /** Grund der ausgelösten Absenkung ('' = keine). */
+  demotionReason: string;
 }
 
 export function createTierDemotionState(): TierDemotionState {
-  return { elapsedSec: 0, emaMs: null, slowAtFloorSec: 0, demoted: false };
+  return {
+    elapsedSec: 0,
+    emaMs: null,
+    cpuEmaMs: null,
+    slowAtFloorSec: 0,
+    severeAtFloorSec: 0,
+    cpuBoundSec: 0,
+    graceSec: 0,
+    stableHighSec: 0,
+    highConfirmed: false,
+    demoted: false,
+    demotionReason: '',
+  };
 }
 
 /**
- * Ein Frame-Schritt. `atDprFloor` = adaptive Leiter ist an der
- * untersten Stufe. Gibt true zurück genau in dem Frame, in dem die
- * Absenkung ausgelöst wird (danach nie wieder).
+ * Grace nach einem Gebietswechsel: Compile-/Mount-Hitches des
+ * Wechsels dürfen keine Demotion auslösen. Während der Grace
+ * zerfallen die Sustain-Zähler (statt zu wachsen); echte Überlast
+ * im neuen Gebiet feuert danach immer noch in wenigen Sekunden.
+ * Der allererste Start braucht keine Grace (Warmup deckt ihn ab).
  */
+export function grantTierDemotionGrace(
+  state: TierDemotionState,
+  graceSec: number = DEMOTION_AREA_GRACE_SEC,
+): void {
+  if (state.demoted) return;
+  state.graceSec = Math.max(state.graceSec, graceSec);
+}
+
+/**
+ * true genau einmal, wenn die Sitzung anhaltend schnell in high
+ * lief und „high" als gelerntes Tier persistiert werden darf.
+ */
+export function consumeLearnedHighConfirmation(
+  state: TierDemotionState,
+): boolean {
+  if (state.demoted || state.highConfirmed) return false;
+  if (state.stableHighSec < LEARNED_HIGH_CONFIRM_SEC) return false;
+  state.highConfirmed = true;
+  return true;
+}
 /**
  * Ist die Laufzeit-Absenkung scharf? Nur bei automatischer
  * Erkennung (`auto`) und aktuell „high":
@@ -443,13 +540,16 @@ export function createTierDemotionState(): TierDemotionState {
  *   senkt trotzdem bis zu ihrem Boden ab.
  * - `?quality=low` und erkanntes „low" brauchen keine Absenkung.
  * Es gibt bewusst KEINE Promotion in der Sitzung: Start-low kommt
- * nur von bekannter Low-GPU, Einsteiger-Display (≤1,3 MP),
- * Software-GL oder Override — keiner dieser Fälle wird durch
- * schnelles Rendern der bereits reduzierten Szene widerlegt
- * (die leichte Szene läuft auch auf schwacher Hardware schnell;
- * ein Probe-Upgrade würde genau den teuren Umbau + mögliches
- * Pendeln auslösen, den die Einmal-Absenkung vermeidet). Innerhalb
- * von „low" erholt sich die DPR-Leiter bis 1,25, wenn Luft ist.
+ * von bekannter Low-GPU, Einsteiger-Display (≤1,3 MP),
+ * Software-GL, Override oder gelerntem Tier — keiner dieser Fälle
+ * wird durch schnelles Rendern der bereits reduzierten Szene
+ * widerlegt (die leichte Szene läuft auch auf schwacher Hardware
+ * schnell; ein Probe-Upgrade würde genau den teuren Umbau +
+ * mögliches Pendeln auslösen, den die Einmal-Absenkung vermeidet).
+ * Innerhalb von „low" erholt sich die DPR-Leiter bis 1,25, wenn
+ * Luft ist. Zurück nach high geht es nur über die Probe beim
+ * nächsten Start nach Ablauf des gelernten Tiers (30 Tage) oder
+ * explizit per `?quality=high`/`?quality=auto`.
  */
 export function shouldArmTierDemotion(
   override: QualityOverride,
@@ -472,10 +572,19 @@ export function densityRemountKey(areaId: string, tier: DeviceTier): string {
   return `${areaId}-${tier}`;
 }
 
+/**
+ * Ein Frame-Schritt der Laufzeit-Absenkung (Pfade/Schwellen: siehe
+ * Konstanten oben). `atDprFloor` = adaptive Leiter ist an der
+ * untersten Stufe; `cpuMs` = Main-Thread-Zeit des Vorframes
+ * (Sim+Render-Submit, wie PerfProbe misst), optional. Gibt true
+ * zurück genau in dem Frame, in dem die Absenkung ausgelöst wird
+ * (danach nie wieder); der Grund steht in `state.demotionReason`.
+ */
 export function stepTierDemotion(
   state: TierDemotionState,
   frameMs: number,
   atDprFloor: boolean,
+  cpuMs?: number,
 ): boolean {
   if (state.demoted) return false;
   if (!Number.isFinite(frameMs) || frameMs <= 0) return false;
@@ -489,15 +598,359 @@ export function stepTierDemotion(
     state.emaMs === null
       ? countedMs
       : state.emaMs + (countedMs - state.emaMs) * alpha;
+  if (typeof cpuMs === 'number' && Number.isFinite(cpuMs) && cpuMs > 0) {
+    // CPU-EMA mit derselben Zeitkonstante, Eingang großzügiger
+    // gekappt (80 ms CPU-Ø war der Messwert, kein Einzel-Hitch).
+    const countedCpuMs = Math.min(cpuMs, 100);
+    state.cpuEmaMs =
+      state.cpuEmaMs === null
+        ? countedCpuMs
+        : state.cpuEmaMs + (countedCpuMs - state.cpuEmaMs) * alpha;
+  }
   if (state.elapsedSec < DEMOTION_WARMUP_SEC) return false;
-  if (atDprFloor && state.emaMs > DEMOTION_SLOW_FRAME_MS) {
-    state.slowAtFloorSec += dtSec;
-    if (state.slowAtFloorSec >= DEMOTION_SUSTAIN_SEC) {
-      state.demoted = true;
-      return true;
-    }
-  } else {
-    state.slowAtFloorSec = 0;
+
+  const inGrace = state.graceSec > 0;
+  if (inGrace) state.graceSec = Math.max(0, state.graceSec - dtSec);
+  const decay = DEMOTION_DECAY_RATE * dtSec;
+  const emaMs = state.emaMs;
+
+  // Gelerntes-high-Bestätigung: nur anhaltend schnell zählt,
+  // langsame Phasen zerfallen lassen, Hysterese-Zone hält.
+  if (!inGrace && emaMs <= LEARNED_HIGH_STABLE_FRAME_MS) {
+    state.stableHighSec += dtSec;
+  } else if (emaMs > DEMOTION_SLOW_FRAME_MS) {
+    state.stableHighSec = Math.max(0, state.stableHighSec - decay);
+  }
+
+  const severe = !inGrace && atDprFloor && emaMs > DEMOTION_SEVERE_FRAME_MS;
+  state.severeAtFloorSec = severe
+    ? state.severeAtFloorSec + dtSec
+    : Math.max(0, state.severeAtFloorSec - decay);
+  const slow = !inGrace && atDprFloor && emaMs > DEMOTION_SLOW_FRAME_MS;
+  state.slowAtFloorSec = slow
+    ? state.slowAtFloorSec + dtSec
+    : Math.max(0, state.slowAtFloorSec - decay);
+  const cpuBound =
+    !inGrace &&
+    state.cpuEmaMs !== null &&
+    state.cpuEmaMs > DEMOTION_CPU_FRAME_MS;
+  state.cpuBoundSec = cpuBound
+    ? state.cpuBoundSec + dtSec
+    : Math.max(0, state.cpuBoundSec - decay);
+
+  const fire = (reason: string): boolean => {
+    state.demoted = true;
+    state.demotionReason = reason;
+    return true;
+  };
+  if (state.severeAtFloorSec >= DEMOTION_SEVERE_SUSTAIN_SEC) {
+    return fire(
+      `Laufzeit-Absenkung (Frame-EMA ${emaMs.toFixed(0)} ms > ` +
+        `${DEMOTION_SEVERE_FRAME_MS} ms am DPR-Boden)`,
+    );
+  }
+  if (state.cpuBoundSec >= DEMOTION_CPU_SUSTAIN_SEC) {
+    return fire(
+      `Laufzeit-Absenkung (CPU-EMA ${(state.cpuEmaMs ?? 0).toFixed(0)} ms > ` +
+        `${DEMOTION_CPU_FRAME_MS} ms, CPU-gebunden)`,
+    );
+  }
+  if (state.slowAtFloorSec >= DEMOTION_SUSTAIN_SEC) {
+    return fire(
+      `Laufzeit-Absenkung (Frame-EMA ${emaMs.toFixed(0)} ms > ` +
+        `${DEMOTION_SLOW_FRAME_MS} ms am DPR-Boden)`,
+    );
   }
   return false;
+}
+
+/**
+ * Gelerntes Tier: Ergebnis der Laufzeit-Beobachtung, persistiert
+ * pro Gerät/Browser (localStorage ist browsergebunden), damit der
+ * nächste Start direkt mit der richtigen Dichte baut statt erst
+ * high zu bauen, zu laggen und per Demotion umzubauen (Kosten:
+ * Lag-Phase + Umbau-Hitch bei jedem Start).
+ *
+ * Regeln:
+ * - Eigener Key, getrennt von Spielstand/Settings/Override.
+ * - Ablauf nach {@link LEARNED_TIER_TTL_MS} (30 Tage): Danach gilt
+ *   wieder die Klassifikation — das ist die Probe, über die ein
+ *   gelerntes low ohne manuellen Eingriff wieder high werden kann
+ *   (z. B. nach einem Perf-Pass, der die High-Szene billiger
+ *   macht). Innerhalb der TTL wird gelerntes low nie durch
+ *   schnelles Rendern der leichten Szene widerlegt.
+ * - Fingerprint aus Renderer, Mobil-Flag, Viewport-/Display-Klasse,
+ *   RAM- und Kern-Bucket. Hardware-Wechsel-Signale (anderer
+ *   Renderer, andere Display-Klasse, RAM/Kerne weit daneben)
+ *   invalidieren den Eintrag; kleine Melde-Schwankungen nicht
+ *   (Brave meldete auf demselben 14T Pro mal 4, mal 8 GiB RAM und
+ *   7 statt 8 Kerne — das darf das Gelernte nicht verwerfen).
+ * - Vorrang beim Start ({@link resolveStartTier}):
+ *   Override > Software-GL > gelerntes low > bekannte GPU/Desktop >
+ *   gelerntes high > Heuristik. Gelerntes low schlägt also auch
+ *   eine bekannte High-GPU (die Szene war nachweislich zu teuer),
+ *   gelerntes high schlägt nie eine bekannte Low-GPU (A05s bleibt
+ *   low) und nie einen Override.
+ * - Gelernt wird nur in Auto-Sitzungen auf Mobilgeräten: aus einer
+ *   Demotion (low) oder anhaltend schneller High-Sitzung (high).
+ *   Override-Sitzungen lernen nichts (bewusste Testentscheidung
+ *   ist kein Gerätebeweis). `?quality=auto` löscht Override UND
+ *   gelerntes Tier (expliziter Reset/Probe-Start).
+ */
+export const LEARNED_TIER_STORAGE_KEY = 'agfy_learned_tier_v1';
+export const LEARNED_TIER_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+export type LearnedTierSource = 'runtime-demotion' | 'sustained-high';
+
+export interface LearnedTierRecord {
+  tier: DeviceTier;
+  source: LearnedTierSource;
+  /** Grund der Demotion/Bestätigung (Overlay/Diagnose). */
+  reason: string;
+  learnedAt: number;
+  expiresAt: number;
+  fingerprint: DeviceFingerprint;
+}
+
+export interface DeviceFingerprint {
+  /** Normalisierter Renderer-String ('' = unbekannt/maskiert leer). */
+  renderer: string;
+  isMobile: boolean;
+  /** Display-Klasse: physische MP in 0,5er-Schritten, -1 unbekannt. */
+  displayClassMp: number;
+  /** RAM-Bucket: 0 unbekannt, 1 ≤2, 2 ≤4, 3 ≤8, 4 >8 GiB. */
+  memoryBucket: number;
+  /** Gemeldete CPU-Kerne, 0 unbekannt. */
+  cores: number;
+}
+
+export function deviceFingerprint(signals: DeviceSignals): DeviceFingerprint {
+  const megapixels = physicalDisplayMegapixels(signals);
+  const memory = signals.deviceMemoryGb;
+  return {
+    renderer: signals.renderer.trim().toLowerCase(),
+    isMobile: signals.isMobile,
+    displayClassMp:
+      megapixels === null ? -1 : Math.round(megapixels * 2) / 2,
+    memoryBucket:
+      typeof memory !== 'number' || !Number.isFinite(memory) || memory <= 0
+        ? 0
+        : memory <= 2
+          ? 1
+          : memory <= 4
+            ? 2
+            : memory <= 8
+              ? 3
+              : 4,
+    cores:
+      typeof signals.hardwareConcurrency === 'number' &&
+      Number.isFinite(signals.hardwareConcurrency) &&
+      signals.hardwareConcurrency > 0
+        ? Math.round(signals.hardwareConcurrency)
+        : 0,
+  };
+}
+
+/**
+ * Passt ein gespeicherter Fingerprint noch zum Gerät? Renderer,
+ * Mobil-Flag und Display-Klasse müssen stimmen (Display-Klasse nur,
+ * wenn beide bekannt sind; ±0,5 MP Toleranz für Browser-Chrome/
+ * Zoom). RAM-Bucket darf um eine Stufe schwanken (Brave-Deckung
+ * 4↔8 GiB), Kerne um 2 (7↔8 auf demselben Gerät gemeldet);
+ * darüber gilt es als Hardware-Wechsel und invalidiert.
+ */
+export function fingerprintMatches(
+  stored: DeviceFingerprint,
+  current: DeviceFingerprint,
+): boolean {
+  if (stored.renderer !== current.renderer) return false;
+  if (stored.isMobile !== current.isMobile) return false;
+  if (
+    stored.displayClassMp >= 0 &&
+    current.displayClassMp >= 0 &&
+    Math.abs(stored.displayClassMp - current.displayClassMp) > 0.5
+  ) {
+    return false;
+  }
+  if (
+    stored.memoryBucket > 0 &&
+    current.memoryBucket > 0 &&
+    Math.abs(stored.memoryBucket - current.memoryBucket) > 1
+  ) {
+    return false;
+  }
+  if (
+    stored.cores > 0 &&
+    current.cores > 0 &&
+    Math.abs(stored.cores - current.cores) > 2
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isLearnedTierRecord(value: unknown): value is LearnedTierRecord {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Partial<LearnedTierRecord>;
+  const fingerprint = record.fingerprint as
+    | Partial<DeviceFingerprint>
+    | undefined;
+  return (
+    (record.tier === 'low' || record.tier === 'high') &&
+    (record.source === 'runtime-demotion' ||
+      record.source === 'sustained-high') &&
+    typeof record.reason === 'string' &&
+    typeof record.learnedAt === 'number' &&
+    Number.isFinite(record.learnedAt) &&
+    typeof record.expiresAt === 'number' &&
+    Number.isFinite(record.expiresAt) &&
+    typeof fingerprint === 'object' &&
+    fingerprint !== null &&
+    typeof fingerprint.renderer === 'string' &&
+    typeof fingerprint.isMobile === 'boolean' &&
+    typeof fingerprint.displayClassMp === 'number' &&
+    typeof fingerprint.memoryBucket === 'number' &&
+    typeof fingerprint.cores === 'number'
+  );
+}
+
+/**
+ * Gelerntes Tier laden; abgelaufene oder nicht mehr zum Gerät
+ * passende Einträge werden entfernt und als „nichts gelernt"
+ * behandelt (Probe über die Klassifikation).
+ */
+export function loadLearnedTier(
+  signals: DeviceSignals,
+  storage: OverrideStorage | null = defaultStorage(),
+  nowMs: number = Date.now(),
+): LearnedTierRecord | null {
+  try {
+    const raw = storage?.getItem(LEARNED_TIER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      !isLearnedTierRecord(parsed) ||
+      parsed.expiresAt <= nowMs ||
+      !fingerprintMatches(parsed.fingerprint, deviceFingerprint(signals))
+    ) {
+      try {
+        storage?.removeItem(LEARNED_TIER_STORAGE_KEY);
+      } catch {
+        // best effort
+      }
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function persistLearnedTier(
+  tier: DeviceTier,
+  source: LearnedTierSource,
+  reason: string,
+  signals: DeviceSignals,
+  storage: OverrideStorage | null = defaultStorage(),
+  nowMs: number = Date.now(),
+): LearnedTierRecord | null {
+  const record: LearnedTierRecord = {
+    tier,
+    source,
+    reason,
+    learnedAt: nowMs,
+    expiresAt: nowMs + LEARNED_TIER_TTL_MS,
+    fingerprint: deviceFingerprint(signals),
+  };
+  try {
+    if (!storage) return null;
+    storage.setItem(LEARNED_TIER_STORAGE_KEY, JSON.stringify(record));
+    return record;
+  } catch {
+    // Privater Modus/Quota: Lernen ist best effort, die Sitzung
+    // selbst bleibt unverändert korrekt.
+    return null;
+  }
+}
+
+export function clearLearnedTier(
+  storage: OverrideStorage | null = defaultStorage(),
+): void {
+  try {
+    storage?.removeItem(LEARNED_TIER_STORAGE_KEY);
+  } catch {
+    // best effort
+  }
+}
+
+export type StartTierSource =
+  | 'override'
+  | 'classification'
+  | 'learned'
+  | 'runtime-demotion';
+
+export interface StartTierResolution {
+  tier: DeviceTier;
+  reason: string;
+  source: StartTierSource;
+  /** Nur Heuristik ohne gelernten/Override-Beleg ist uncertain. */
+  uncertain: boolean;
+}
+
+/**
+ * Start-Tier aus Klassifikation, Override und gelerntem Tier
+ * (Vorrang: siehe Abschnitt oben). Reine Logik, testbar.
+ */
+export function resolveStartTier(
+  classification: DeviceTierClassification,
+  override: QualityOverride,
+  learned: LearnedTierRecord | null,
+  isSoftwareGl: boolean,
+): StartTierResolution {
+  if (override !== 'auto') {
+    return {
+      tier: override,
+      reason: `manuell ?quality=${override} (erkannt: ${classification.tier}, ${classification.reason})`,
+      source: 'override',
+      uncertain: false,
+    };
+  }
+  if (isSoftwareGl) {
+    return {
+      tier: 'low',
+      reason: classification.reason,
+      source: 'classification',
+      uncertain: false,
+    };
+  }
+  if (learned?.tier === 'low') {
+    return {
+      tier: 'low',
+      reason: `gelernt low (${learned.reason})`,
+      source: 'learned',
+      uncertain: false,
+    };
+  }
+  if (!classification.uncertain) {
+    return {
+      tier: classification.tier,
+      reason: classification.reason,
+      source: 'classification',
+      uncertain: false,
+    };
+  }
+  if (learned?.tier === 'high') {
+    return {
+      tier: 'high',
+      reason: `gelernt high (${learned.reason})`,
+      source: 'learned',
+      uncertain: false,
+    };
+  }
+  return {
+    tier: classification.tier,
+    reason: classification.reason,
+    source: 'classification',
+    uncertain: true,
+  };
 }

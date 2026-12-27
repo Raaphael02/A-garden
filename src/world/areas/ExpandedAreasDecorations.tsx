@@ -7,10 +7,9 @@ import { getGraphicsCapabilities } from '../../core/graphics';
 import { useGameStore } from '../../state/useGameStore';
 import type { AreaId } from '../../storage/saveSchema';
 import {
-  createAtmosphereFrameState,
   getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
-  resolveAtmosphereFrame,
+  getLanternGlowFactor,
 } from '../atmosphereCatalog';
 import {
   lanternEmissiveIntensity,
@@ -129,7 +128,12 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
   const mushroomRef = useRef<THREE.InstancedMesh>(null);
   const flowerRef = useRef<THREE.InstancedMesh>(null);
   const mossRef = useRef<THREE.InstancedMesh>(null);
-  const atmosphereState = useMemo(() => createAtmosphereFrameState(), []);
+  // Low-End-LOD/Schatten (Perf-Pass 4, Paket C): Diese Layer hatten
+  // bisher keine Tier-Stufe — Blumen-Spray detail 1 (704 Dreiecke ×
+  // 48 Instanzen + Schatten), Busch detail 2/leafCount 40 plus
+  // Akzentcluster, Felsen detail 3. High bleibt unverändert.
+  const lowTier = capabilities.deviceTier === 'low';
+  const lanternGlowTimerRef = useRef(1);
 
 
   const benches = useMemo(
@@ -167,14 +171,26 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     [areaId],
   );
   const mushroomGeo = useMemo(() => createOrganicMushroomGeometry(), []);
-  const flowerGeo = useMemo(() => createWildflowerSprayGeometry(), []);
+  const flowerGeo = useMemo(
+    () => createWildflowerSprayGeometry(1, lowTier ? 0 : 1),
+    [lowTier],
+  );
   // Reconcile: Geminis zweckgebautes Mooskissen + Blüten-Akzentcluster
   // (Verwendungsstellen/Dispose erwarten shrubBloomGeo) kombiniert mit
   // der dichteren Belaubung meines Passes (leafCount 40). Die generische
   // Pebble-Geometrie meines Passes entfällt zugunsten des Mooskissens.
   const mossGeo = useMemo(() => createMossCushionGeometry(9), []);
-  const shrubGeo = useMemo(() => createOrganicShrubGeometry(7, 2, { leafCount: 40 }), []);
-  const shrubBloomGeo = useMemo(() => createShrubAccentClusterGeometry(11), []);
+  const shrubGeo = useMemo(
+    () =>
+      createOrganicShrubGeometry(7, lowTier ? 1 : 2, {
+        leafCount: lowTier ? 20 : 40,
+      }),
+    [lowTier],
+  );
+  const shrubBloomGeo = useMemo(
+    () => createShrubAccentClusterGeometry(11, lowTier ? 6 : 11),
+    [lowTier],
+  );
   // Paket B: drei unterschiedliche Trittstein-Modelle statt A/B-Wechsel.
   const brookStepGeos = useMemo(
     () => [5, 11, 23].map((seed) => createRiverSteppingStoneGeometry(seed)),
@@ -779,15 +795,25 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     sharedPropResources,
   ]);
 
-  useFrame(() => {
+  // Laternen-Glühen ändert sich über Minuten (Tageszyklus), nicht
+  // pro Frame: 10-Hz-Drosselung + getLanternGlowFactor (per Test
+  // exakt gleich zum lanternGlowFactor der Vollauflösung) statt
+  // resolveAtmosphereFrame in jedem Frame (Perf-Pass 4, Paket C).
+  useFrame((_, rawDelta) => {
+    lanternGlowTimerRef.current += Math.min(rawDelta, 0.1);
+    if (lanternGlowTimerRef.current < 0.1) return;
+    lanternGlowTimerRef.current = 0;
     const elapsed = getAtmosphereElapsedSec();
-    const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
+    const { rawTimeOfDay } = getEffectiveAtmosphereModes(
       useGameStore.getState(),
       elapsed,
     );
-    resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, elapsed, atmosphereState, areaId);
-    const glow = Math.max(0.28, atmosphereState.lanternGlowFactor);
-    sharedPropResources.lanternGlassMat.emissiveIntensity = lanternEmissiveIntensity(glow);
+    const glow = Math.max(
+      0.28,
+      getLanternGlowFactor(rawTimeOfDay, elapsed, areaId),
+    );
+    sharedPropResources.lanternGlassMat.emissiveIntensity =
+      lanternEmissiveIntensity(glow);
   });
 
   if (areaId === 'first-meadow') return null;
@@ -814,7 +840,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
         <instancedMesh
           ref={mushroomRef} name={STATIC_BATCH_ROOT_NAME}
           args={[mushroomGeo, mushroomMat, mushroomSpots.length]}
-          castShadow
+          castShadow={!lowTier}
         />
       )}
 
@@ -836,7 +862,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
         radius={0.34}
         seedBase={getAreaSeedOffset(areaId) / 100}
         variantCount={5}
-        detail={3}
+        detail={lowTier ? 2 : 3}
       />
 
       {/* Kies-Bodendetail in der Gesteinsart der Welt */}
@@ -857,7 +883,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
         <instancedMesh
           ref={flowerRef} name={STATIC_BATCH_ROOT_NAME}
           args={[flowerGeo, flowerMat, flowerSpots.length]}
-          castShadow
+          castShadow={!lowTier}
         />
       )}
 
@@ -894,7 +920,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
               geometry={shrubBloomGeo}
               material={sharedPetalMaterial(areaId, '#f6dce4')}
               scale={0.92}
-              castShadow
+              castShadow={!lowTier}
             />
           </group>
         );

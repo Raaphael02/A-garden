@@ -233,7 +233,7 @@ export function GardenHouseInterior() {
 
   return (
     <group ref={interiorRef} position={[0, GARDEN_HOUSE_FLOOR_LOCAL_Y + 0.006, 0]}>
-      <StaticBatch batchKey={interiorBatchKey}>
+      <StaticBatch batchKey={interiorBatchKey} cacheId="house-interior">
       {/* Warm Wooden Plank Floor */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <planeGeometry

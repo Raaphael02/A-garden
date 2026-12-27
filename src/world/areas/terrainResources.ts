@@ -227,6 +227,80 @@ export function clearTerrainResourcesForTierChange(): number {
 }
 
 /**
+ * Gesliceter Terrain-Bau als Job (Perf-Pass 4, Paket A): Der
+ * Aufrufer (Prepare-Phase hinter dem Veil bzw. Nachbar-Preload im
+ * Idle) steuert die Slices selbst, statt dass diese Datei eigene
+ * Idle-Planung dupliziert. `step` füllt höchstens `maxVertices`
+ * Vertices und liefert true, wenn das Terrain fertig im Cache
+ * liegt. Null, wenn das Gebiet schon gecacht ist.
+ *
+ * Voraussetzung: Das Boden-Texturset des Gebiets ist bereits
+ * generiert (Prepare-Reihenfolge Texturen → Terrain), sonst würde
+ * der Finish-Schritt es synchron erzeugen.
+ */
+export interface TerrainBuildJob {
+  readonly areaId: AreaId;
+  readonly totalVertices: number;
+  readonly filledVertices: number;
+  step: (maxVertices: number) => boolean;
+  /** Halbfertigen Stand verwerfen (Abbruch). */
+  cancel: () => void;
+}
+
+export function createTerrainBuildJob(
+  areaId: AreaId,
+): TerrainBuildJob | null {
+  if (terrainCache.has(areaId)) return null;
+  const state = startTerrainBuild();
+  const totalVertices = (
+    state.geometry.attributes.position as THREE.BufferAttribute
+  ).count;
+  let cancelled = false;
+  return {
+    areaId,
+    totalVertices,
+    get filledVertices() {
+      return state.nextVertex;
+    },
+    step: (maxVertices: number) => {
+      if (cancelled) return true;
+      if (terrainCache.has(areaId)) {
+        // Synchroner Bau (Betreten) war schneller: Stand verwerfen.
+        state.geometry.dispose();
+        cancelled = true;
+        return true;
+      }
+      const done = fillTerrainVertices(areaId, state, maxVertices);
+      if (done) {
+        terrainCache.set(areaId, finishTerrainBuild(areaId, state));
+      }
+      return done;
+    },
+    cancel: () => {
+      if (cancelled) return;
+      cancelled = true;
+      state.geometry.dispose();
+    },
+  };
+}
+
+/**
+ * Gecachte Terrain-Ressourcen ohne Erzeugung (Shader-Warmup für
+ * Nachbarn, AreaPreloadController). Null, wenn nicht vorgeladen.
+ * Besitz bleibt beim Cache — nie disposen.
+ */
+export function getCachedTerrainResources(
+  areaId: AreaId,
+): TerrainResources | null {
+  // getOrCreate mit Wurf wäre ein Miss-Eintrag; stattdessen über
+  // has + getOrCreate-Hit (Hit zählt ehrlich als Cache-Treffer).
+  if (!terrainCache.has(areaId)) return null;
+  return terrainCache.getOrCreate(areaId, () => {
+    throw new Error('unreachable: has() geprüft');
+  });
+}
+
+/**
  * Vertices pro Idle-Slice beim Vorbauen. Die Höhen-/Farb-Schleife
  * ist der teure Teil (37k–50k Vertices); in Scheiben zu je 4096
  * bleibt jeder Slice kurz, statt einen Frame komplett zu blockieren.

@@ -89,7 +89,44 @@ export interface StaticBatchStats {
 
 export interface StaticBatchResult {
   stats: StaticBatchStats;
+  /** Erzeugte gemergte Meshes (inkl. Sub-Batches), für den Cache. */
+  mergedMeshes: THREE.Mesh[];
+  /** Versteckte Originale (inkl. Sub-Batches), für den Cache. */
+  hiddenMeshes: THREE.Mesh[];
+  /**
+   * Gemergte Meshes aus dem Baum lösen und Originale wieder zeigen,
+   * OHNE Geometrie/Material zu disposen (Besitz geht an den
+   * StaticBatch-Cache, staticBatchCache.ts). Danach ist das
+   * Ergebnis verbraucht; dispose() ist dann ein No-op.
+   */
+  detachMerged: () => void;
   /** Versteckte Originale + gemergte Meshes wiederherstellen/entsorgen. */
+  dispose: () => void;
+}
+
+/**
+ * Geslicetes Backen (Perf-Pass 4, Paket A): Der Plan sammelt
+ * Kandidaten/Gruppen synchron (Traverse + Signaturen), die
+ * Gruppen werden dann in Zeit-Slices gemergt statt in einem
+ * synchronen Block im Mount-Commit (Erstbesuch-Freeze). Originale
+ * bleiben sichtbar, bis ihre Gruppe gemergt ist — das Bild ist
+ * jederzeit korrekt, nur die Draw-Call-Zahl sinkt schrittweise.
+ * `buildStaticBatch` bleibt als synchroner Sonderfall (alle
+ * Slices auf einmal) für Tests/kleine Batches.
+ */
+export interface StaticBatchPlan {
+  /** Live-Statistik; final, sobald executeSlice true liefert. */
+  stats: StaticBatchStats;
+  /** Gruppen gesamt (eigene + Sub-Batches), für Fortschritt. */
+  totalGroups: number;
+  completedGroups: number;
+  /**
+   * Mergt Gruppen, bis das Budget erschöpft ist (mindestens eine
+   * Gruppe läuft immer). true = fertig.
+   */
+  executeSlice: (budgetMs: number, now?: () => number) => boolean;
+  /** Ergebnis (auch bei Abbruch: dispose stellt alles wieder her). */
+  result: () => StaticBatchResult;
   dispose: () => void;
 }
 
@@ -340,15 +377,18 @@ function flipWinding(geometry: THREE.BufferGeometry): void {
 }
 
 /**
- * Mergt die statischen Meshes unterhalb von `root`. Die gemergten
- * Meshes werden als Kinder von `root` eingehängt (lokale Koordinaten
- * = Wurzel-Koordinaten), die Originale unsichtbar geschaltet.
- * `dispose()` stellt den Ausgangszustand wieder her.
+ * Plant das Mergen der statischen Meshes unterhalb von `root`:
+ * Kandidaten/Gruppen werden synchron gesammelt, das eigentliche
+ * Mergen läuft über `executeSlice` in Zeit-Slices (siehe
+ * StaticBatchPlan). Die gemergten Meshes werden als Kinder von
+ * `root` eingehängt (lokale Koordinaten = Wurzel-Koordinaten), die
+ * Originale je Gruppe unsichtbar geschaltet, sobald ihre Gruppe
+ * gemergt ist. `dispose()` stellt den Ausgangszustand wieder her.
  */
-export function buildStaticBatch(
+export function planStaticBatch(
   root: THREE.Object3D,
   options: StaticBatchOptions = {},
-): StaticBatchResult {
+): StaticBatchPlan {
   const cellSizeM = options.cellSizeM ?? 0;
   const minGroupSize = options.minGroupSize ?? 2;
   const stats: StaticBatchStats = {
@@ -361,8 +401,9 @@ export function buildStaticBatch(
   };
   const hidden: THREE.Mesh[] = [];
   const mergedMeshes: THREE.Mesh[] = [];
-  const subBatches: StaticBatchResult[] = [];
+  const subPlans: StaticBatchPlan[] = [];
   let disposed = false;
+  let detached = false;
 
   root.updateWorldMatrix(true, true);
   const rootInverse = new THREE.Matrix4().copy(root.matrixWorld).invert();
@@ -376,14 +417,13 @@ export function buildStaticBatch(
     // statt in diesen Batch eingefroren zu werden. Zellen gelten
     // dort nicht (lokale Koordinaten, kleine Teilbäume).
     if (object !== root && !excluded && isBatchRootBoundary(object)) {
-      const sub = buildStaticBatch(object, { minGroupSize });
-      subBatches.push(sub);
+      const sub = planStaticBatch(object, { minGroupSize });
+      subPlans.push(sub);
+      // Sub-Stats zählen erst bei Ausführung in die Gesamt-Stats
+      // (siehe executeSlice), damit Fortschritt/Statistik während
+      // des Slicings ehrlich den erreichten Stand zeigen. Die
+      // Quell-Mesh-Zahl ist dagegen schon im Plan bekannt.
       stats.sourceMeshes += sub.stats.sourceMeshes;
-      stats.batchedMeshes += sub.stats.batchedMeshes;
-      stats.excludedMeshes += sub.stats.excludedMeshes;
-      stats.mergedMeshes += sub.stats.mergedMeshes;
-      stats.mergedTriangles += sub.stats.mergedTriangles;
-      stats.excludedTriangles += sub.stats.excludedTriangles;
       return;
     }
     // Die Wurzel selbst darf unsichtbar sein (z. B. Interior-Gate,
@@ -469,14 +509,42 @@ export function buildStaticBatch(
     if (group) group.push(candidate);
     else groups.set(candidate.groupKey, [candidate]);
   }
+  const groupList = [...groups.values()];
+  let nextGroupIndex = 0;
+  let nextSubIndex = 0;
+  // Sub-Stats, die bereits in die Gesamt-Stats übernommen wurden.
+  const countedSubStats: StaticBatchStats[] = subPlans.map(() => ({
+    sourceMeshes: 0,
+    batchedMeshes: 0,
+    excludedMeshes: 0,
+    mergedMeshes: 0,
+    mergedTriangles: 0,
+    excludedTriangles: 0,
+  }));
 
-  for (const group of groups.values()) {
+  const syncSubStats = () => {
+    subPlans.forEach((sub, index) => {
+      const counted = countedSubStats[index];
+      const current = sub.stats;
+      // sourceMeshes wurde im Plan schon gezählt (siehe visit).
+      stats.batchedMeshes += current.batchedMeshes - counted.batchedMeshes;
+      stats.excludedMeshes += current.excludedMeshes - counted.excludedMeshes;
+      stats.mergedMeshes += current.mergedMeshes - counted.mergedMeshes;
+      stats.mergedTriangles +=
+        current.mergedTriangles - counted.mergedTriangles;
+      stats.excludedTriangles +=
+        current.excludedTriangles - counted.excludedTriangles;
+      countedSubStats[index] = { ...current };
+    });
+  };
+
+  const executeGroup = (group: BatchCandidate[]) => {
     if (group.length < minGroupSize) {
       stats.excludedMeshes += group.length;
       for (const candidate of group) {
         stats.excludedTriangles += candidate.triangles;
       }
-      continue;
+      return;
     }
     const geometries: THREE.BufferGeometry[] = [];
     let failed = false;
@@ -503,7 +571,7 @@ export function buildStaticBatch(
       for (const candidate of group) {
         stats.excludedTriangles += candidate.triangles;
       }
-      continue;
+      return;
     }
     const first = group[0];
     const material = first.material.clone();
@@ -536,23 +604,114 @@ export function buildStaticBatch(
       candidate.mesh.visible = false;
       hidden.push(candidate.mesh);
     }
-  }
-
-  return {
-    stats,
-    dispose: () => {
-      if (disposed) return;
-      disposed = true;
-      for (const sub of subBatches) sub.dispose();
-      subBatches.length = 0;
-      for (const mesh of hidden) mesh.visible = true;
-      for (const merged of mergedMeshes) {
-        root.remove(merged);
-        merged.geometry.dispose();
-        (merged.material as THREE.Material).dispose();
-      }
-      hidden.length = 0;
-      mergedMeshes.length = 0;
-    },
   };
+
+  const totalGroups =
+    groupList.length +
+    subPlans.reduce((sum, sub) => sum + sub.totalGroups, 0);
+
+  const executeSlice = (
+    budgetMs: number,
+    now: () => number = () => performance.now(),
+  ): boolean => {
+    if (disposed || detached) return true;
+    const sliceStart = now();
+    // Reihenfolge wie der frühere synchrone Lauf: Sub-Batches
+    // (animierte Gruppen) zuerst, dann die eigenen Gruppen. Das
+    // Budget wird an die Sub-Pläne weitergereicht (Restbudget).
+    while (nextSubIndex < subPlans.length) {
+      const sub = subPlans[nextSubIndex];
+      const remaining = budgetMs - (now() - sliceStart);
+      const subDone = sub.executeSlice(Math.max(0, remaining), now);
+      syncSubStats();
+      if (!subDone) return false;
+      nextSubIndex += 1;
+      if (now() - sliceStart >= budgetMs) {
+        return nextGroupIndex >= groupList.length;
+      }
+    }
+    while (nextGroupIndex < groupList.length) {
+      executeGroup(groupList[nextGroupIndex]);
+      nextGroupIndex += 1;
+      if (
+        nextGroupIndex < groupList.length &&
+        now() - sliceStart >= budgetMs
+      ) {
+        return false;
+      }
+    }
+    syncSubStats();
+    return true;
+  };
+
+  const collectMerged = (): THREE.Mesh[] => [
+    ...mergedMeshes,
+    ...subPlans.flatMap((sub) => sub.result().mergedMeshes),
+  ];
+  const collectHidden = (): THREE.Mesh[] => [
+    ...hidden,
+    ...subPlans.flatMap((sub) => sub.result().hiddenMeshes),
+  ];
+
+  const detachMerged = () => {
+    if (disposed || detached) return;
+    detached = true;
+    for (const sub of subPlans) sub.result().detachMerged();
+    for (const mesh of hidden) mesh.visible = true;
+    for (const merged of mergedMeshes) {
+      merged.parent?.remove(merged);
+    }
+    // Geometrie/Material bleiben bestehen (Cache-Besitz).
+    hidden.length = 0;
+    mergedMeshes.length = 0;
+  };
+
+  const dispose = () => {
+    if (disposed || detached) return;
+    disposed = true;
+    for (const sub of subPlans) sub.dispose();
+    for (const mesh of hidden) mesh.visible = true;
+    for (const merged of mergedMeshes) {
+      merged.parent?.remove(merged);
+      merged.geometry.dispose();
+      (merged.material as THREE.Material).dispose();
+    }
+    hidden.length = 0;
+    mergedMeshes.length = 0;
+  };
+
+  const plan: StaticBatchPlan = {
+    stats,
+    totalGroups,
+    get completedGroups() {
+      return (
+        nextGroupIndex +
+        subPlans.reduce((sum, sub) => sum + sub.completedGroups, 0)
+      );
+    },
+    executeSlice,
+    result: () => ({
+      stats,
+      mergedMeshes: collectMerged(),
+      hiddenMeshes: collectHidden(),
+      detachMerged,
+      dispose,
+    }),
+    dispose,
+  };
+  return plan;
+}
+
+/**
+ * Synchrones Mergen (alle Slices auf einmal) — bisheriges Verhalten
+ * für kleine Batches und Tests. Große Gebiets-Batches laufen über
+ * planStaticBatch gesliced (StaticBatch.tsx).
+ */
+export function buildStaticBatch(
+  root: THREE.Object3D,
+  options: StaticBatchOptions = {},
+): StaticBatchResult {
+  const plan = planStaticBatch(root, options);
+  plan.executeSlice(Number.POSITIVE_INFINITY);
+  return plan.result();
 }

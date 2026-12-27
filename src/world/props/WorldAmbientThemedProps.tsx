@@ -194,7 +194,7 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
   }, [rockGeos, crystalGeo]);
 
   return (
-    <StaticBatch batchKey={areaId} cellSizeM={12}>
+    <StaticBatch batchKey={areaId} cacheId="world-ambient" cellSizeM={12}>
       <InstancedAreaTufts areaId={areaId} />
 
       {/* 1. First Meadow: Wheelbarrow & Terracotta Pots near the east path */}

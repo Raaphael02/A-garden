@@ -147,6 +147,14 @@ export interface PerfStats {
   dprEmaMs: number;
   /** Ablauf der Quality-Übersteuerung (epoch ms), 0 = auto/keine. */
   qualityOverrideExpiresAt: number;
+  /** Gelerntes Tier („low" | „high" | "" = keins, deviceTier.ts). */
+  learnedTier: string;
+  /** Quelle des gelernten Tiers ('' = keins). */
+  learnedTierSource: string;
+  /** Ablauf des gelernten Tiers (epoch ms), 0 = keins. */
+  learnedTierExpiresAt: number;
+  /** Herkunft des Start-Tiers (override/learned/classification/…). */
+  deviceTierSource: string;
   /** Tier beim Sitzungsstart (vor jeder Laufzeit-Absenkung). */
   startDeviceTier: string;
   /** Erkennungsgrund des Start-Tiers. */
@@ -178,6 +186,88 @@ export interface PerfStats {
   drawCallsWithShadowUpdate: number;
   /** Gesamt-Calls des letzten Frames ohne Schatten-Update (-1 = keiner). */
   drawCallsWithoutShadowUpdate: number;
+  /**
+   * Letzter Weltwechsel mit Phasen-Zeiten (Perf-Pass 4, Paket A;
+   * Registry in areaSwitch.ts). null = noch kein Wechsel in dieser
+   * Sitzung. Additive Felder: bestehende Export-Felder unverändert.
+   */
+  lastAreaSwitch: AreaSwitchRecord | null;
+  /** Alle Wechsel der Sitzung (fürs JSON, Reihenfolge = Ablauf). */
+  areaSwitchHistory: AreaSwitchRecord[];
+  /** Nachbar-Preload-Statistik (areaSwitch.ts / AreaPreloadController). */
+  preload: PreloadStats;
+  /** StaticBatch-Cache-Statistik (staticBatchCache.ts). */
+  batchCache: BatchCacheStats;
+}
+
+/**
+ * Phasen-Zeiten eines Weltwechsels (ms, -1 = Phase nicht gelaufen /
+ * unbekannt statt geratener Zahl). `firstVisitSession` = erstes
+ * Betreten in dieser Sitzung (Textur-/Terrain-/Batch-Caches sind
+ * sitzungsweit, deshalb ist das die perf-relevante Unterscheidung;
+ * `firstVisitEver` aus dem Spielstand, null = unbekannt).
+ */
+export interface AreaSwitchRecord {
+  areaId: string;
+  /** 1-basierte Nummer in Katalogreihenfolge (areasCatalog). */
+  areaNumber: number;
+  kind: 'switch' | 'unlock' | 'teleport' | 'initial';
+  firstVisitSession: boolean;
+  firstVisitEver: boolean | null;
+  /** Veil-Paint abwarten. */
+  veilMs: number;
+  /** Kulissenmodul laden (Chunk). */
+  moduleMs: number;
+  /** Textur-Generierung in der Prepare-Phase (nur fehlende Kinds). */
+  textureMs: number;
+  /** Terrain-Bau in der Prepare-Phase (0 = Cache-Hit). */
+  terrainMs: number;
+  /** Store-Wechsel bis Szenen-Commit (Mount der Haupt-Layer). */
+  mountMs: number;
+  /** StaticBatch-Backen gesamt (Slices summiert, ohne Wartezeit). */
+  batchMs: number;
+  /** compileAsync-Warmup bis bereit (Wandzeit, parallel möglich). */
+  compileMs: number;
+  /** Store-Wechsel bis Enthüllung (Frames-Gate offen). */
+  revealMs: number;
+  /** Gesamt ab Wechsel-Start bis Enthüllung. */
+  totalMs: number;
+  /** In der Prepare-Phase generierte Textur-Kinds. */
+  textureKindsGenerated: string[];
+  /** Batch-Cache-Treffer/-Misses während dieses Wechsels. */
+  batchCacheHits: number;
+  batchCacheMisses: number;
+  /** true, wenn ein Gate per Sicherheits-Timeout geöffnet wurde. */
+  gateTimedOut: boolean;
+  /** Sekunden seit Seitenstart (Wechsel-Start). */
+  atSec: number;
+}
+
+export interface PreloadStats {
+  /** Gebiete, deren Nachbar-Preload vollständig durchlief. */
+  areasPrepared: string[];
+  /** Ausgeführte Idle-Slices. */
+  slicesRun: number;
+  /** Wegen Last/Flow/Bewegung aufgeschobene Slices. */
+  slicesDeferred: number;
+  /** Abgebrochene Preload-Läufe (Wechsel/Tier/Unlock-Änderung). */
+  runsAborted: number;
+  /** Im Idle generierte Textur-Kinds (kumuliert). */
+  textureKindsGenerated: number;
+  /** Im Idle gebaute Terrains (kumuliert). */
+  terrainsBuilt: number;
+  /** Shader-Warmups für Nachbarn (kumuliert). */
+  shaderWarmups: number;
+}
+
+export interface BatchCacheStats {
+  entries: number;
+  estimatedBytes: number;
+  hits: number;
+  misses: number;
+  evictions: number;
+  /** Verworfene Einträge wegen fehlgeschlagener Pfad-Validierung. */
+  invalidations: number;
 }
 
 export interface TierTransitionRecord {
@@ -224,6 +314,10 @@ export const perfStats: PerfStats = {
   dprAtFloor: false,
   dprEmaMs: 0,
   qualityOverrideExpiresAt: 0,
+  learnedTier: '',
+  learnedTierSource: '',
+  learnedTierExpiresAt: 0,
+  deviceTierSource: '',
   startDeviceTier: '',
   startDeviceTierReason: '',
   tierChangeCount: 0,
@@ -237,6 +331,25 @@ export const perfStats: PerfStats = {
   shadowDrawCallsEstimate: -1,
   drawCallsWithShadowUpdate: -1,
   drawCallsWithoutShadowUpdate: -1,
+  lastAreaSwitch: null,
+  areaSwitchHistory: [],
+  preload: {
+    areasPrepared: [],
+    slicesRun: 0,
+    slicesDeferred: 0,
+    runsAborted: 0,
+    textureKindsGenerated: 0,
+    terrainsBuilt: 0,
+    shaderWarmups: 0,
+  },
+  batchCache: {
+    entries: 0,
+    estimatedBytes: 0,
+    hits: 0,
+    misses: 0,
+    evictions: 0,
+    invalidations: 0,
+  },
 };
 
 /**
@@ -320,6 +433,8 @@ export function resetPerfStats(): void {
   // Leiterstand/Tier/Override/Start-Tier/Tier-Wechsel/Szenen-Counts
   // bleiben: Sie beschreiben den Zustand, nicht die Messperiode —
   // ein Reset nach der Demotion darf deren Protokoll nicht löschen.
+  // Ebenso bleiben Weltwechsel-Historie, Preload- und Batch-Cache-
+  // Statistik (Sitzungszustand, Pass 4 A).
 }
 
 export interface SceneCountNode {

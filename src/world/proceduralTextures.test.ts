@@ -10,6 +10,8 @@ import {
   estimateProceduralTextureSetBytes,
   generateSurfaceBuffers,
   PROCEDURAL_SURFACE_CATALOG,
+  proceduralTextureKindsForUnlockedAreas,
+  resolveReusableTextureBaseSize,
   resolveProceduralTextureAnisotropy,
   resolveProceduralTextureSize,
   type ProceduralSurfaceKind,
@@ -311,6 +313,60 @@ describe('texture catalog + sizes (Paket A)', () => {
     expect(
       resolveProceduralTextureSize('wood', { isMobile: true, isSoftwareGl: false }),
     ).toBe(512);
+  });
+
+  it('Low-Tier: Boden 512, übrige Sets max. 384 (Paket C)', () => {
+    const low = { isMobile: true, isSoftwareGl: false, deviceTier: 'low' as const };
+    expect(resolveProceduralTextureSize('meadow', low)).toBe(512);
+    expect(resolveProceduralTextureSize('leaf-litter', low)).toBe(512);
+    expect(resolveProceduralTextureSize('wood', low)).toBe(384);
+    expect(resolveProceduralTextureSize('foliage', low)).toBe(384);
+    expect(resolveProceduralTextureSize('bark', low)).toBe(384);
+    expect(resolveProceduralTextureSize('shingle', low)).toBe(384);
+    expect(resolveProceduralTextureSize('glass', low)).toBe(256);
+    // High-Tier unverändert.
+    const high = { isMobile: true, isSoftwareGl: false, deviceTier: 'high' as const };
+    expect(resolveProceduralTextureSize('meadow', high)).toBe(768);
+    expect(resolveProceduralTextureSize('wood', high)).toBe(512);
+  });
+
+  it('Sticky-Größe: größeres vorhandenes Set wird wiederverwendet', () => {
+    // Nach Demotion: 768er-Boden liegt im Cache, Anforderung 512.
+    expect(resolveReusableTextureBaseSize([768], 512)).toBe(768);
+    expect(resolveReusableTextureBaseSize([512, 768], 512)).toBe(512);
+    expect(resolveReusableTextureBaseSize([384], 384)).toBe(384);
+    // Kleineres Set reicht nicht (keine Qualitätsabsenkung rückwärts).
+    expect(resolveReusableTextureBaseSize([384], 512)).toBeNull();
+    expect(resolveReusableTextureBaseSize([], 512)).toBeNull();
+  });
+
+  it('Preload-Umfang: keine Terrain-Sets verschlossener Welten, kein sand', () => {
+    const startOnly = proceduralTextureKindsForUnlockedAreas(['first-meadow']);
+    expect(startOnly).toContain('meadow');
+    expect(startOnly).not.toContain('leaf-litter');
+    expect(startOnly).not.toContain('brook-bank');
+    expect(startOnly).not.toContain('sand');
+    // Material-Kinds (auch moss/earth/slate) immer dabei.
+    for (const kind of ['wood', 'bark', 'foliage', 'moss', 'earth', 'slate'] as const) {
+      expect(startOnly).toContain(kind);
+    }
+    const forest = proceduralTextureKindsForUnlockedAreas([
+      'first-meadow',
+      'memory-forest',
+      'evening-field',
+    ]);
+    expect(forest).toContain('leaf-litter');
+    expect(forest).toContain('dry-grass');
+    expect(forest).not.toContain('wet-earth');
+    expect(forest).not.toContain('brook-bank');
+    // Alle Welten offen: alles außer sand.
+    const all = proceduralTextureKindsForUnlockedAreas([
+      'first-meadow', 'memory-forest', 'evening-field', 'star-garden',
+      'greenhouse', 'treehouse', 'secret-grove', 'sunlit-glade',
+      'whispering-brook',
+    ]);
+    expect(all).toHaveLength(ALL_PROCEDURAL_SURFACE_KINDS.length - 1);
+    expect(all).not.toContain('sand');
   });
 
   it('estimates GPU bytes with ORM packing (3 full + half height)', () => {

@@ -468,7 +468,7 @@ export function HiddenSidePathsLayer({ areaId }: { areaId: AreaId }) {
   const specs = getHiddenSidePathsForArea(areaId);
   if (specs.length === 0) return null;
   return (
-    <StaticBatch batchKey={areaId} cellSizeM={12}>
+    <StaticBatch batchKey={areaId} cacheId="hidden-side-paths" cellSizeM={12}>
       {specs.map((spec) => (
         <HiddenSidePath key={spec.id} spec={spec} />
       ))}

@@ -1365,7 +1365,7 @@ function FloatingCork() {
 export function SpecialContentsLayer({ areaId }: { areaId: AreaId }) {
   const highQuality = useGameStore((state) => state.highQuality);
   return (
-    <StaticBatch batchKey={`${areaId}|${highQuality}`} cellSizeM={12}>
+    <StaticBatch batchKey={`${areaId}|${highQuality}`} cacheId="special-contents" cellSizeM={12}>
       <NatureSpirits areaId={areaId} />
       {areaId === 'secret-grove' && <DreamGrove highQuality={highQuality} />}
       {areaId === 'first-meadow' && (

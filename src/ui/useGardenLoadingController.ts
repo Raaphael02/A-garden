@@ -9,6 +9,15 @@ import { useGameStore } from '../state/useGameStore';
 import { getGardenArea } from '../world/areasCatalog';
 import { getGraphicsCapabilities } from '../core/graphics';
 import {
+  beginAreaSwitchRecord,
+  currentAreaSwitchRecord,
+  finishAreaSwitchRecord,
+  markAreaSwitchApplied,
+  whenBatchWorkIdle,
+  whenCompileReady,
+} from '../perf/areaSwitch';
+import { prepareAreaResources } from '../world/areaPrepare';
+import {
   isLoadingComplete,
   loadExpandedAreasModule,
   useLoadingStore,
@@ -60,6 +69,24 @@ function requiredFrames(): number {
 /** Ausblenddauer der Übergangsansicht (CSS duration-500 + Puffer). */
 const VEIL_FADE_MS = 560;
 
+/**
+ * Sicherheits-Timeout für Batch-/Compile-Gates (Perf-Pass 4, Paket
+ * A): Die Enthüllung wartet auf echte Bereitschaft, aber ein
+ * verlorenes Signal darf den Veil nie dauerhaft blockieren. Läuft
+ * der Timeout, wird enthüllt und der Wechsel-Record markiert das
+ * ehrlich (gateTimedOut) statt Bereitschaft zu erfinden.
+ */
+const GATE_TIMEOUT_MS = 25_000;
+
+function withGateTimeout(promise: Promise<void>): Promise<boolean> {
+  return Promise.race([
+    promise.then(() => false),
+    new Promise<boolean>((resolve) => {
+      window.setTimeout(() => resolve(true), GATE_TIMEOUT_MS);
+    }),
+  ]);
+}
+
 function afterPaint(callback: () => void): () => void {
   let cancelled = false;
   const first = requestAnimationFrame(() => {
@@ -94,10 +121,51 @@ export function useGardenLoadingController(): GardenLoadingController {
   const canvasObserverRef = useRef<MutationObserver | null>(null);
   // Selbstreferenz für den Retry-Handler (siehe ensureInitialWorldModule).
   const ensureInitialWorldModuleRef = useRef<() => void>(() => undefined);
+  const ensureInitialPrepareRef = useRef<() => void>(() => undefined);
 
   const complete = useCallback((milestoneId: string) => {
     useLoadingStore.getState().complete(milestoneId);
   }, []);
+
+  const gatesWatchedForRef = useRef<number | null>(null);
+  const pendingCanvasComponentRef = useRef<ComponentType | null>(null);
+  const initialPrepareStartedRef = useRef(false);
+
+  /**
+   * Batch-/Compile-Meilensteine aus den Registry-Gates abschließen
+   * (areaSwitch.ts): Enthüllt wird erst, wenn StaticBatch-Backen
+   * und Shader-Warmup der neuen Szene fertig sind — vorher lief
+   * ihre Arbeit als sichtbarer Hänger im Gameplay weiter. Einmal
+   * pro Flow; Sicherheits-Timeout siehe GATE_TIMEOUT_MS.
+   */
+  const watchGates = useCallback(() => {
+    const flow = useLoadingStore.getState().flow;
+    if (!flow || flow.error) return;
+    if (gatesWatchedForRef.current === flow.startedAt) return;
+    const appliedId =
+      flow.kind === 'initial' ? 'scene-mounted' : 'scene-applied';
+    const applied = flow.milestones.find(
+      (milestone) => milestone.id === appliedId,
+    );
+    if (applied?.status !== 'done') return;
+    gatesWatchedForRef.current = flow.startedAt;
+    const startedAt = flow.startedAt;
+    const finishGate = (milestoneId: string, timedOut: boolean) => {
+      const current = useLoadingStore.getState().flow;
+      if (!current || current.startedAt !== startedAt) return;
+      if (timedOut) {
+        const record = currentAreaSwitchRecord();
+        if (record) record.gateTimedOut = true;
+      }
+      complete(milestoneId);
+    };
+    void withGateTimeout(whenBatchWorkIdle()).then((timedOut) =>
+      finishGate('batch', timedOut),
+    );
+    void withGateTimeout(whenCompileReady()).then((timedOut) =>
+      finishGate('compile', timedOut),
+    );
+  }, [complete]);
 
   /**
    * Weltmodul der Startwelt: Bei der Ersten Wiese ist die Kulisse Teil
@@ -186,6 +254,72 @@ export function useGardenLoadingController(): GardenLoadingController {
     };
     requestAnimationFrame(step);
   }, [complete]);
+  /**
+   * Prepare-Phase des Erststarts (Perf-Pass 4, Paket A): Texturen/
+   * Terrain der Startwelt gesliced erzeugen, BEVOR die Canvas-
+   * Komponente gesetzt wird und die Szene mountet. Vorher bezahlte
+   * der Mount-Commit die Generierung synchron (Erststart-Hänger,
+   * A05s-Baseline 22,7 s Max-Hitch in der Startphase). Die
+   * Generierung braucht keinen WebGL-Kontext (Canvas-2D + Geometrie).
+   */
+  const ensureInitialPrepare = useCallback(() => {
+    const flow = useLoadingStore.getState().flow;
+    if (!flow || flow.kind !== 'initial') return;
+    if (
+      flow.milestones.find((milestone) => milestone.id === 'prepare')
+        ?.status === 'done'
+    ) {
+      return;
+    }
+    const game = useGameStore.getState();
+    if (!game.storageReady) return;
+    const canvasChunkDone = flow.milestones.find(
+      (milestone) => milestone.id === 'canvas-chunk',
+    )?.status;
+    if (canvasChunkDone !== 'done') return;
+    if (initialPrepareStartedRef.current) return;
+    initialPrepareStartedRef.current = true;
+    const startArea = game.currentArea;
+    const visitedEver = game.gardenSave.visitedAreaIds;
+    const record = beginAreaSwitchRecord(
+      startArea,
+      'initial',
+      visitedEver ? !visitedEver.includes(startArea) : null,
+    );
+    const loading = useLoadingStore.getState();
+    void prepareAreaResources(startArea, {
+      onDetail: (detail) => loading.setPhaseDetail(detail),
+    })
+      .then((prepared) => {
+        record.textureMs = prepared.textureMs;
+        record.terrainMs = prepared.terrainMs;
+        record.textureKindsGenerated = [
+          ...prepared.textureKindsGenerated,
+          ...prepared.buildingKindsGenerated,
+        ];
+        markAreaSwitchApplied();
+        complete('prepare');
+        const component = pendingCanvasComponentRef.current;
+        if (component) {
+          setGardenCanvasComponent(() => component);
+        }
+        checkFramesGate();
+      })
+      .catch(() => {
+        initialPrepareStartedRef.current = false;
+        useLoadingStore
+          .getState()
+          .fail(
+            'Die Startwelt konnte nicht vorbereitet werden. Prüfe deine Verbindung und versuche es erneut.',
+            () => ensureInitialPrepareRef.current(),
+          );
+      });
+  }, [checkFramesGate, complete]);
+
+  useEffect(() => {
+    ensureInitialPrepareRef.current = ensureInitialPrepare;
+  }, [ensureInitialPrepare]);
+
 
   /** Canvas-Element im DOM beobachten (Szenenaufbau-Meilenstein). */
   const observeSceneMount = useCallback(() => {
@@ -217,9 +351,13 @@ export function useGardenLoadingController(): GardenLoadingController {
     import('../world/GardenCanvas')
       .then((module) => {
         if (cancelled) return;
-        setGardenCanvasComponent(() => module.GardenCanvas);
+        // Komponente erst nach der Prepare-Phase setzen (siehe
+        // ensureInitialPrepare): Der Mount darf keine synchrone
+        // Textur-/Terrain-Generierung bezahlen.
+        pendingCanvasComponentRef.current = module.GardenCanvas;
         complete('canvas-chunk');
         ensureInitialWorldModule();
+        ensureInitialPrepare();
         checkFramesGate();
       })
       .catch(() => {
@@ -234,7 +372,13 @@ export function useGardenLoadingController(): GardenLoadingController {
     return () => {
       cancelled = true;
     };
-  }, [canvasAttempt, checkFramesGate, complete, ensureInitialWorldModule]);
+  }, [
+    canvasAttempt,
+    checkFramesGate,
+    complete,
+    ensureInitialPrepare,
+    ensureInitialWorldModule,
+  ]);
 
   // Szenenaufbau beobachten, sobald die Canvas-Komponente da ist.
   useEffect(() => {
@@ -305,6 +449,7 @@ export function useGardenLoadingController(): GardenLoadingController {
       ) {
         complete('save');
         ensureInitialWorldModule();
+        ensureInitialPrepare();
         checkFramesGate();
       }
 
@@ -329,6 +474,12 @@ export function useGardenLoadingController(): GardenLoadingController {
         } else if (teleportModuleFailedRef.current) {
           failTeleportModule();
         }
+        if (state.currentArea === previous.currentArea) {
+          // Teleport innerhalb desselben Gebiets: keine neue Szene,
+          // also kein Batch-/Compile-Gate — die Szene läuft bereits.
+          complete('batch');
+          complete('compile');
+        }
         checkFramesGate();
       }
 
@@ -351,6 +502,12 @@ export function useGardenLoadingController(): GardenLoadingController {
           useLoadingStore
             .getState()
             .beginFlow('area', getGardenArea(state.currentArea).shortName);
+          // Wechsel ist schon angewendet: Prepare kann nicht mehr
+          // vorlaufen (ehrlich als erledigt zählen, Mount hat ggf.
+          // synchron erzeugt), Batch/Compile-Gates greifen normal.
+          beginAreaSwitchRecord(state.currentArea, 'switch', null);
+          markAreaSwitchApplied();
+          complete('prepare');
           complete('scene-applied');
           afterPaint(() => {
             complete('veil');
@@ -384,16 +541,24 @@ export function useGardenLoadingController(): GardenLoadingController {
       }
     });
     return unsubscribe;
-  }, [checkFramesGate, complete, ensureInitialWorldModule]);
+  }, [
+    checkFramesGate,
+    complete,
+    ensureInitialPrepare,
+    ensureInitialWorldModule,
+  ]);
 
   // Enthüllung: Bei 100 % blendet die Ansicht aus (CSS) und wird
   // danach abgemeldet. Ein neuer Flow bricht die Abmeldung ab.
   useEffect(() => {
     const unsubscribe = useLoadingStore.subscribe((state, previous) => {
       if (state.flow !== previous.flow) {
+        watchGates();
         checkFramesGate();
       }
       if (isLoadingComplete(state.flow)) {
+        // Wechsel-Phasen-Record abschließen (Perf-Overlay).
+        finishAreaSwitchRecord();
         // Szene läuft nachweislich; auch ein Weltwechsel-Flow, der den
         // Erststart-Flow ersetzt hat, zählt als enthüllt.
         initialRevealedRef.current = true;
@@ -429,23 +594,35 @@ export function useGardenLoadingController(): GardenLoadingController {
         clearTimerRef.current = null;
       }
     };
-  }, [checkFramesGate]);
+  }, [checkFramesGate, watchGates]);
 
   const prepareSceneRemount = useCallback(() => {
     const loading = useLoadingStore.getState();
+    // Gates/Record für den Remount zurücksetzen, sonst wartet die
+    // Enthüllung auf Signale des abgestürzten Mounts.
+    const game = useGameStore.getState();
+    beginAreaSwitchRecord(game.currentArea, 'initial', null);
+    markAreaSwitchApplied();
     if (loading.flow?.kind === 'initial') {
-      loading.resetMilestones(['scene-mounted', 'first-frames']);
+      loading.resetMilestones([
+        'scene-mounted',
+        'batch',
+        'compile',
+        'first-frames',
+      ]);
     } else {
       // Fehler nach dem Erststart: ehrlicher Remount-Flow, bei dem die
       // bereits erfüllten Schritte sofort als erledigt zählen.
       loading.beginFlow('initial', null);
       loading.complete('shell');
-      if (useGameStore.getState().storageReady) {
+      if (game.storageReady) {
         loading.complete('save');
       }
       if (GardenCanvasComponent) {
         loading.complete('canvas-chunk');
         loading.complete('world-module');
+        // Texturen/Terrain sind gecacht (Prepare war schon gelaufen).
+        loading.complete('prepare');
       }
     }
     // Canvas wird neu gemountet: Aufbau erneut beobachten. Der
