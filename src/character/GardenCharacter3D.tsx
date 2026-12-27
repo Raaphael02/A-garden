@@ -1,5 +1,7 @@
 /* eslint-disable react-hooks/immutability -- R3F scene component: three.js objects are created once (useMemo/refs) and mutated imperatively in useFrame. The React Compiler is not used; making this immutable would require rewriting the render loop. */
 import { useEffect, useMemo, useRef } from 'react';
+import { StaticBatch } from '../world/StaticBatch';
+import { STATIC_BATCH_ROOT_NAME } from '../world/staticBatch';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { playFootstepSound } from '../audio/gentleSounds';
@@ -1875,7 +1877,7 @@ export function GardenCharacter3D() {
 
   return (
     <group
-      ref={rootRef}
+      ref={rootRef} name={STATIC_BATCH_ROOT_NAME}
       position={[
         characterMotionState.x,
         characterMotionState.y,
@@ -1883,9 +1885,10 @@ export function GardenCharacter3D() {
       ]}
       rotation={[0, characterMotionState.yaw, 0]}
     >
+      <StaticBatch batchKey={`${currentArea}|${activeTool}|${heldPaperBoatId}`}>
       {/* Weicher Kontaktschatten (Blob-Textur, kein harter Kreisrand) */}
       <mesh
-        ref={shadowRef}
+        ref={shadowRef} name={STATIC_BATCH_ROOT_NAME}
         position={[0, 0.018, 0]}
         rotation={[-Math.PI / 2, 0, 0]}
         material={materials.shadow}
@@ -1895,17 +1898,17 @@ export function GardenCharacter3D() {
       </mesh>
 
       {/* Körper-Pivot am Boden (y=0 = Sohlenunterkante im Stand) */}
-      <group ref={bodyPivotRef}>
+      <group ref={bodyPivotRef} name={STATIC_BATCH_ROOT_NAME}>
         {([-1, 1] as const).map((side) => (
           <group
             key={`leg-${side}`}
-            ref={side < 0 ? leftLegRef : rightLegRef}
+            ref={side < 0 ? leftLegRef : rightLegRef} name={STATIC_BATCH_ROOT_NAME}
             position={[side * 0.086, HIP_Y, 0]}
           >
             {/* Oberschenkel: verjüngtes Profil statt Kapsel */}
             <mesh geometry={geometries.thigh} material={materials.legging} castShadow receiveShadow />
             <group
-              ref={side < 0 ? leftKneeRef : rightKneeRef}
+              ref={side < 0 ? leftKneeRef : rightKneeRef} name={STATIC_BATCH_ROOT_NAME}
               position={[0, -THIGH_LEN, 0]}
             >
               {/* Knie + Wade als ein Loft (Kniescheibe/Wadenbauch
@@ -1929,7 +1932,7 @@ export function GardenCharacter3D() {
                   Schaft/Fuß sind so gebaut, dass nichts unter die
                   Sohlenunterkante ragt (früher -4,5 cm). */}
               <group
-                ref={side < 0 ? leftAnkleRef : rightAnkleRef}
+                ref={side < 0 ? leftAnkleRef : rightAnkleRef} name={STATIC_BATCH_ROOT_NAME}
                 position={[0, -SHIN_LEN, 0]}
               >
                 {/* Durchgehender Lederstiefel-Oberschuh (Schaft + Spann + Zehen-/Fersenkappe) */}
@@ -1955,7 +1958,7 @@ export function GardenCharacter3D() {
 
         {/* Zweilagiger Leinenrock mit Faltenwurf + Saumborte */}
         <mesh
-          ref={underSkirtRef}
+          ref={underSkirtRef} name={STATIC_BATCH_ROOT_NAME}
           position={[0, SKIRT_STAND_Y - 0.018, 0]}
           geometry={geometries.innerSkirt}
           material={materials.underHem}
@@ -1963,7 +1966,7 @@ export function GardenCharacter3D() {
           receiveShadow
         />
         <mesh
-          ref={skirtMeshRef}
+          ref={skirtMeshRef} name={STATIC_BATCH_ROOT_NAME}
           position={[0, SKIRT_STAND_Y, 0]}
           geometry={geometries.outerSkirt}
           material={materials.skirtLinen}
@@ -1972,7 +1975,7 @@ export function GardenCharacter3D() {
         />
 
         {/* Oberkörper-Pivot an der Taille */}
-        <group ref={upperBodyRef} position={[0, WAIST_Y, 0]}>
+        <group ref={upperBodyRef} name={STATIC_BATCH_ROOT_NAME} position={[0, WAIST_Y, 0]}>
           {/* Rockbund + Gürtel mit gerundeter Schnalle */}
           <mesh position={[0, 0.052, 0]} geometry={geometries.skirtWaistband} material={materials.waistband} castShadow />
           <mesh position={[0, 0.018, 0]} scale={[1.05, 1, 0.88]} material={materials.leather} castShadow>
@@ -2043,7 +2046,7 @@ export function GardenCharacter3D() {
           {([-1, 1] as const).map((side) => (
             <group
               key={`arm-${side}`}
-              ref={side < 0 ? leftArmRef : rightArmRef}
+              ref={side < 0 ? leftArmRef : rightArmRef} name={STATIC_BATCH_ROOT_NAME}
               position={[side * 0.172, SHOULDER_Y, 0]}
             >
               {/* Durchgehender Ärmel: Schulterkappe ist Teil der
@@ -2056,7 +2059,7 @@ export function GardenCharacter3D() {
                 receiveShadow
               />
               <group
-                ref={side < 0 ? leftElbowRef : rightElbowRef}
+                ref={side < 0 ? leftElbowRef : rightElbowRef} name={STATIC_BATCH_ROOT_NAME}
                 position={[0, -UPPER_ARM_LENGTH, 0]}
               >
                 {/* Unterarm überlappt im Ellbogen; Beugung zeigt
@@ -2073,13 +2076,13 @@ export function GardenCharacter3D() {
                 {/* Hand: Handgelenk, geformte Handfläche, verjüngte
                     Finger mit Krümmungs-Gruppe, Daumen innen */}
                 <group
-                  ref={side < 0 ? leftHandRef : rightHandRef}
+                  ref={side < 0 ? leftHandRef : rightHandRef} name={STATIC_BATCH_ROOT_NAME}
                   position={[0, -(FOREARM_LENGTH + 0.007), 0.004]}
                 >
                   <mesh position={[0, 0.01, 0]} geometry={geometries.wrist} material={materials.skin} castShadow />
                   <mesh position={[0, -0.026, 0.002]} geometry={geometries.palm} material={materials.skin} castShadow />
                   <group
-                    ref={side < 0 ? leftFingersRef : rightFingersRef}
+                    ref={side < 0 ? leftFingersRef : rightFingersRef} name={STATIC_BATCH_ROOT_NAME}
                     position={[0, -0.052, 0.006]}
                   >
                     {FINGER_SPECS.map((finger, fi) => (
@@ -2102,7 +2105,7 @@ export function GardenCharacter3D() {
                   />
                   {side < 0 ? (
                     <group
-                      ref={heldPaperBoatRef}
+                      ref={heldPaperBoatRef} name={STATIC_BATCH_ROOT_NAME}
                       position={[0.02, -0.055, 0.07]}
                       rotation={[0.78, 0.15, 0.08]}
                       scale={0.58}
@@ -2113,7 +2116,7 @@ export function GardenCharacter3D() {
                   ) : (
                     <>
                       <group
-                        ref={wateringCanRef}
+                        ref={wateringCanRef} name={STATIC_BATCH_ROOT_NAME}
                         position={[0.015, -0.085, 0.08]}
                         rotation={[0.3, 0.2, 0]}
                         visible={activeTool === 'water'}
@@ -2136,14 +2139,14 @@ export function GardenCharacter3D() {
                         {/* Wasserstrahl: Sichtbarkeit per Ref im Frame
                             (früher Render-Bedingung auf mutiertem State,
                             die nie reaktiv aktualisierte). */}
-                        <group ref={waterStreamRef} position={[0, 0.062, 0.096]} visible={false}>
+                        <group ref={waterStreamRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.062, 0.096]} visible={false}>
                           <mesh rotation={[0.42, 0, 0]} material={materials.waterStream}>
                             <cylinderGeometry args={[0.004, 0.014, 0.22, 8]} />
                           </mesh>
                         </group>
                       </group>
                       <group
-                        ref={consumeRollRef}
+                        ref={consumeRollRef} name={STATIC_BATCH_ROOT_NAME}
                         position={[-0.01, -0.05, 0.04]}
                         rotation={[0.5, 0, -0.2]}
                         visible={false}
@@ -2156,7 +2159,7 @@ export function GardenCharacter3D() {
                         </mesh>
                       </group>
                       <group
-                        ref={consumeCookieRef}
+                        ref={consumeCookieRef} name={STATIC_BATCH_ROOT_NAME}
                         position={[-0.008, -0.048, 0.034]}
                         rotation={[0.35, 0.2, 0]}
                         visible={false}
@@ -2178,7 +2181,7 @@ export function GardenCharacter3D() {
 
           {/* Kopf (leicht verkleinert: weniger puppenhaft, Hutkrempe
               bleibt innerhalb des Kollisionsradius) */}
-          <group ref={headGroupRef} position={[0, HEAD_GROUP_Y, 0]} scale={HEAD_SCALE}>
+          <group ref={headGroupRef} name={STATIC_BATCH_ROOT_NAME} position={[0, HEAD_GROUP_Y, 0]} scale={HEAD_SCALE}>
             {/* Hals mit Trapez-Übergang zu Kiefer/Schultern */}
             <mesh position={[0, -0.005, 0.002]} geometry={geometries.neck} material={materials.skin} castShadow />
             <mesh position={[0, 0.128, 0]} geometry={geometries.head} material={materials.skin} castShadow />
@@ -2223,7 +2226,7 @@ export function GardenCharacter3D() {
             {([-1, 1] as const).map((side) => (
               <group key={`eye-${side}`}>
                 <group
-                  ref={side < 0 ? leftEyeRef : rightEyeRef}
+                  ref={side < 0 ? leftEyeRef : rightEyeRef} name={STATIC_BATCH_ROOT_NAME}
                   position={[side * FACE.eyeX, FACE.eyeY, FACE.eyeZ]}
                   rotation={[0, side * 0.13, side * 0.05]}
                 >
@@ -2237,7 +2240,7 @@ export function GardenCharacter3D() {
                   <mesh position={[0, 0, 0.0055]} geometry={geometries.lowerLash} material={materials.lash} />
                 </group>
                 <mesh
-                  ref={side < 0 ? leftEyelidRef : rightEyelidRef}
+                  ref={side < 0 ? leftEyelidRef : rightEyelidRef} name={STATIC_BATCH_ROOT_NAME}
                   position={[side * FACE.eyeX, FACE.eyeY + 0.015, FACE.eyeZ + 0.002]}
                   rotation={[0, side * 0.13, side * 0.05]}
                   scale={[1, 0.35, 1]}
@@ -2268,11 +2271,11 @@ export function GardenCharacter3D() {
             <mesh geometry={geometries.hairStrand2R} material={materials.hairDark} castShadow />
             <mesh geometry={geometries.templeCurlL} material={materials.hairDark} castShadow />
             <mesh geometry={geometries.templeCurlR} material={materials.hairDark} castShadow />
-            <group ref={hairBunRef} position={[0, 0.1, -0.148]}>
+            <group ref={hairBunRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.1, -0.148]}>
               <mesh geometry={geometries.hairBun} material={materials.hairDark} castShadow />
               <mesh position={[0, 0.012, -0.018]} rotation={[0.35, 0.4, 0]} geometry={geometries.bunBraid1} material={materials.hair} castShadow />
               <mesh position={[0, -0.014, -0.026]} rotation={[-0.3, -0.5, 0.3]} geometry={geometries.bunBraid2} material={materials.hair} castShadow />
-              <group ref={ribbonRef} position={[0, 0.045, 0.012]}>
+              <group ref={ribbonRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.045, 0.012]}>
                 <mesh geometry={geometries.ribbonKnot} material={materials.sageRibbon} castShadow />
                 {([-1, 1] as const).map((side) => (
                   <mesh
@@ -2300,7 +2303,7 @@ export function GardenCharacter3D() {
 
             {/* Strohhut: gewellte Krempe, gewölbte Krone, Band+Schleife,
                 Gänseblümchen (im Schlaf ausgeblendet) */}
-            <group ref={hatGroupRef} position={[0, 0.22, -0.01]} rotation={[-0.1, 0, 0]}>
+            <group ref={hatGroupRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.22, -0.01]} rotation={[-0.1, 0, 0]}>
               <mesh geometry={geometries.hatBrim} material={materials.straw} castShadow receiveShadow />
               <mesh position={[0, 0.004, 0]} geometry={geometries.hatCrown} material={materials.straw} castShadow />
               <mesh position={[0, 0.004, 0]} geometry={geometries.hatBand} material={materials.hatBand} castShadow />
@@ -2324,13 +2327,13 @@ export function GardenCharacter3D() {
             </group>
 
             {/* Aroma-Wölkchen beim Genießen */}
-            <mesh ref={smokeWisp1Ref} position={[0, 0.09, 0.15]} material={materials.herbWisp} visible={false}>
+            <mesh ref={smokeWisp1Ref} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.09, 0.15]} material={materials.herbWisp} visible={false}>
               <sphereGeometry args={[0.018, 12, 10]} />
             </mesh>
-            <mesh ref={smokeWisp2Ref} position={[0.02, 0.14, 0.17]} material={materials.herbWisp} visible={false}>
+            <mesh ref={smokeWisp2Ref} name={STATIC_BATCH_ROOT_NAME} position={[0.02, 0.14, 0.17]} material={materials.herbWisp} visible={false}>
               <sphereGeometry args={[0.024, 12, 10]} />
             </mesh>
-            <mesh ref={smokeWisp3Ref} position={[-0.02, 0.2, 0.18]} material={materials.herbWisp} visible={false}>
+            <mesh ref={smokeWisp3Ref} name={STATIC_BATCH_ROOT_NAME} position={[-0.02, 0.2, 0.18]} material={materials.herbWisp} visible={false}>
               <sphereGeometry args={[0.03, 12, 10]} />
             </mesh>
           </group>
@@ -2338,7 +2341,7 @@ export function GardenCharacter3D() {
       </group>
 
       {/* Lichtpartikel während der Kräuterwirkung */}
-      <group ref={herbAuraRef} position={[0, 0.92, 0]} visible={false}>
+      <group ref={herbAuraRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.92, 0]} visible={false}>
         {[0, 1, 2, 3, 4, 5].map((idx) => {
           const ang = (idx / 6) * Math.PI * 2;
           return (
@@ -2356,6 +2359,7 @@ export function GardenCharacter3D() {
           );
         })}
       </group>
+      </StaticBatch>
     </group>
   );
 }

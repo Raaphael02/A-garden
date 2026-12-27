@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
+import { StaticBatch } from './StaticBatch';
+import { STATIC_BATCH_ROOT_NAME } from './staticBatch';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { playOwlHootSound } from '../audio/gentleSounds';
@@ -528,12 +530,12 @@ export function AmbientFauna() {
   const snailShellTex = creatureSurfaceProps('shell', 1, 1);
 
   return (
-    <group>
+    <StaticBatch batchKey="fauna">
       {/* Bienen & Hummeln */}
       {BEE_CONFIGS.map((cfg, i) => (
         <group
           key={`bee-${i}`}
-          ref={(el) => {
+          name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
             beeRefs.current[i] = el;
           }}
           visible={false}
@@ -567,7 +569,7 @@ export function AmbientFauna() {
             </group>
           ))}
           <group
-            ref={(el) => {
+            name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
               beeWingRefs.current[i] = el;
             }}
             position={[0, 0.025, 0.012]}
@@ -599,7 +601,7 @@ export function AmbientFauna() {
       ))}
 
       {/* Eule (nachtaktiv) */}
-      <group ref={owlRef} visible={false}>
+      <group ref={owlRef} name={STATIC_BATCH_ROOT_NAME} visible={false}>
         <mesh geometry={owlBodyGeo} castShadow>
           <meshPhysicalMaterial {...owlFeatherTex} color="#8a6f52" sheen={0.4} sheenRoughness={0.85} sheenColor="#c9a97e" />
         </mesh>
@@ -632,7 +634,7 @@ export function AmbientFauna() {
         {[-1, 1].map((side, idx) => (
           <group
             key={side}
-            ref={(el) => {
+            name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
               owlWingRefs.current[idx] = el;
             }}
             position={[side * 0.08, 0.07, 0.01]}
@@ -651,7 +653,7 @@ export function AmbientFauna() {
       {BAT_CONFIGS.map((cfg, i) => (
         <group
           key={`bat-${i}`}
-          ref={(el) => {
+          name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
             batRefs.current[i] = el;
           }}
           visible={false}
@@ -679,7 +681,7 @@ export function AmbientFauna() {
             </group>
           ))}
           <group
-            ref={(el) => {
+            name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
               batWingRefs.current[i] = el;
             }}
           >
@@ -711,7 +713,7 @@ export function AmbientFauna() {
       {SNAIL_CONFIGS.map((cfg, i) => (
         <group
           key={`snail-${i}`}
-          ref={(el) => {
+          name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
             snailRefs.current[i] = el;
           }}
           visible={false}
@@ -737,6 +739,6 @@ export function AmbientFauna() {
           ))}
         </group>
       ))}
-    </group>
+    </StaticBatch>
   );
 }

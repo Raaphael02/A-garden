@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
+import { StaticBatch } from '../StaticBatch';
 import * as THREE from 'three';
 import { getProceduralTextureSet } from '../proceduralTextures';
 import {
@@ -427,7 +428,7 @@ export function GardenPath() {
   ]);
 
   return (
-    <group>
+    <StaticBatch>
       {/* Organic feathered gravel/loam path beds */}
       <mesh geometry={mainRibbonGeometry} material={ribbonMaterial} receiveShadow />
       <mesh geometry={branchRibbonGeometry} material={ribbonMaterial} receiveShadow />
@@ -481,6 +482,6 @@ export function GardenPath() {
           />
         </instancedMesh>
       ))}
-    </group>
+    </StaticBatch>
   );
 }

@@ -21,6 +21,8 @@ import {
   resolveHouseInteriorVisible,
 } from './gardenHouseLayout';
 import { GardenHouseInterior } from './GardenHouseInterior';
+import { StaticBatch } from './StaticBatch';
+import { NO_STATIC_BATCH_NAME } from './staticBatch';
 import { buildAtticDetailLayout } from './houseInteriorDetail';
 import {
   ATTIC_CUSHIONS,
@@ -960,6 +962,10 @@ export function GardenHouseScene() {
     },
   };
 
+  // Statisches Batching (staticBatch.ts): Thema/Teppich/Lichtfarbe/
+  // Lichterkette ändern Aussehen bzw. Struktur → Batch neu bauen.
+  const houseBatchKey = `${houseInterior.wallTheme}|${houseInterior.rugStyle}|${houseInterior.lightingWarmth}|${houseInterior.extraFairyLights ? 1 : 0}`;
+
   const doorLeftEdge = GARDEN_HOUSE_DOOR_LOCAL_X - 0.49; // -1.79
   const doorRightEdge = GARDEN_HOUSE_DOOR_LOCAL_X + 0.49; // -0.81
   const southLeftLen = doorLeftEdge - -GARDEN_HOUSE_HALF_W; // 0.76
@@ -967,6 +973,7 @@ export function GardenHouseScene() {
 
   return (
     <group position={[GARDEN_HOUSE_CENTER.x, groundY, GARDEN_HOUSE_CENTER.z]}>
+      <StaticBatch batchKey={houseBatchKey}>
       {/* Stone Cottage Foundation with deep terrain skirt (top at local y = 0.36) */}
       <mesh position={[0, 0.08, 0]} castShadow receiveShadow>
         <boxGeometry
@@ -1360,6 +1367,7 @@ export function GardenHouseScene() {
       {/* Interactive Hinged Plank Entrance Door (Planken, Leisten, Beschläge) */}
       <group
         ref={doorPivotRef}
+        name={NO_STATIC_BATCH_NAME}
         position={[
           GARDEN_HOUSE_DOOR_LEAF.pivotX,
           GARDEN_HOUSE_DOOR_LEAF.pivotY,
@@ -1368,7 +1376,8 @@ export function GardenHouseScene() {
         onClick={handleDoorClick}
         {...pointerHandlers}
       >
-        <GardenHouseDoorLeaf glassEmissive={lightPalette.emissive} />
+        <StaticBatch batchKey={houseBatchKey}>
+          <GardenHouseDoorLeaf glassEmissive={lightPalette.emissive} />
         {/* Scharnierrollen exakt auf der Drehachse */}
         {GARDEN_HOUSE_DOOR_HINGE_YS.map((hy) => (
           <mesh key={`door-hinge-barrel-${hy}`} position={[0, hy, 0]} castShadow>
@@ -1376,6 +1385,7 @@ export function GardenHouseScene() {
             <BuildingMaterial surface="metal" color="#3a3d40" size={[0.176, 0.16]} roughness={0.42} metalness={0.82} />
           </mesh>
         ))}
+        </StaticBatch>
       </group>
 
       {/* South Sunroom Double Window (Open 4-Bar Frame + Hinged Casements) */}
@@ -1406,15 +1416,15 @@ export function GardenHouseScene() {
           <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.82} />
         </mesh>
         <WindowSurround width={1.24} height={0.8} color={wallPalette.trim} />
-        <group ref={southWinLeftRef} position={[-0.62, 0, 0.02]}>
-          <group position={[0.295, 0, 0]}>
+        <group ref={southWinLeftRef} name={NO_STATIC_BATCH_NAME} position={[-0.62, 0, 0.02]}>
+          <StaticBatch batchKey={houseBatchKey} position={[0.295, 0, 0]}>
             <CasementSash width={0.57} height={0.77} frameColor={wallPalette.trim} glassEmissive={lightPalette.emissive} handleSide={1} />
-          </group>
+          </StaticBatch>
         </group>
-        <group ref={southWinRightRef} position={[0.62, 0, 0.02]}>
-          <group position={[-0.295, 0, 0]}>
+        <group ref={southWinRightRef} name={NO_STATIC_BATCH_NAME} position={[0.62, 0, 0.02]}>
+          <StaticBatch batchKey={houseBatchKey} position={[-0.295, 0, 0]}>
             <CasementSash width={0.57} height={0.77} frameColor={wallPalette.trim} glassEmissive={lightPalette.emissive} handleSide={-1} />
-          </group>
+          </StaticBatch>
         </group>
         {/* Leinen-Vorhänge innen, an den Seiten gerafft */}
         {[-1, 1].map((sd) => (
@@ -1536,10 +1546,10 @@ export function GardenHouseScene() {
             <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.82} />
           </mesh>
           <WindowSurround width={0.76} height={0.78} color={wallPalette.trim} axis="x" />
-          <group ref={refObj} position={[0.02, 0, -0.37]}>
-            <group position={[0, 0, 0.37]}>
+          <group ref={refObj} name={NO_STATIC_BATCH_NAME} position={[0.02, 0, -0.37]}>
+            <StaticBatch batchKey={houseBatchKey} position={[0, 0, 0.37]}>
               <CasementSash width={0.74} height={0.76} frameColor={wallPalette.trim} glassEmissive={lightPalette.emissive} axis="x" />
-            </group>
+            </StaticBatch>
           </group>
           {[-1, 1].map((sd) => (
             <group key={`shutter-e-${sd}`} position={[0.045, 0, sd * 0.56]}>
@@ -1593,10 +1603,10 @@ export function GardenHouseScene() {
           <BuildingMaterial surface="timber" color={wallPalette.trim} roughness={0.82} />
         </mesh>
         <WindowSurround width={0.68} height={0.72} color={wallPalette.trim} axis="x" />
-        <group ref={westWinRef} position={[-0.02, 0, -0.33]}>
-          <group position={[0, 0, 0.33]}>
+        <group ref={westWinRef} name={NO_STATIC_BATCH_NAME} position={[-0.02, 0, -0.33]}>
+          <StaticBatch batchKey={houseBatchKey} position={[0, 0, 0.33]}>
             <CasementSash width={0.66} height={0.7} frameColor={wallPalette.trim} glassEmissive={lightPalette.emissive} axis="x" />
-          </group>
+          </StaticBatch>
         </group>
         {[-1, 1].map((sd) => (
           <group key={`shutter-w-${sd}`} position={[-0.045, 0, sd * 0.54]}>
@@ -1637,7 +1647,8 @@ export function GardenHouseScene() {
       />
 
       {/* Atmospheric Attic Loft (stays solid when upstairs, lifts with roof when downstairs) */}
-      <group ref={atticGroupRef} position={[0, GARDEN_HOUSE_ATTIC_FLOOR_LOCAL_Y, 0]}>
+      <group ref={atticGroupRef} name={NO_STATIC_BATCH_NAME} position={[0, GARDEN_HOUSE_ATTIC_FLOOR_LOCAL_Y, 0]}>
+        <StaticBatch batchKey={houseBatchKey}>
         {/* Honey-pine attic floorboards with ladder hatch cut-out detail */}
         <mesh position={[0, -0.025, 0]} receiveShadow castShadow>
           <boxGeometry
@@ -1936,7 +1947,7 @@ export function GardenHouseScene() {
         ))}
 
         {/* Floating Soft Dust-Motes in Attic Light */}
-        <group ref={motesGroupRef}>
+        <group ref={motesGroupRef} name={NO_STATIC_BATCH_NAME}>
           {ATTIC_MOTE_OFFSETS.map(([mx, my, mz], idx) => (
             <mesh key={idx} position={[mx, my, mz]}>
               <sphereGeometry args={[0.022, 6, 5]} />
@@ -2001,10 +2012,12 @@ export function GardenHouseScene() {
           distance={6.0}
           decay={1.8}
         />
+        </StaticBatch>
       </group>
 
       {/* Watertight Pitched Cottage Roof & Sealed North/South Gable Walls */}
-      <group ref={roofGroupRef} position={[0, wallTopY, 0]}>
+      <group ref={roofGroupRef} name={NO_STATIC_BATCH_NAME} position={[0, wallTopY, 0]}>
+        <StaticBatch batchKey={houseBatchKey}>
         {/* Main Extruded Roof Shell */}
         <mesh geometry={roofSpecs.roofGeometry} castShadow receiveShadow>
           <BuildingMaterial surface="roof-tile" color="#8a5f47" worldUv roughness={0.86} />
@@ -2222,6 +2235,7 @@ export function GardenHouseScene() {
             <meshStandardMaterial color="#678c52" roughness={0.95} />
           </mesh>
         </group>
+        </StaticBatch>
       </group>
 
       {/* Fallrohre an den Süd-Ecken mit Schellen und Spritzstein */}
@@ -2252,9 +2266,12 @@ export function GardenHouseScene() {
         </group>
       ))}
 
-      <group ref={interiorGroupRef}>
+      {/* Interior eigener Batch: Das Low-Interior-Gate schaltet die
+          Gruppe sichtbar/unsichtbar, gemergte Meshes erben das. */}
+      <group ref={interiorGroupRef} name={NO_STATIC_BATCH_NAME}>
         <GardenHouseInterior />
       </group>
+      </StaticBatch>
     </group>
   );
 }

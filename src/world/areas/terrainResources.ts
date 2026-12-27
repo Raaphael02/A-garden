@@ -210,17 +210,34 @@ export function clearTerrainResourcesForTests(): void {
 }
 
 /**
+ * Tier-Wechsel (Laufzeit-Absenkung, graphics.ts): Die Segmentzahl
+ * ist in die gecachte Geometrie gebacken (mobil/high 192² ≈ 73k
+ * Dreiecke, low 112² ≈ 25k) und der Cache kennt kein Tier — ohne
+ * Invalidierung bliebe das High-Terrain im Low-Profil stehen.
+ * Alle Einträge disposen; das aktive Gebiet baut beim Remount der
+ * Terrain-Komponente (Key-Wechsel in GardenCanvas) synchron in
+ * Low-Auflösung neu, die übrigen entstehen beim Betreten bzw.
+ * Idle-Preload neu. Einmalig pro Sitzung (nur Absenkung).
+ * Gibt die Anzahl verworfener Gebiete zurück.
+ */
+export function clearTerrainResourcesForTierChange(): number {
+  const discarded = terrainCache.keys().length;
+  terrainCache.clear();
+  return discarded;
+}
+
+/**
  * Vertices pro Idle-Slice beim Vorbauen. Die Höhen-/Farb-Schleife
  * ist der teure Teil (37k–50k Vertices); in Scheiben zu je 4096
  * bleibt jeder Slice kurz, statt einen Frame komplett zu blockieren.
  */
 export const TERRAIN_PRELOAD_VERTICES_PER_SLICE = 4096;
 
-function scheduleIdleStep(step: () => void): void {
+function scheduleIdleStep(step: (deadline?: IdleDeadline) => void): void {
   const idle = (
     window as unknown as {
       requestIdleCallback?: (
-        cb: () => void,
+        cb: (deadline: IdleDeadline) => void,
         opts?: { timeout: number },
       ) => number;
     }
@@ -228,7 +245,7 @@ function scheduleIdleStep(step: () => void): void {
   if (idle) {
     idle(step, { timeout: 2000 });
   } else {
-    window.setTimeout(step, 50);
+    window.setTimeout(() => step(), 50);
   }
 }
 
@@ -258,7 +275,19 @@ export function preloadTerrainResources(
     let generated = 0;
     let buildState: TerrainBuildState | null = null;
 
-    const step = () => {
+    const step = (deadline?: IdleDeadline) => {
+      // Deadline-Guard wie beim Textur-Preload (Paket B): Ein
+      // Timeout-erzwungener Slice ist kein Leerlauf; der
+      // Finish-Schritt generiert sonst synchron ein Boden-
+      // Texturset mitten im Gameplay. Auf echte Idle-Zeit warten.
+      if (
+        deadline &&
+        (deadline.didTimeout || deadline.timeRemaining() < 4) &&
+        !isCancelled()
+      ) {
+        scheduleIdleStep(step);
+        return;
+      }
       if (isCancelled() || areaIndex >= missing.length) {
         buildState?.geometry.dispose();
         resolve(generated);

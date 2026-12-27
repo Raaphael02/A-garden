@@ -674,7 +674,51 @@ export function resolveEffectiveAtmosphereModes(
  * vollen Auflösung (Preset-Interpolation, im Sternengarten auf
  * mindestens 1,42 angehoben; Wetter/Saison ändern ihn nicht).
  */
+/**
+ * Roh-Tageszeit (inkl. `'auto'`, nach Foto-Override) ohne
+ * Ergebnisobjekt — für Per-Instanz-Verbraucher pro Frame
+ * (Laternen, Lichterketten), die nur diesen Wert brauchen.
+ * Entspricht `getEffectiveAtmosphereModes(state).rawTimeOfDay`.
+ */
+export function getRawTimeOfDayMode(
+  state: AtmosphereModeState,
+): TimeOfDayMode {
+  return state.photoModeActive
+    ? state.photoTimeOverride ?? state.timeOfDay
+    : state.timeOfDay;
+}
+
+// Laternen-Glow wird pro Laterne/Lichterkette und Frame gelesen,
+// hängt aber nur von Modus/Gebiet und der langsamen Zyklusphase ab:
+// 50-ms-Bucket-Cache wie beim Wind (windSystem.ts). Die Phase
+// bewegt sich in 50 ms um 0,025 % des 200-s-Zyklus — unsichtbar.
+let lanternGlowCache: {
+  timeMode: TimeOfDayMode;
+  areaId: AreaId | undefined;
+  bucket: number;
+  glow: number;
+} | null = null;
+
 export function getLanternGlowFactor(
+  timeMode: TimeOfDayMode,
+  elapsedSec: number,
+  areaId?: AreaId,
+): number {
+  const bucket = Math.floor(elapsedSec * 20);
+  if (
+    lanternGlowCache &&
+    lanternGlowCache.timeMode === timeMode &&
+    lanternGlowCache.areaId === areaId &&
+    lanternGlowCache.bucket === bucket
+  ) {
+    return lanternGlowCache.glow;
+  }
+  const glow = computeLanternGlowFactor(timeMode, elapsedSec, areaId);
+  lanternGlowCache = { timeMode, areaId, bucket, glow };
+  return glow;
+}
+
+function computeLanternGlowFactor(
   timeMode: TimeOfDayMode,
   elapsedSec: number,
   areaId?: AreaId,
@@ -701,6 +745,131 @@ export function getLanternGlowFactor(
  * springen. `elapsedSec` kommt von `getAtmosphereElapsedSec`.
  */
 export function resolveAtmosphereFrame(
+  timeMode: TimeOfDayMode,
+  weatherMode: WeatherMode,
+  elapsedSec: number,
+  out: AtmosphereFrameState,
+  areaId?: AreaId,
+  seasonState: SeasonState = getSeasonState(),
+): void {
+  // Frame-Cache (Perf-Pass 3, Paket B): ~15 Verbraucher lösen pro
+  // Frame dieselbe Atmosphäre auf (SceneEnvironment, SkyDome,
+  // Wetter, Boden-Effekte, Wildlife, Magic, Post-Grading, …), jede
+  // Auflösung sind ~40 Farb-Lerps plus Saison-/Gebietslogik. Die
+  // Eingaben ändern sich nur mit der langsamen Zyklusphase
+  // (200 s/240 s), deshalb 50-ms-Buckets wie beim Wind: In 50 ms
+  // bewegt sich die Phase um 0,025 % — kein sichtbarer Schritt,
+  // aber alle Verbraucher eines Frames teilen eine Berechnung.
+  // `lightningFlash` ist Eingabe (SceneEnvironment setzt ihn vor
+  // dem Aufruf) und Teil des Schlüssels (1/64-Quantisierung; der
+  // Blitz-Boost bleibt framegenau genug, er klingt über ~0,3 s ab).
+  // Kopiert wird in `out`, weil Verbraucher ihr Ergebnis danach
+  // mutieren (Herb-/Wärme-Tints in SceneEnvironment).
+  const bucket = Math.floor(elapsedSec * 20);
+  const flashBucket = Math.round(out.lightningFlash * 64);
+  const cache = atmosphereFrameCache;
+  if (
+    cache &&
+    cache.timeMode === timeMode &&
+    cache.weatherMode === weatherMode &&
+    cache.areaId === areaId &&
+    cache.bucket === bucket &&
+    cache.flashBucket === flashBucket &&
+    cache.season === seasonState.season &&
+    cache.blossomFactor === seasonState.blossomFactor &&
+    cache.autumnColorFactor === seasonState.autumnColorFactor &&
+    cache.leafFallFactor === seasonState.leafFallFactor &&
+    cache.snowCoverFactor === seasonState.snowCoverFactor &&
+    cache.greennessFactor === seasonState.greennessFactor
+  ) {
+    copyAtmosphereFrame(cache.state, out);
+    return;
+  }
+  const state = cache?.state ?? createAtmosphereFrameState();
+  state.lightningFlash = out.lightningFlash;
+  computeAtmosphereFrame(
+    timeMode,
+    weatherMode,
+    bucket / 20,
+    state,
+    areaId,
+    seasonState,
+  );
+  atmosphereFrameCache = {
+    timeMode,
+    weatherMode,
+    areaId,
+    bucket,
+    flashBucket,
+    season: seasonState.season,
+    blossomFactor: seasonState.blossomFactor,
+    autumnColorFactor: seasonState.autumnColorFactor,
+    leafFallFactor: seasonState.leafFallFactor,
+    snowCoverFactor: seasonState.snowCoverFactor,
+    greennessFactor: seasonState.greennessFactor,
+    state,
+  };
+  copyAtmosphereFrame(state, out);
+}
+
+interface AtmosphereFrameCache {
+  timeMode: TimeOfDayMode;
+  weatherMode: WeatherMode;
+  areaId: AreaId | undefined;
+  bucket: number;
+  flashBucket: number;
+  season: Season;
+  blossomFactor: number;
+  autumnColorFactor: number;
+  leafFallFactor: number;
+  snowCoverFactor: number;
+  greennessFactor: number;
+  state: AtmosphereFrameState;
+}
+
+let atmosphereFrameCache: AtmosphereFrameCache | null = null;
+
+/** Alle Felder außer `lightningFlash` (Eingabe des Aufrufers). */
+function copyAtmosphereFrame(
+  from: AtmosphereFrameState,
+  out: AtmosphereFrameState,
+): void {
+  out.zenithColor.copy(from.zenithColor);
+  out.midSkyColor.copy(from.midSkyColor);
+  out.horizonColor.copy(from.horizonColor);
+  out.groundHazeColor.copy(from.groundHazeColor);
+  out.sunDirection.copy(from.sunDirection);
+  out.sunPosition.copy(from.sunPosition);
+  out.sunColor.copy(from.sunColor);
+  out.sunGlowColor.copy(from.sunGlowColor);
+  out.sunIntensity = from.sunIntensity;
+  out.hemiSkyColor.copy(from.hemiSkyColor);
+  out.hemiGroundColor.copy(from.hemiGroundColor);
+  out.hemiIntensity = from.hemiIntensity;
+  out.rimColor.copy(from.rimColor);
+  out.rimIntensity = from.rimIntensity;
+  out.envIntensity = from.envIntensity;
+  out.starIntensity = from.starIntensity;
+  out.fireflyFactor = from.fireflyFactor;
+  out.butterflyFactor = from.butterflyFactor;
+  out.lanternGlowFactor = from.lanternGlowFactor;
+  out.cloudFactor = from.cloudFactor;
+  out.fogFactor = from.fogFactor;
+  out.rainFactor = from.rainFactor;
+  out.snowFactor = from.snowFactor;
+  out.blossomFactor = from.blossomFactor;
+  out.autumnColorFactor = from.autumnColorFactor;
+  out.leafFallFactor = from.leafFallFactor;
+  out.snowCoverFactor = from.snowCoverFactor;
+  out.rainbowFactor = from.rainbowFactor;
+  out.cloudCoverBias = from.cloudCoverBias;
+  out.cloudScale = from.cloudScale;
+  out.starDensityScale = from.starDensityScale;
+  out.auroraHueShift = from.auroraHueShift;
+  out.horizonGlowScale = from.horizonGlowScale;
+}
+
+function computeAtmosphereFrame(
   timeMode: TimeOfDayMode,
   weatherMode: WeatherMode,
   elapsedSec: number,

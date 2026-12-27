@@ -3,6 +3,8 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGameStore } from '../state/useGameStore';
+import { StaticBatch } from './StaticBatch';
+import { NO_STATIC_BATCH_NAME } from './staticBatch';
 import {
   getPortalsForArea,
   type AreaPortalDefinition,
@@ -145,6 +147,7 @@ function PortalArchMesh({
         document.body.style.cursor = 'auto';
       }}
     >
+      <StaticBatch batchKey={`${isUnlocked}|${canUnlockNow}`}>
       {/* Organic Stepping Stone Threshold */}
       <mesh
         geometry={thresholdGeos[0]}
@@ -294,7 +297,7 @@ function PortalArchMesh({
           <cylinderGeometry args={[0.014, 0.014, 0.26, 6]} />
           <PropMaterial surface="iron" color="#3c3732" roughness={0.5} sizeM={[0.3, 0.3]} />
         </mesh>
-        <mesh position={[0, -0.02, 0]}>
+        <mesh position={[0, -0.02, 0]} name={NO_STATIC_BATCH_NAME}>
           <cylinderGeometry args={[0.075, 0.06, 0.15, 10]} />
           <meshStandardMaterial
             ref={lanternMatRef}
@@ -333,6 +336,7 @@ function PortalArchMesh({
           <PropMaterial surface="wood-oak" color="#a67c52" roughness={0.82} sizeM={[0.45, 0.2]} />
         </mesh>
       </group>
+      </StaticBatch>
     </group>
   );
 }

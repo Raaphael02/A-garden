@@ -1,4 +1,6 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
+import { StaticBatch } from '../world/StaticBatch';
+import { STATIC_BATCH_ROOT_NAME } from '../world/staticBatch';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getGrowthStage, getPlantMoistureRatio } from '../growth/growthEngine';
@@ -671,6 +673,9 @@ export const FlowerPlant3D = memo(function FlowerPlant3D({ plant }: FlowerPlant3
         document.body.style.cursor = 'auto';
       }}
     >
+      <StaticBatch
+        batchKey={`${plant.id}|${plant.speciesId}|${stage}|${Math.round(progress / 0.02)}|${Math.round(moistureRatio / 0.1)}|${isSelected}|${isBreedingSource}|${isEligiblePartner}`}
+      >
       {/* Subtle selection / breeding partner ring on ground */}
       {(isSelected || isBreedingSource || isEligiblePartner) && (
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.018, 0]}>
@@ -733,8 +738,8 @@ export const FlowerPlant3D = memo(function FlowerPlant3D({ plant }: FlowerPlant3
         </mesh>
       )}
 
-      <group ref={stemGroupRef}>
-        <group ref={swayGroupRef}>
+      <group ref={stemGroupRef} name={STATIC_BATCH_ROOT_NAME}>
+        <group ref={swayGroupRef} name={STATIC_BATCH_ROOT_NAME}>
           {/* Stage 1: Seed Pod & Emerging Tip */}
           {stage === 'seed' && (
             <group position={[0, 0.032, 0]}>
@@ -909,14 +914,14 @@ export const FlowerPlant3D = memo(function FlowerPlant3D({ plant }: FlowerPlant3
           {/* Stage 4: Full Radiant Blossom (with distance LOD crown) */}
           {stage === 'bloom' && (
             <group
-              ref={blossomGroupRef}
+              ref={blossomGroupRef} name={STATIC_BATCH_ROOT_NAME}
               position={[
                 stemTipPosition[0],
                 stemTipPosition[1] * stemHeightScale,
                 stemTipPosition[2],
               ]}
             >
-              <group ref={detailBloomRef}>
+              <group ref={detailBloomRef} name={STATIC_BATCH_ROOT_NAME}>
                 <BlossomHead
                   morphology={species.morphology}
                   petalColor={petalColor}
@@ -941,7 +946,7 @@ export const FlowerPlant3D = memo(function FlowerPlant3D({ plant }: FlowerPlant3
                   </sprite>
                 )}
                 {(species.isMagical || glowIntensity >= 0.22) && (
-                  <group ref={magicHaloRef}>
+                  <group ref={magicHaloRef} name={STATIC_BATCH_ROOT_NAME}>
                     {[0, 2.1, 4.2].map((angle, mIdx) => (
                       <mesh
                         key={mIdx}
@@ -964,7 +969,7 @@ export const FlowerPlant3D = memo(function FlowerPlant3D({ plant }: FlowerPlant3
                   </group>
                 )}
               </group>
-              <group ref={lodBloomRef} visible={false}>
+              <group ref={lodBloomRef} name={STATIC_BATCH_ROOT_NAME} visible={false}>
                 <mesh position={[0, 0.012, 0]} rotation={[0, 0.3, 0]}>
                   <cylinderGeometry args={[0.082, 0.026, 0.038, 5]} />
                   <meshStandardMaterial
@@ -989,6 +994,7 @@ export const FlowerPlant3D = memo(function FlowerPlant3D({ plant }: FlowerPlant3
           )}
         </group>
       </group>
+      </StaticBatch>
     </group>
   );
 });

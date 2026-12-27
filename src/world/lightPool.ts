@@ -490,6 +490,22 @@ function isCandidateInScene(
  */
 export const LIGHT_POOL_FULL_SCAN_INTERVAL_FRAMES = 180;
 
+/**
+ * Mindestabstand zwischen zwei Budget-Auswahlen im Low-End-Budget
+ * (Perf-Pass 3, Paket B). Die Auswahl (Prioritäts-Score + Sortierung
+ * über ≤ ~17 Lichter, mit Allokationen) lief vorher jeden Frame,
+ * obwohl sich die Rangfolge nur mit Kamera-Position und
+ * Intensitäten ändert. Jetzt höchstens alle 100 ms — und sofort,
+ * wenn sich die Kandidatenmenge ändert (Toggle/Teilbaum sichtbar,
+ * Intensität kreuzt 0) oder die Kamera > 2 m gewandert ist.
+ * Wichtig: Die Füller-Kompensation selbst wird NICHT gedrosselt:
+ * Jede Änderung der sichtbaren echten Lichtzahl löst im selben
+ * Sync eine Neuauswahl aus, damit die Gesamtzahl (und damit der
+ * Shader-Programm-Key) in jedem Render konstant bleibt.
+ */
+export const LIGHT_POOL_SELECTION_THROTTLE_MS = 100;
+const LIGHT_POOL_CAMERA_RESELECT_DISTANCE_M = 2;
+
 export class LightPoolSyncer {
   private cachedRealPoints: THREE.PointLight[] = [];
   private cachedRealSpots: THREE.SpotLight[] = [];
@@ -499,10 +515,31 @@ export class LightPoolSyncer {
   private framesSinceFullScan = Number.POSITIVE_INFINITY;
   private readonly suppressed = new Set<THREE.Light>();
   private options: LightPoolOptions = {};
+  // Fast-Path-Zustand (Paket B): letztes Ergebnis plus die
+  // Kandidaten-Signatur, für die es gilt. Solange Kandidaten,
+  // Sichtbarkeit, Intensitäts-Nullkreuzungen und Optionen gleich
+  // bleiben, ist das Ergebnis identisch und der Sync allokiert
+  // nichts (vorher: zwei filter-Arrays + Auswahl-Objekte + Sort
+  // pro Frame, auch im High-Tier ohne Budget).
+  private lastResult: LightPoolSyncResult | null = null;
+  private lastCandidatePoints: THREE.PointLight[] = [];
+  private lastCandidateSpots: THREE.SpotLight[] = [];
+  private lastCandidateFlags: number[] = [];
+  private lastOtherVisibleCount = -1;
+  private lastTargetPoint = -1;
+  private lastTargetSpot = -1;
+  private lastEnforceBudget = false;
+  private lastSelectionAtMs = 0;
+  private lastSelectionCamera: { x: number; y: number; z: number } | null =
+    null;
+  // Wiederverwendete Kandidaten-Puffer (keine Allokation pro Sync).
+  private candidatePointBuffer: THREE.PointLight[] = [];
+  private candidateSpotBuffer: THREE.SpotLight[] = [];
 
   /** Nächster Sync macht einen Voll-Scan (Szene hat sich geändert). */
   invalidate(): void {
     this.framesSinceFullScan = Number.POSITIVE_INFINITY;
+    this.lastResult = null;
   }
 
   /**
@@ -512,7 +549,96 @@ export class LightPoolSyncer {
    * konstante Lichtzahl vorkompiliert.
    */
   configure(options: LightPoolOptions): void {
-    this.options = { ...this.options, ...options };
+    // Feldweise statt Spread: sync() ruft das pro Frame auf.
+    if (options.targetPoint !== undefined) {
+      this.options.targetPoint = options.targetPoint;
+    }
+    if (options.targetSpot !== undefined) {
+      this.options.targetSpot = options.targetSpot;
+    }
+    if (options.enforceBudget !== undefined) {
+      this.options.enforceBudget = options.enforceBudget;
+    }
+    if (options.cameraPosition !== undefined) {
+      this.options.cameraPosition = options.cameraPosition;
+    }
+  }
+
+  private collectCandidates(root: THREE.Object3D): void {
+    this.candidatePointBuffer.length = 0;
+    for (const light of this.cachedRealPoints) {
+      if (isCandidateInScene(light, root, this.suppressed)) {
+        this.candidatePointBuffer.push(light);
+      }
+    }
+    this.candidateSpotBuffer.length = 0;
+    for (const light of this.cachedRealSpots) {
+      if (isCandidateInScene(light, root, this.suppressed)) {
+        this.candidateSpotBuffer.push(light);
+      }
+    }
+  }
+
+  /**
+   * Signatur der aktuellen Kandidatenlage: Identität + Reihenfolge
+   * plus je Licht (sichtbar, unterdrückt, Intensität > 0). Ändert
+   * sich irgendetwas davon, kann sich die sichtbare Gesamtzahl
+   * oder die Budget-Rangfolge ändern — dann wird neu ausgewählt.
+   */
+  private signatureMatches(otherVisibleCount: number): boolean {
+    if (!this.lastResult) return false;
+    if (otherVisibleCount !== this.lastOtherVisibleCount) return false;
+    const points = this.candidatePointBuffer;
+    const spots = this.candidateSpotBuffer;
+    if (
+      points.length !== this.lastCandidatePoints.length ||
+      spots.length !== this.lastCandidateSpots.length
+    ) {
+      return false;
+    }
+    let flagIndex = 0;
+    for (let i = 0; i < points.length; i += 1) {
+      if (points[i] !== this.lastCandidatePoints[i]) return false;
+      if (candidateFlag(points[i], this.suppressed) !== this.lastCandidateFlags[flagIndex]) {
+        return false;
+      }
+      flagIndex += 1;
+    }
+    for (let i = 0; i < spots.length; i += 1) {
+      if (spots[i] !== this.lastCandidateSpots[i]) return false;
+      if (candidateFlag(spots[i], this.suppressed) !== this.lastCandidateFlags[flagIndex]) {
+        return false;
+      }
+      flagIndex += 1;
+    }
+    return true;
+  }
+
+  private rememberSignature(
+    otherVisibleCount: number,
+    resolved: Required<Pick<LightPoolOptions, 'targetPoint' | 'targetSpot'>> &
+      LightPoolOptions,
+  ): void {
+    this.lastCandidatePoints = [...this.candidatePointBuffer];
+    this.lastCandidateSpots = [...this.candidateSpotBuffer];
+    this.lastCandidateFlags = [
+      ...this.candidatePointBuffer.map((light) =>
+        candidateFlag(light, this.suppressed),
+      ),
+      ...this.candidateSpotBuffer.map((light) =>
+        candidateFlag(light, this.suppressed),
+      ),
+    ];
+    this.lastOtherVisibleCount = otherVisibleCount;
+    this.lastTargetPoint = resolved.targetPoint;
+    this.lastTargetSpot = resolved.targetSpot;
+    this.lastEnforceBudget = Boolean(resolved.enforceBudget);
+    this.lastSelectionAtMs =
+      typeof performance !== 'undefined' ? performance.now() : 0;
+    const camera = resolved.cameraPosition;
+    this.lastSelectionCamera = camera
+      ? { x: camera.x, y: camera.y, z: camera.z }
+      : null;
   }
 
   sync(
@@ -541,49 +667,105 @@ export class LightPoolSyncer {
           this.suppressed.delete(light);
         }
       }
-      return buildSyncResult(
+      this.collectCandidates(root);
+      const result = buildSyncResult(
         real,
         this.cachedFillerPoints,
         this.cachedFillerSpots,
         resolved,
         this.suppressed,
-        this.cachedRealPoints.filter((light) =>
-          isCandidateInScene(light, root, this.suppressed),
-        ),
-        this.cachedRealSpots.filter((light) =>
-          isCandidateInScene(light, root, this.suppressed),
-        ),
+        this.candidatePointBuffer,
+        this.candidateSpotBuffer,
       );
+      this.lastResult = result;
+      this.rememberSignature(real.directional + real.hemisphere, resolved);
+      return result;
+    }
+
+    let otherVisibleCount = 0;
+    let directional = 0;
+    let hemisphere = 0;
+    for (const light of this.cachedRealOther) {
+      if (!isVisibleInScene(light, root)) continue;
+      otherVisibleCount += 1;
+      if ((light as THREE.DirectionalLight).isDirectionalLight) {
+        directional += 1;
+      } else {
+        hemisphere += 1;
+      }
+    }
+    this.collectCandidates(root);
+
+    const optionsUnchanged =
+      resolved.targetPoint === this.lastTargetPoint &&
+      resolved.targetSpot === this.lastTargetSpot &&
+      Boolean(resolved.enforceBudget) === this.lastEnforceBudget;
+    if (
+      optionsUnchanged &&
+      this.signatureMatches(otherVisibleCount) &&
+      this.lastResult
+    ) {
+      if (!resolved.enforceBudget) {
+        // High-Tier: Ohne Budget hängt das Ergebnis nur an der
+        // Kandidatenzahl — Signatur gleich heißt Ergebnis gleich,
+        // Füller stehen schon richtig. Kein Rebuild pro Frame.
+        return this.lastResult;
+      }
+      // Low-Budget: Auswahl gedrosselt erneuern (Kamera/Intensität
+      // driften), aber sofort bei Kamera-Sprung. Die Gesamtzahl
+      // bleibt in jedem Fall konstant, weil sich die
+      // Kandidatenmenge laut Signatur nicht geändert hat und die
+      // Füller unverändert stehen.
+      const nowMs =
+        typeof performance !== 'undefined' ? performance.now() : 0;
+      const camera = resolved.cameraPosition;
+      const lastCamera = this.lastSelectionCamera;
+      const cameraMovedFar =
+        camera && lastCamera
+          ? Math.hypot(
+              camera.x - lastCamera.x,
+              camera.y - lastCamera.y,
+              camera.z - lastCamera.z,
+            ) > LIGHT_POOL_CAMERA_RESELECT_DISTANCE_M
+          : false;
+      if (
+        !cameraMovedFar &&
+        nowMs - this.lastSelectionAtMs < LIGHT_POOL_SELECTION_THROTTLE_MS
+      ) {
+        return this.lastResult;
+      }
     }
 
     const real: LightCounts = {
       point: 0,
       spot: 0,
-      directional: 0,
-      hemisphere: 0,
+      directional,
+      hemisphere,
     };
-    for (const light of this.cachedRealOther) {
-      if (!isVisibleInScene(light, root)) continue;
-      if ((light as THREE.DirectionalLight).isDirectionalLight) {
-        real.directional += 1;
-      } else {
-        real.hemisphere += 1;
-      }
-    }
-    return buildSyncResult(
+    const result = buildSyncResult(
       real,
       this.cachedFillerPoints,
       this.cachedFillerSpots,
       resolved,
       this.suppressed,
-      this.cachedRealPoints.filter((light) =>
-        isCandidateInScene(light, root, this.suppressed),
-      ),
-      this.cachedRealSpots.filter((light) =>
-        isCandidateInScene(light, root, this.suppressed),
-      ),
+      this.candidatePointBuffer,
+      this.candidateSpotBuffer,
     );
+    this.lastResult = result;
+    this.rememberSignature(otherVisibleCount, resolved);
+    return result;
   }
+}
+
+function candidateFlag(
+  light: THREE.PointLight | THREE.SpotLight,
+  suppressed: ReadonlySet<THREE.Light>,
+): number {
+  return (
+    (light.visible ? 1 : 0) |
+    (suppressed.has(light) ? 2 : 0) |
+    (light.intensity > 0 ? 4 : 0)
+  );
 }
 
 /**

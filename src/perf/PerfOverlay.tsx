@@ -46,6 +46,9 @@ interface OverlaySnapshot {
   cpuAvgMs: number;
   cpuP95Ms: number;
   maxFrameMs: number;
+  maxFrameAtSec: number;
+  maxFramePhase: string;
+  maxFramePhaseDetail: string;
   hitchOver50Count: number;
   hitchOver100Count: number;
   dprLadderIndex: number;
@@ -55,6 +58,21 @@ interface OverlaySnapshot {
   qualityOverrideExpiresAt: number;
   deviceMemoryGb: number;
   hardwareConcurrency: number;
+  startDeviceTier: string;
+  tierChangeCount: number;
+  lastTierChangeReason: string;
+  lastTierChangeAtSec: number;
+  tierTransitions: Array<{
+    from: string;
+    to: string;
+    reason: string;
+    atSec: number;
+  }>;
+  sceneMeshes: number;
+  sceneVisibleMeshes: number;
+  sceneInstancedMeshes: number;
+  sceneInstances: number;
+  shadowDrawCallsEstimate: number;
   terrainCacheEntries: number;
   terrainCacheHits: number;
   terrainCacheMisses: number;
@@ -93,6 +111,9 @@ function takeSnapshot(): OverlaySnapshot {
     cpuAvgMs: cpuSummary.avgMs,
     cpuP95Ms: cpuSummary.p95Ms,
     maxFrameMs: perfStats.maxFrameMs,
+    maxFrameAtSec: perfStats.maxFrameAtSec,
+    maxFramePhase: perfStats.maxFramePhase,
+    maxFramePhaseDetail: perfStats.maxFramePhaseDetail,
     hitchOver50Count: perfStats.hitchOver50Count,
     hitchOver100Count: perfStats.hitchOver100Count,
     dprLadderIndex: perfStats.dprLadderIndex,
@@ -100,6 +121,16 @@ function takeSnapshot(): OverlaySnapshot {
     dprAtFloor: perfStats.dprAtFloor,
     dprEmaMs: perfStats.dprEmaMs,
     qualityOverrideExpiresAt: perfStats.qualityOverrideExpiresAt,
+    startDeviceTier: perfStats.startDeviceTier,
+    tierChangeCount: perfStats.tierChangeCount,
+    lastTierChangeReason: perfStats.lastTierChangeReason,
+    lastTierChangeAtSec: perfStats.lastTierChangeAtSec,
+    tierTransitions: perfStats.tierTransitions.map((t) => ({ ...t })),
+    sceneMeshes: perfStats.sceneMeshes,
+    sceneVisibleMeshes: perfStats.sceneVisibleMeshes,
+    sceneInstancedMeshes: perfStats.sceneInstancedMeshes,
+    sceneInstances: perfStats.sceneInstances,
+    shadowDrawCallsEstimate: perfStats.shadowDrawCallsEstimate,
     deviceMemoryGb: nav.deviceMemory ?? 0,
     hardwareConcurrency: nav.hardwareConcurrency ?? 0,
     terrainCacheEntries: terrainCache.entries,
@@ -167,6 +198,12 @@ export function PerfOverlay() {
       cpuP95Ms: Number(snapshot.cpuP95Ms.toFixed(2)),
       hitches: {
         maxFrameMs: Number(snapshot.maxFrameMs.toFixed(1)),
+        maxAtSec:
+          snapshot.maxFrameAtSec >= 0
+            ? Number(snapshot.maxFrameAtSec.toFixed(1))
+            : null,
+        maxPhase: snapshot.maxFramePhase || null,
+        maxPhaseDetail: snapshot.maxFramePhaseDetail || null,
         over50: snapshot.hitchOver50Count,
         over100: snapshot.hitchOver100Count,
       },
@@ -180,6 +217,36 @@ export function PerfOverlay() {
       areaSwitchCount: snapshot.areaSwitchCount,
       deviceTier: snapshot.deviceTier,
       deviceTierReason: snapshot.deviceTierReason,
+      startDeviceTier: snapshot.startDeviceTier || null,
+      tierChangeCount: snapshot.tierChangeCount,
+      lastTierChangeReason: snapshot.lastTierChangeReason || null,
+      lastTierChangeAtSec:
+        snapshot.lastTierChangeAtSec >= 0
+          ? Number(snapshot.lastTierChangeAtSec.toFixed(1))
+          : null,
+      tierTransitions: snapshot.tierTransitions.map((t) => ({
+        from: t.from,
+        to: t.to,
+        reason: t.reason,
+        atSec: Number(t.atSec.toFixed(1)),
+      })),
+      sceneCounts: {
+        meshes: snapshot.sceneMeshes,
+        visibleMeshes: snapshot.sceneVisibleMeshes,
+        instancedMeshes: snapshot.sceneInstancedMeshes,
+        instances: snapshot.sceneInstances,
+      },
+      shadowDrawCallsEstimate:
+        snapshot.shadowDrawCallsEstimate >= 0
+          ? snapshot.shadowDrawCallsEstimate
+          : null,
+      mainDrawCallsEstimate:
+        snapshot.shadowDrawCallsEstimate >= 0
+          ? Math.max(
+              0,
+              snapshot.drawCalls - snapshot.shadowDrawCallsEstimate,
+            )
+          : null,
       qualityOverride: snapshot.qualityOverride,
       qualityOverrideExpiresAt:
         snapshot.qualityOverrideExpiresAt > 0
@@ -267,7 +334,29 @@ export function PerfOverlay() {
           `${snapshot.hitchOver50Count} / ${snapshot.hitchOver100Count} (max ${snapshot.maxFrameMs.toFixed(0)} ms)`,
         ],
         ['Samples', String(snapshot.sampleCount)],
-        ['Draw Calls', String(snapshot.drawCalls)],
+        [
+          'Draw Calls',
+          `${snapshot.drawCalls}${
+            snapshot.shadowDrawCallsEstimate >= 0
+              ? ` (Schatten ~${snapshot.shadowDrawCallsEstimate}, Main ~${Math.max(
+                  0,
+                  snapshot.drawCalls - snapshot.shadowDrawCallsEstimate,
+                )})`
+              : ''
+          }`,
+        ],
+        [
+          'Tier-Start/Wechsel',
+          `${snapshot.startDeviceTier || '?'} → ${snapshot.deviceTier || '?'} (#${snapshot.tierChangeCount}${
+            snapshot.lastTierChangeAtSec >= 0
+              ? ` @ ${snapshot.lastTierChangeAtSec.toFixed(0)} s`
+              : ''
+          })`,
+        ],
+        [
+          'Szene Meshes/Instanzen',
+          `${snapshot.sceneVisibleMeshes}/${snapshot.sceneMeshes} sichtbar, ${snapshot.sceneInstancedMeshes} Instanced (${snapshot.sceneInstances.toLocaleString('de-DE')} Inst.)`,
+        ],
         ['Dreiecke', snapshot.triangles.toLocaleString('de-DE')],
         ['Geometrien', String(snapshot.geometries)],
         ['Texturen', String(snapshot.textures)],

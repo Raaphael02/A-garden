@@ -50,6 +50,8 @@ import { isLowEndTier } from './buildingMaterials';
 import { rockKindForArea } from './rockGeometries';
 import { groundHash2 } from './groundScatter';
 import { RockInstances } from './props/RockInstances';
+import { StaticBatch } from './StaticBatch';
+import { SECTOR_COUNT, splitBySector } from './sectorBuckets';
 import {
   getMonumentColliders,
   getMonumentScale,
@@ -669,7 +671,7 @@ function DistantMonument({
 
   return (
     <ZoneStreamingSection centerX={x} centerZ={z} loadRadius={58}>
-      <group position={[x, y, z]} rotation={[0, rotY, 0]} scale={monumentScale}>
+      <StaticBatch batchKey={areaId} position={[x, y, z]} rotation={[0, rotY, 0]} scale={monumentScale}>
         <InstancedBoxes items={plinthDetail.foundation} surface="stone" tint={style.stoneTint} roughness={0.94} />
         <InstancedBoxes items={plinthDetail.moss} surface="moss" tint={style.mossTint} roughness={0.96} castShadow={false} />
 
@@ -974,7 +976,7 @@ function DistantMonument({
             </mesh>
           </group>
         )}
-      </group>
+      </StaticBatch>
     </ZoneStreamingSection>
   );
 }
@@ -997,12 +999,12 @@ function DistantHillPavilion({
     <ZoneStreamingSection centerX={x} centerZ={z} loadRadius={62}>
       {/* Skala je Welt (Punkt 11): kein identischer Pavillon überall;
           Pfosten-Collider nutzen dieselbe Skala. */}
-      <group position={[x, y, z]} rotation={[0, rotY, 0]} scale={getPavilionScale(areaId)}>
+      <StaticBatch batchKey={areaId} position={[x, y, z]} rotation={[0, rotY, 0]} scale={getPavilionScale(areaId)}>
         {/* Paket D: Plankendeck, gedrechselte Pfosten, Ringbalken,
             Schindeldach und Schmiedelaterne statt Achteck-Scheibe,
             glatter Zylinderpfosten und flachem Kegel */}
         <PavilionProp roofColor={roofColor} />
-      </group>
+      </StaticBatch>
     </ZoneStreamingSection>
   );
 }
@@ -1047,7 +1049,7 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         species: kind,
         trunk: createSculptedTreeTrunkGeometry(41 + idx * 13.7, {
           species: kind,
-          detail: lowTier ? 0 : 1,
+          detail: lowTier ? -1 : 1,
         }),
         // Fern-LOD-Krone (detail 1) + Blattspray-Schale auf demselben
         // Lobe-Layout (gleicher Seed): Silhouetten-Detail am Horizont,
@@ -1058,13 +1060,13 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
           lowTier ? 0 : 1,
           {
             species: kind,
-            leafCount: lowTier ? 14 : 30,
+            leafCount: lowTier ? 7 : 30,
           },
         ),
         spray: createCrownLeafSprayShellGeometry(
           resolveCrownLobeLayout(crownSeed, kind, 1.05),
           crownSeed,
-          lowTier ? 24 : 44,
+          lowTier ? 16 : 44,
           kind === 'birch' ? 0.56 : 0.64,
         ),
       };
@@ -1073,10 +1075,10 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
   const shrubGeos = useMemo(
     () => [
       createOrganicShrubGeometry(47, lowTier ? 0 : 2, {
-        leafCount: lowTier ? 10 : 26,
+        leafCount: lowTier ? 5 : 26,
       }),
       createOrganicShrubGeometry(59.4, lowTier ? 0 : 2, {
-        leafCount: lowTier ? 10 : 26,
+        leafCount: lowTier ? 5 : 26,
       }),
     ],
     [lowTier],
@@ -1133,20 +1135,38 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
     };
   }, [outerData, treeGeos, shrubGeos, flowerGeos, fernGeos]);
 
+  // Quadranten-Split (sectorBuckets.ts): Der Horizontwald ist ein
+  // Ring um den Ursprung; ohne Split zeichnet Frustum-Culling nie
+  // etwas weg — im Schatten-Pass landeten alle 84 Bäume in der
+  // ±15-m-Karte um die Spielfigur. Je Quadrant greift Culling im
+  // Haupt-Pass, und das Low-Schattenbudget erkennt Fern-Quadranten.
+  const sectors = useMemo(
+    () => ({
+      trees: buckets.trees.map((bucket) => splitBySector(bucket)),
+      shrubs: buckets.shrubs.map((bucket) => splitBySector(bucket)),
+      flowers: buckets.flowers.map((bucket) => splitBySector(bucket)),
+      ferns: buckets.ferns.map((bucket) => splitBySector(bucket)),
+    }),
+    [buckets],
+  );
+
   useEffect(() => {
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
-    const finish = (mesh: THREE.InstancedMesh | null) => {
+    const finish = (mesh: THREE.InstancedMesh | null, drawnCount?: number) => {
+      if (mesh && drawnCount !== undefined) mesh.count = drawnCount;
       if (!mesh) return;
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
     };
 
-    buckets.trees.forEach((trees, bucketIdx) => {
-      const trunkMesh = trunkRefs.current[bucketIdx];
-      const crownMesh = crownRefs.current[bucketIdx];
-      const sprayMesh = sprayRefs.current[bucketIdx];
+    sectors.trees.forEach((sectorList, bucketIdx) => {
+      sectorList.forEach((trees, sectorIdx) => {
+      const refIdx = bucketIdx * SECTOR_COUNT + sectorIdx;
+      const trunkMesh = trunkRefs.current[refIdx];
+      const crownMesh = crownRefs.current[refIdx];
+      const sprayMesh = sprayRefs.current[refIdx];
       if (!trunkMesh || !crownMesh) return;
       trees.forEach((t, i) => {
         const variation = vegetationPlacementVariation(
@@ -1174,10 +1194,12 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
       finish(trunkMesh);
       finish(crownMesh);
       finish(sprayMesh ?? null);
+      });
     });
 
-    buckets.shrubs.forEach((shrubs, bucketIdx) => {
-      const mesh = shrubRefs.current[bucketIdx];
+    sectors.shrubs.forEach((sectorList, bucketIdx) => {
+      sectorList.forEach((shrubs, sectorIdx) => {
+      const mesh = shrubRefs.current[bucketIdx * SECTOR_COUNT + sectorIdx];
       if (!mesh) return;
       shrubs.forEach((shrub, i) => {
         const variation = vegetationPlacementVariation(
@@ -1196,11 +1218,15 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         color.set(shrub.color);
         mesh.setColorAt(i, color);
       });
-      finish(mesh);
+      // Low-Dichte: Büsche/Blumen/Farne am Horizont (22–66 m, Nebel)
+      // nur anteilig zeichnen; Bäume (Silhouette) bleiben voll.
+      finish(mesh, lowTier ? Math.ceil(shrubs.length * 0.7) : undefined);
+      });
     });
 
-    buckets.flowers.forEach((flowers, bucketIdx) => {
-      const mesh = flowerRefs.current[bucketIdx];
+    sectors.flowers.forEach((sectorList, bucketIdx) => {
+      sectorList.forEach((flowers, sectorIdx) => {
+      const mesh = flowerRefs.current[bucketIdx * SECTOR_COUNT + sectorIdx];
       if (!mesh) return;
       flowers.forEach((f, i) => {
         dummy.position.set(f.x, f.y, f.z);
@@ -1211,11 +1237,13 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         color.set(f.color);
         mesh.setColorAt(i, color);
       });
-      finish(mesh);
+      finish(mesh, lowTier ? Math.ceil(flowers.length * 0.6) : undefined);
+      });
     });
 
-    buckets.ferns.forEach((ferns, bucketIdx) => {
-      const mesh = fernRefs.current[bucketIdx];
+    sectors.ferns.forEach((sectorList, bucketIdx) => {
+      sectorList.forEach((ferns, sectorIdx) => {
+      const mesh = fernRefs.current[bucketIdx * SECTOR_COUNT + sectorIdx];
       if (!mesh) return;
       ferns.forEach((f, i) => {
         dummy.position.set(f.x, f.y, f.z);
@@ -1226,56 +1254,67 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         color.set(f.color);
         mesh.setColorAt(i, color);
       });
-      finish(mesh);
+      finish(mesh, lowTier ? Math.ceil(ferns.length * 0.7) : undefined);
+      });
     });
-  }, [buckets, palette.trunkA]);
+  }, [sectors, palette.trunkA, lowTier]);
 
   return (
     <group>
       {/* Distant Woodland Groves Framing the Open Horizon */}
-      {treeGeos.map((geos, idx) => (
-        <group key={`outer-tree-variant-${idx}`}>
-          <instancedMesh
-            ref={(el) => {
-              trunkRefs.current[idx] = el;
-            }}
-            args={[geos.trunk, sharedBarkMaterial(areaId, geos.species === 'oak' || geos.species === 'generic' ? 'generic' : geos.species, '#ffffff'), Math.max(1, buckets.trees[idx].length)]} castShadow receiveShadow />
-          <instancedMesh
-            ref={(el) => {
-              crownRefs.current[idx] = el;
-            }}
-            args={[geos.crown, sharedCanopyMaterial(areaId, '#ffffff'), Math.max(1, buckets.trees[idx].length)]} castShadow receiveShadow />
-          <instancedMesh
-            ref={(el) => {
-              sprayRefs.current[idx] = el;
-            }}
-            args={[geos.spray, sharedLeafSprayMaterial(areaId, geos.species, '#ffffff'), Math.max(1, buckets.trees[idx].length)]}
-            customDepthMaterial={sharedLeafSprayDepthMaterial(geos.species, 1.6, 4.6)}
-            castShadow
-            receiveShadow
-          />
-        </group>
-      ))}
+      {treeGeos.map((geos, idx) =>
+        sectors.trees[idx].map((trees, sectorIdx) =>
+          trees.length > 0 ? (
+            <group key={`outer-tree-variant-${idx}-${sectorIdx}`}>
+              <instancedMesh
+                ref={(el) => {
+                  trunkRefs.current[idx * SECTOR_COUNT + sectorIdx] = el;
+                }}
+                args={[geos.trunk, sharedBarkMaterial(areaId, geos.species === 'oak' || geos.species === 'generic' ? 'generic' : geos.species, '#ffffff'), trees.length]} castShadow receiveShadow />
+              <instancedMesh
+                ref={(el) => {
+                  crownRefs.current[idx * SECTOR_COUNT + sectorIdx] = el;
+                }}
+                args={[geos.crown, sharedCanopyMaterial(areaId, '#ffffff'), trees.length]} castShadow receiveShadow />
+              <instancedMesh
+                ref={(el) => {
+                  sprayRefs.current[idx * SECTOR_COUNT + sectorIdx] = el;
+                }}
+                args={[geos.spray, sharedLeafSprayMaterial(areaId, geos.species, '#ffffff'), trees.length]}
+                customDepthMaterial={sharedLeafSprayDepthMaterial(geos.species, 1.6, 4.6)}
+                castShadow
+                receiveShadow
+              />
+            </group>
+          ) : null,
+        ),
+      )}
 
       {/* Outer Shrubs, Wildflower Colonies, Ferns & Weathered Rocks */}
-      {shrubGeos.map((geo, idx) => (
-        <instancedMesh
-          key={`outer-shrub-variant-${idx}`}
-          ref={(el) => {
-            shrubRefs.current[idx] = el;
-          }}
-          args={[geo, sharedCanopyMaterial(areaId, '#ffffff'), Math.max(1, buckets.shrubs[idx].length)]} castShadow receiveShadow />
-      ))}
+      {shrubGeos.map((geo, idx) =>
+        sectors.shrubs[idx].map((shrubs, sectorIdx) =>
+          shrubs.length > 0 ? (
+            <instancedMesh
+              key={`outer-shrub-variant-${idx}-${sectorIdx}`}
+              ref={(el) => {
+                shrubRefs.current[idx * SECTOR_COUNT + sectorIdx] = el;
+              }}
+              args={[geo, sharedCanopyMaterial(areaId, '#ffffff'), shrubs.length]} castShadow receiveShadow />
+          ) : null,
+        ),
+      )}
 
       {flowerGeos.map((geo, idx) =>
-        buckets.flowers[idx].length > 0 ? (
-          <instancedMesh
-            key={`outer-flower-variant-${idx}`}
-            ref={(el) => {
-              flowerRefs.current[idx] = el;
-            }}
-            args={[geo, sharedPetalMaterial(areaId), buckets.flowers[idx].length]} />
-        ) : null,
+        sectors.flowers[idx].map((flowers, sectorIdx) =>
+          flowers.length > 0 ? (
+            <instancedMesh
+              key={`outer-flower-variant-${idx}-${sectorIdx}`}
+              ref={(el) => {
+                flowerRefs.current[idx * SECTOR_COUNT + sectorIdx] = el;
+              }}
+              args={[geo, sharedPetalMaterial(areaId), flowers.length]} />
+          ) : null,
+        ),
       )}
 
       {/* Paket B: 6 Fels-Varianten (Cluster mit Satelliten/Kies) je
@@ -1297,16 +1336,21 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         variantCount={6}
         detail={lowTier ? 1 : 2}
         form="cluster"
+        sectorSplit
       />
 
-      {fernGeos.map((geo, idx) => (
-        <instancedMesh
-          key={`outer-fern-variant-${idx}`}
-          ref={(el) => {
-            fernRefs.current[idx] = el;
-          }}
-          args={[geo, sharedLeafBladeMaterial(areaId), Math.max(1, buckets.ferns[idx].length)]} receiveShadow />
-      ))}
+      {fernGeos.map((geo, idx) =>
+        sectors.ferns[idx].map((ferns, sectorIdx) =>
+          ferns.length > 0 ? (
+            <instancedMesh
+              key={`outer-fern-variant-${idx}-${sectorIdx}`}
+              ref={(el) => {
+                fernRefs.current[idx * SECTOR_COUNT + sectorIdx] = el;
+              }}
+              args={[geo, sharedLeafBladeMaterial(areaId), ferns.length]} receiveShadow />
+          ) : null,
+        ),
+      )}
 
       <RockInstances
         placements={outerData.trailStones.map((stone, idx) => ({

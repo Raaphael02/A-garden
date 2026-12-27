@@ -8,6 +8,8 @@ import {
   isSurpriseVisibleInWorld,
 } from '../../progression/surprisesHelpers';
 import { useGameStore } from '../../state/useGameStore';
+import { StaticBatch } from '../StaticBatch';
+import { STATIC_BATCH_ROOT_NAME } from '../staticBatch';
 import type {
   SurpriseCategory,
   SurpriseRecord,
@@ -230,7 +232,7 @@ function SurpriseSpotNode({
     >
       {/* Subtle golden ground shimmer ring */}
       <mesh
-        ref={ringRef}
+        ref={ringRef} name={STATIC_BATCH_ROOT_NAME}
         position={[0, 0.02, 0]}
         rotation={[-Math.PI / 2, 0, 0]}
       >
@@ -243,7 +245,7 @@ function SurpriseSpotNode({
         />
       </mesh>
 
-      <group ref={floatRef}>
+      <group ref={floatRef} name={STATIC_BATCH_ROOT_NAME}>
         <SurpriseVisualModel
           category={surprise.category}
           alreadyDiscovered={alreadyDiscovered}
@@ -252,11 +254,11 @@ function SurpriseSpotNode({
 
       {!alreadyDiscovered && (
         <>
-          <mesh ref={moteARef} position={[0, 0.5, 0]}>
+          <mesh ref={moteARef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.5, 0]}>
             <sphereGeometry args={[0.025, 6, 6]} />
             <meshBasicMaterial color="#fff0a8" transparent opacity={0.85} />
           </mesh>
-          <mesh ref={moteBRef} position={[0, 0.7, 0]}>
+          <mesh ref={moteBRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.7, 0]}>
             <sphereGeometry args={[0.02, 6, 6]} />
             <meshBasicMaterial color="#ffd982" transparent opacity={0.75} />
           </mesh>
@@ -331,7 +333,15 @@ export function SurprisesLayer() {
   if (visibleEntries.length === 0) return null;
 
   return (
-    <group>
+    <StaticBatch
+      batchKey={visibleEntries
+        .map(
+          (e) =>
+            `${e.surprise.id}:${e.alreadyDiscovered}:${e.position.join(',')}`,
+        )
+        .join('|')}
+      cellSizeM={12}
+    >
       {visibleEntries.map((entry) => (
         <SurpriseSpotNode
           key={entry.surprise.id}
@@ -341,6 +351,6 @@ export function SurprisesLayer() {
           onOpen={(id) => openSurprise(id, false)}
         />
       ))}
-    </group>
+    </StaticBatch>
   );
 }

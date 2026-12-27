@@ -285,3 +285,53 @@ describe('Low-End-Lichtbudget (4 Point + 1 Spot)', () => {
     expect(realLights.filter((l) => l.visible).length).toBe(3);
   });
 });
+
+describe('LightPoolSyncer Fast-Path/Drossel (Perf-Pass 3, Paket B)', () => {
+  it('returns the cached result while nothing changed (high tier)', () => {
+    const { scene } = buildScene(3, 0);
+    const syncer = new LightPoolSyncer();
+    const first = syncer.sync(scene);
+    const second = syncer.sync(scene);
+    expect(second).toBe(first);
+    expect(second.totalPoint).toBe(TARGET_POINT_LIGHTS);
+  });
+
+  it('compensates a light toggle in the same sync (no throttle delay)', () => {
+    const { scene, realLights } = buildScene(3, 0);
+    const syncer = new LightPoolSyncer();
+    const before = syncer.sync(scene);
+    expect(before.real.point).toBe(3);
+    realLights[0].visible = false;
+    const after = syncer.sync(scene);
+    expect(after).not.toBe(before);
+    expect(after.real.point).toBe(2);
+    expect(after.totalPoint).toBe(TARGET_POINT_LIGHTS);
+  });
+
+  it('throttles budget reselection but reacts to camera jumps', () => {
+    const { scene, realLights } = buildScene(6, 0);
+    realLights.forEach((light, i) => light.position.set(i * 10, 1, 0));
+    const syncer = new LightPoolSyncer();
+    const options = {
+      targetPoint: 4,
+      targetSpot: 1,
+      enforceBudget: true,
+      cameraPosition: { x: 0, y: 2, z: 0 },
+    };
+    const first = syncer.sync(scene, options);
+    // Kleine Kamerabewegung innerhalb der Drossel: gleiches Ergebnis.
+    const throttled = syncer.sync(scene, {
+      ...options,
+      cameraPosition: { x: 0.5, y: 2, z: 0 },
+    });
+    expect(throttled).toBe(first);
+    // Kamera-Sprung > 2 m: sofortige Neuauswahl.
+    const jumped = syncer.sync(scene, {
+      ...options,
+      cameraPosition: { x: 50, y: 2, z: 0 },
+    });
+    expect(jumped).not.toBe(first);
+    expect(realLights[5].visible).toBe(true);
+    expect(jumped.totalPoint).toBe(4);
+  });
+});

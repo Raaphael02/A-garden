@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import type { AreaId } from '../../storage/saveSchema';
+import { StaticBatch } from '../StaticBatch';
 import {
   getHiddenSidePathDestination,
   getHiddenSidePathProps,
@@ -467,10 +468,10 @@ export function HiddenSidePathsLayer({ areaId }: { areaId: AreaId }) {
   const specs = getHiddenSidePathsForArea(areaId);
   if (specs.length === 0) return null;
   return (
-    <group>
+    <StaticBatch batchKey={areaId} cellSizeM={12}>
       {specs.map((spec) => (
         <HiddenSidePath key={spec.id} spec={spec} />
       ))}
-    </group>
+    </StaticBatch>
   );
 }

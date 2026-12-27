@@ -6,6 +6,8 @@ import {
   type GardenMemoryDefinition,
 } from '../../progression/memoriesCatalog';
 import { useGameStore } from '../../state/useGameStore';
+import { StaticBatch } from '../StaticBatch';
+import { STATIC_BATCH_ROOT_NAME } from '../staticBatch';
 import { PropMaterial } from './PropMaterials';
 
 function createKeepsakeHeartGeometry(): THREE.BufferGeometry {
@@ -89,7 +91,7 @@ function MemoryOrb({
 
   return (
     <group
-      ref={groupRef}
+      ref={groupRef} name={STATIC_BATCH_ROOT_NAME}
       position={memory.position}
       onClick={handleClick}
       onPointerOver={(e) => {
@@ -106,7 +108,7 @@ function MemoryOrb({
       </mesh>
 
       {/* Soft translucent warm halo sphere */}
-      <mesh ref={haloRef} position={[0, 0.02, 0]}>
+      <mesh ref={haloRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.02, 0]}>
         <sphereGeometry args={[0.14, 14, 10]} />
         <meshBasicMaterial
           color={unlocked ? '#ffe79e' : '#cfd5cd'}
@@ -140,7 +142,10 @@ export function MemorySpotsLayer() {
   );
 
   return (
-    <group>
+    <StaticBatch
+      batchKey={`${currentArea}|${activeMemoryId}|${visibleMemories.map((m) => `${m.id}:${m.isUnlocked(gardenSave)}:${gardenSave.unlockedMemoryIds.includes(m.id)}`).join(',')}`}
+      cellSizeM={12}
+    >
       {visibleMemories.map((memory) => {
         const unlocked = memory.isUnlocked(gardenSave);
         const alreadyRead = gardenSave.unlockedMemoryIds.includes(memory.id);
@@ -155,6 +160,6 @@ export function MemorySpotsLayer() {
           />
         );
       })}
-    </group>
+    </StaticBatch>
   );
 }

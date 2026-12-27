@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGameStore } from '../state/useGameStore';
+import { StaticBatch } from './StaticBatch';
 import { getAreaHeight } from './terrainMath';
 import { getWaypointsForArea, type TeleportWaypoint } from './teleportCatalog';
 import {
@@ -87,6 +88,7 @@ function WaystoneMarker({
         document.body.style.cursor = 'auto';
       }}
     >
+      <StaticBatch>
       {/* Moosrand-Steinplatte mit Bruchkante */}
       <mesh
         geometry={slabGeo}
@@ -112,6 +114,7 @@ function WaystoneMarker({
           polygonOffsetUnits={-2}
         />
       </mesh>
+      </StaticBatch>
     </group>
   );
 }

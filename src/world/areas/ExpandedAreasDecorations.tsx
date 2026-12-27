@@ -1,5 +1,6 @@
 /* eslint-disable react-hooks/immutability -- R3F scene component: three.js objects are created once (useMemo/refs) and mutated imperatively in useFrame. The React Compiler is not used; making this immutable would require rewriting the render loop. */
 import { useEffect, useMemo, useRef } from 'react';
+import { STATIC_BATCH_ROOT_NAME } from '../staticBatch';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { getGraphicsCapabilities } from '../../core/graphics';
@@ -799,7 +800,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
           bucket.length > 0 && (
             <instancedMesh
               key={`grass-variant-${bucketIdx}`}
-              ref={(el) => {
+              name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
                 grassRefs.current[bucketIdx] = el;
               }}
               args={[grassGeos[bucketIdx], grassMat, bucket.length]}
@@ -811,7 +812,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       {/* Instanced Woodland Mushrooms */}
       {mushroomSpots.length > 0 && (
         <instancedMesh
-          ref={mushroomRef}
+          ref={mushroomRef} name={STATIC_BATCH_ROOT_NAME}
           args={[mushroomGeo, mushroomMat, mushroomSpots.length]}
           castShadow
         />
@@ -854,7 +855,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       {/* Instanced Clustered Wildflower Colonies */}
       {flowerSpots.length > 0 && (
         <instancedMesh
-          ref={flowerRef}
+          ref={flowerRef} name={STATIC_BATCH_ROOT_NAME}
           args={[flowerGeo, flowerMat, flowerSpots.length]}
           castShadow
         />
@@ -863,7 +864,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       {/* Instanced Soft Ground Moss Cushions */}
       {mossSpots.length > 0 && (
         <instancedMesh
-          ref={mossRef}
+          ref={mossRef} name={STATIC_BATCH_ROOT_NAME}
           args={[mossGeo, mossMat, mossSpots.length]}
           receiveShadow
         />

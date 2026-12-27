@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { groundHash2 } from '../groundScatter';
+import { SECTOR_COUNT, sectorIndexFor } from '../sectorBuckets';
 import {
   createPebbleVariantGeometries,
   createRockClusterGeometry,
@@ -47,6 +48,12 @@ export interface RockInstancesProps {
   wet?: boolean;
   castShadow?: boolean;
   receiveShadow?: boolean;
+  /**
+   * Instanzen zusätzlich nach Welt-Quadrant teilen (sectorBuckets.ts),
+   * damit Frustum-Culling bei Ring-Verteilungen greift. Für
+   * weltumspannende Felsringe (OuterWorld), nicht für lokale Gruppen.
+   */
+  sectorSplit?: boolean;
 }
 
 export function RockInstances({
@@ -61,6 +68,7 @@ export function RockInstances({
   wet = false,
   castShadow = true,
   receiveShadow = true,
+  sectorSplit = false,
 }: RockInstancesProps) {
   const geometries = useMemo(() => {
     if (form === 'pebble') {
@@ -88,8 +96,12 @@ export function RockInstances({
     [kind, color, wet],
   );
 
+  const sectorCount = sectorSplit ? SECTOR_COUNT : 1;
   const buckets = useMemo(() => {
-    const result: RockPlacement[][] = geometries.map(() => []);
+    const result: RockPlacement[][] = Array.from(
+      { length: geometries.length * sectorCount },
+      () => [],
+    );
     placements.forEach((placement) => {
       // Variante per Positions-Hash statt Index-Formel: Nachbarn
       // bekommen andere Modelle, ohne dass die Reihenfolge der
@@ -101,10 +113,13 @@ export function RockInstances({
             geometries.length,
         ),
       );
-      result[variant].push(placement);
+      const sector = sectorSplit
+        ? sectorIndexFor(placement.x, placement.z)
+        : 0;
+      result[variant * sectorCount + sector].push(placement);
     });
     return result;
-  }, [placements, geometries, seedBase]);
+  }, [placements, geometries, seedBase, sectorCount, sectorSplit]);
 
   const meshRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
 
@@ -176,7 +191,11 @@ export function RockInstances({
             ref={(mesh) => {
               meshRefs.current[idx] = mesh;
             }}
-            args={[geometries[idx], material, bucket.length]}
+            args={[
+              geometries[Math.floor(idx / sectorCount)],
+              material,
+              bucket.length,
+            ]}
             castShadow={castShadow}
             receiveShadow={receiveShadow}
           />

@@ -1,5 +1,5 @@
 /* eslint-disable react-hooks/immutability -- R3F scene component: materials are created once (useMemo) and mutated imperatively in useFrame. */
-import { useEffect, useMemo } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGameStore } from '../state/useGameStore';
@@ -250,19 +250,48 @@ function GlowMushrooms({ areaId }: { areaId: AreaId }) {
     capMaterial.emissiveIntensity = Math.min(0.55, frame.fireflyFactor * 0.55 * pulse);
   });
 
+  // 35 Pilze × 2 Meshes waren 70 Draw-Calls für dieselbe Geometrie;
+  // als InstancedMesh bleiben es 2 — das geteilte Hut-Material
+  // pulsiert weiter per useFrame.
+  const mushrooms = useMemo(() => clusters.flat(), [clusters]);
+  const stemMeshRef = useRef<THREE.InstancedMesh>(null);
+  const capMeshRef = useRef<THREE.InstancedMesh>(null);
+  useLayoutEffect(() => {
+    const matrix = new THREE.Matrix4();
+    const quaternion = new THREE.Quaternion();
+    const euler = new THREE.Euler();
+    mushrooms.forEach((m, i) => {
+      euler.set(m.tilt, 0, m.tilt);
+      quaternion.setFromEuler(euler);
+      const scale = m.scale * 0.9;
+      matrix.compose(
+        new THREE.Vector3(m.x, m.y, m.z),
+        quaternion,
+        new THREE.Vector3(scale, scale, scale),
+      );
+      stemMeshRef.current?.setMatrixAt(i, matrix);
+      capMeshRef.current?.setMatrixAt(i, matrix);
+    });
+    if (stemMeshRef.current) {
+      stemMeshRef.current.instanceMatrix.needsUpdate = true;
+      stemMeshRef.current.computeBoundingSphere();
+    }
+    if (capMeshRef.current) {
+      capMeshRef.current.instanceMatrix.needsUpdate = true;
+      capMeshRef.current.computeBoundingSphere();
+    }
+  }, [mushrooms]);
+
   return (
     <group>
-      {clusters.flat().map((m, i) => (
-        <group
-          key={i}
-          position={[m.x, m.y, m.z]}
-          rotation={[m.tilt, 0, m.tilt]}
-          scale={m.scale * 0.9}
-        >
-          <mesh geometry={stemGeo} material={stemMaterial} />
-          <mesh geometry={capGeo} material={capMaterial} />
-        </group>
-      ))}
+      <instancedMesh
+        ref={stemMeshRef}
+        args={[stemGeo, stemMaterial, mushrooms.length]}
+      />
+      <instancedMesh
+        ref={capMeshRef}
+        args={[capGeo, capMaterial, mushrooms.length]}
+      />
     </group>
   );
 }

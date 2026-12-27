@@ -14,9 +14,14 @@ import {
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
+  applyRuntimeTierDemotion,
   getGraphicsCapabilities,
   resolveGraphicsQualityProfile,
 } from '../core/graphics';
+import {
+  densityRemountKey,
+  shouldArmTierDemotion,
+} from '../core/deviceTier';
 import { CAMERA_PRESETS } from '../camera/cameraPresets';
 import { CAMERA_NEAR_OUTDOOR } from '../camera/atticCamera';
 import {
@@ -73,13 +78,20 @@ import {
   AdaptiveDprController,
   initialAdaptiveDpr,
 } from '../perf/AdaptiveDprController';
-import { perfStats, usePerfMode } from '../perf/perfMode';
+import {
+  perfStats,
+  recordTierTransition,
+  usePerfMode,
+} from '../perf/perfMode';
 import { StaggeredMount } from '../perf/StaggeredMount';
 import { preloadProceduralTextureSets } from './proceduralTextures';
 import { LightPool } from './LightPool';
 import { ShadowBudget } from './ShadowBudget';
 import { lightPoolSyncer } from './lightPool';
-import { preloadTerrainResources } from './areas/terrainResources';
+import {
+  clearTerrainResourcesForTierChange,
+  preloadTerrainResources,
+} from './areas/terrainResources';
 
 /**
  * The expanded regions are by far the largest scenery modules. Loading them
@@ -109,7 +121,17 @@ const loadExpandedAreasScenery = async () => {
  * anfangs unsichtbaren Gruppen (ZoneStreaming, Cutaways) schon
  * kompiliert sind, bevor sie sichtbar werden.
  */
-function AreaSwitchWarmup() {
+function AreaSwitchWarmup({
+  densityTier,
+}: {
+  /**
+   * Aktives Geräte-Tier: Ein Tier-Wechsel (Demotion) baut die
+   * Szene in Low-Dichte neu und ändert die Lichtzahl — er braucht
+   * denselben compileAsync-Warmup wie ein Gebietswechsel, sonst
+   * kompiliert der erste Low-Frame die neuen Shader synchron.
+   */
+  densityTier: string;
+}) {
   const { gl, scene, camera } = useThree();
   const currentArea = useGameStore((state) => state.currentArea);
   const pendingRef = useRef<{ startedAt: number; frames: number } | null>(
@@ -163,7 +185,7 @@ function AreaSwitchWarmup() {
     }
     pendingRef.current = { startedAt: performance.now(), frames: 0 };
     runCompile();
-  }, [currentArea, runCompile]);
+  }, [currentArea, densityTier, runCompile]);
 
   useFrame(() => {
     const pending = pendingRef.current;
@@ -418,6 +440,44 @@ export function GardenCanvas() {
   const handleAdaptiveDprChange = useCallback((dpr: number) => {
     setAdaptiveDpr((previous) => (previous === dpr ? previous : dpr));
   }, []);
+  // Start-Tier fürs Perf-Protokoll festhalten (vor jeder Demotion;
+  // ein Remount nach der Demotion überschreibt es nicht).
+  useEffect(() => {
+    if (!perfStats.startDeviceTier) {
+      perfStats.startDeviceTier = capabilities.deviceTier;
+      perfStats.startDeviceTierReason = capabilities.deviceTierReason;
+    }
+  }, [capabilities]);
+  /**
+   * Wirksame Demotion (Perf-Pass 3, Paket C): Der Tier-Wechsel
+   * muss die gebaute Szene umbauen, nicht nur das Profil wechseln.
+   * Drei Schritte, einmalig pro Sitzung:
+   * 1. Capabilities-Cache zentral auf „low" senken
+   *    (applyRuntimeTierDemotion) — alle Komponenten, die
+   *    getGraphicsCapabilities() direkt lesen, sehen ab jetzt low.
+   * 2. Terrain-Cache verwerfen (Segmentzahl ist gebacken).
+   * 3. React-State wechseln → die dichte-tragenden Layer remounten
+   *    über densityRemountKey (Gebiet+Tier) bzw. key={Tier} und
+   *    lesen Dichten/Counts/Detailstufen neu. Charakter, Kamera,
+   *    Audio, Save/Store und Spielerposition bleiben gemountet.
+   * Kosten: ein einmaliger Umbau-Hitch in der Größenordnung eines
+   * Gebietswechsels (StaggeredMount verteilt Sekundär-Layer über
+   * 2/4 Frames, AreaSwitchWarmup kompiliert Shader async vor).
+   */
+  const handleSustainedSlowAtFloor = useCallback(() => {
+    const reason =
+      'Laufzeit-Absenkung (anhaltend langsam am DPR-Boden)';
+    if (!applyRuntimeTierDemotion(reason)) return;
+    clearTerrainResourcesForTierChange();
+    recordTierTransition(
+      perfStats,
+      'high',
+      'low',
+      reason,
+      performance.now() / 1000,
+    );
+    setRuntimeDemoted(true);
+  }, []);
   const hoverTargetRef = useRef<PlantingHoverTarget>({
     x: 0,
     z: 0,
@@ -430,35 +490,41 @@ export function GardenCanvas() {
   // Texturgenerierung bezahlen muss. Start erst nach kurzer
   // Anlaufzeit, damit der erste Frame nicht konkurriert.
   //
-  // Low-End-Disziplin (Messung 27.12.2026: 25 Sets, 35 s kumulierte
-  // Generierung, ~1,4 s pro Set): Alle 25 Kinds fix 3 s nach Start
-  // ins Gameplay zu generieren ist auf schwachen Geräten eine
-  // Hänger-Serie, auch idle-gestaffelt (requestIdleCallback-Timeout
-  // erzwingt die Slices). Low-End generiert deshalb erst, wenn
-  // mehr als die Startwelt freigeschaltet ist, startet später und
-  // mit großzügigem Idle-Timeout (nur echte Leerlaufzeit); was bis
-  // zum Wechsel fehlt, entsteht dann synchron unter dem
-  // Übergangs-Schleier statt als Hänger im Gameplay.
+  // Mobil-Disziplin (Messungen 27.12.2026: 14T Pro High 25 Sets,
+  // 72,8 s kumulierte Generierung, 135 MB geschätzt; A05s Low
+  // 19 Sets, 10,7 s): Alle 25 Kinds fix 3 s nach Start ins
+  // Gameplay zu generieren ist auf Mobilgeräten eine
+  // Hänger-Serie plus Heiz-/Speicherdruck, auch idle-gestaffelt
+  // (der requestIdleCallback-Timeout erzwingt die Slices; der
+  // Deadline-Guard in preloadProceduralTextureSets verhindert
+  // das jetzt, aber Startzeitpunkt und Umfang bleiben falsch).
+  // Mobil (auch High-Tier) generiert deshalb wie Low-End erst,
+  // wenn mehr als die Startwelt freigeschaltet ist, startet
+  // später und mit großzügigem Idle-Timeout (nur echte
+  // Leerlaufzeit); was bis zum Wechsel fehlt, entsteht dann
+  // synchron unter dem Übergangs-Schleier statt als Hänger im
+  // Gameplay. Desktop unverändert.
   const hasUnlockedBeyondStart = unlockedAreas.length > 1;
   const isLowEndTier = activeDeviceTier === 'low';
+  const preloadDiscipline = isLowEndTier || capabilities.isMobile;
   useEffect(() => {
-    if (isLowEndTier && !hasUnlockedBeyondStart) return;
+    if (preloadDiscipline && !hasUnlockedBeyondStart) return;
     let cancelled = false;
     const timer = window.setTimeout(
       () => {
         void preloadProceduralTextureSets(
           undefined,
           () => cancelled,
-          isLowEndTier ? 30_000 : undefined,
+          preloadDiscipline ? 30_000 : undefined,
         );
       },
-      isLowEndTier ? 15_000 : 3000,
+      preloadDiscipline ? 15_000 : 3000,
     );
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [isLowEndTier, hasUnlockedBeyondStart]);
+  }, [preloadDiscipline, hasUnlockedBeyondStart]);
 
   // Terrain der freigeschalteten Gebiete idle vorbauen (ein Gebiet
   // pro Idle-Slice, terrainResources), damit auch der erste Wechsel
@@ -470,14 +536,15 @@ export function GardenCanvas() {
       () => {
         void preloadTerrainResources(unlockedAreas, () => cancelled);
       },
-      // Low-End: Terrain-Slices konkurrieren sonst mit dem Anlauf.
-      isLowEndTier ? 10_000 : 3000,
+      // Mobil: Terrain-Slices konkurrieren sonst mit dem Anlauf
+      // (Finish generiert ggf. ein Boden-Texturset synchron).
+      preloadDiscipline ? 10_000 : 3000,
     );
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [unlockedAreas, isLowEndTier]);
+  }, [unlockedAreas, preloadDiscipline]);
 
   const initialCameraPosition = useMemo(
     () =>
@@ -678,20 +745,38 @@ export function GardenCanvas() {
         <ShadowUpdateThrottle
           intervalFrames={qualityProfile.shadowUpdateIntervalFrames}
         />
-        {/* Schatten-Caster-Budget (shadowBudget.ts): nur Low-Tier,
-            High/Medium unverändert. */}
-        <ShadowBudget enabled={activeDeviceTier === 'low'} />
-        <AreaSwitchWarmup />
+        {/* Schatten-Caster-Budget (shadowBudget.ts): Low voll,
+            High nur Safe-Klassen (unsichtbare/falsche Schatten). */}
+        <ShadowBudget
+          mode={
+            !shadowsEnabled
+              ? 'off'
+              : activeDeviceTier === 'low'
+                ? 'low'
+                : 'safe'
+          }
+        />
+        <AreaSwitchWarmup densityTier={activeDeviceTier} />
         <GardenCamera isSoftwareGl={capabilities.isSoftwareGl} />
-        <FirstMeadowTerrain hoverTargetRef={hoverTargetRef} />
+        <FirstMeadowTerrain
+          key={`terrain-${activeDeviceTier}`}
+          hoverTargetRef={hoverTargetRef}
+        />
         {/*
           Gebietsspezifische Layer (classification above): keying the
           fragment by currentArea unmounts the previous area's layers
           entirely — hooks, intervals and useFrame subscriptions run
           their cleanups — instead of keeping the layer components
-          mounted with internally filtered children.
+          mounted with internally filtered children. The key also
+          carries the device tier (densityRemountKey): a runtime
+          demotion remounts the same layers once so baked-in
+          densities/counts rebuild at low tier instead of leaving a
+          high-density scene in the low profile. Terrain, weather
+          and ground effects are keyed by tier for the same reason
+          (their densities are read at mount); character, camera,
+          audio and pets deliberately stay mounted (position/state).
         */}
-        <Fragment key={`${currentArea}-scenery`}>
+        <Fragment key={`${densityRemountKey(currentArea, activeDeviceTier)}-scenery`}>
           {currentArea === 'first-meadow' ? (
             <>
               <GardenPond />
@@ -744,7 +829,7 @@ export function GardenCanvas() {
         </Fragment>
         <GardenCharacter3D />
         {/* Second keyed fragment only to preserve the original render order. */}
-        <Fragment key={`${currentArea}-habitats`}>
+        <Fragment key={`${densityRemountKey(currentArea, activeDeviceTier)}-habitats`}>
           <StaggeredMount delayFrames={4}>
             <PetHabitatsAndBowls areaId={currentArea} />
           </StaggeredMount>
@@ -752,8 +837,8 @@ export function GardenCanvas() {
         <GardenPetsLayer />
         <MeadowWildlife />
         <AmbientFauna />
-        <WeatherAtmosphere />
-        <AtmosphereGroundEffects />
+        <WeatherAtmosphere key={`weather-${activeDeviceTier}`} />
+        <AtmosphereGroundEffects key={`ground-fx-${activeDeviceTier}`} />
         <AmbientSoundscapeController />
         <PlantingGhostRing hoverTargetRef={hoverTargetRef} />
         <WaterSplashEffects />
@@ -777,9 +862,11 @@ export function GardenCanvas() {
             }
             onDprChange={handleAdaptiveDprChange}
             onSustainedSlowAtFloor={
-              capabilities.qualityOverride === 'auto' &&
-              activeDeviceTier === 'high'
-                ? () => setRuntimeDemoted(true)
+              shouldArmTierDemotion(
+                capabilities.qualityOverride,
+                activeDeviceTier,
+              )
+                ? handleSustainedSlowAtFloor
                 : undefined
             }
           />

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyRuntimeTierDemotion,
+  getGraphicsCapabilities,
+  resetGraphicsCapabilitiesCache,
+  resetRuntimeTierDemotionForTests,
   resolveComposerPixelRatio,
   resolveGraphicsQualityProfile,
   resolvePostAntialias,
@@ -208,5 +212,40 @@ describe('Low-End-Profil (Galaxy-A05s-Klasse)', () => {
     const sparseHigh = resolveGraphicsQualityProfile(highEndPhone, false);
     expect(sparseHigh.lightPoolPointTarget).toBe(13);
     expect(sparseHigh.enforceLightBudget).toBe(false);
+  });
+});
+
+describe('applyRuntimeTierDemotion (wirksame Demotion, Pass 3 C)', () => {
+  it('senkt den Capabilities-Cache zentral auf low (alle Leser sehen low)', () => {
+    resetRuntimeTierDemotionForTests();
+    const before = getGraphicsCapabilities();
+    // Node-Testumgebung: Desktop/auto → high.
+    expect(before.deviceTier).toBe('high');
+    expect(before.qualityOverride).toBe('auto');
+    expect(applyRuntimeTierDemotion('Test-Absenkung')).toBe(true);
+    const after = getGraphicsCapabilities();
+    expect(after.deviceTier).toBe('low');
+    expect(after.deviceTierReason).toBe('Test-Absenkung');
+    expect(after.maxDpr).toBeLessThanOrEqual(1.25);
+    expect(after.shadowMapSize).toBeLessThanOrEqual(512);
+    // Profil folgt dem abgesenkten Tier (Dichte/Lichter/Bloom):
+    const profile = resolveGraphicsQualityProfile(after, true);
+    expect(profile.tier).toBe('low');
+    expect(profile.vegetationDensityScale).toBe(0.35);
+    expect(profile.lightPoolPointTarget).toBe(4);
+    expect(profile.bloomEnabled).toBe(false);
+    resetRuntimeTierDemotionForTests();
+  });
+
+  it('ist idempotent und überlebt ein Cache-Reset (Error-Boundary)', () => {
+    resetRuntimeTierDemotionForTests();
+    expect(applyRuntimeTierDemotion('einmal')).toBe(true);
+    expect(applyRuntimeTierDemotion('nochmal')).toBe(false);
+    resetGraphicsCapabilitiesCache();
+    // Neu-Klassifikation darf nicht wieder high liefern:
+    expect(getGraphicsCapabilities().deviceTier).toBe('low');
+    resetRuntimeTierDemotionForTests();
+    expect(getGraphicsCapabilities().deviceTier).toBe('high');
+    resetRuntimeTierDemotionForTests();
   });
 });

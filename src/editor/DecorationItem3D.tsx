@@ -1,4 +1,6 @@
 import { createPropMaterial, PropMaterial } from '../world/props/PropMaterials';
+import { StaticBatch } from '../world/StaticBatch';
+import { STATIC_BATCH_ROOT_NAME } from '../world/staticBatch';
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -12,8 +14,8 @@ import { useGameStore } from '../state/useGameStore';
 import type { DecorationRecord } from '../storage/saveSchema';
 import {
   getAtmosphereElapsedSec,
-  getEffectiveAtmosphereModes,
   getLanternGlowFactor,
+  getRawTimeOfDayMode,
 } from '../world/atmosphereCatalog';
 import {
   createBrilliantCrystalGeometry,
@@ -147,10 +149,7 @@ function LanternModel({ realLight = true }: { realLight?: boolean }) {
   useFrame(({ clock }, rawDelta) => {
     const delta = Math.min(rawDelta, 0.1);
     const elapsed = getAtmosphereElapsedSec();
-    const { rawTimeOfDay } = getEffectiveAtmosphereModes(
-      useGameStore.getState(),
-      elapsed,
-    );
+    const rawTimeOfDay = getRawTimeOfDayMode(useGameStore.getState());
 
     // Nur der Glow-Faktor wird gebraucht; die volle Frame-Interpolation
     // pro platzierter Laterne und Frame wäre verschwendete Arbeit.
@@ -930,7 +929,7 @@ function BlossomSaplingTreeModel() {
         </mesh>
       ))}
       {/* Swaying pink blossom canopy */}
-      <group ref={swayRef} position={[0, 1.48, 0]}>
+      <group ref={swayRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 1.48, 0]}>
         {[
           [0, 0.08, 0, 0.56, '#f6c3d5'],
           [-0.36, -0.1, 0.18, 0.38, '#f4b4ca'],
@@ -1097,7 +1096,7 @@ function PaintedBirdhousePostModel() {
   });
 
   return (
-    <group ref={postRootRef}>
+    <group ref={postRootRef} name={STATIC_BATCH_ROOT_NAME}>
       <mesh position={[0, 0.52, 0]} castShadow receiveShadow>
         <cylinderGeometry args={[0.042, 0.055, 1.04, 10]} />
         <PropMaterial surface="wood-oak" color="#8c6745" roughness={0.86} sizeM={[1.1, 1.1]} />
@@ -1135,7 +1134,7 @@ function PaintedBirdhousePostModel() {
         </mesh>
       </group>
       {/* Songbird perched cleanly atop the dowel */}
-      <group ref={birdRef} position={[0.018, 1.158, 0.168]}>
+      <group ref={birdRef} name={STATIC_BATCH_ROOT_NAME} position={[0.018, 1.158, 0.168]}>
         <mesh scale={[0.92, 0.9, 1.15]} castShadow>
           <sphereGeometry args={[0.036, 12, 10]} />
           <PropMaterial surface="fabric" color="#7aa8d6" roughness={0.62} sizeM={[0.45, 0.45]} />
@@ -1149,7 +1148,7 @@ function PaintedBirdhousePostModel() {
           <PropMaterial surface="ceramic" color="#e8a94a" roughness={0.45} sizeM={[0.4, 0.4]} />
         </mesh>
         <mesh
-          ref={leftWingRef}
+          ref={leftWingRef} name={STATIC_BATCH_ROOT_NAME}
           geometry={getDecorationBank().miniBirdWing}
           position={[-0.026, 0.008, 0]}
           scale={[-1, 1, 1]}
@@ -1157,7 +1156,7 @@ function PaintedBirdhousePostModel() {
           <PropMaterial surface="fabric" color="#5885b8" roughness={0.68} sizeM={[0.45, 0.45]} />
         </mesh>
         <mesh
-          ref={rightWingRef}
+          ref={rightWingRef} name={STATIC_BATCH_ROOT_NAME}
           geometry={getDecorationBank().miniBirdWing}
           position={[0.026, 0.008, 0]}
         >
@@ -1200,7 +1199,7 @@ function CopperWindChimeModel() {
         <cylinderGeometry args={[0.022, 0.024, 0.32, 10]} />
         <PropMaterial surface="wood-oak" color="#7b583d" roughness={0.82} sizeM={[1.1, 1.1]} />
       </mesh>
-      <group ref={chimeGroupRef} position={[0.12, 1.2, 0]}>
+      <group ref={chimeGroupRef} name={STATIC_BATCH_ROOT_NAME} position={[0.12, 1.2, 0]}>
         <mesh position={[0, -0.04, 0]}>
           <cylinderGeometry args={[0.08, 0.08, 0.016, 14]} />
           <PropMaterial surface="wood-oak" color="#966a45" roughness={0.7} sizeM={[1.1, 1.1]} />
@@ -1304,7 +1303,7 @@ function FairyArchTrellisModel({
     const delta = Math.min(rawDelta, 0.1);
     const elapsed = getAtmosphereElapsedSec();
     const storeState = useGameStore.getState();
-    const { rawTimeOfDay } = getEffectiveAtmosphereModes(storeState, elapsed);
+    const rawTimeOfDay = getRawTimeOfDayMode(storeState);
     const glow = getLanternGlowFactor(
       rawTimeOfDay,
       elapsed,
@@ -1474,6 +1473,9 @@ export function DecorationItem3D({
         document.body.style.cursor = 'auto';
       }}
     >
+      <StaticBatch
+        batchKey={`${decoration.id}|${decoration.itemId}|${isSelected}|${realLight}`}
+      >
       {isSelected && (
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.025, 0]}>
           <ringGeometry args={[ringRadius - 0.05, ringRadius, 32]} />
@@ -1543,6 +1545,7 @@ export function DecorationItem3D({
       {decoration.itemId === 'botanical-duo-frame' && (
         <PressedFlowerEaselModel variant="herbarium" />
       )}
+      </StaticBatch>
     </group>
   );
 }

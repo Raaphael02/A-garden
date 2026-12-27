@@ -3,6 +3,8 @@ import {
   QUALITY_OVERRIDE_STORAGE_KEY,
   QUALITY_OVERRIDE_TTL_MS,
   classifyDeviceTier,
+  densityRemountKey,
+  shouldArmTierDemotion,
   createTierDemotionState,
   loadPersistedQualityOverride,
   parseQualityOverride,
@@ -347,5 +349,36 @@ describe('Laufzeit-Absenkung (stepTierDemotion)', () => {
       if (stepTierDemotion(state, 33, true)) count += 1;
     }
     expect(count).toBe(1);
+  });
+});
+
+describe('Demotion-Scharfschaltung + Remount-Key (Perf-Pass 3 C)', () => {
+  it('scharf nur bei auto + high; Override wird nie überstimmt', () => {
+    expect(shouldArmTierDemotion('auto', 'high')).toBe(true);
+    expect(shouldArmTierDemotion('auto', 'low')).toBe(false);
+    // Explizites ?quality=high bleibt Test-/Nutzerentscheidung:
+    expect(shouldArmTierDemotion('high', 'high')).toBe(false);
+    expect(shouldArmTierDemotion('low', 'low')).toBe(false);
+  });
+
+  it('Tier-Wechsel ändert den Dichte-Remount-Key, gleiches Tier nicht', () => {
+    const high = densityRemountKey('first-meadow', 'high');
+    const low = densityRemountKey('first-meadow', 'low');
+    expect(high).not.toBe(low);
+    expect(densityRemountKey('first-meadow', 'low')).toBe(low);
+    // Gebietswechsel remountet weiterhin (bestehender Pfad):
+    expect(densityRemountKey('whispering-brook', 'low')).not.toBe(low);
+  });
+
+  it('kein Flapping: nach Demotion ist die Scharfschaltung aus', () => {
+    // Einmal gefeuert (stepTierDemotion) + Tier jetzt low →
+    // shouldArm false; eine Promotion existiert nicht.
+    const state = createTierDemotionState();
+    let fired = 0;
+    for (let i = 0; i < 2000; i += 1) {
+      if (stepTierDemotion(state, 33, true)) fired += 1;
+    }
+    expect(fired).toBe(1);
+    expect(shouldArmTierDemotion('auto', 'low')).toBe(false);
   });
 });

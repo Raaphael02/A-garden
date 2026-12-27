@@ -6,6 +6,8 @@ import * as THREE from 'three';
 import { characterMotionState } from '../character/characterState';
 import { getGraphicsCapabilities } from '../core/graphics';
 import { useGameStore } from '../state/useGameStore';
+import { StaticBatch } from './StaticBatch';
+import { STATIC_BATCH_ROOT_NAME } from './staticBatch';
 import type { AreaId } from '../storage/saveSchema';
 import {
   getAtmosphereElapsedSec,
@@ -425,7 +427,7 @@ function NatureSpiritMesh({
 
   return (
     <group
-      ref={groupRef}
+      ref={groupRef} name={STATIC_BATCH_ROOT_NAME}
       visible={false}
       onClick={(e) => {
         if (e.delta > 6) return;
@@ -481,7 +483,7 @@ function NatureSpiritMesh({
             </group>
           ))}
           {spiritGeos.tail && (
-            <group ref={tailRef} position={[0, 0.04, -0.22]}>
+            <group ref={tailRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.04, -0.22]}>
               <mesh geometry={spiritGeos.tail} material={bodyMaterial} />
             </group>
           )}
@@ -514,7 +516,7 @@ function NatureSpiritMesh({
             [-1, 1].map((side, i) => (
               <group
                 key={side}
-                ref={(el) => {
+                name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
                   wingRefs.current[i] = el;
                 }}
                 position={[side * 0.095, 0.14, -0.05]}
@@ -555,7 +557,7 @@ function NatureSpiritMesh({
             [-1, 1].map((side, i) => (
               <group
                 key={side}
-                ref={(el) => {
+                name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
                   wingRefs.current[i] = el;
                 }}
                 position={[side * 0.085, 0.12, 0.01]}
@@ -707,7 +709,7 @@ function DreamGrove({ highQuality }: { highQuality: boolean }) {
 
   const centerY = getAreaHeight('secret-grove', DREAM_CENTER.x, DREAM_CENTER.z);
   return (
-    <group ref={groupRef} visible={false}>
+    <group ref={groupRef} name={STATIC_BATCH_ROOT_NAME} visible={false}>
       <pointLight
         ref={lightRef}
         position={[DREAM_CENTER.x, centerY + 1.7, DREAM_CENTER.z]}
@@ -719,7 +721,7 @@ function DreamGrove({ highQuality }: { highQuality: boolean }) {
       {[1.5, 2.7, 4.1].map((radius, i) => (
         <mesh
           key={radius}
-          ref={(el) => {
+          name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
             ringRefs.current[i] = el;
           }}
           position={[DREAM_CENTER.x, centerY + 0.32 + i * 0.22, DREAM_CENTER.z]}
@@ -732,7 +734,7 @@ function DreamGrove({ highQuality }: { highQuality: boolean }) {
       {Array.from({ length: 7 }, (_, i) => (
         <mesh
           key={i}
-          ref={(el) => {
+          name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
             orbRefs.current[i] = el;
           }}
           material={orbMaterial}
@@ -949,7 +951,7 @@ function UnderwaterPond({ highQuality }: { highQuality: boolean }) {
       {plants.map((plant, i) => (
         <group
           key={i}
-          ref={(el) => {
+          name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
             plantRefs.current[i] = el;
           }}
           position={[plant.x, plant.y, plant.z]}
@@ -969,7 +971,7 @@ function UnderwaterPond({ highQuality }: { highQuality: boolean }) {
       {fishes.map((fish, i) => (
         <group
           key={i}
-          ref={(el) => {
+          name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
             fishRefs.current[i] = el;
           }}
         >
@@ -1086,7 +1088,7 @@ function TimeDistortion() {
   const centerY = getAreaHeight('star-garden', 0, 0);
   return (
     <group>
-      <group ref={groupRef} position={[0, centerY + 0.14, 0]}>
+      <group ref={groupRef} name={STATIC_BATCH_ROOT_NAME} position={[0, centerY + 0.14, 0]}>
         {[2.1, 3.25, 4.4].map((radius) => (
           <mesh
             key={radius}
@@ -1100,7 +1102,7 @@ function TimeDistortion() {
       {Array.from({ length: 8 }, (_, i) => (
         <mesh
           key={i}
-          ref={(el) => {
+          name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
             shardRefs.current[i] = el;
           }}
         >
@@ -1211,7 +1213,7 @@ function RollingMossBall() {
 
   return (
     <group
-      ref={meshRef}
+      ref={meshRef} name={STATIC_BATCH_ROOT_NAME}
       onClick={(e) => {
         if (e.delta > 6) return;
         e.stopPropagation();
@@ -1319,7 +1321,7 @@ function FloatingCork() {
 
   return (
     <group
-      ref={meshRef}
+      ref={meshRef} name={STATIC_BATCH_ROOT_NAME}
       onClick={(e) => {
         if (e.delta > 6) return;
         e.stopPropagation();
@@ -1363,7 +1365,7 @@ function FloatingCork() {
 export function SpecialContentsLayer({ areaId }: { areaId: AreaId }) {
   const highQuality = useGameStore((state) => state.highQuality);
   return (
-    <group>
+    <StaticBatch batchKey={`${areaId}|${highQuality}`} cellSizeM={12}>
       <NatureSpirits areaId={areaId} />
       {areaId === 'secret-grove' && <DreamGrove highQuality={highQuality} />}
       {areaId === 'first-meadow' && (
@@ -1374,6 +1376,6 @@ export function SpecialContentsLayer({ areaId }: { areaId: AreaId }) {
       )}
       {areaId === 'star-garden' && <TimeDistortion />}
       {areaId === 'sunlit-glade' && <RollingMossBall />}
-    </group>
+    </StaticBatch>
   );
 }

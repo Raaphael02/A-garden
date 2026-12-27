@@ -25,9 +25,10 @@ import * as THREE from 'three';
  * schaltet castShadow nur im Low-Tier für die oben genannten
  * Klassen ab und stellt den Originalwert wieder her, sobald das
  * Budget aus ist (Tier-Wechsel/Laufzeit-Absenkung rückwärts) oder
- * ein Objekt nicht mehr in die Klasse fällt. High/Medium: Der
- * Syncer läuft gar nicht erst (enabled=false stellt nur ggf.
- * wieder her) — dort ändert sich nichts.
+ * ein Objekt nicht mehr in die Klasse fällt. High läuft seit
+ * Perf-Pass 3 im `safe`-Modus (nur nachweislich unsichtbare/
+ * falsche Schatten, siehe ShadowBudgetMode); `off` stellt nur
+ * ggf. wieder her.
  *
  * Zielgröße: ≤ ~120–180 echte Caster im Frustum statt mehrerer
  * hundert; der Schatten-Pass zählt in renderer.info.triangles
@@ -45,6 +46,23 @@ export const SHADOW_BUDGET_MIN_WORLD_RADIUS_M = 0.1;
  * Zäune, Deko) bleiben unberührt.
  */
 export const SHADOW_BUDGET_FAR_INSTANCED_MIN_DISTANCE_M = 24;
+
+/**
+ * Budget-Modi (Perf-Pass 3, Paket B):
+ * - `low`: volles Budget wie bisher (A05s-Klasse).
+ * - `safe`: auch im High-Tier nur Klassen, deren Schatten
+ *   nachweislich nichts Sichtbares beiträgt bzw. falsch ist:
+ *   Non-Mesh-Caster (Sprite/Points/Line), transparente Materialien
+ *   (Three rendert sie im Depth-Pass opak — Glas/Halo/Wasser werfen
+ *   heute harte falsche Schatten) und Mikro-Teile unter 8 mm
+ *   Weltradius (Durchmesser ≤ 1 Texel selbst bei 2048er-Map über
+ *   ±16 m, mobil 1024/±15 m ist ein Texel ~2,9 cm). Blattspray-
+ *   Shells (customDepthMaterial, gewollter Alpha-Schatten) und
+ *   Fern-Instanzen bleiben im High-Tier unangetastet.
+ * - `off`: nichts unterdrücken, ggf. Originale wiederherstellen.
+ */
+export type ShadowBudgetMode = 'off' | 'safe' | 'low';
+export const SHADOW_BUDGET_SAFE_MIN_WORLD_RADIUS_M = 0.008;
 
 export interface ShadowCasterDescriptor {
   /** Aktueller castShadow-Wert (bzw. Originalwert beim Rescan). */
@@ -82,9 +100,22 @@ export type ShadowSuppressionReason =
  */
 export function classifyShadowSuppression(
   descriptor: ShadowCasterDescriptor,
+  mode: ShadowBudgetMode = 'low',
 ): ShadowSuppressionReason | null {
-  if (!descriptor.castShadow) return null;
+  if (!descriptor.castShadow || mode === 'off') return null;
   if (descriptor.isNonMeshCaster) return 'non-mesh';
+  if (mode === 'safe') {
+    // Gewollte Alpha-Depth-Schatten (Blattspray) nie anfassen.
+    if (descriptor.hasCustomDepthMaterial) return null;
+    if (descriptor.isTransparentMaterial) return 'transparent';
+    if (
+      !descriptor.isInstancedMesh &&
+      descriptor.worldRadiusM < SHADOW_BUDGET_SAFE_MIN_WORLD_RADIUS_M
+    ) {
+      return 'tiny';
+    }
+    return null;
+  }
   if (descriptor.hasCustomDepthMaterial) return 'leaf-spray-shell';
   if (descriptor.isTransparentMaterial) return 'transparent';
   if (
@@ -121,7 +152,10 @@ const EMPTY_REASONS = (): Record<ShadowSuppressionReason, number> => ({
 const scratchScale = new THREE.Vector3();
 const scratchCenter = new THREE.Vector3();
 
-function describeCaster(object: THREE.Object3D): ShadowCasterDescriptor {
+function describeCaster(
+  object: THREE.Object3D,
+  mode: ShadowBudgetMode,
+): ShadowCasterDescriptor {
   const mesh = object as THREE.Mesh;
   const isInstancedMesh = Boolean(
     (object as THREE.InstancedMesh).isInstancedMesh,
@@ -153,15 +187,28 @@ function describeCaster(object: THREE.Object3D): ShadowCasterDescriptor {
         // Nächste Instanz zum Ursprung (XZ): Instanzpositionen
         // stehen in der instanceMatrix (Translation in Spalte 4),
         // die Objektmatrix kommt noch dazu.
+        // Nächste-Instanz-Schleife nur im Low-Modus (Fern-Regel);
+        // im Safe-Modus ist sie reine Verschwendung (Horizont-
+        // InstancedMeshes haben tausende Instanzen).
         minDistanceM = Number.POSITIVE_INFINITY;
         const elements = instanced.instanceMatrix.array;
-        for (let i = 0; i < instanced.count; i += 1) {
-          scratchCenter
-            .set(elements[i * 16 + 12], elements[i * 16 + 13], elements[i * 16 + 14])
-            .applyMatrix4(object.matrixWorld);
-          const dist = Math.hypot(scratchCenter.x, scratchCenter.z);
-          if (dist < minDistanceM) minDistanceM = dist;
-          if (minDistanceM <= SHADOW_BUDGET_FAR_INSTANCED_MIN_DISTANCE_M) break;
+        if (mode !== 'low') {
+          minDistanceM = 0;
+        } else {
+          for (let i = 0; i < instanced.count; i += 1) {
+            scratchCenter
+              .set(
+                elements[i * 16 + 12],
+                elements[i * 16 + 13],
+                elements[i * 16 + 14],
+              )
+              .applyMatrix4(object.matrixWorld);
+            const dist = Math.hypot(scratchCenter.x, scratchCenter.z);
+            if (dist < minDistanceM) minDistanceM = dist;
+            if (minDistanceM <= SHADOW_BUDGET_FAR_INSTANCED_MIN_DISTANCE_M) {
+              break;
+            }
+          }
         }
         if (!Number.isFinite(minDistanceM)) minDistanceM = 0;
       } else {
@@ -214,7 +261,17 @@ export class ShadowBudgetSyncer {
     return this.dirty;
   }
 
-  sync(scene: THREE.Object3D, enabled: boolean): ShadowBudgetSyncResult {
+  sync(
+    scene: THREE.Object3D,
+    enabledOrMode: boolean | ShadowBudgetMode,
+  ): ShadowBudgetSyncResult {
+    const mode: ShadowBudgetMode =
+      enabledOrMode === true
+        ? 'low'
+        : enabledOrMode === false
+          ? 'off'
+          : enabledOrMode;
+    const enabled = mode !== 'off';
     const result: ShadowBudgetSyncResult = {
       activeCasters: 0,
       suppressedCasters: 0,
@@ -224,7 +281,11 @@ export class ShadowBudgetSyncer {
       this.dirty = false;
       return result;
     }
-    scene.updateMatrixWorld();
+    // Kein scene.updateMatrixWorld() mehr (Paket B): Das war ein
+    // zweiter Voll-Traversal mit Matrix-Compose je Knoten (der
+    // Renderer macht denselben Pass jeden Frame). describeCaster
+    // aktualisiert über getWorldScale() ohnehin die Vorfahren-
+    // Kette jedes Casters, dessen Matrix es liest.
     const seen = new Set<THREE.Object3D>();
     scene.traverse((object) => {
       const wasSuppressed = this.suppressed.has(object);
@@ -239,12 +300,12 @@ export class ShadowBudgetSyncer {
         if (object.castShadow) result.activeCasters += 1;
         return;
       }
-      const descriptor = describeCaster(object);
+      const descriptor = describeCaster(object, mode);
       // Beim Rescan zählt der Originalwert, nicht unser Override.
       if (wasSuppressed) {
         descriptor.castShadow = this.suppressed.get(object) ?? true;
       }
-      const reason = classifyShadowSuppression(descriptor);
+      const reason = classifyShadowSuppression(descriptor, mode);
       if (reason) {
         if (!wasSuppressed) {
           this.suppressed.set(object, object.castShadow);

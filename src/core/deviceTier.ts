@@ -430,6 +430,48 @@ export function createTierDemotionState(): TierDemotionState {
  * untersten Stufe. Gibt true zurück genau in dem Frame, in dem die
  * Absenkung ausgelöst wird (danach nie wieder).
  */
+/**
+ * Ist die Laufzeit-Absenkung scharf? Nur bei automatischer
+ * Erkennung (`auto`) und aktuell „high":
+ * - Explizites `?quality=high` ist eine bewusste Test-/Nutzer-
+ *   entscheidung (z. B. Raphael prüft die volle Qualität auf dem
+ *   14T Pro) und wird NIE durch die Automatik überstimmt — sonst
+ *   wäre der Override als Diagnosewerkzeug wertlos und ein
+ *   einmaliges Ruckeln würde die gewählte Qualität still
+ *   zurücknehmen. Der Preis (anhaltend langsame Frames bei
+ *   Override-high) ist dann gewollt sichtbar; die DPR-Leiter
+ *   senkt trotzdem bis zu ihrem Boden ab.
+ * - `?quality=low` und erkanntes „low" brauchen keine Absenkung.
+ * Es gibt bewusst KEINE Promotion in der Sitzung: Start-low kommt
+ * nur von bekannter Low-GPU, Einsteiger-Display (≤1,3 MP),
+ * Software-GL oder Override — keiner dieser Fälle wird durch
+ * schnelles Rendern der bereits reduzierten Szene widerlegt
+ * (die leichte Szene läuft auch auf schwacher Hardware schnell;
+ * ein Probe-Upgrade würde genau den teuren Umbau + mögliches
+ * Pendeln auslösen, den die Einmal-Absenkung vermeidet). Innerhalb
+ * von „low" erholt sich die DPR-Leiter bis 1,25, wenn Luft ist.
+ */
+export function shouldArmTierDemotion(
+  override: QualityOverride,
+  tier: DeviceTier,
+): boolean {
+  return override === 'auto' && tier === 'high';
+}
+
+/**
+ * Remount-Key der dichte-tragenden Szenen-Layer (GardenCanvas).
+ * Die Dichten (Vegetation, Partikel, Detailstufen) werden beim
+ * Mount aus den Capabilities gelesen und in Geometrien/Counts
+ * gebacken; ein Tier-Wechsel ohne Key-Wechsel ließe die alte
+ * High-Dichte im Low-Profil stehen (Messung 27.12.2026: 1469
+ * Calls/2,19 Mio. Dreiecke trotz Demotion). Der Key hängt deshalb
+ * an Gebiet UND Tier: Gebietswechsel und Demotion nutzen denselben,
+ * bereits bewährten Unmount-/Cleanup-Pfad.
+ */
+export function densityRemountKey(areaId: string, tier: DeviceTier): string {
+  return `${areaId}-${tier}`;
+}
+
 export function stepTierDemotion(
   state: TierDemotionState,
   frameMs: number,

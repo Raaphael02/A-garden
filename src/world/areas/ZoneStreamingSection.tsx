@@ -2,6 +2,7 @@ import { useRef, type ReactNode } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { characterMotionState } from '../../character/characterState';
+import { STATIC_BATCH_ROOT_NAME } from '../staticBatch';
 
 interface ZoneStreamingSectionProps {
   centerX: number;
@@ -53,5 +54,12 @@ export function ZoneStreamingSection({
     }
   });
 
-  return <group ref={groupRef}>{children}</group>;
+  // name: Eigene Batch-Wurzel (staticBatch.ts), damit statisches
+  // Batching die Distanz-Sichtbarkeit nicht wegmergt — Kinder
+  // mergen innerhalb der Section und erben deren Sichtbarkeit.
+  return (
+    <group ref={groupRef} name={STATIC_BATCH_ROOT_NAME}>
+      {children}
+    </group>
+  );
 }

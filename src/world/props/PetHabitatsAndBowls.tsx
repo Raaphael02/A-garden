@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGameStore } from '../../state/useGameStore';
+import { StaticBatch } from '../StaticBatch';
+import { STATIC_BATCH_ROOT_NAME } from '../staticBatch';
 import type { AreaId } from '../../storage/saveSchema';
 import { characterMotionState } from '../../character/characterState';
 import {
@@ -216,7 +218,7 @@ export function PetHabitatsAndBowls({ areaId }: { areaId: AreaId }) {
   };
 
   return (
-    <group>
+    <StaticBatch batchKey={`${areaId}|${foodFill}|${waterFill}`} cellSizeM={12}>
       {/* Species habitat shelters */}
       {station.habitats.map((habitat) => (
         <HabitatShelterMesh key={habitat.id} habitat={habitat} areaId={areaId} />
@@ -287,7 +289,7 @@ export function PetHabitatsAndBowls({ areaId }: { areaId: AreaId }) {
         </mesh>
         {waterFill > 0.04 && (
           <mesh
-            ref={waterSurfaceRef}
+            ref={waterSurfaceRef} name={STATIC_BATCH_ROOT_NAME}
             position={[0, 0.04 + waterFill * 0.045, 0]}
             rotation={[-Math.PI / 2, 0, 0]}
           >
@@ -296,6 +298,6 @@ export function PetHabitatsAndBowls({ areaId }: { areaId: AreaId }) {
           </mesh>
         )}
       </group>
-    </group>
+    </StaticBatch>
   );
 }

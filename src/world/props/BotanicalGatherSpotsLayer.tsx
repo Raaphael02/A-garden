@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { playGentleSurpriseSound } from '../../audio/gentleSounds';
 import { getResourceInventoryKey, type ResourceId } from '../../inventory/inventoryCatalog';
 import { useGameStore } from '../../state/useGameStore';
+import { StaticBatch } from '../StaticBatch';
+import { STATIC_BATCH_ROOT_NAME } from '../staticBatch';
 import type { AreaId } from '../../storage/saveSchema';
 import { getAreaHeight } from '../terrainMath';
 import { createBrilliantCrystalGeometry } from '../organicGeometries';
@@ -257,7 +259,7 @@ function GatherSpotMesh({ spot }: { spot: BotanicalGatherSpot }) {
       )}
 
       {/* Gentle glowing pickup crystal mote when ready */}
-      <mesh ref={beaconRef} position={[0, 0.24, 0]} geometry={beaconGeo}>
+      <mesh ref={beaconRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.24, 0]} geometry={beaconGeo}>
         <CrystalMaterial color={spot.swatchColor} glow={0.5} />
       </mesh>
     </group>
@@ -274,10 +276,10 @@ export function BotanicalGatherSpotsLayer() {
   if (spots.length === 0) return null;
 
   return (
-    <group name="botanical-gather-spots">
+    <StaticBatch batchKey={currentArea} cellSizeM={12}>
       {spots.map((spot) => (
         <GatherSpotMesh key={spot.id} spot={spot} />
       ))}
-    </group>
+    </StaticBatch>
   );
 }

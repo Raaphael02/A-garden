@@ -1,5 +1,6 @@
 /* eslint-disable react-hooks/immutability -- R3F scene component: three.js objects are created once (useMemo/refs) and mutated imperatively in useFrame. The React Compiler is not used; making this immutable would require rewriting the render loop. */
 import { useEffect, useMemo, useRef } from 'react';
+import { STATIC_BATCH_ROOT_NAME } from '../staticBatch';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGameStore } from '../../state/useGameStore';
@@ -503,7 +504,7 @@ export function SunlitGladeScenery() {
 
       {/* Instanced Sunlit Wildflower Clusters */}
       <instancedMesh
-        ref={flowerMeshRef}
+        ref={flowerMeshRef} name={STATIC_BATCH_ROOT_NAME}
         args={[flowerGeo, flowerMat, 64]}
         castShadow
         receiveShadow
@@ -1928,7 +1929,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
     <group>
       {/* Flowing Woodland Stream Surface with Animated Surface Waves & Outflow Connection */}
       <mesh
-        ref={brookWaterMeshRef}
+        ref={brookWaterMeshRef} name={STATIC_BATCH_ROOT_NAME}
         geometry={brookWaterGeo}
         material={brookWaterMat}
         receiveShadow
@@ -2214,7 +2215,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
         <group>
           {/* Organically Contoured Waterfall Pool Surface flowing seamlessly southward into the Brook */}
           <mesh
-            ref={poolWaterMeshRef}
+            ref={poolWaterMeshRef} name={STATIC_BATCH_ROOT_NAME}
             position={[
               WHISPERING_BROOK_WATERFALL_POOL.x,
               0,
@@ -2255,7 +2256,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
             </mesh>
           ))}
           {/* Upper Spring Basin & Feeder Stream Surface inside Carved Rock Channel */}
-          <mesh ref={springWaterMeshRef} geometry={upperSourceWaterGeo} receiveShadow {...waterLaunchProps}>
+          <mesh ref={springWaterMeshRef} name={STATIC_BATCH_ROOT_NAME} geometry={upperSourceWaterGeo} receiveShadow {...waterLaunchProps}>
             <meshPhysicalMaterial
               color="#479393"
               emissive="#64b8b4"
@@ -2296,7 +2297,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
               side={THREE.DoubleSide}
             />
           </mesh>
-          <group ref={springOutletRef}>
+          <group ref={springOutletRef} name={STATIC_BATCH_ROOT_NAME}>
           <mesh geometry={springRivuletGeos.main} raycast={NO_RAYCAST}>
             <meshPhysicalMaterial
               color="#c2eff4"
@@ -2336,7 +2337,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
             />
           </mesh>
           <mesh
-            ref={springFoamRef}
+            ref={springFoamRef} name={STATIC_BATCH_ROOT_NAME}
             position={[22.83, 3.198, -22.4]}
             rotation={[-Math.PI / 2, 0, 0]}
             raycast={NO_RAYCAST}
@@ -2642,7 +2643,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
           {/* Sculpted Dual-Layer 3D Waterfall Curtain & Sunlit Veil;
               die Gruppe folgt dem (skalierten) Quellpegel an der Krone,
               das untere Ende bleibt bei jedem Pegel im Becken getaucht */}
-          <group ref={waterfallCurtainGroupRef}>
+          <group ref={waterfallCurtainGroupRef} name={STATIC_BATCH_ROOT_NAME}>
             <mesh
               geometry={waterfallCurtainGeo}
               material={waterfallCurtainMat}
@@ -2657,7 +2658,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
 
           {/* Churning Plunge Impact Vortex & Foam Surface */}
           <mesh
-            ref={waterfallChurnRef}
+            ref={waterfallChurnRef} name={STATIC_BATCH_ROOT_NAME}
             position={[14.48, -0.148, -14.08]}
             rotation={[-Math.PI / 2, 0, 0]}
             geometry={waterfallChurnGeo}
@@ -2667,7 +2668,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
 
           {/* Asynchronous Expanding Splash Foam Wave Rings */}
           <mesh
-            ref={(el) => {
+            name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
               splashRingRefs.current[0] = el;
             }}
             position={[14.42, -0.141, -14.02]}
@@ -2677,7 +2678,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
             raycast={NO_RAYCAST}
           />
           <mesh
-            ref={(el) => {
+            name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
               splashRingRefs.current[1] = el;
             }}
             position={[14.36, -0.139, -13.96]}
@@ -2689,12 +2690,12 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
 
           {/* Ballistic Water Droplets & Rising Mist Spray */}
           <instancedMesh
-            ref={splashDropsRef}
+            ref={splashDropsRef} name={STATIC_BATCH_ROOT_NAME}
             args={[dropletGeo, dropletMat, splashDroplets.length]}
             raycast={NO_RAYCAST}
           />
           <instancedMesh
-            ref={mistPuffsRef}
+            ref={mistPuffsRef} name={STATIC_BATCH_ROOT_NAME}
             args={[mistPuffGeo, mistPuffMat, mistPuffs.length]}
             raycast={NO_RAYCAST}
           />

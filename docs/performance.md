@@ -617,3 +617,89 @@ Richtung ≤ 300k, Draw Calls deutlich unter 200 inkl. Schattenpass.
 Nicht bewiesen, bis der nächste `?perf=1`-Export von beiden
 Geräten vorliegt (Build-ID, CPU avg/p95, Hitch-Max, Leiterstand,
 Dreiecke/Calls mitschicken).
+
+## 11. Wirksame Demotion + Overlay-Diagnose (Perf-Pass 3, Paket C)
+
+Messung 14T Pro (Brave, first-meadow, Build `e117767`): Start
+korrekt high, Szene in High-Dichte (1469 Calls, 2,19 Mio.
+Dreiecke), 12,1 FPS, CPU-Ø 80,2 ms, DPR am Boden 0,813 — die
+Laufzeit-Absenkung auf low wechselte nur das Profil in
+GardenCanvas (DPR-Deckel, Lichtpool, Bloom, Schatten), aber alle
+Komponenten, die `getGraphicsCapabilities()` direkt lesen
+(Vegetationsdichte, Gras-Halme, Partikel, Detailstufen,
+Terrain-Segmente), sahen weiter den unveränderten Cache „high".
+Ergebnis: „High-Szene im Low-Profil".
+
+Fix: Die Absenkung senkt jetzt zentral den Capabilities-Cache
+(`applyRuntimeTierDemotion`, sitzungsweit, überlebt
+Error-Boundary-Cache-Reset), verwirft den Terrain-Cache
+(Segmentzahl gebacken) und remountet die dichte-tragenden Layer
+per Key (Gebiet+Tier, `densityRemountKey`; Terrain/Wetter/
+Boden-Effekte per Tier-Key) über denselben Cleanup-Pfad wie ein
+Gebietswechsel. Charakter, Kamera, Audio, Save/Store und
+Spielerposition bleiben gemountet. Shader-Warmup
+(`AreaSwitchWarmup`) läuft beim Tier-Wechsel wie beim
+Gebietswechsel. Einmalig pro Sitzung, keine Promotion (Start-low
+wird durch schnelles Rendern der leichten Szene nicht widerlegt;
+DPR-Leiter erholt sich innerhalb von low bis 1,25). Explizites
+`?quality=high` wird nie demotiert (Test-/Nutzerentscheidung,
+Override-Ablauf 7 Tage unverändert); die DPR-Leiter senkt auch
+dort bis zum Boden. Kosten: ein einmaliger Umbau-Hitch in der
+Größenordnung eines Gebietswechsels (Sekundär-Layer gestaffelt
+2/4 Frames).
+
+Overlay/Export zusätzlich: Start-Tier, Tier-Wechsel-Zähler +
+Grund + Zeitpunkt + Historie (`tierTransitions`), Szenen-Counts
+(Meshes sichtbar/gesamt, InstancedMeshes, Instanzen) und
+Schatten-Call-Schätzung aus Frames mit/ohne Schatten-Update
+(`shadowDrawCallsEstimate`/`mainDrawCallsEstimate`, null =
+unbekannt, z. B. High mit Update jeden Frame). Bestehende
+Export-Felder unverändert.
+Hitch-Max zusätzlich mit Zeitpunkt (s seit Seitenstart) und Phase
+aus dem Lade-Flow (`hitches.maxAtSec`/`maxPhase`/
+`maxPhaseDetail`: Start, Veil, Area-Wechsel, Laufzeit) — Anlass:
+A05s-Baseline `e117767` mit 22,7 s Max-Hitch bei 8,3 FPS
+(269 Calls, 904k Dreiecke, CPU-Ø 43,2 ms), ohne Zuordnung nicht
+diagnostizierbar.
+
+## 12. Perf-Pass 3: Draw Calls, CPU, Texturen (2026-12-27)
+
+Baselines `e117767` (first-meadow, `?perf=1`): Xiaomi 14T Pro
+(Brave, High-Start, Laufzeit-Demotion ohne Dichte-Umbau) 12,1 FPS,
+Frame-Ø 82,6 ms, CPU-Ø 80,2 ms, 1.469 Draw Calls, 2,19 Mio.
+Dreiecke, Textur-Generierung 72,8 s kumuliert/135 MB. Galaxy A05s
+(Low korrekt): 8,3 FPS, Frame-Ø 119,8 ms, CPU-Ø 43,2 ms, 269
+Calls, 904k Dreiecke, Hitch-Max 22,7 s.
+
+`cpuAvgMs` misst ab PerfProbe-Registrierung (Priorität 0, letzte
+Komponente) bis nach dem Render-Submit: LightPool, Schattenbudget,
+`composer.render()` inkl. Schattenpass/Programmwechseln/Uploads
+und GPU-Backpressure — nicht die frühe Priorität-0-Simulation,
+nicht Vsync/GPU-Ausführung. 80 ms CPU bei 82,6 ms Frame heißt
+also Render-Submit/Backpressure bei 1.469 Calls, nicht Sim-Last.
+
+Paket A (Merging/Sektor-Culling/Low-Fern-LOD): StaticBatch backt
+statische Teilbäume (Transform+Farbe in Vertexfarben, Gruppen nach
+Material/Schatten/Raumzelle), Originale bleiben versteckte
+Raycast-Ziele; Ring-InstancedMeshes (nie frustum-gecullt, größte
+Tri-Quelle) in Quadranten gesplittet; GlowMushrooms instanziert;
+nur Low: Trunk-LOD −1 (428 statt 904 Tris), Perimeter/OuterWorld
+reduziert. Proxy-Schätzung: High ≈480–650 Calls / 1,35–1,5 Mio.
+Tris, Low ≈170–220 Calls / ≈280k Tris ohne, 340–420k mit
+Schatten-Frame. Ziele (<500 High, ≤300k Low inkl. Schatten) damit
+nicht nachgewiesen erreicht; Geräte-Export entscheidet.
+
+Paket B (CPU/Texturen): Atmosphären-Interpolation 50-ms-Cache
+(~15 Aufrufe/Frame → −77 % Proxy), LightPool-Signatur-Fast-Path +
+Low-Auswahl ≤10 Hz (Lichtzahl bleibt framegenau konstant),
+Schatten-Safe-Modus auch High (transparente/Mikro-Caster raus),
+Preload-Disziplin auch Mobil-High + Deadline-Guard (keine
+timeout-erzwungenen Generierungs-Slices im Gameplay; Ursache der
+72,8 s war `preloadProceduralTextureSets` aller 25 Kinds 3 s nach
+Start), Textur-Generierung −12–18 % bei bit-identischer Ausgabe.
+
+Paket C: siehe §11 (wirksame Demotion, Overlay).
+
+Verifikation integriert: 1.158/1.158 Tests, Lint und Build grün.
+Keine Geräte-FPS bewiesen; Testroute: beide Handys `?perf=1`,
+first-meadow, Export mit Build-ID/Tier-Wechsel/Hitch-Phase.

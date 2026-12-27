@@ -1,5 +1,6 @@
 /* eslint-disable react-hooks/immutability -- R3F: Materialien/Transforms werden imperativ pro Frame animiert. */
 import { PropMaterial } from './PropMaterials';
+import { NO_STATIC_BATCH_NAME } from '../staticBatch';
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -301,7 +302,7 @@ export function SpringSourceProp({
       {/* Seerosen im Quellteich (lokal +X zur Teichmitte bei x≈1,68):
           Blätter + Blüten, die sich nach dem Trinken öffnen.
           Vorher versprach der Feedback-Text Seerosen, die es nicht gab. */}
-      <group ref={lilyGroupRef} position={[0, waterLocalY + 0.012, 0]}>
+      <group ref={lilyGroupRef} name={NO_STATIC_BATCH_NAME} position={[0, waterLocalY + 0.012, 0]}>
         {(
           [
             [1.15, 0.55, 0.17],
