@@ -1,5 +1,7 @@
 /* eslint-disable react-hooks/immutability -- R3F scene component: three.js objects are created once (useMemo/refs) and mutated imperatively in useFrame. The React Compiler is not used; making this immutable would require rewriting the render loop. */
 import { useEffect, useMemo, useRef } from 'react';
+import { StaticBatch } from '../StaticBatch';
+import { STATIC_BATCH_ROOT_NAME } from '../staticBatch';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { AreaId } from '../../storage/saveSchema';
@@ -419,7 +421,7 @@ function MemoryForestScenery() {
       {fernGeos.map((geo, idx) => (
         <instancedMesh
           key={`forest-fern-${idx}`}
-          ref={(el) => {
+          name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
             fernMeshRefs.current[idx] = el;
           }}
           args={[geo, fernMat, 14]}
@@ -613,7 +615,7 @@ function EveningFieldScenery() {
           <group key={`pergola-lantern-${idx}`} position={[lx, 2.24, 0]}>
             <ForgedLanternProp glassRef={idx === 0 ? lanternGlassARef : lanternGlassBRef}>
               <pointLight
-                ref={idx === 0 ? lanternLightARef : lanternLightBRef}
+                ref={idx === 0 ? lanternLightARef : lanternLightBRef} name={STATIC_BATCH_ROOT_NAME}
                 position={[0, -0.05, 0.1]}
                 color="#ffd28a"
                 intensity={0.5}
@@ -627,7 +629,7 @@ function EveningFieldScenery() {
 
       {/* Instanced Lavender Tufts along the Expanded Hills */}
       <instancedMesh
-        ref={lavenderMeshRef}
+        ref={lavenderMeshRef} name={STATIC_BATCH_ROOT_NAME}
         args={[lavenderGeo, lavenderMat, 64]}
         castShadow
         receiveShadow
@@ -754,7 +756,7 @@ function StarGardenScenery() {
       </mesh>
 
       {/* Luminous Moon Mirror Water Disc with Animated Ripples */}
-      <mesh ref={basinWaterMeshRef} position={[0, -0.075, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+      <mesh ref={basinWaterMeshRef} name={STATIC_BATCH_ROOT_NAME} position={[0, -0.075, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <circleGeometry args={[2.12, 48]} />
         <meshPhysicalMaterial
           ref={waterMatRef}
@@ -1999,7 +2001,7 @@ function TreehouseScenery() {
               <mesh position={[idx === 0 ? 0.24 : -0.24, 1.92, 0]}>
                 <cylinderGeometry args={[0.085, 0.065, 0.18, 6]} />
                 <meshStandardMaterial
-                  ref={idx === 0 ? lanternARef : lanternBRef}
+                  ref={idx === 0 ? lanternARef : lanternBRef} name={STATIC_BATCH_ROOT_NAME}
                   color="#fff3d2"
                   emissive="#ffca6d"
                   emissiveIntensity={1.2}
@@ -2131,13 +2133,13 @@ function TreehouseScenery() {
                 document.body.style.cursor = 'auto';
               }}
             >
-              <group ref={leftShutterRef} position={[0, 0, -0.39]}>
+              <group ref={leftShutterRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0, -0.39]}>
                 <mesh position={[0, 0, 0.19]} castShadow>
                   <boxGeometry args={[0.045, 0.74, 0.37]} />
                   <BuildingMaterial surface="timber-vertical" color="#62422a" size={[0.045, 0.74]} roughness={0.84} />
                 </mesh>
               </group>
-              <group ref={rightShutterRef} position={[0, 0, 0.39]}>
+              <group ref={rightShutterRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0, 0.39]}>
                 <mesh position={[0, 0, -0.19]} castShadow>
                   <boxGeometry args={[0.045, 0.74, 0.37]} />
                   <BuildingMaterial surface="timber-vertical" color="#62422a" size={[0.045, 0.74]} roughness={0.84} />
@@ -2209,7 +2211,7 @@ function TreehouseScenery() {
             </group>
           ))}
           {/* Pendelnder Teil: Drehpunkt auf Ankerhoehe */}
-          <group ref={hammockSwayRef} position={[0, HAMMOCK_ANCHOR_LOCAL_Y, 0]}>
+          <group ref={hammockSwayRef} name={STATIC_BATCH_ROOT_NAME} position={[0, HAMMOCK_ANCHOR_LOCAL_Y, 0]}>
             <group position={[0, -HAMMOCK_ANCHOR_LOCAL_Y, 0]}>
               {/* Seilfaecher: Augbolzen -> Spreizstab-Enden und -Mitte */}
               {[-1, 1].flatMap((dir) =>
@@ -2253,7 +2255,7 @@ function TreehouseScenery() {
               {/* Kissen am Kopfende, tangential auf der ansteigenden
                   Stoffflaeche (placementGeometry); sinkt besetzt mit. */}
               <group
-                ref={hammockPillowRef}
+                ref={hammockPillowRef} name={STATIC_BATCH_ROOT_NAME}
                 position={getHammockPillowPlacement(0).position}
                 rotation={getHammockPillowPlacement(0).rotation}
               >
@@ -2288,7 +2290,7 @@ function TreehouseScenery() {
             document.body.style.cursor = 'auto';
           }}
         >
-          <group ref={floorLidRef} position={[0, 0.01, -0.21]}>
+          <group ref={floorLidRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.01, -0.21]}>
             <mesh position={[0, 0, 0.21]} castShadow receiveShadow>
               <boxGeometry args={[0.62, 0.035, 0.44]} />
               <BuildingMaterial surface="floorboards" color="#88603e" size={[0.62, 0.035]} roughness={0.82} />
@@ -2383,7 +2385,7 @@ function TreehouseScenery() {
         </group>
 
         <pointLight
-          ref={lightRef}
+          ref={lightRef} name={STATIC_BATCH_ROOT_NAME}
           position={[0.4, 2.2, 0.2]}
           color="#ffdca0"
           intensity={1.1}
@@ -2632,7 +2634,7 @@ function SecretGroveScenery() {
     <group>
       {/* Crystal Spring Water Disc & Organic Mossy Stone Ring */}
       <mesh
-        ref={springWaterMeshRef}
+        ref={springWaterMeshRef} name={STATIC_BATCH_ROOT_NAME}
         position={[
           SECRET_GROVE_SPRING_CENTER.x,
           Math.max(springGroundY + 0.16, -0.14),
@@ -2643,7 +2645,7 @@ function SecretGroveScenery() {
       >
         <circleGeometry args={[1.66, 40]} />
         <meshPhysicalMaterial
-          ref={springWaterRef}
+          ref={springWaterRef} name={STATIC_BATCH_ROOT_NAME}
           color="#4c9792"
           emissive="#7bd4ca"
           emissiveIntensity={0.13}
@@ -2728,7 +2730,7 @@ function SecretGroveScenery() {
         </group>
         <mesh position={[0, 1.12, 0]} geometry={shrineCrystalGeo}>
           <meshPhysicalMaterial
-            ref={shrineCrystalRef}
+            ref={shrineCrystalRef} name={STATIC_BATCH_ROOT_NAME}
             color="#e7fbf6"
             emissive="#8be8d5"
             emissiveIntensity={1.1}
@@ -2789,7 +2791,7 @@ function SecretGroveScenery() {
 
       {/* Gentle Golden Fireflies */}
       <instancedMesh
-        ref={fireflyMeshRef}
+        ref={fireflyMeshRef} name={STATIC_BATCH_ROOT_NAME}
         args={[fireflyGeo, fireflyMat, fireflySeeds.length]}
       />
     </group>
@@ -2803,10 +2805,11 @@ export function ExpandedAreasScenery({
   areaId: AreaId;
   isSoftwareGl: boolean;
 }) {
+  const highQuality = useGameStore((s) => s.highQuality);
   if (areaId === 'first-meadow') return null;
 
   return (
-    <group>
+    <StaticBatch batchKey={`${areaId}|${isSoftwareGl}|${highQuality}`} cellSizeM={12}>
       {areaId === 'memory-forest' && <MemoryForestScenery />}
       {areaId === 'evening-field' && <EveningFieldScenery />}
       {areaId === 'star-garden' && <StarGardenScenery />}
@@ -2816,6 +2819,6 @@ export function ExpandedAreasScenery({
       {areaId === 'sunlit-glade' && <SunlitGladeScenery />}
       {areaId === 'whispering-brook' && <WhisperingBrookScenery />}
       <ExpandedAreasDecorations areaId={areaId} />
-    </group>
+    </StaticBatch>
   );
 }

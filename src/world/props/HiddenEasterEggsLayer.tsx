@@ -4,6 +4,8 @@ import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { playGentleSurpriseSound } from '../../audio/gentleSounds';
 import { useGameStore } from '../../state/useGameStore';
+import { StaticBatch } from '../StaticBatch';
+import { STATIC_BATCH_ROOT_NAME } from '../staticBatch';
 import type { AreaId } from '../../storage/saveSchema';
 import { getAreaHeight } from '../terrainMath';
 import {
@@ -238,7 +240,7 @@ function EasterEggMesh({
 
   return (
     <group
-      ref={rootRef}
+      ref={rootRef} name={STATIC_BATCH_ROOT_NAME}
       position={[egg.x, y, egg.z]}
       onClick={(e) => {
         if (e.delta > 6) return;
@@ -254,7 +256,7 @@ function EasterEggMesh({
       }}
     >
       {/* Subtle tiny shimmer ring on ground */}
-      <mesh ref={glowRef} position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      <mesh ref={glowRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <ringGeometry args={[0.18, 0.24, 18]} />
         <meshBasicMaterial
           color={found ? '#a8cca0' : '#ffe38a'}
@@ -482,7 +484,7 @@ function PaperBoatsFleetLayer({
         return (
           <group
             key={boatId}
-            ref={(el) => {
+            name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
               rootRefs.current[boatId] = el;
             }}
             onClick={(e) => handleBoatClick(e, boatId)}
@@ -495,7 +497,7 @@ function PaperBoatsFleetLayer({
             }}
           >
             <group
-              ref={(el) => {
+              name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
                 floatRefs.current[boatId] = el;
               }}
             >
@@ -503,7 +505,7 @@ function PaperBoatsFleetLayer({
                 <PropMaterial surface="parchment" color={spec.tintColor} roughness={0.76} side={THREE.DoubleSide} vertexColors sizeM={[0.3, 0.3]} />
               </mesh>
               <mesh
-                ref={(el) => {
+                name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
                   glowRefs.current[boatId] = el;
                 }}
                 position={[0, 0.005, 0]}
@@ -544,7 +546,10 @@ export function HiddenEasterEggsLayer() {
   if (areaEggs.length === 0 && !isBrook) return null;
 
   return (
-    <group>
+    <StaticBatch
+      batchKey={`${currentArea}|${areaEggs.map((e) => `${e.id}:${isEasterEggDiscovered(e.id)}`).join(',')}`}
+      cellSizeM={12}
+    >
       {areaEggs.map((egg) => (
         <EasterEggMesh
           key={egg.id}
@@ -561,6 +566,6 @@ export function HiddenEasterEggsLayer() {
           onBoatEggDiscovered={() => setFoundVersion((v) => v + 1)}
         />
       )}
-    </group>
+    </StaticBatch>
   );
 }

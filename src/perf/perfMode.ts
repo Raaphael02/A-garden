@@ -122,6 +122,17 @@ export interface PerfStats {
   cpuTimesMs: number[];
   /** Größte ungekappt gemessene Framezeit seit Reset, ms. */
   maxFrameMs: number;
+  /**
+   * Zeitpunkt des Max-Hitchs, s seit Seitenstart (-1 = keiner):
+   * Ein 22,7-s-Blocker (A05s-Baseline 27.12.2026) ist ohne
+   * Zeitpunkt/Phase nicht zuordenbar (Start? Veil? Laufzeit?).
+   * Gemessen am Ende des blockierten Frames.
+   */
+  maxFrameAtSec: number;
+  /** Phase des Max-Hitchs (resolveHitchPhase), '' = keiner. */
+  maxFramePhase: string;
+  /** Detail zur Phase (Flow-Art:Meilenstein), '' = keins. */
+  maxFramePhaseDetail: string;
   /** Frames > 50 ms (ungekappt) seit Reset. */
   hitchOver50Count: number;
   /** Frames > 100 ms (ungekappt) seit Reset. */
@@ -136,6 +147,45 @@ export interface PerfStats {
   dprEmaMs: number;
   /** Ablauf der Quality-Übersteuerung (epoch ms), 0 = auto/keine. */
   qualityOverrideExpiresAt: number;
+  /** Tier beim Sitzungsstart (vor jeder Laufzeit-Absenkung). */
+  startDeviceTier: string;
+  /** Erkennungsgrund des Start-Tiers. */
+  startDeviceTierReason: string;
+  /** Anzahl Tier-Wechsel in der Sitzung (max. 1: nur Absenkung). */
+  tierChangeCount: number;
+  /** Grund des letzten Tier-Wechsels ('' = keiner). */
+  lastTierChangeReason: string;
+  /** Zeitpunkt des letzten Wechsels, s seit Seitenstart (-1 = keiner). */
+  lastTierChangeAtSec: number;
+  /** Alle Tier-Wechsel der Sitzung (fürs JSON, s. recordTierTransition). */
+  tierTransitions: TierTransitionRecord[];
+  /** Meshes in der Szene (PerfProbe-Traverse, alle 30 Frames). */
+  sceneMeshes: number;
+  /** Davon sichtbar (inkl. Eltern-Sichtbarkeit). */
+  sceneVisibleMeshes: number;
+  /** InstancedMesh-Objekte in der Szene. */
+  sceneInstancedMeshes: number;
+  /** Summe der Instanzen aller InstancedMeshes (count). */
+  sceneInstances: number;
+  /**
+   * Geschätzte Draw Calls des Schatten-Passes (-1 = unbekannt):
+   * Differenz der Gesamt-Calls zwischen Frames mit und ohne
+   * Schatten-Update (Low-Throttle). In High (Update jeden Frame)
+   * gibt es keinen Vergleichsframe → -1 statt geratener Zahl.
+   */
+  shadowDrawCallsEstimate: number;
+  /** Gesamt-Calls des letzten Frames mit Schatten-Update (-1 = keiner). */
+  drawCallsWithShadowUpdate: number;
+  /** Gesamt-Calls des letzten Frames ohne Schatten-Update (-1 = keiner). */
+  drawCallsWithoutShadowUpdate: number;
+}
+
+export interface TierTransitionRecord {
+  from: string;
+  to: string;
+  reason: string;
+  /** Sekunden seit Seitenstart (performance.now()/1000). */
+  atSec: number;
 }
 
 export const perfStats: PerfStats = {
@@ -164,6 +214,9 @@ export const perfStats: PerfStats = {
   compileCount: 0,
   cpuTimesMs: [],
   maxFrameMs: 0,
+  maxFrameAtSec: -1,
+  maxFramePhase: '',
+  maxFramePhaseDetail: '',
   hitchOver50Count: 0,
   hitchOver100Count: 0,
   dprLadderIndex: -1,
@@ -171,7 +224,66 @@ export const perfStats: PerfStats = {
   dprAtFloor: false,
   dprEmaMs: 0,
   qualityOverrideExpiresAt: 0,
+  startDeviceTier: '',
+  startDeviceTierReason: '',
+  tierChangeCount: 0,
+  lastTierChangeReason: '',
+  lastTierChangeAtSec: -1,
+  tierTransitions: [],
+  sceneMeshes: 0,
+  sceneVisibleMeshes: 0,
+  sceneInstancedMeshes: 0,
+  sceneInstances: 0,
+  shadowDrawCallsEstimate: -1,
+  drawCallsWithShadowUpdate: -1,
+  drawCallsWithoutShadowUpdate: -1,
 };
+
+/**
+ * Tier-Wechsel protokollieren (reine Logik, testbar). Gleiches Tier
+ * zählt nicht (Re-Renders/Effects dürfen den Zähler nicht
+ * aufblähen); gibt true zurück, wenn ein Wechsel eingetragen wurde.
+ */
+export function recordTierTransition(
+  stats: Pick<
+    PerfStats,
+    | 'tierChangeCount'
+    | 'lastTierChangeReason'
+    | 'lastTierChangeAtSec'
+    | 'tierTransitions'
+  >,
+  from: string,
+  to: string,
+  reason: string,
+  atSec: number,
+): boolean {
+  if (!from || !to || from === to) return false;
+  stats.tierTransitions.push({
+    from,
+    to,
+    reason,
+    atSec: Number.isFinite(atSec) ? atSec : -1,
+  });
+  stats.tierChangeCount = stats.tierTransitions.length;
+  stats.lastTierChangeReason = reason;
+  stats.lastTierChangeAtSec = Number.isFinite(atSec) ? atSec : -1;
+  return true;
+}
+
+/**
+ * Schatten-Call-Schätzung aus zwei Vergleichsframes (reine Logik):
+ * Gesamt-Calls mit Schatten-Update minus ohne. -1 (unbekannt),
+ * wenn ein Vergleichsframe fehlt — keine geratene Aufteilung.
+ * Szenenänderungen zwischen den Frames machen sie zur Schätzung,
+ * deshalb heißt das Feld Estimate und nicht ShadowCalls.
+ */
+export function estimateShadowDrawCalls(
+  callsWithShadowUpdate: number,
+  callsWithoutShadowUpdate: number,
+): number {
+  if (callsWithShadowUpdate < 0 || callsWithoutShadowUpdate < 0) return -1;
+  return Math.max(0, callsWithShadowUpdate - callsWithoutShadowUpdate);
+}
 
 export function resetPerfStats(): void {
   perfStats.frameTimesMs.length = 0;
@@ -195,10 +307,65 @@ export function resetPerfStats(): void {
   perfStats.compileCount = 0;
   perfStats.cpuTimesMs.length = 0;
   perfStats.maxFrameMs = 0;
+  perfStats.maxFrameAtSec = -1;
+  perfStats.maxFramePhase = '';
+  perfStats.maxFramePhaseDetail = '';
   perfStats.hitchOver50Count = 0;
   perfStats.hitchOver100Count = 0;
-  // Leiterstand/Tier/Override bleiben: Sie beschreiben den Zustand,
-  // nicht die Messperiode, und werden laufend neu geschrieben.
+  // Schatten-Schätzung gehört zur Messperiode (Vergleichsframes
+  // müssen aus derselben Szene/Dichte stammen).
+  perfStats.shadowDrawCallsEstimate = -1;
+  perfStats.drawCallsWithShadowUpdate = -1;
+  perfStats.drawCallsWithoutShadowUpdate = -1;
+  // Leiterstand/Tier/Override/Start-Tier/Tier-Wechsel/Szenen-Counts
+  // bleiben: Sie beschreiben den Zustand, nicht die Messperiode —
+  // ein Reset nach der Demotion darf deren Protokoll nicht löschen.
+}
+
+export interface SceneCountNode {
+  isMesh?: boolean;
+  isInstancedMesh?: boolean;
+  count?: number;
+  visible: boolean;
+  children: SceneCountNode[];
+}
+
+/**
+ * Mesh-/Instanz-Counts der Szene (Diagnose: Dichte vor/nach
+ * Demotion direkt im Export vergleichbar, statt nur über Draw
+ * Calls zu raten). Sichtbarkeit inkl. Eltern-Kette. Iterativ,
+ * ohne Allokationen pro Objekt (ein Stack-Array pro Traverse).
+ */
+export function countSceneObjects(root: SceneCountNode): {
+  meshes: number;
+  visibleMeshes: number;
+  instancedMeshes: number;
+  instances: number;
+} {
+  let meshes = 0;
+  let visibleMeshes = 0;
+  let instancedMeshes = 0;
+  let instances = 0;
+  const stack: Array<[SceneCountNode, boolean]> = [[root, true]];
+  while (stack.length > 0) {
+    const [node, parentVisible] = stack.pop() as [
+      SceneCountNode,
+      boolean,
+    ];
+    const visible = parentVisible && node.visible;
+    if (node.isMesh) {
+      meshes += 1;
+      if (visible) visibleMeshes += 1;
+      if (node.isInstancedMesh) {
+        instancedMeshes += 1;
+        instances += typeof node.count === 'number' ? node.count : 0;
+      }
+    }
+    for (const child of node.children) {
+      stack.push([child, visible]);
+    }
+  }
+  return { meshes, visibleMeshes, instancedMeshes, instances };
 }
 
 /**
@@ -207,15 +374,54 @@ export function resetPerfStats(): void {
  * 800-ms-Hänger waren, entscheidet die Diagnose — deshalb Max und
  * Schwellen-Zähler ohne Kappung, seit letztem Reset.
  */
+export type HitchPhase = 'start' | 'veil' | 'area-switch' | 'runtime';
+
+/**
+ * Phase eines Hitchs aus dem Lade-Flow (loadingStore.ts):
+ * Erststart-Flow = Start, Weltwechsel/Teleport mit offenem
+ * Veil-Meilenstein = Veil (Übergang wird vorbereitet/gepaintet),
+ * danach Area-Wechsel (Modul/Szenenaufbau/erste Frames), kein
+ * Flow = Laufzeit. Reine Logik, testbar.
+ */
+export function resolveHitchPhase(
+  flowKind: string | null,
+  pendingMilestoneId: string | null,
+): HitchPhase {
+  if (!flowKind) return 'runtime';
+  if (flowKind === 'initial') return 'start';
+  if (pendingMilestoneId === 'veil') return 'veil';
+  return 'area-switch';
+}
+
+export interface HitchContext {
+  /** Sekunden seit Seitenstart (Ende des blockierten Frames). */
+  atSec: number;
+  phase: HitchPhase;
+  /** z. B. „initial:first-frames" oder „area:scene-applied". */
+  detail: string;
+}
+
 export function recordHitchSample(
   stats: Pick<
     PerfStats,
-    'maxFrameMs' | 'hitchOver50Count' | 'hitchOver100Count'
+    | 'maxFrameMs'
+    | 'maxFrameAtSec'
+    | 'maxFramePhase'
+    | 'maxFramePhaseDetail'
+    | 'hitchOver50Count'
+    | 'hitchOver100Count'
   >,
   frameMs: number,
+  context?: HitchContext,
 ): void {
   if (!Number.isFinite(frameMs) || frameMs <= 0) return;
-  if (frameMs > stats.maxFrameMs) stats.maxFrameMs = frameMs;
+  if (frameMs > stats.maxFrameMs) {
+    stats.maxFrameMs = frameMs;
+    stats.maxFrameAtSec =
+      context && Number.isFinite(context.atSec) ? context.atSec : -1;
+    stats.maxFramePhase = context?.phase ?? '';
+    stats.maxFramePhaseDetail = context?.detail ?? '';
+  }
   if (frameMs > 50) stats.hitchOver50Count += 1;
   if (frameMs > 100) stats.hitchOver100Count += 1;
 }

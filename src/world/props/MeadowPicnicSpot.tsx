@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react';
 import type { ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGameStore } from '../../state/useGameStore';
+import { StaticBatch } from '../StaticBatch';
 import { getFirstMeadowHeight } from '../terrainMath';
 import { FIRST_MEADOW_PICNIC_SPOT } from './firstMeadowPropLayout';
 import { Cushion } from '../architectureDetail';
@@ -94,6 +95,7 @@ export function MeadowPicnicSpot() {
         document.body.style.cursor = 'auto';
       }}
     >
+      <StaticBatch>
       {/* Woven Picnic Blanket */}
       <mesh position={[0, 0.015, 0]} receiveShadow castShadow>
         <boxGeometry args={[1.68, 0.025, 1.36]} />
@@ -157,6 +159,7 @@ export function MeadowPicnicSpot() {
           <PropMaterial surface="ceramic" color="#cf5a67" roughness={0.35} sizeM={[0.08, 0.08]} />
         </mesh>
       </group>
+      </StaticBatch>
     </group>
   );
 }

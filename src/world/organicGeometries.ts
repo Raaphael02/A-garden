@@ -1000,7 +1000,10 @@ export function createSculptedTreeTrunkGeometry(
   const leanZ = (rand() * 2 - 1) * leanAmp;
   // detail 0 = Fern-LOD fürs Low-End-Profil (Horizontwald):
   // weniger Segmente, gleiche Wuchsform/Silhouette.
-  const radial = detail >= 2 ? 11 : detail === 1 ? 8 : 6;
+  // detail -1 = reine Fern-Silhouette (nur Low, Horizontwald ab
+  // ~27 m): keine Zweige 2. Ordnung, grobe Röhren — am Horizont
+  // zählt die Kronenform, nicht die Astverzweigung.
+  const radial = detail >= 2 ? 11 : detail === 1 ? 8 : detail === 0 ? 6 : 5;
 
   // Stamm mit leichter S-Kurve statt gerader Röhre
   parts.push(
@@ -1015,7 +1018,7 @@ export function createSculptedTreeTrunkGeometry(
       params.trunkRadius,
       params.trunkRadius * 0.38,
       {
-        tubularSegments: detail >= 2 ? 16 : detail === 1 ? 10 : 7,
+        tubularSegments: detail >= 2 ? 16 : detail === 1 ? 10 : detail === 0 ? 7 : 5,
         radialSegments: radial,
         rootFlare: 0.55,
         ridgeAmplitude:
@@ -1030,8 +1033,9 @@ export function createSculptedTreeTrunkGeometry(
   // Hauptäste mit je 1–2 Zweigen zweiter Ordnung in die Krone.
   // Nadelbaum: viele waagerechte Quirläste in Etagen; Weide: wenige,
   // stark ausladende, erst steigende dann hängende Äste.
-  const boughCount =
+  const boughCountRaw =
     species === 'conifer' ? 9 + Math.floor(rand() * 3) : 4 + Math.floor(rand() * 3);
+  const boughCount = detail < 0 ? Math.min(boughCountRaw, 4) : boughCountRaw;
   const startAngle = rand() * Math.PI * 2;
   for (let b = 0; b < boughCount; b++) {
     const ang =
@@ -1082,15 +1086,15 @@ export function createSculptedTreeTrunkGeometry(
         boughRadius * 1.22,
         boughRadius * 0.32,
         {
-          tubularSegments: detail >= 2 ? 9 : detail === 1 ? 6 : 4,
-          radialSegments: detail >= 2 ? 8 : detail === 1 ? 6 : 5,
+          tubularSegments: detail >= 2 ? 9 : detail === 1 ? 6 : detail === 0 ? 4 : 3,
+          radialSegments: detail >= 2 ? 8 : detail === 1 ? 6 : detail === 0 ? 5 : 4,
           ridgeAmplitude: 0.04,
           seed: seed + b * 1.3,
           mossAmount: 0.25,
         },
       ),
     );
-    const twigCount = detail >= 2 ? 2 : 1;
+    const twigCount = detail >= 2 ? 2 : detail === 1 || detail === 0 ? 1 : 0;
     for (let tw = 0; tw < twigCount; tw++) {
       const twigAng = ang + (rand() * 2 - 1) * 0.85;
       const twigReach = reach * (0.34 + rand() * 0.2);
@@ -1157,7 +1161,8 @@ export function createSculptedTreeTrunkGeometry(
   }
 
   // Wurzelanläufe: ungleich lange, in den Boden auslaufende Wurzeln
-  const rootCount = 5 + Math.floor(rand() * 3); // 5–7
+  const rootCountRaw = 5 + Math.floor(rand() * 3); // 5–7
+  const rootCount = detail < 0 ? 3 : rootCountRaw;
   const rootStart = rand() * Math.PI * 2;
   for (let r = 0; r < rootCount; r++) {
     const ang =
@@ -1176,8 +1181,8 @@ export function createSculptedTreeTrunkGeometry(
         params.trunkRadius * 0.42,
         0.018,
         {
-          tubularSegments: detail === 0 ? 5 : 8,
-          radialSegments: detail === 0 ? 5 : 7,
+          tubularSegments: detail < 0 ? 3 : detail === 0 ? 5 : 8,
+          radialSegments: detail < 0 ? 4 : detail === 0 ? 5 : 7,
           ridgeAmplitude: 0.05,
           seed: seed + r * 0.7,
           mossAmount: 0.9,

@@ -185,3 +185,63 @@ describe('ShadowBudgetSyncer', () => {
     expect(() => syncer.sync(scene, false)).not.toThrow();
   });
 });
+
+describe('ShadowBudget safe mode (High-Tier, Perf-Pass 3 Paket B)', () => {
+  it('classifies only invisible/false shadows in safe mode', () => {
+    expect(
+      classifyShadowSuppression({ ...base, isTransparentMaterial: true }, 'safe'),
+    ).toBe('transparent');
+    expect(
+      classifyShadowSuppression({ ...base, isNonMeshCaster: true }, 'safe'),
+    ).toBe('non-mesh');
+    expect(
+      classifyShadowSuppression({ ...base, worldRadiusM: 0.005 }, 'safe'),
+    ).toBe('tiny');
+    // 5 cm: im Low-Budget tiny, im Safe-Modus sichtbarer Schatten.
+    expect(
+      classifyShadowSuppression({ ...base, worldRadiusM: 0.05 }, 'safe'),
+    ).toBeNull();
+    // Blattspray-Shell und Fern-Instanzen bleiben im High-Tier.
+    expect(
+      classifyShadowSuppression(
+        { ...base, hasCustomDepthMaterial: true, isTransparentMaterial: true },
+        'safe',
+      ),
+    ).toBeNull();
+    expect(
+      classifyShadowSuppression(
+        { ...base, isInstancedMesh: true, minDistanceM: 60 },
+        'safe',
+      ),
+    ).toBeNull();
+    expect(classifyShadowSuppression(base, 'off')).toBeNull();
+  });
+
+  it('syncer safe mode suppresses glass, keeps spray, restores on off', () => {
+    const scene = new THREE.Scene();
+    const glass = mesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshPhysicalMaterial({ transparent: true, opacity: 0.4 }),
+    );
+    const spray = mesh(
+      new THREE.SphereGeometry(1, 8, 6),
+      new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.9 }),
+      [3, 0, 0],
+    );
+    spray.customDepthMaterial = new THREE.MeshDepthMaterial();
+    const small = mesh(
+      new THREE.SphereGeometry(0.05, 8, 6),
+      new THREE.MeshStandardMaterial(),
+      [6, 0, 0],
+    );
+    scene.add(glass, spray, small);
+    const syncer = new ShadowBudgetSyncer();
+    const result = syncer.sync(scene, 'safe');
+    expect(glass.castShadow).toBe(false);
+    expect(spray.castShadow).toBe(true);
+    expect(small.castShadow).toBe(true);
+    expect(result.suppressedCasters).toBe(1);
+    syncer.sync(scene, 'off');
+    expect(glass.castShadow).toBe(true);
+  });
+});

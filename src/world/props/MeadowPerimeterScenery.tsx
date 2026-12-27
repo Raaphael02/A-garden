@@ -35,6 +35,9 @@ import {
   getFirstMeadowHeight,
 } from '../terrainMath';
 import { ZoneStreamingSection } from '../areas/ZoneStreamingSection';
+import { StaticBatch } from '../StaticBatch';
+import { NO_STATIC_BATCH_NAME } from '../staticBatch';
+import { SECTOR_COUNT, splitBySector } from '../sectorBuckets';
 import { FairyLightString } from './FairyLightString';
 import {
   SlattedBenchModel,
@@ -224,11 +227,11 @@ export function MeadowPerimeterScenery() {
         return {
           trunk: createSculptedTreeTrunkGeometry(1.7 + idx * 6.3, {
             species,
-            detail: tier === 'low' ? 0 : 2,
+            detail: tier === 'low' ? -1 : 2,
           }),
-          crown: createSculptedTreeCrownGeometry(crownSeed, 1.0, tier === 'low' ? 1 : 2, {
+          crown: createSculptedTreeCrownGeometry(crownSeed, 1.0, tier === 'low' ? 0 : 2, {
             species,
-            leafCount: tier === 'high' ? 150 : tier === 'medium' ? 85 : 20,
+            leafCount: tier === 'high' ? 150 : tier === 'medium' ? 85 : 12,
             leafLength: bucket.kind === 'birch' ? 0.16 : 0.19,
           }),
           spray: createCrownLeafSprayShellGeometry(
@@ -249,11 +252,23 @@ export function MeadowPerimeterScenery() {
     ],
     [],
   );
+  // Quadranten-Split (sectorBuckets.ts): Bäume/Büsche stehen als Ring
+  // um die Wiese; ein InstancedMesh je Art hätte eine Bounding-Sphere
+  // über die ganze Wiese und würde im Haupt- wie Schatten-Pass immer
+  // komplett gezeichnet. Je Quadrant greift Frustum-Culling.
+  const treeSectors = useMemo(
+    () => treeBuckets.map((bucket) => splitBySector(bucket.trees)),
+    [treeBuckets],
+  );
+  const bushSectors = useMemo(
+    () => bushBuckets.map((bucket) => splitBySector(bucket)),
+    [bushBuckets],
+  );
   const bushGeos = useMemo(
     () =>
       bushBuckets.map((_, idx) =>
-        createOrganicShrubGeometry(3.1 + idx * 8.7, tier === 'low' ? 1 : 2, {
-          leafCount: tier === 'high' ? 64 : tier === 'medium' ? 38 : 10,
+        createOrganicShrubGeometry(3.1 + idx * 8.7, tier === 'low' ? 0 : 2, {
+          leafCount: tier === 'high' ? 64 : tier === 'medium' ? 38 : 7,
         }),
       ),
     [bushBuckets, tier],
@@ -274,7 +289,7 @@ export function MeadowPerimeterScenery() {
   const rockGeos = useMemo(
     () =>
       [5.2, 11.6, 17.9, 24.3, 31.7].map((seed, idx) =>
-        createOrganicBoulderGeometry(seed, 0.46, tier === 'low' ? 2 : 3, {
+        createOrganicBoulderGeometry(seed, 0.46, tier === 'low' ? 1 : 3, {
           kind: 'granite',
           archetype: (['blocky', 'dome', 'shard', 'slab', 'tooth'] as const)[idx],
         }),
@@ -551,12 +566,14 @@ export function MeadowPerimeterScenery() {
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
     treeBuckets.forEach((bucket, bucketIdx) => {
-      const trunks = trunkRefs.current[bucketIdx];
-      const crowns = crownRefs.current[bucketIdx];
-      const sprays = sprayRefs.current[bucketIdx];
-      if (!trunks || !crowns || !sprays) return;
       const palette = getTreeColors(bucket.kind);
-      bucket.trees.forEach((tree, idx) => {
+      treeSectors[bucketIdx].forEach((trees, sectorIdx) => {
+      const refIdx = bucketIdx * SECTOR_COUNT + sectorIdx;
+      const trunks = trunkRefs.current[refIdx];
+      const crowns = crownRefs.current[refIdx];
+      const sprays = sprayRefs.current[refIdx];
+      if (!trunks || !crowns || !sprays) return;
+      trees.forEach((tree, idx) => {
         const variation = placementVariation(tree.id);
         const y = getFirstMeadowHeight(tree.x, tree.z) - 0.06;
         dummy.position.set(tree.x, y, tree.z);
@@ -591,16 +608,19 @@ export function MeadowPerimeterScenery() {
       trunks.computeBoundingSphere();
       crowns.computeBoundingSphere();
       sprays.computeBoundingSphere();
+      });
     });
-  }, [treeBuckets, treeGeos]);
+  }, [treeBuckets, treeSectors, treeGeos]);
 
   useEffect(() => {
     const dummy = new THREE.Object3D();
     const leafColor = new THREE.Color();
     const dotColor = new THREE.Color();
-    bushBuckets.forEach((bushesInBucket, bucketIdx) => {
-      const bushes = bushRefs.current[bucketIdx];
-      const dots = bushDotRefs.current[bucketIdx];
+    bushBuckets.forEach((_, bucketIdx) => {
+      bushSectors[bucketIdx].forEach((bushesInBucket, sectorIdx) => {
+      const refIdx = bucketIdx * SECTOR_COUNT + sectorIdx;
+      const bushes = bushRefs.current[refIdx];
+      const dots = bushDotRefs.current[refIdx];
       if (!bushes || !dots) return;
       bushesInBucket.forEach((bush, idx) => {
         const variation = placementVariation(bush.id);
@@ -638,8 +658,9 @@ export function MeadowPerimeterScenery() {
       if (dots.instanceColor) dots.instanceColor.needsUpdate = true;
       bushes.computeBoundingSphere();
       dots.computeBoundingSphere();
+      });
     });
-  }, [bushBuckets, bushGeos]);
+  }, [bushBuckets, bushSectors, bushGeos]);
 
   useEffect(() => {
     const dummy = new THREE.Object3D();
@@ -778,63 +799,71 @@ export function MeadowPerimeterScenery() {
   });
 
   return (
-    <group>
+    <StaticBatch batchKey={tier} cellSizeM={12}>
       {/* Bäume je Art instanziert: Stamm mit Ästen/Wurzeln und
           Krone mit Blatt-Hülle, Wind/Gegenlicht im Shader */}
-      {treeBuckets.map((bucket, bucketIdx) => (
-        <group key={bucket.kind}>
-          <instancedMesh
-            ref={(el) => {
-              trunkRefs.current[bucketIdx] = el;
-            }}
-            args={[treeGeos[bucketIdx].trunk, trunkMaterials[bucketIdx], bucket.trees.length]}
-            castShadow
-            receiveShadow
-          />
-          <instancedMesh
-            ref={(el) => {
-              crownRefs.current[bucketIdx] = el;
-            }}
-            args={[treeGeos[bucketIdx].crown, crownMaterial, bucket.trees.length]}
-            castShadow
-            receiveShadow
-          />
-          <instancedMesh
-            ref={(el) => {
-              sprayRefs.current[bucketIdx] = el;
-            }}
-            args={[
-              treeGeos[bucketIdx].spray,
-              sharedLeafSprayMaterial('first-meadow', bucket.kind, '#ffffff'),
-              bucket.trees.length,
-            ]}
-            customDepthMaterial={sharedLeafSprayDepthMaterial(bucket.kind, 2.3, 4.6)}
-            castShadow
-            receiveShadow
-          />
-        </group>
-      ))}
+      {treeBuckets.map((bucket, bucketIdx) =>
+        treeSectors[bucketIdx].map((trees, sectorIdx) =>
+          trees.length > 0 ? (
+            <group key={`${bucket.kind}-${sectorIdx}`}>
+              <instancedMesh
+                ref={(el) => {
+                  trunkRefs.current[bucketIdx * SECTOR_COUNT + sectorIdx] = el;
+                }}
+                args={[treeGeos[bucketIdx].trunk, trunkMaterials[bucketIdx], trees.length]}
+                castShadow
+                receiveShadow
+              />
+              <instancedMesh
+                ref={(el) => {
+                  crownRefs.current[bucketIdx * SECTOR_COUNT + sectorIdx] = el;
+                }}
+                args={[treeGeos[bucketIdx].crown, crownMaterial, trees.length]}
+                castShadow
+                receiveShadow
+              />
+              <instancedMesh
+                ref={(el) => {
+                  sprayRefs.current[bucketIdx * SECTOR_COUNT + sectorIdx] = el;
+                }}
+                args={[
+                  treeGeos[bucketIdx].spray,
+                  sharedLeafSprayMaterial('first-meadow', bucket.kind, '#ffffff'),
+                  trees.length,
+                ]}
+                customDepthMaterial={sharedLeafSprayDepthMaterial(bucket.kind, 2.3, 4.6)}
+                castShadow
+                receiveShadow
+              />
+            </group>
+          ) : null,
+        ),
+      )}
 
       {/* Büsche in zwei Formvarianten plus Blüten-/Beeren-Tupfen */}
-      {bushBuckets.map((bushesInBucket, bucketIdx) => (
-        <group key={`bush-variant-${bucketIdx}`}>
-          <instancedMesh
-            ref={(el) => {
-              bushRefs.current[bucketIdx] = el;
-            }}
-            args={[bushGeos[bucketIdx], bushMaterial, bushesInBucket.length]}
-            castShadow
-            receiveShadow
-          />
-          <instancedMesh
-            ref={(el) => {
-              bushDotRefs.current[bucketIdx] = el;
-            }}
-            args={[bushDotsGeo, bushDotsMaterial, bushesInBucket.length]}
-            castShadow
-          />
-        </group>
-      ))}
+      {bushBuckets.map((_, bucketIdx) =>
+        bushSectors[bucketIdx].map((bushesInBucket, sectorIdx) =>
+          bushesInBucket.length > 0 ? (
+            <group key={`bush-variant-${bucketIdx}-${sectorIdx}`}>
+              <instancedMesh
+                ref={(el) => {
+                  bushRefs.current[bucketIdx * SECTOR_COUNT + sectorIdx] = el;
+                }}
+                args={[bushGeos[bucketIdx], bushMaterial, bushesInBucket.length]}
+                castShadow
+                receiveShadow
+              />
+              <instancedMesh
+                ref={(el) => {
+                  bushDotRefs.current[bucketIdx * SECTOR_COUNT + sectorIdx] = el;
+                }}
+                args={[bushDotsGeo, bushDotsMaterial, bushesInBucket.length]}
+                castShadow
+              />
+            </group>
+          ) : null,
+        ),
+      )}
 
       {/* Pilze in zwei Formvarianten: Stiel mit Ring/Lamellen,
           gewellter Hut mit Flocken (Vertexfarben × Instanzfarbe) */}
@@ -886,7 +915,9 @@ export function MeadowPerimeterScenery() {
               material={sharedPropResources.lanternIronMat}
               castShadow
             />
+            {/* Glas-Emissive animiert pro Frame (Glow) → kein Batch. */}
             <mesh
+              name={NO_STATIC_BATCH_NAME}
               position={[0, 1.29, 0]}
               geometry={sharedPropResources.lanternGlassGeo}
               material={sharedPropResources.lanternGlassMat}
@@ -1297,7 +1328,7 @@ export function MeadowPerimeterScenery() {
             sag={0.34}
             bulbCount={11}
           />
-        </ZoneStreamingSection>
+      </ZoneStreamingSection>
       </group>
 
       {/* Rustic Arched Wooden Footbridge on East Glade Trail */}
@@ -1461,6 +1492,6 @@ export function MeadowPerimeterScenery() {
           ))}
         </group>
       </ZoneStreamingSection>
-    </group>
+    </StaticBatch>
   );
 }

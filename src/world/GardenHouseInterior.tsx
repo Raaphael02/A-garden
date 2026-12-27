@@ -13,6 +13,8 @@ import {
 import { BuildingMaterial, GlassMaterial } from './buildingMaterials.tsx';
 import { getFirstMeadowHeight } from './terrainMath';
 import { HousePhotoWall } from './HousePhotoWall';
+import { StaticBatch } from './StaticBatch';
+import { NO_STATIC_BATCH_NAME } from './staticBatch';
 import {
   ARMCHAIR_CUSHION,
   ARMCHAIR_CUSHION_TOP_Y,
@@ -225,8 +227,13 @@ export function GardenHouseInterior() {
     },
   };
 
+  // Statisches Batching (staticBatch.ts): Teppich/Lichtfarbe/
+  // Schreibtischlampe/Lichterkette ändern das Aussehen → neu bauen.
+  const interiorBatchKey = `${houseInterior.rugStyle}|${houseInterior.lightingWarmth}|${deskLampOn ? 1 : 0}|${houseInterior.extraFairyLights ? 1 : 0}`;
+
   return (
     <group ref={interiorRef} position={[0, GARDEN_HOUSE_FLOOR_LOCAL_Y + 0.006, 0]}>
+      <StaticBatch batchKey={interiorBatchKey}>
       {/* Warm Wooden Plank Floor */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <planeGeometry
@@ -598,7 +605,11 @@ export function GardenHouseInterior() {
       </group>
 
       {/* Photo Gallery Wall */}
-      <HousePhotoWall />
+      {/* Fotos laden asynchron nach — nicht batchen, sonst bliebe
+          der Platzhalter im gemergten Mesh stehen. */}
+      <group name={NO_STATIC_BATCH_NAME}>
+        <HousePhotoWall />
+      </group>
 
       {/* ROOM 2 (NE): Arbeits- & Lesezimmer + Dachboden-Leiter */}
       {/* Tall Packed Bookshelf */}
@@ -734,6 +745,7 @@ export function GardenHouseInterior() {
         {/* Interactive Sliding Study Drawer */}
         <group
           ref={deskDrawerRef}
+          name={NO_STATIC_BATCH_NAME}
           position={[0, 0.45, 0]}
           onClick={handleZoneClick(() => toggleOpenedWorldObject('open-gh-drawer'))}
           {...pointerHandlers}
@@ -1048,6 +1060,7 @@ export function GardenHouseInterior() {
           <group
             key={`cabinet-door-${sd}`}
             ref={sd < 0 ? cabinetLeftDoorRef : cabinetRightDoorRef}
+            name={NO_STATIC_BATCH_NAME}
             position={[
               sd * APOTHECARY_CABINET.doorPivotX,
               APOTHECARY_CABINET.centerY,
@@ -1296,6 +1309,7 @@ export function GardenHouseInterior() {
             />
           </mesh>
         ))}
+      </StaticBatch>
     </group>
   );
 }

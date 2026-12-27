@@ -8,6 +8,8 @@ import {
   isMomentOnCooldown,
 } from '../../progression/customMomentsHelpers';
 import { useGameStore } from '../../state/useGameStore';
+import { StaticBatch } from '../StaticBatch';
+import { STATIC_BATCH_ROOT_NAME } from '../staticBatch';
 import type {
   CustomMomentRecord,
   MomentPresentationStyle,
@@ -271,7 +273,7 @@ function CustomMomentSpot({
         document.body.style.cursor = 'auto';
       }}
     >
-      <group ref={animGroupRef}>
+      <group ref={animGroupRef} name={STATIC_BATCH_ROOT_NAME}>
         <MomentVisualModel
           style={style}
           unlocked={unlocked}
@@ -281,7 +283,7 @@ function CustomMomentSpot({
 
       {/* Soft ground highlight shimmer */}
       <mesh
-        ref={haloRef}
+        ref={haloRef} name={STATIC_BATCH_ROOT_NAME}
         position={[0, 0.025, 0]}
         rotation={[-Math.PI / 2, 0, 0]}
       >
@@ -300,7 +302,7 @@ function CustomMomentSpot({
         />
       </mesh>
       {unlocked && (!alreadyRead || (moment.repeatable && !onCooldown)) && (
-        <mesh ref={sparkleRef} position={[0, 0.55, 0]}>
+        <mesh ref={sparkleRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.55, 0]}>
           <sphereGeometry args={[0.022, 6, 6]} />
           <meshBasicMaterial
             color={style === 'secret-note' ? '#d9c5f7' : '#ffe89e'}
@@ -357,7 +359,10 @@ export function CustomMomentsLayer() {
   const now = cooldownTick >= 0 ? Date.now() : Date.now();
 
   return (
-    <group>
+    <StaticBatch
+      batchKey={`${currentArea}|${timeOfDay}|${weatherMode}|${activeCustomMomentId}|${customMoments.map((m) => `${m.id}:${m.enabled}:${gardenSave.unlockedMemoryIds.includes(m.id)}:${isMomentOnCooldown(m, gardenSave, now)}`).join(',')}`}
+      cellSizeM={12}
+    >
       {customMoments.map((moment) => {
         if (!moment.enabled) return null;
         if ((moment.areaId ?? 'first-meadow') !== currentArea) return null;
@@ -392,6 +397,6 @@ export function CustomMomentsLayer() {
           />
         );
       })}
-    </group>
+    </StaticBatch>
   );
 }

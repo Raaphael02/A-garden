@@ -1,5 +1,7 @@
 /* eslint-disable react-hooks/immutability -- R3F scene component: three.js objects are created once (useMemo/refs) and mutated imperatively in useFrame. The React Compiler is not used; making this immutable would require rewriting the render loop. */
 import { useEffect, useMemo, useRef } from 'react';
+import { StaticBatch } from './StaticBatch';
+import { STATIC_BATCH_ROOT_NAME } from './staticBatch';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
@@ -1337,12 +1339,12 @@ export function MeadowWildlife() {
   const eggTex = creatureSurfaceProps('egg', 2, 2);
 
   return (
-    <group>
+    <StaticBatch batchKey={`${currentArea}|${decorations.length}`}>
       {/* Meadow Butterflies */}
       {BUTTERFLIES.map((cfg, idx) => (
         <group
           key={`butterfly-${idx}`}
-          ref={(el) => {
+          name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
             butterflyRefs.current[idx] = el;
           }}
         >
@@ -1362,7 +1364,7 @@ export function MeadowWildlife() {
             </group>
           ))}
           <mesh
-            ref={(el) => {
+            name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
               rightWingRefs.current[idx] = el;
             }}
             geometry={wingGeometry}
@@ -1379,7 +1381,7 @@ export function MeadowWildlife() {
             />
           </mesh>
           <mesh
-            ref={(el) => {
+            name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
               leftWingRefs.current[idx] = el;
             }}
             geometry={wingGeometry}
@@ -1403,7 +1405,7 @@ export function MeadowWildlife() {
       {DRAGONFLIES.map((cfg, idx) => (
         <group
           key={`dragonfly-${idx}`}
-          ref={(el) => {
+          name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
             dragonflyRefs.current[idx] = el;
           }}
         >
@@ -1433,7 +1435,7 @@ export function MeadowWildlife() {
             <meshPhysicalMaterial {...chitinTex} color="#1f2c36" roughness={0.4} clearcoat={0.9} iridescence={0.3} />
           </mesh>
           <group
-            ref={(el) => {
+            name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
               dragonflyWingRefs.current[idx] = el;
             }}
             position={[0, 0.006, 0.032]}
@@ -1500,7 +1502,7 @@ export function MeadowWildlife() {
 
       {/* Evening & Night Fireflies */}
       <instancedMesh
-        ref={fireflyMeshRef}
+        ref={fireflyMeshRef} name={STATIC_BATCH_ROOT_NAME}
         args={[fireflyGeometry, fireflyMaterial, FIREFLY_COUNT]}
         frustumCulled={false}
       />
@@ -1542,7 +1544,7 @@ export function MeadowWildlife() {
         return (
           <group
             key={seed.id}
-            ref={(el) => {
+            name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
               birdRefs.current[idx] = el;
             }}
           >
@@ -1590,7 +1592,7 @@ export function MeadowWildlife() {
 
             {/* Articulated sculpted head, crown cap, dark eyes with catchlights & arched culmen beak */}
             <group
-              ref={(el) => {
+              name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
                 birdHeadRefs.current[idx] = el;
               }}
               position={[0, 0.072, 0.044]}
@@ -1620,7 +1622,7 @@ export function MeadowWildlife() {
 
             {/* Feathered fan tail plumage */}
             <group
-              ref={(el) => {
+              name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
                 birdTailRefs.current[idx] = el;
               }}
               position={[0, 0.042, -0.042]}
@@ -1665,7 +1667,7 @@ export function MeadowWildlife() {
 
             {/* Shoulder-pivoted feathered wings */}
             <group
-              ref={(el) => {
+              name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
                 birdLeftWingRefs.current[idx] = el;
               }}
               position={[-0.024, 0.052, 0.005]}
@@ -1682,7 +1684,7 @@ export function MeadowWildlife() {
               </mesh>
             </group>
             <group
-              ref={(el) => {
+              name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
                 birdRightWingRefs.current[idx] = el;
               }}
               position={[0.024, 0.052, 0.005]}
@@ -1701,6 +1703,6 @@ export function MeadowWildlife() {
           </group>
         );
       })}
-    </group>
+    </StaticBatch>
   );
 }

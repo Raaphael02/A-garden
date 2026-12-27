@@ -39,8 +39,61 @@ export interface GraphicsCapabilities {
 
 let cachedCapabilities: GraphicsCapabilities | null = null;
 
+/**
+ * Laufzeit-Absenkung (deviceTier.ts, stepTierDemotion) als
+ * sitzungsweiter Zustand AUSSERHALB des Capabilities-Caches:
+ * Vorher lebte sie nur als React-State in GardenCanvas — das
+ * Qualitätsprofil dort wechselte (DPR-Deckel, Lichtpool, Bloom,
+ * Schatten), aber jede Komponente, die `getGraphicsCapabilities()`
+ * direkt liest (Vegetationsdichte, Gras-Halme, Partikel, Detail-
+ * stufen, Terrain-Segmente, Texturgrößen …), sah weiter das
+ * Start-Tier „high", weil der Cache unverändert blieb. Ergebnis
+ * (Messung 27.12.2026, 14T Pro): „High-Szene im Low-Profil",
+ * 1469 Calls/2,19 Mio. Dreiecke bei 12,1 fps — schlechter als die
+ * frühere Fehlklassifikation als low. Die Absenkung mutiert
+ * deshalb jetzt den Cache selbst (alle Leser sehen „low") und
+ * überlebt zusätzlich ein Cache-Reset (GardenErrorBoundary-Retry),
+ * damit sie nicht pro Remount erneut durch Warmup+Sustain laufen
+ * muss. Kein Weg zurück in der Sitzung (keine Promotion, siehe
+ * shouldArmTierDemotion).
+ */
+let runtimeDemotionReason: string | null = null;
+
 export function resetGraphicsCapabilitiesCache(): void {
   cachedCapabilities = null;
+  // runtimeDemotionReason bleibt absichtlich stehen (s. o.).
+}
+
+/** Nur für Tests: Sitzungs-Absenkung zurücksetzen. */
+export function resetRuntimeTierDemotionForTests(): void {
+  runtimeDemotionReason = null;
+  cachedCapabilities = null;
+}
+
+/**
+ * Tier für die restliche Sitzung auf „low" absenken. Idempotent;
+ * gibt true zurück, wenn dieser Aufruf den Wechsel ausgelöst hat.
+ * Bei manueller Übersteuerung (`?quality=high|low`) wirkungslos —
+ * die Automatik überstimmt nie eine explizite Entscheidung
+ * (Begründung: shouldArmTierDemotion in deviceTier.ts).
+ * Aufrufer (GardenCanvas) baut danach die dichte-tragenden Layer
+ * per Key-Wechsel neu, damit gebackene Counts/Geometrien dem
+ * neuen Tier folgen; Save/Store/Spielerposition bleiben unberührt.
+ */
+export function applyRuntimeTierDemotion(reason: string): boolean {
+  const capabilities = getGraphicsCapabilities();
+  if (runtimeDemotionReason !== null) return false;
+  if (capabilities.qualityOverride !== 'auto') return false;
+  if (capabilities.deviceTier !== 'high') return false;
+  runtimeDemotionReason = reason;
+  capabilities.deviceTier = 'low';
+  capabilities.deviceTierReason = reason;
+  capabilities.deviceTierUncertain = false;
+  // Abgeleitete Deckel mitziehen, damit kein Leser (z. B.
+  // Sternenpfad-Canvas, Terrain) High-Werte aus dem Cache nimmt.
+  capabilities.maxDpr = Math.min(capabilities.maxDpr, 1.25);
+  capabilities.shadowMapSize = Math.min(capabilities.shadowMapSize, 512);
+  return true;
 }
 
 export function getGraphicsCapabilities(): GraphicsCapabilities {
@@ -120,12 +173,19 @@ export function getGraphicsCapabilities(): GraphicsCapabilities {
         ? window.screen?.height || window.innerHeight
         : undefined,
   });
-  const deviceTier: DeviceTier =
+  let deviceTier: DeviceTier =
     qualityOverride === 'auto' ? classification.tier : qualityOverride;
-  const deviceTierReason =
+  let deviceTierReason =
     qualityOverride === 'auto'
       ? classification.reason
       : `manuell ?quality=${qualityOverride} (erkannt: ${classification.tier}, ${classification.reason})`;
+  // Sitzungs-Absenkung überlebt Cache-Resets (Error-Boundary-Retry):
+  // Neu-Klassifikation darf ein bereits abgesenktes Gerät nicht
+  // wieder als „high" in die Szene lassen. Override gewinnt weiter.
+  if (runtimeDemotionReason !== null && qualityOverride === 'auto') {
+    deviceTier = 'low';
+    deviceTierReason = runtimeDemotionReason;
+  }
 
   cachedCapabilities = {
     webglSupported,
@@ -137,7 +197,9 @@ export function getGraphicsCapabilities(): GraphicsCapabilities {
     qualityOverride,
     qualityOverrideExpiresAt: overrideInfo.expiresAt,
     deviceTierUncertain:
-      qualityOverride === 'auto' && classification.uncertain === true,
+      qualityOverride === 'auto' &&
+      runtimeDemotionReason === null &&
+      classification.uncertain === true,
     // Deckel 2,0 auf beiden Plattformen: Vorher mobil 1,5 ×
     // Composer-Skalierung 0,85 = effektiv 1,275 bei Geräte-DPR
     // ~2,6-3,0 — die Szene wurde auf weniger als der halben

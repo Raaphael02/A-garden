@@ -2,6 +2,8 @@
 // Animations- und Wanderverhalten der Pets – keine Spielmechanik und
 // keine Spielstände. Seedbarer Mechanik-Zufall lebt in `core/random.ts`.
 import { useEffect, useMemo, useRef } from 'react';
+import { StaticBatch } from './StaticBatch';
+import { STATIC_BATCH_ROOT_NAME } from './staticBatch';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -1178,6 +1180,7 @@ export function GardenPet3D({
 
   return (
     <group ref={groupRef} position={initialPosition} onClick={handlePetClick}>
+      <StaticBatch batchKey={`${companion.id}|${companion.type}`}>
       {/* Bodenkontakt: Gruppe sitzt auf Bodenhöhe, der Körper federt
           darüber – der Blob bleibt am Boden und verankert das Tier,
           auch wenn die Shadow-Map zu grob ist oder Schatten aus sind. */}
@@ -1187,7 +1190,7 @@ export function GardenPet3D({
         <meshBasicMaterial />
       </mesh>
 
-      <group ref={bodyRef}>
+      <group ref={bodyRef} name={STATIC_BATCH_ROOT_NAME}>
         {companion.type === 'rabbit' && (
           <RabbitMesh
             headRef={headRef}
@@ -1234,6 +1237,7 @@ export function GardenPet3D({
           />
         )}
       </group>
+      </StaticBatch>
     </group>
   );
 }
@@ -1924,7 +1928,7 @@ function RabbitMesh({
         </group>
       ))}
 
-      <group ref={headRef} position={[0, 0.315, 0.12]}>
+      <group ref={headRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.315, 0.12]}>
         {/* Continuous contoured rabbit skull & soft muzzle */}
         <mesh geometry={bank.rabbitHead} castShadow>
           <meshPhysicalMaterial
@@ -1943,7 +1947,7 @@ function RabbitMesh({
         <AnimalWhiskers position={[0, -0.014, 0.105]} length={0.085} />
         {/* Sculpted pinched ears with soft pink inner shell */}
         <mesh
-          ref={earLeftRef}
+          ref={earLeftRef} name={STATIC_BATCH_ROOT_NAME}
           geometry={bank.rabbitEar}
           position={[-0.044, 0.075, -0.032]}
           rotation={[-0.1, 0.12, 0.12]}
@@ -1960,7 +1964,7 @@ function RabbitMesh({
           <meshPhysicalMaterial {...innerEarTex} color="#f0bcc2" sheen={0.25} sheenColor="#ffd9de" />
         </mesh>
         <mesh
-          ref={earRightRef}
+          ref={earRightRef} name={STATIC_BATCH_ROOT_NAME}
           geometry={bank.rabbitEar}
           position={[0.044, 0.075, -0.032]}
           rotation={[-0.1, -0.12, -0.12]}
@@ -2035,7 +2039,7 @@ function CatMesh({
         <group
           key={idx}
           position={[x, y, z]}
-          ref={(node) => {
+          name={STATIC_BATCH_ROOT_NAME} ref={(node) => {
             if (legRefs) legRefs.current[idx] = node;
           }}
         >
@@ -2058,7 +2062,7 @@ function CatMesh({
         <meshStandardMaterial color="#e6ba55" normalMap={metalTex.normalMap} normalScale={new THREE.Vector2(0.1, 0.1)} roughness={0.24} metalness={0.85} />
       </mesh>
 
-      <group ref={headRef} position={[0, 0.295, 0.155]}>
+      <group ref={headRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.295, 0.155]}>
         <mesh geometry={bank.catHead} castShadow>
           <meshPhysicalMaterial {...furTex} color={coatColor} sheen={0.4} />
         </mesh>
@@ -2104,7 +2108,7 @@ function CatMesh({
       </group>
 
       {/* Graceful sinuous S-curve tail */}
-      <mesh ref={tailRef} geometry={bank.catTail} position={[0, 0.175, -0.175]} castShadow>
+      <mesh ref={tailRef} name={STATIC_BATCH_ROOT_NAME} geometry={bank.catTail} position={[0, 0.175, -0.175]} castShadow>
         <meshPhysicalMaterial {...furTexSmall} color={coatColor} sheen={0.34} />
       </mesh>
     </group>
@@ -2153,7 +2157,7 @@ function DogMesh({
         <group
           key={idx}
           position={[x, y, z]}
-          ref={(node) => {
+          name={STATIC_BATCH_ROOT_NAME} ref={(node) => {
             if (legRefs) legRefs.current[idx] = node;
           }}
         >
@@ -2177,7 +2181,7 @@ function DogMesh({
         <meshStandardMaterial color="#e4b756" normalMap={metalTex.normalMap} normalScale={new THREE.Vector2(0.1, 0.1)} roughness={0.26} metalness={0.85} />
       </mesh>
 
-      <group ref={headRef} position={[0, 0.335, 0.17]}>
+      <group ref={headRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.335, 0.17]}>
         <mesh geometry={bank.dogHead} castShadow>
           <meshPhysicalMaterial {...furTex} color={coatColor} sheen={0.38} />
         </mesh>
@@ -2208,7 +2212,7 @@ function DogMesh({
       </group>
 
       {/* Curved wagging tail */}
-      <mesh ref={tailRef} geometry={bank.dogTail} position={[0, 0.22, -0.21]} castShadow>
+      <mesh ref={tailRef} name={STATIC_BATCH_ROOT_NAME} geometry={bank.dogTail} position={[0, 0.22, -0.21]} castShadow>
         <meshPhysicalMaterial {...furTexSmall} color={coatColor} sheen={0.34} />
       </mesh>
     </group>
@@ -2254,7 +2258,7 @@ function HedgehogMesh({
           <meshPhysicalMaterial {...furTexSmall} color="#cbb08d" sheen={0.3} />
         </mesh>
       ))}
-      <group ref={headRef} position={[0, 0.105, 0.105]}>
+      <group ref={headRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.105, 0.105]}>
         <mesh geometry={bank.hedgehogHead} castShadow>
           <meshPhysicalMaterial {...furTex} color="#dbc09c" sheen={0.32} />
         </mesh>
@@ -2318,7 +2322,7 @@ function DuckMesh({
         <group
           key={idx}
           position={[x, 0, 0.01]}
-          ref={(node) => {
+          name={STATIC_BATCH_ROOT_NAME} ref={(node) => {
             if (legRefs) legRefs.current[idx] = node;
           }}
         >
@@ -2333,7 +2337,7 @@ function DuckMesh({
       ))}
       {/* Layered curved wing coverts */}
       <mesh
-        ref={wingLeftRef}
+        ref={wingLeftRef} name={STATIC_BATCH_ROOT_NAME}
         geometry={bank.duckWing}
         position={[-0.118, 0.155, 0.015]}
         rotation={[0.05, 0.08, -0.18]}
@@ -2342,7 +2346,7 @@ function DuckMesh({
         <meshPhysicalMaterial {...furTexSmall} color={bodyColor} sheen={0.32} />
       </mesh>
       <mesh
-        ref={wingRightRef}
+        ref={wingRightRef} name={STATIC_BATCH_ROOT_NAME}
         geometry={bank.duckWing}
         position={[0.118, 0.155, 0.015]}
         rotation={[0.05, -0.08, 0.18]}
@@ -2350,7 +2354,7 @@ function DuckMesh({
       >
         <meshPhysicalMaterial {...furTexSmall} color={bodyColor} sheen={0.32} />
       </mesh>
-      <group ref={headRef} position={[0, 0.285, 0.112]}>
+      <group ref={headRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.285, 0.112]}>
         {/* Fitted white plumage collar */}
         <mesh position={[0, -0.074, -0.018]} rotation={[0.2, 0, 0]}>
           <torusGeometry args={[0.054, 0.012, 8, 18]} />

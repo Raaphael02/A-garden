@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
+import { StaticBatch } from '../StaticBatch';
+import { STATIC_BATCH_ROOT_NAME } from '../staticBatch';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { startStarGardenMusic } from '../../audio/gentleSounds';
@@ -332,12 +334,12 @@ export function StarGardenAtmosphere() {
   };
 
   return (
-    <group>
+    <StaticBatch batchKey="star-garden" cellSizeM={12}>
       {/* Refined tapered Shooting Stars (Sternschnuppen) complementary to SkyDome meteors */}
       {SHOOTING_STARS.map((_, idx) => (
         <group
           key={`shooting-star-${idx}`}
-          ref={(el) => {
+          name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
             starStreakRefs.current[idx] = el;
           }}
           visible={false}
@@ -360,7 +362,7 @@ export function StarGardenAtmosphere() {
       ))}
 
       {/* Glowing Moon-Lotus Blossoms & Pads floating on Reflection Pool */}
-      <group ref={lotusGroupRef}>
+      <group ref={lotusGroupRef} name={STATIC_BATCH_ROOT_NAME}>
       {LOTUS_POSITIONS.map(([lx, lz, rot, glowCol], idx) => (
         <group key={`lotus-${idx}`} position={[lx, -0.068, lz]} rotation={[0, rot, 0]}>
           <mesh rotation={[-Math.PI / 2, 0, 0]}>
@@ -392,7 +394,7 @@ export function StarGardenAtmosphere() {
       {mistSpecs.map(({ innerR, outerR }, idx) => (
         <mesh
           key={`mist-${idx}`}
-          ref={(el) => {
+          name={STATIC_BATCH_ROOT_NAME} ref={(el) => {
             mistRefs.current[idx] = el;
           }}
           position={[0, 0.035 + idx * 0.025, 0]}
@@ -569,10 +571,10 @@ export function StarGardenAtmosphere() {
 
       {/* Rising Luminous Starlight Particles (Lichtpartikel) */}
       <instancedMesh
-        ref={moteMeshRef}
+        ref={moteMeshRef} name={STATIC_BATCH_ROOT_NAME}
         args={[moteGeo, moteMat, MOTE_COUNT]}
         frustumCulled={false}
       />
-    </group>
+    </StaticBatch>
   );
 }

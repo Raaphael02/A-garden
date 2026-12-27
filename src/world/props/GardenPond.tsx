@@ -17,6 +17,8 @@ import {
   getProceduralTextureSet,
 } from '../proceduralTextures';
 import { RockInstances } from './RockInstances';
+import { StaticBatch } from '../StaticBatch';
+import { STATIC_BATCH_ROOT_NAME } from '../staticBatch';
 import {
   getFirstMeadowHeight,
   getPondContourScale,
@@ -313,7 +315,7 @@ function KoiFishMesh({
 }) {
   return (
     <group
-      ref={groupRef}
+      ref={groupRef} name={STATIC_BATCH_ROOT_NAME}
       position={[POND_CENTER.x, POND_WATER_Y - 0.13, POND_CENTER.z]}
       scale={koi.scale}
     >
@@ -392,7 +394,7 @@ function KoiFishMesh({
       </mesh>
       {/* Flowing forked veil tail */}
       <mesh
-        ref={tailRef}
+        ref={tailRef} name={STATIC_BATCH_ROOT_NAME}
         geometry={koiTailGeometry}
         position={[0, 0, -0.112]}
       >
@@ -427,7 +429,7 @@ function PondFrogMesh({
 }) {
   return (
     <group
-      ref={groupRef}
+      ref={groupRef} name={STATIC_BATCH_ROOT_NAME}
       position={[POND_CENTER.x + frog.x, POND_WATER_Y + 0.022, POND_CENTER.z + frog.z]}
       rotation={[0, frog.rotY, 0]}
     >
@@ -471,7 +473,7 @@ function PondFrogMesh({
       ))}
       {/* Throat pouch (animated croak scale) */}
       <mesh
-        ref={throatRef}
+        ref={throatRef} name={STATIC_BATCH_ROOT_NAME}
         position={[0, 0.021, 0.038]}
       >
         <sphereGeometry args={[0.019, 12, 10]} />
@@ -972,10 +974,10 @@ export function GardenPond() {
   };
 
   return (
-    <group>
+    <StaticBatch>
       {/* Animated PBR Pond Surface */}
       <mesh
-        ref={waterMeshRef}
+        ref={waterMeshRef} name={STATIC_BATCH_ROOT_NAME}
         geometry={waterGeometry}
         material={waterMaterial}
         position={[POND_CENTER.x, POND_WATER_Y, POND_CENTER.z]}
@@ -1035,6 +1037,7 @@ export function GardenPond() {
       {LILY_PAD_PLACEMENTS.map((pad, idx) => (
         <group
           key={idx}
+          name={STATIC_BATCH_ROOT_NAME}
           ref={(el) => {
             lilyGroupRefs.current[idx] = el;
           }}
@@ -1130,7 +1133,7 @@ export function GardenPond() {
           />
         </mesh>
       ))}
-    </group>
+    </StaticBatch>
   );
 }
 

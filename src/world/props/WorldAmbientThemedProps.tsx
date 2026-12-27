@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import type { AreaId } from '../../storage/saveSchema';
+import { StaticBatch } from '../StaticBatch';
 import {
   createBrilliantCrystalGeometry,
   createOrganicBoulderGeometry,
@@ -193,7 +194,7 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
   }, [rockGeos, crystalGeo]);
 
   return (
-    <group>
+    <StaticBatch batchKey={areaId} cellSizeM={12}>
       <InstancedAreaTufts areaId={areaId} />
 
       {/* 1. First Meadow: Wheelbarrow & Terracotta Pots near the east path */}
@@ -539,6 +540,6 @@ export function WorldAmbientThemedProps({ areaId }: { areaId: AreaId }) {
           }))}
         />
       )}
-    </group>
+    </StaticBatch>
   );
 }

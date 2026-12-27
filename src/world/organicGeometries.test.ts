@@ -446,6 +446,23 @@ describe('Low-End-Fern-LOD (detail 0)', () => {
     near.dispose();
   });
 
+  it('trunk detail -1 (Fern-Silhouette) ist deutlich leichter als detail 0', () => {
+    const far = createSculptedTreeTrunkGeometry(41, {
+      species: 'generic',
+      detail: -1,
+    });
+    const lod = createSculptedTreeTrunkGeometry(41, {
+      species: 'generic',
+      detail: 0,
+    });
+    expect(tris(far)).toBeLessThan(tris(lod) * 0.6);
+    // Ohne Zweige 2. Ordnung fehlt die höchste Twig-Spitze; die
+    // Krone deckt das ab, Stammhöhe bleibt gleich.
+    expect(Math.abs(bounds(far).maxY - bounds(lod).maxY)).toBeLessThan(0.25);
+    far.dispose();
+    lod.dispose();
+  });
+
   it('wildflower spray detail 0 is about a third of detail 1', () => {
     const lod = createWildflowerSprayGeometry(1, 0);
     const near = createWildflowerSprayGeometry(1, 1);

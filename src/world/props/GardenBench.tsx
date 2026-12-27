@@ -5,6 +5,7 @@ import { PropMaterial } from './PropMaterials';
 import { worldScaleBoxUVs } from './propUv';
 import { getFirstMeadowHeight } from '../terrainMath';
 import { useGameStore } from '../../state/useGameStore';
+import { StaticBatch } from '../StaticBatch';
 import {
   getSitRootYForSurface,
   SEAT_SURFACE_Y,
@@ -146,6 +147,7 @@ export function GardenBench() {
         document.body.style.cursor = 'auto';
       }}
     >
+      <StaticBatch>
       {/* Left & Right Scrolled Bronze-Iron Side Frames */}
       <mesh geometry={sideFrameGeo} position={[-0.72, 0, 0]} castShadow receiveShadow>
         <PropMaterial surface="iron" color="#3c463e" roughness={0.62} weathering={0.4} sizeM={[0.7, 0.9]} />
@@ -207,6 +209,7 @@ export function GardenBench() {
       >
         <PropMaterial surface="brass" color="#cfa15a" roughness={0.24} sizeM={[0.15, 0.15]} />
       </mesh>
+      </StaticBatch>
     </group>
   );
 }

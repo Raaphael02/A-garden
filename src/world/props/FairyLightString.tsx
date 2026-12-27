@@ -6,12 +6,13 @@ import { useGameStore } from '../../state/useGameStore';
 import type { WorldLightingWarmth } from '../../storage/saveSchema';
 import {
   getAtmosphereElapsedSec,
-  getEffectiveAtmosphereModes,
   getLanternGlowFactor,
+  getRawTimeOfDayMode,
 } from '../atmosphereCatalog';
 import { fairyBulbEmissiveIntensity } from '../lightingCalibration';
 import { resolveWindForStoreState } from '../windSystem';
 import { createPropMaterial } from './PropMaterials';
+import { NO_STATIC_BATCH_NAME } from '../staticBatch';
 
 export interface FairyLightStringProps {
   start: [number, number, number];
@@ -209,10 +210,7 @@ export function FairyLightString({
     const elapsed = clock.getElapsedTime();
     const storeState = useGameStore.getState();
     const atmosphereElapsed = getAtmosphereElapsedSec();
-    const { rawTimeOfDay } = getEffectiveAtmosphereModes(
-      storeState,
-      atmosphereElapsed,
-    );
+    const rawTimeOfDay = getRawTimeOfDayMode(storeState);
 
     const lightingCfg = storeState.worldLighting;
     const isEnabled = lightingCfg?.fairyLightsOn ?? true;
@@ -294,7 +292,9 @@ export function FairyLightString({
   });
 
   return (
-    <group>
+    // Cord-Geometrie + Bulb-Material animieren pro Frame → kein
+    // statisches Batching (staticBatch.ts).
+    <group name={NO_STATIC_BATCH_NAME}>
       {/* Forged Iron Mounting Hooks & Collars firmly pinned to structural anchors */}
       <group position={start} rotation={anchorStartRot}>
         <mesh material={ironMat}>

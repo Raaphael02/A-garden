@@ -39,6 +39,8 @@ import {
   type InteractiveSeatDef,
 } from './worldInteractionCatalog';
 import { PropMaterial } from './PropMaterials';
+import { StaticBatch } from '../StaticBatch';
+import { STATIC_BATCH_ROOT_NAME } from '../staticBatch';
 import { getWorldPropStyle } from './propMaterialSpecs';
 import { getCurrentWaterLevelOffset } from '../waterLevel';
 import {
@@ -237,7 +239,7 @@ function InteractiveLightProp({ def }: { def: InteractiveLightDef }) {
           </mesh>
           {isOn && (
             <>
-              <mesh ref={flameRef} position={[0, 0.58, 0]}>
+              <mesh ref={flameRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.58, 0]}>
                 <coneGeometry args={[0.11, 0.24, 8]} />
                 <meshBasicMaterial color="#ffb454" transparent opacity={0.88} />
               </mesh>
@@ -477,7 +479,7 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
         ))}
 
         {/* Swinging Hinged Wooden Gate Leaf */}
-        <group ref={hingeRef} position={[-0.7, 0.16, 0]}>
+        <group ref={hingeRef} name={STATIC_BATCH_ROOT_NAME} position={[-0.7, 0.16, 0]}>
           {/* Top & Bottom Horizontal Rails */}
           <mesh position={[0.7, 0.72, 0]} castShadow>
             <boxGeometry args={[1.38, 0.08, 0.05]} />
@@ -625,7 +627,7 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
               <RingHandle position={[0, 0, 0]} radius={0.045} />
             </group>
           ))}
-          <group ref={lidRef} position={[0, 0.43, -0.22]}>
+          <group ref={lidRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.43, -0.22]}>
             <mesh position={[0, 0.05, 0.22]} castShadow>
               <boxGeometry args={[0.78, 0.1, 0.48]} />
               <PropMaterial surface="wood-oak" color="#7d5639" roughness={0.8} sizeM={[1.1, 1.1]} />
@@ -691,7 +693,7 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
         ))}
         {/* Glasfluegel, oben angeschlagen, oeffnet nach aussen (+Z) */}
         <group
-          ref={lidRef}
+          ref={lidRef} name={STATIC_BATCH_ROOT_NAME}
           position={[0, GREENHOUSE_VENT_CENTER_Y + halfH - 0.06, 0.01]}
         >
           <mesh position={[0, -(halfH - 0.06), 0]}>
@@ -735,7 +737,7 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
         </group>
         {/* Ausstellarm (Einheitszylinder, pro Frame zwischen Rahmen-
             und Flügel-Anlenkpunkt ausgerichtet) + Anlenkbleche */}
-        <mesh ref={ventArmRef} castShadow>
+        <mesh ref={ventArmRef} name={STATIC_BATCH_ROOT_NAME} castShadow>
           <cylinderGeometry args={[0.011, 0.011, 1, 8]} />
           <PropMaterial surface="steel" color="#33363a" roughness={0.42} sizeM={[0.7, 0.7]} />
         </mesh>
@@ -808,7 +810,7 @@ function InteractiveOpenableProp({ def }: { def: InteractiveOpenableDef }) {
           </mesh>
         </group>
       ))}
-      <group ref={drawerRef} position={[0, 0.66, 0]}>
+      <group ref={drawerRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.66, 0]}>
         {/* Schubladenkasten hinter der Front, mit Samentütchen */}
         <mesh position={[0, -0.09, 0.02]} castShadow receiveShadow>
           <boxGeometry args={[0.7, 0.02, 0.4]} />
@@ -1120,7 +1122,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
           <PropMaterial surface="glass" color="#6ca3b3" roughness={0.08} opacity={0.85} transparent />
         </mesh>
         {isActive && (
-          <mesh ref={mistRingRef} position={[0, 0.78, 0]}>
+          <mesh ref={mistRingRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.78, 0]}>
             <cylinderGeometry args={[0.04, 0.1, 0.28, 10]} />
             <PropMaterial surface="crystal" color="#d8f4ff" roughness={0.1} emissive="#9de0ff" emissiveIntensity={0.45} opacity={0.72} transparent glowKind="magic-rune" />
           </mesh>
@@ -1218,7 +1220,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         </group>
         {/* Rolle (dreht sich mit dem Seilweg) */}
         <group
-          ref={pulleyWheelRef}
+          ref={pulleyWheelRef} name={STATIC_BATCH_ROOT_NAME}
           position={[PULLEY_BASKET_OFFSET_X, PULLEY_WHEEL_LOCAL_Y, 0]}
         >
           <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
@@ -1234,7 +1236,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         </group>
         {/* Hauptseil: Einheitszylinder, Laenge/Position folgen dem Korb */}
         <mesh
-          ref={pulleyRopeRef}
+          ref={pulleyRopeRef} name={STATIC_BATCH_ROOT_NAME}
           position={[
             PULLEY_BASKET_OFFSET_X,
             PULLEY_BASKET_RAISED_LOCAL_Y +
@@ -1249,7 +1251,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         </mesh>
         {/* Korb mit flachem Boden, Randring, Bridle-Seilen und Inhalt */}
         <group
-          ref={pulleyBasketRef}
+          ref={pulleyBasketRef} name={STATIC_BATCH_ROOT_NAME}
           position={[PULLEY_BASKET_OFFSET_X, PULLEY_BASKET_RAISED_LOCAL_Y, 0]}
         >
           {bridleRopes.map((rope, i) => (
@@ -1300,7 +1302,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
           <cylinderGeometry args={[0.18, 0.28, 0.88, 12]} />
           <PropMaterial surface="stone" color="#8f9aa8" roughness={0.82} sizeM={[1.6, 1.6]} />
         </mesh>
-        <group ref={animGroupRef} position={[0, 1.18, 0]}>
+        <group ref={animGroupRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 1.18, 0]}>
           <mesh rotation={[0.4, 0, 0]}>
             <torusGeometry args={[0.36, 0.022, 10, 28]} />
             <PropMaterial surface="gold" color="#d4ae5e" roughness={0.28} sizeM={[0.5, 0.5]} />
@@ -1344,7 +1346,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
             <PropMaterial surface="gold" color="#c99b4f" roughness={0.28} sizeM={[0.5, 0.5]} />
           </mesh>
         ))}
-        <group ref={animGroupRef} position={[0, 0.92, 0.08]}>
+        <group ref={animGroupRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.92, 0.08]}>
           <mesh>
             <torusGeometry args={[0.16, 0.024, 10, 20]} />
             <PropMaterial surface="gold" color="#c99b4f" roughness={0.28} sizeM={[0.5, 0.5]} />
@@ -1644,7 +1646,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
             </mesh>
           ))}
           <mesh
-            ref={flumeWaterRef}
+            ref={flumeWaterRef} name={STATIC_BATCH_ROOT_NAME}
             position={[0, 0.045, 0]}
             rotation={[-Math.PI / 2 + flumeTiltX, 0, 0]}
           >
@@ -1667,7 +1669,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
             <PropMaterial surface="wood-oak" color="#5a3d27" roughness={0.88} sizeM={[1.1, 1.1]} />
           </mesh>
         </group>
-        <group ref={sluiceGateRef} position={[0.3, flumeStartY + 0.1, 1.06]}>
+        <group ref={sluiceGateRef} name={STATIC_BATCH_ROOT_NAME} position={[0.3, flumeStartY + 0.1, 1.06]}>
           <mesh castShadow>
             <boxGeometry args={[0.42, 0.34, 0.05]} />
             <PropMaterial surface="wood-oak" color="#6a482e" roughness={0.85} sizeM={[1.1, 1.1]} />
@@ -1695,7 +1697,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         </mesh>
 
         {/* Falling Water Droplet Cascade along the Descending Rim */}
-        <group ref={waterSpillRef} position={[0, waterLocalY, -1.72]}>
+        <group ref={waterSpillRef} name={STATIC_BATCH_ROOT_NAME} position={[0, waterLocalY, -1.72]}>
           {[0, 1, 2, 3, 4].map((dIdx) => (
             <mesh key={`spill-drop-${dIdx}`} position={[0.76, 0.3, (dIdx - 2) * 0.09]}>
               <sphereGeometry args={[0.042, 6, 6]} />
@@ -1710,7 +1712,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         </group>
 
         {/* Dynamic Water Foam Wake & Ripples Seated Exactly at Brook Water Surface (-0.18) */}
-        <group ref={waterSplashRef} position={[0.16, waterLocalY + 0.015, -1.72]}>
+        <group ref={waterSplashRef} name={STATIC_BATCH_ROOT_NAME} position={[0.16, waterLocalY + 0.015, -1.72]}>
           <mesh rotation={[-Math.PI / 2, 0, 0]}>
             <ringGeometry args={[0.26, 0.96, 22]} />
             <meshBasicMaterial
@@ -1745,7 +1747,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         </group>
 
         {/* Rotating Wooden Waterwheel Assembly Centered in Stream Channel */}
-        <group ref={wheelRef} position={[0, axleLocalY, -1.72]}>
+        <group ref={wheelRef} name={STATIC_BATCH_ROOT_NAME} position={[0, axleLocalY, -1.72]}>
           {/* Central Timber Axle Beam */}
           <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
             <cylinderGeometry args={[0.085, 0.085, 1.48, 12]} />
@@ -1983,7 +1985,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
           <torusGeometry args={[0.16, 0.022, 8, 28]} />
           <PropMaterial surface="stone" color="#565c55" roughness={0.9} sizeM={[1.6, 1.6]} />
         </mesh>
-        <group ref={sealRef} position={[0, 0.5, 0.235]}>
+        <group ref={sealRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.5, 0.235]}>
           <mesh rotation={[Math.PI / 2, 0, 0]}>
             <cylinderGeometry args={[0.145, 0.145, 0.025, 24]} />
             <PropMaterial surface="stone" color="#7d8a80" roughness={0.88} sizeM={[1.6, 1.6]} />
@@ -2007,7 +2009,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
             <PropMaterial surface="stone" color="#5d655e" roughness={0.92} sizeM={[1.6, 1.6]} />
           </mesh>
         ))}
-        <group ref={animGroupRef} position={[0, 0.88, 0]}>
+        <group ref={animGroupRef} name={STATIC_BATCH_ROOT_NAME} position={[0, 0.88, 0]}>
           <mesh position={[0, 0.2, 0]} castShadow>
             <cylinderGeometry args={[0.028, 0.038, 0.52, 9]} />
             <PropMaterial surface="steel" color="#4f5459" roughness={0.45} sizeM={[0.7, 0.7]} />
@@ -2043,7 +2045,7 @@ function InteractiveMechanismProp({ def }: { def: InteractiveMechanismDef }) {
         ))}
         {/* Lichtspiel: Fäden vom Siegel zu den Runensteinen,
             Bodenring und Lichtpunkte (Fade über leverGlowMat) */}
-        <group ref={leverGlowGroupRef} visible={false}>
+        <group ref={leverGlowGroupRef} name={STATIC_BATCH_ROOT_NAME} visible={false}>
           {runeStones.map(([rx, rz], i) => {
             const beam = beamBetween([0, 0.52, 0.24], [rx, 0.22, rz]);
             return (
@@ -2181,7 +2183,7 @@ function InteractiveSeatProp({ def }: { def: InteractiveSeatDef }) {
         {/* Echtes Ruderboot (Punkt 10): gelofteter Plankenrumpf,
             Duchten, Spanten, Dollen und zwei Ruder statt Box-Rumpf.
             Bobbing und Sitzfunktion unverändert. */}
-        <group ref={boatRef} rotation={[0, def.seatYaw, 0]}>
+        <group ref={boatRef} name={STATIC_BATCH_ROOT_NAME} rotation={[0, def.seatYaw, 0]}>
           <RowboatProp />
         </group>
       </group>
@@ -3611,7 +3613,7 @@ function InteractivePlaceSpotRing({
 
   return (
     <mesh
-      ref={ringRef}
+      ref={ringRef} name={STATIC_BATCH_ROOT_NAME}
       position={[x, y + 0.025, z]}
       rotation={[-Math.PI / 2, 0, 0]}
       onClick={makeClickHandler(onPlace)}
@@ -3635,6 +3637,13 @@ export function WorldThemedDecorAndInteractions({
 }) {
   const heldWorldItemId = useGameStore((s) => s.heldWorldItemId);
   const placeHeldWorldItemAt = useGameStore((s) => s.placeHeldWorldItemAt);
+  // Zustände, die Aussehen/Struktur/Position der Props ändern und
+  // deshalb in die Batch-Keys unten gehören (staticBatch.ts).
+  const toggledWorldLights = useGameStore((s) => s.toggledWorldLights);
+  const openedWorldObjects = useGameStore((s) => s.openedWorldObjects);
+  const activatedMechanisms = useGameStore((s) => s.activatedMechanisms);
+  const gatherSpotTimestamps = useGameStore((s) => s.gatherSpotTimestamps);
+  const placedWorldItems = useGameStore((s) => s.placedWorldItems);
 
   useEffect(() => {
     return () => {
@@ -3675,28 +3684,64 @@ export function WorldThemedDecorAndInteractions({
     [areaId],
   );
 
+  // Jedes Prop als eigener StaticBatch: Die vielen Kleinteile je
+  // Prop (328 Mesh-Stellen in dieser Datei) mergen zu wenigen
+  // Draw-Calls; animierte Gruppen sind als Batch-Wurzeln markiert,
+  // Zustandswechsel bauen über den batchKey neu.
   return (
     <group>
       {lights.map((def) => (
-        <InteractiveLightProp key={def.id} def={def} />
+        <StaticBatch
+          key={def.id}
+          batchKey={`${def.id}|${toggledWorldLights[def.id] ?? def.defaultOn ?? true}`}
+        >
+          <InteractiveLightProp def={def} />
+        </StaticBatch>
       ))}
       {openables.map((def) => (
-        <InteractiveOpenableProp key={def.id} def={def} />
+        <StaticBatch
+          key={def.id}
+          batchKey={`${def.id}|${Boolean(openedWorldObjects[def.id])}`}
+        >
+          <InteractiveOpenableProp def={def} />
+        </StaticBatch>
       ))}
       {mechanisms.map((def) => (
-        <InteractiveMechanismProp key={def.id} def={def} />
+        <StaticBatch
+          key={def.id}
+          batchKey={`${def.id}|${Boolean(activatedMechanisms[def.id])}`}
+        >
+          <InteractiveMechanismProp def={def} />
+        </StaticBatch>
       ))}
       {seats.map((def) => (
-        <InteractiveSeatProp key={def.id} def={def} />
+        <StaticBatch key={def.id} batchKey={def.id}>
+          <InteractiveSeatProp def={def} />
+        </StaticBatch>
       ))}
       {gathers.map((def) => (
-        <InteractiveGatherProp key={def.id} def={def} />
+        <StaticBatch
+          key={def.id}
+          batchKey={`${def.id}|${gatherSpotTimestamps[def.id] ?? 0}`}
+        >
+          <InteractiveGatherProp def={def} />
+        </StaticBatch>
       ))}
-      {pickups.map((def) => (
-        <InteractivePickupProp key={def.id} def={def} />
-      ))}
+      {pickups.map((def) => {
+        const placed = placedWorldItems[def.id];
+        return (
+          <StaticBatch
+            key={def.id}
+            batchKey={`${def.id}|${heldWorldItemId === def.id}|${placed ? `${placed.x},${placed.y},${placed.z}` : 'default'}`}
+          >
+            <InteractivePickupProp def={def} />
+          </StaticBatch>
+        );
+      })}
       {inspectables.map((def) => (
-        <InteractiveInspectableProp key={def.id} def={def} />
+        <StaticBatch key={def.id} batchKey={def.id}>
+          <InteractiveInspectableProp def={def} />
+        </StaticBatch>
       ))}
       {heldWorldItemId &&
         placeSpots.map((spot) => {

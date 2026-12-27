@@ -9,6 +9,7 @@ import {
   getGroundFogOpacity,
   getGroundFogPuffCount,
   getLanternGlowFactor,
+  getRawTimeOfDayMode,
   getWeatherFogDistances,
   isWeatherRaining,
   isWeatherSnowing,
@@ -361,5 +362,59 @@ describe('fog veil (Paket B)', () => {
     expect(day.hemiIntensity).toBeLessThanOrEqual(0.78);
     expect(day.envIntensity).toBeLessThanOrEqual(0.42);
     expect(day.sunIntensity).toBeGreaterThan(day.hemiIntensity * 1.8);
+  });
+});
+
+describe('atmosphere frame cache (Perf-Pass 3, Paket B)', () => {
+  it('serves the same 50 ms bucket from cache without poisoning by mutation', () => {
+    const a = createAtmosphereFrameState();
+    const b = createAtmosphereFrameState();
+    resolveAtmosphereFrame('auto', 'auto', 60.01, a, 'first-meadow');
+    const horizon = a.horizonColor.clone();
+    const sunIntensity = a.sunIntensity;
+    // Verbraucher mutieren ihr Ergebnis (Herb-/Wärme-Tints).
+    a.horizonColor.setRGB(1, 0, 0);
+    a.sunIntensity = 99;
+    resolveAtmosphereFrame('auto', 'auto', 60.04, b, 'first-meadow');
+    expect(b.horizonColor.equals(horizon)).toBe(true);
+    expect(b.sunIntensity).toBe(sunIntensity);
+  });
+
+  it('recomputes for a different bucket, area and lightning flash', () => {
+    const a = createAtmosphereFrameState();
+    const b = createAtmosphereFrameState();
+    resolveAtmosphereFrame('night', 'thunderstorm', 10, a);
+    b.lightningFlash = 1;
+    resolveAtmosphereFrame('night', 'thunderstorm', 10, b);
+    expect(b.sunIntensity).toBeGreaterThan(a.sunIntensity);
+    // lightningFlash bleibt Eingabe des Aufrufers.
+    expect(b.lightningFlash).toBe(1);
+    const c = createAtmosphereFrameState();
+    resolveAtmosphereFrame('night', 'clear', 10, c, 'star-garden');
+    expect(c.starIntensity).toBeGreaterThanOrEqual(0.94);
+  });
+
+  it('getRawTimeOfDayMode matches getEffectiveAtmosphereModes raw value', () => {
+    const base = { timeOfDay: 'day' as const, weatherMode: 'clear' as const };
+    expect(getRawTimeOfDayMode(base)).toBe('day');
+    expect(
+      getRawTimeOfDayMode({
+        ...base,
+        photoModeActive: true,
+        photoTimeOverride: 'night',
+      }),
+    ).toBe(
+      getEffectiveAtmosphereModes(
+        { ...base, photoModeActive: true, photoTimeOverride: 'night' },
+        0,
+      ).rawTimeOfDay,
+    );
+    expect(
+      getRawTimeOfDayMode({
+        ...base,
+        photoModeActive: true,
+        photoTimeOverride: null,
+      }),
+    ).toBe('day');
   });
 });

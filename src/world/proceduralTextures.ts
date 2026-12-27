@@ -630,7 +630,10 @@ export function computeNormalField(
       let nx = -dX * strength;
       let ny = dY * strength;
       let nz = 1.0;
-      const len = Math.hypot(nx, ny, nz) || 1;
+      // sqrt statt Math.hypot (pro Pixel, bei 768er-Sets der
+      // größte Einzelposten im Normal-Pass); nz ist immer 1,
+      // Überlauf ist damit ausgeschlossen, Ergebnis gleich.
+      const len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
       nx /= len;
       ny /= len;
       nz /= len;
@@ -666,8 +669,15 @@ function makeCanvasTexture(
   return tex;
 }
 
-const toByte = (v: number) =>
-  Math.round(THREE.MathUtils.clamp(v, 0, 1) * 255);
+// Inline-Klemmung statt THREE.MathUtils.clamp: Die Generatoren
+// rufen das pro Pixel und Kanal (mehrere Millionen Aufrufe je
+// Set); Property-Lookup + Funktionsaufruf war messbarer Anteil
+// der Generierungszeit (Perf-Pass 3, Paket B). Ergebnis identisch
+// (inkl. NaN-Verhalten: Vergleiche falsch -> Wert bleibt NaN).
+const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+const toByte = (v: number): number =>
+  v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 255);
 
 /**
  * Roh-Puffer einer Oberfläche vor dem Canvas-Upload. Exportiert, damit
@@ -805,12 +815,8 @@ function generateSurfaceBuffersBase(
           if (dx > 0.5) dx = 1 - dx;
           if (dx < 0.006) jointDip = (1 - dx / 0.006) * 0.6;
         }
-        const h = THREE.MathUtils.clamp(
-          0.6 * grain + 0.28 * fineNoise[i] + 0.12 * baseNoise[i] + cup -
-            seamDip - jointDip + knotRelief[i],
-          0,
-          1,
-        );
+        const h = clamp01(0.6 * grain + 0.28 * fineNoise[i] + 0.12 * baseNoise[i] + cup -
+            seamDip - jointDip + knotRelief[i]);
         const tone =
           plankTint * (0.8 + h * 0.3 - latewood * 0.17) *
           (1 - seamDip * 0.5) * (1 - jointDip * 0.45) * knotShade[i];
@@ -849,12 +855,8 @@ function generateSurfaceBuffersBase(
         const bevel = Math.min(1, rowLocal * 1.15);
         // Granulat: mineralische Körnung auf der Schindeloberfläche.
         const granule = pixelGrain(x, y, 313);
-        const h = THREE.MathUtils.clamp(
-          0.52 * bevel + 0.3 * noise[i] + granule * 0.09 + edgeLip -
-            rowShadow - colDip,
-          0,
-          1,
-        );
+        const h = clamp01(0.52 * bevel + 0.3 * noise[i] + granule * 0.09 + edgeLip -
+            rowShadow - colDip);
         // Moos/Algen in der feuchten Schattenfuge.
         const algae = rowShadow > 0.2 && noise[i] > 0.55 ? (noise[i] - 0.55) * 0.5 : 0;
         const shade =
@@ -932,12 +934,8 @@ function generateSurfaceBuffersBase(
           kindShade = 1.04 - pit * 0.3;
           warmShift = 0.035;
         }
-        const h = THREE.MathUtils.clamp(
-          fracture * (0.48 + 0.3 * macro[i] + 0.22 * micro[i]) + kindRelief -
-            crack * 0.18,
-          0,
-          1,
-        );
+        const h = clamp01(fracture * (0.48 + 0.3 * macro[i] + 0.22 * micro[i]) + kindRelief -
+            crack * 0.18);
         const mossPatch = lichen[i] > 0.72 ? (lichen[i] - 0.72) * 1.4 : 0;
         // Dunkle Laufspuren unter Kanten (streak-Feld, v-abhängig).
         const runnel = Math.max(0, streak[i] - 0.68) * 0.55 * (0.4 + v * 0.6);
@@ -981,12 +979,8 @@ function generateSurfaceBuffersBase(
         const plateBase = 1 - plateWave;
         const plateCubed = plateBase * plateBase * plateBase;
         const plateBreak = plateCubed * plateCubed * 0.16;
-        const h = THREE.MathUtils.clamp(
-          primaryRidge * 0.52 + secondaryFurrow * 0.2 + fine[i] * 0.2 +
-            warp[i] * 0.08 - furrow - plateBreak,
-          0,
-          1,
-        );
+        const h = clamp01(primaryRidge * 0.52 + secondaryFurrow * 0.2 + fine[i] * 0.2 +
+            warp[i] * 0.08 - furrow - plateBreak);
         const mossSpot = lichen[i] > 0.73 ? (lichen[i] - 0.73) * 1.45 : 0;
         const furrowShade = 1 - furrow * 0.9 - plateBreak * 0.8;
         height[i] = h;
@@ -1023,11 +1017,7 @@ function generateSurfaceBuffersBase(
         // Feine horizontale Wachstumsstreifen der Papierrinde.
         const striation =
           Math.sin((v * 90 + warp[i] * 3.0) * Math.PI * 2) * 0.5 + 0.5;
-        const h = THREE.MathUtils.clamp(
-          0.55 + peel * 0.14 + fine[i] * 0.14 + striation * 0.04 - dash * 0.34,
-          0,
-          1,
-        );
+        const h = clamp01(0.55 + peel * 0.14 + fine[i] * 0.14 + striation * 0.04 - dash * 0.34);
         const shade = (0.86 + h * 0.16) * (1 - dash * 0.78);
         height[i] = h;
         rough[i] = 0.62 + (1 - h) * 0.3 + dash * 0.12;
@@ -1056,12 +1046,8 @@ function generateSurfaceBuffersBase(
         const trowel2 =
           Math.sin((u * 6 - v * 2 + fine[i] * 1.6) * Math.PI * 2) * 0.5 + 0.5;
         const pinhole = fine[i] > 0.86 ? (fine[i] - 0.86) * 2.4 : 0;
-        const h = THREE.MathUtils.clamp(
-          macro[i] * 0.4 + fine[i] * 0.3 + trowel * 0.18 + trowel2 * 0.12 -
-            pinhole * 0.14,
-          0,
-          1,
-        );
+        const h = clamp01(macro[i] * 0.4 + fine[i] * 0.3 + trowel * 0.18 + trowel2 * 0.12 -
+            pinhole * 0.14);
         const damp = Math.max(0, stain[i] - 0.72) * 0.8;
         const shade = (0.83 + h * 0.22) * (1 - damp * 0.2 - pinhole * 0.16);
         height[i] = h;
@@ -1101,11 +1087,7 @@ function generateSurfaceBuffersBase(
           Math.sin((along * 3 + fine[i] * 2.0) * Math.PI * 2) * 0.5 + 0.5;
         const threadTone =
           0.94 + (((warpOver ? col : row) * 29) % 7) * 0.012;
-        const h = THREE.MathUtils.clamp(
-          0.34 + dome * 0.42 + fiber * 0.1 + warp[i] * 0.14,
-          0,
-          1,
-        );
+        const h = clamp01(0.34 + dome * 0.42 + fiber * 0.1 + warp[i] * 0.14);
         const shade = (0.75 + h * 0.3) * threadTone;
         height[i] = h;
         rough[i] = 0.78 + (1 - dome) * 0.18;
@@ -1134,16 +1116,8 @@ function generateSurfaceBuffersBase(
         const scratchWave =
           Math.sin((u * 34 + v * 5 + fine[i] * 2.2) * Math.PI * 2) * 0.5 + 0.5;
         const scratch = scratchWave > 0.985 ? (scratchWave - 0.985) * 30 : 0;
-        height[i] = THREE.MathUtils.clamp(
-          0.5 + (wipe - 0.5) * 0.05 + condensation * 0.04 - scratch * 0.03,
-          0,
-          1,
-        );
-        rough[i] = THREE.MathUtils.clamp(
-          0.06 + wipe * 0.16 + condensation * 0.55 + scratch * 0.2,
-          0,
-          1,
-        );
+        height[i] = clamp01(0.5 + (wipe - 0.5) * 0.05 + condensation * 0.04 - scratch * 0.03);
+        rough[i] = clamp01(0.06 + wipe * 0.16 + condensation * 0.55 + scratch * 0.2);
         const shade = 0.97 + condensation * 0.03;
         r[i] = shade * 0.985;
         g[i] = shade;
@@ -1194,12 +1168,8 @@ function generateSurfaceBuffersBase(
       }
     });
     for (let i = 0; i < size * size; i++) {
-      const h = THREE.MathUtils.clamp(
-        0.3 * macro[i] + 0.22 * fine[i] + 0.48 * leafRelief[i] -
-          leafVein[i] * 0.08,
-        0,
-        1,
-      );
+      const h = clamp01(0.3 * macro[i] + 0.22 * fine[i] + 0.48 * leafRelief[i] -
+          leafVein[i] * 0.08);
       // Blattzwischenräume deutlich dunkler (Schatten im Inneren).
       const gapShade = 0.58 + leafRelief[i] * 0.42;
       const shade =
@@ -1237,12 +1207,8 @@ function generateSurfaceBuffersBase(
           Math.sin((u * 78 - fine[i] * 1.8) * Math.PI * 2 + v * Math.PI * 10) * 0.5 +
           0.5;
         const guardHair = pixelGrain(x, y, 1423) > 0.93 ? 0.14 : 0;
-        const h = THREE.MathUtils.clamp(
-          clump * 0.24 + strandA * 0.34 + strandB * 0.2 + fine[i] * 0.14 +
-            macro[i] * 0.08 + guardHair,
-          0,
-          1,
-        );
+        const h = clamp01(clump * 0.24 + strandA * 0.34 + strandB * 0.2 + fine[i] * 0.14 +
+            macro[i] * 0.08 + guardHair);
         const shade = 0.79 + h * 0.26;
         height[i] = h;
         rough[i] = 0.66 + (1 - h) * 0.26;
@@ -1285,12 +1251,8 @@ function generateSurfaceBuffersBase(
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         const i = y * size + x;
-        const h = THREE.MathUtils.clamp(
-          macro[i] * 0.3 + tufts[i] * 0.26 + fine[i] * 0.2 +
-            cushionRelief[i] * 0.24,
-          0,
-          1,
-        );
+        const h = clamp01(macro[i] * 0.3 + tufts[i] * 0.26 + fine[i] * 0.2 +
+            cushionRelief[i] * 0.24);
         // Sporenkapseln: seltene helle Punkte auf den Kissen.
         const spore =
           cushionRelief[i] > 0.55 && pixelGrain(x, y, 1973) > 0.986 ? 0.22 : 0;
@@ -1324,12 +1286,8 @@ function generateSurfaceBuffersBase(
         // Kapillarwellen: feine, windgerichtete Kräuselung.
         const capillary =
           Math.sin((u * 26 + v * 9 + ripples[i] * 3.2) * Math.PI * 2) * 0.5 + 0.5;
-        const h = THREE.MathUtils.clamp(
-          swell * 0.32 + waveA[i] * 0.26 + waveB[i] * 0.2 +
-            ripples[i] * 0.12 + capillary * 0.1,
-          0,
-          1,
-        );
+        const h = clamp01(swell * 0.32 + waveA[i] * 0.26 + waveB[i] * 0.2 +
+            ripples[i] * 0.12 + capillary * 0.1);
         height[i] = h;
         // Roughness variiert mit Wellenkämmen (Glitzer statt Spiegel).
         rough[i] = 0.25 + Math.abs(h - 0.5) * 0.9 + capillary * 0.18;
@@ -1381,12 +1339,8 @@ function generateSurfaceBuffersBase(
         const fiberWave =
           Math.sin((u * 22 + v * 30 + fine[i] * 3.0) * Math.PI * 2) * 0.5 + 0.5;
         const fiber = fiberWave > 0.96 ? (fiberWave - 0.96) * 9 : 0;
-        const h = THREE.MathUtils.clamp(
-          macro[i] * 0.32 + fine[i] * 0.28 +
-            clodRelief[i] * (wet ? 0.3 : 0.4) + fiber * 0.04,
-          0,
-          1,
-        );
+        const h = clamp01(macro[i] * 0.32 + fine[i] * 0.28 +
+            clodRelief[i] * (wet ? 0.3 : 0.4) + fiber * 0.04);
         const humusSpot = humus[i] > 0.68 ? (humus[i] - 0.68) * 1.1 : 0;
         // Nassstellen nur in Senken der feuchten Erde.
         const puddle = wet
@@ -1463,12 +1417,8 @@ function generateSurfaceBuffersBase(
         const twigWave =
           Math.sin((u * 4 + v * 26 + macro[i] * 2.4) * Math.PI * 2) * 0.5 + 0.5;
         const twig = twigWave > 0.975 ? (twigWave - 0.975) * 22 : 0;
-        const h = THREE.MathUtils.clamp(
-          macro[i] * 0.24 + fine[i] * 0.18 + leafRelief[i] * 0.52 +
-            twig * 0.1 - leafVein[i] * 0.06,
-          0,
-          1,
-        );
+        const h = clamp01(macro[i] * 0.24 + fine[i] * 0.18 + leafRelief[i] * 0.52 +
+            twig * 0.1 - leafVein[i] * 0.06);
         const gapShade = 0.54 + leafRelief[i] * 0.46;
         const shade =
           leafTone[i] * (0.79 + h * 0.32) * gapShade *
@@ -1502,12 +1452,8 @@ function generateSurfaceBuffersBase(
         const seedHead =
           bladeB > 0.9 && pixelGrain(x, y, 7013) > 0.9 ? 0.16 : 0;
         const drySoil = macro[i] < 0.3 ? (0.3 - macro[i]) * 1.2 : 0;
-        const h = THREE.MathUtils.clamp(
-          macro[i] * 0.3 + fine[i] * 0.24 + straw * 0.3 + bladeB * 0.16 +
-            seedHead,
-          0,
-          1,
-        );
+        const h = clamp01(macro[i] * 0.3 + fine[i] * 0.24 + straw * 0.3 + bladeB * 0.16 +
+            seedHead);
         const shade = (0.78 + h * 0.32) * (1 - drySoil * 0.14) + seedHead * 0.4;
         height[i] = h;
         rough[i] = 0.88 + (1 - h) * 0.1;
@@ -1547,11 +1493,7 @@ function generateSurfaceBuffersBase(
         const rippleRaw = Math.sin(ripplePhase) * 0.5 + 0.5;
         const ripple = rippleRaw * rippleRaw * (0.4 + 0.6 * rippleRaw);
         const grain = pixelGrain(x, y, bank ? 7703 : 7801);
-        let h = THREE.MathUtils.clamp(
-          ripple * 0.34 + macro[i] * 0.3 + fine[i] * 0.22 + grain * 0.14,
-          0,
-          1,
-        );
+        let h = clamp01(ripple * 0.34 + macro[i] * 0.3 + fine[i] * 0.22 + grain * 0.14);
         let shade = 0.76 + h * 0.34 + (grain - 0.5) * 0.09;
         let mossPatch = 0;
         if (bank && pebbleField && mossField) {
@@ -1559,7 +1501,7 @@ function generateSurfaceBuffersBase(
           const pebble = THREE.MathUtils.smoothstep(edgeDist, 0.004, 0.028);
           const dome = Math.max(0, 1 - pebbleField.d1[i] * 9);
           const pebbleH = pebble * (0.3 + dome * 0.5 + fine[i] * 0.14);
-          h = THREE.MathUtils.clamp(Math.max(h * 0.72, pebbleH), 0, 1);
+          h = clamp01(Math.max(h * 0.72, pebbleH));
           shade = THREE.MathUtils.lerp(
             shade,
             pebbleTints[pebbleField.index[i]] * (0.8 + h * 0.26),
@@ -1618,20 +1560,12 @@ function generateSurfaceBuffersBase(
           Math.sin((u * 6 + v * 46 + fine[i] * 2.4) * Math.PI * 2) * 0.5 + 0.5;
         const scratch = scratchWave > 0.965 ? (scratchWave - 0.965) * 14 : 0;
         const patina = patinaField[i] > 0.66 ? (patinaField[i] - 0.66) * 1.6 : 0;
-        const h = THREE.MathUtils.clamp(
-          0.46 + brushed * 0.14 + fine[i] * 0.22 + macro[i] * 0.18 -
-            patina * 0.12 - scratch * 0.08 - dentField[i],
-          0,
-          1,
-        );
+        const h = clamp01(0.46 + brushed * 0.14 + fine[i] * 0.22 + macro[i] * 0.18 -
+            patina * 0.12 - scratch * 0.08 - dentField[i]);
         const shade = (0.79 + h * 0.26) * (1 - patina * 0.2) + scratch * 0.06;
         height[i] = h;
-        rough[i] = THREE.MathUtils.clamp(
-          0.16 + patina * 0.66 + fine[i] * 0.2 - scratch * 0.12 +
-            dentField[i] * 0.4,
-          0,
-          1,
-        );
+        rough[i] = clamp01(0.16 + patina * 0.66 + fine[i] * 0.2 - scratch * 0.12 +
+            dentField[i] * 0.4);
         metal[i] = THREE.MathUtils.clamp(
           1 - patina * 0.78 + scratch * 0.1,
           0.05,
@@ -1673,12 +1607,8 @@ function generateSurfaceBuffersBase(
         const dome = Math.max(0, 1 - nearest.d1[i] * 7.5);
         // Steinchen-Sprenkel (Mineralkorn) + Sandkorn in den Fugen.
         const speckle = pixelGrain(x, y, 4703);
-        const h = THREE.MathUtils.clamp(
-          pebble * (0.34 + dome * 0.42 + fine[i] * 0.14 + macro[i] * 0.08) +
-            (1 - pebble) * speckle * 0.06,
-          0,
-          1,
-        );
+        const h = clamp01(pebble * (0.34 + dome * 0.42 + fine[i] * 0.14 + macro[i] * 0.08) +
+            (1 - pebble) * speckle * 0.06);
         const pebbleShade =
           best.tint * (0.78 + h * 0.3) * (0.92 + speckle * 0.14);
         const gapShade = 0.56 + fine[i] * 0.2 + speckle * 0.1;
@@ -1707,11 +1637,7 @@ function generateSurfaceBuffersBase(
         Math.sin((u * 28 + v * 16 + fine[i] * 2.8) * Math.PI * 2) * 0.5 + 0.5;
       const bladeB =
         Math.sin((u * 14 - v * 32 + macro[i] * 2.2) * Math.PI * 2) * 0.5 + 0.5;
-      const h = THREE.MathUtils.clamp(
-        macro[i] * 0.35 + fine[i] * 0.3 + bladeA * 0.2 + bladeB * 0.15,
-        0,
-        1,
-      );
+      const h = clamp01(macro[i] * 0.35 + fine[i] * 0.3 + bladeA * 0.2 + bladeB * 0.15);
       const soilSpot = macro[i] < 0.22 ? (0.22 - macro[i]) * 1.1 : 0;
       const cloverSpot = clover[i] > 0.72 ? (clover[i] - 0.72) * 0.8 : 0;
       // Blütenpunkte nur in Klee-Flecken, sehr sparsam.
@@ -1863,52 +1789,64 @@ export function generateSurfaceBuffers(
     };
     const macroAxis = mapAxis(macroSize);
     const detailAxis = mapAxis(detailSize);
-    const sampleField = (
-      field: Float32Array,
-      fieldSize: number,
-      axis: { idx: Int32Array; frac: Float32Array },
-      x: number,
-      y: number,
-    ): number => {
-      const x0 = axis.idx[x];
-      const y0 = axis.idx[y];
-      const x1 = x0 + 1 === fieldSize ? 0 : x0 + 1;
-      const y1 = y0 + 1 === fieldSize ? 0 : y0 + 1;
-      const fx = axis.frac[x];
-      const fy = axis.frac[y];
-      const top = field[y0 * fieldSize + x0] * (1 - fx) + field[y0 * fieldSize + x1] * fx;
-      const bottom =
-        field[y1 * fieldSize + x0] * (1 - fx) + field[y1 * fieldSize + x1] * fx;
-      return top * (1 - fy) + bottom * fy;
-    };
+    // Bilinear inline statt Closure-Aufruf pro Pixel und Feld
+    // (Paket B): Zeilen-Offsets einmal pro Zeile, Spalten-Mapping
+    // aus den Achsen-Tabellen. Arithmetik unverändert, Ergebnis
+    // bit-identisch (per Buffer-Hash geprüft).
+    const { r: baseR, g: baseG, b: baseB, rough: baseRough, height: baseHeight } =
+      base;
     for (let y = 0; y < size; y++) {
+      const macroY0 = macroAxis.idx[y];
+      const macroY1 = macroY0 + 1 === macroSize ? 0 : macroY0 + 1;
+      const macroFy = macroAxis.frac[y];
+      const macroRow0 = macroY0 * macroSize;
+      const macroRow1 = macroY1 * macroSize;
+      const detailY0 = detailAxis.idx[y];
+      const detailY1 = detailY0 + 1 === detailSize ? 0 : detailY0 + 1;
+      const detailFy = detailAxis.frac[y];
+      const detailRow0 = detailY0 * detailSize;
+      const detailRow1 = detailY1 * detailSize;
+      const row = y * size;
       for (let x = 0; x < size; x++) {
-        const i = y * size + x;
-        const macroV = sampleField(macro, macroSize, macroAxis, x, y);
-        const detailV = sampleField(detail, detailSize, detailAxis, x, y);
+        const i = row + x;
+        const macroX0 = macroAxis.idx[x];
+        const macroX1 = macroX0 + 1 === macroSize ? 0 : macroX0 + 1;
+        const macroFx = macroAxis.frac[x];
+        const macroTop =
+          macro[macroRow0 + macroX0] * (1 - macroFx) +
+          macro[macroRow0 + macroX1] * macroFx;
+        const macroBottom =
+          macro[macroRow1 + macroX0] * (1 - macroFx) +
+          macro[macroRow1 + macroX1] * macroFx;
+        const macroV = macroTop * (1 - macroFy) + macroBottom * macroFy;
+        const detailX0 = detailAxis.idx[x];
+        const detailX1 = detailX0 + 1 === detailSize ? 0 : detailX0 + 1;
+        const detailFx = detailAxis.frac[x];
+        const detailTop =
+          detail[detailRow0 + detailX0] * (1 - detailFx) +
+          detail[detailRow0 + detailX1] * detailFx;
+        const detailBottom =
+          detail[detailRow1 + detailX0] * (1 - detailFx) +
+          detail[detailRow1 + detailX1] * detailFx;
+        const detailV = detailTop * (1 - detailFy) + detailBottom * detailFy;
         const grain = (pixelGrain(x, y, grainSeed) - 0.5) * 2 * grainAmp;
         const factor =
           (0.9 + macroV * 0.2) * (0.965 + detailV * 0.07) + grain;
-        base.r[i] = THREE.MathUtils.clamp(base.r[i] * factor, 0, 1);
-        base.g[i] = THREE.MathUtils.clamp(base.g[i] * factor, 0, 1);
-        base.b[i] = THREE.MathUtils.clamp(base.b[i] * factor, 0, 1);
-        base.rough[i] = THREE.MathUtils.clamp(
-          base.rough[i] + (macroV - 0.5) * 0.09 + grain * 0.6,
-          0,
-          1,
+        baseR[i] = clamp01(baseR[i] * factor);
+        baseG[i] = clamp01(baseG[i] * factor);
+        baseB[i] = clamp01(baseB[i] * factor);
+        baseRough[i] = clamp01(
+          baseRough[i] + (macroV - 0.5) * 0.09 + grain * 0.6,
         );
-        base.height[i] = THREE.MathUtils.clamp(
-          base.height[i] + (detailV - 0.5) * 0.05,
-          0,
-          1,
-        );
+        baseHeight[i] = clamp01(baseHeight[i] + (detailV - 0.5) * 0.05);
       }
     }
   }
   // Roughness-Muster normieren (konstantes Muster -> Mitte).
   let roughLo = Infinity;
   let roughHi = -Infinity;
-  for (const v of base.rough) {
+  for (let i = 0; i < base.rough.length; i++) {
+    const v = base.rough[i];
     if (v < roughLo) roughLo = v;
     if (v > roughHi) roughHi = v;
   }
@@ -1979,7 +1917,7 @@ function buildTextureSetFromBuffers(
         const idx = i * 4;
         d[idx] = toByte(buf.ao[i]);
         d[idx + 1] = toByte(
-          THREE.MathUtils.lerp(buf.roughMin, buf.roughMax, buf.rough[i]),
+          buf.roughMin + (buf.roughMax - buf.roughMin) * buf.rough[i],
         );
         d[idx + 2] = toByte(buf.metal[i]);
         d[idx + 3] = 255;
@@ -2164,7 +2102,11 @@ export function getBotanicalLeafSprayTextureSet(
     tex.needsUpdate = true;
     map = tex;
   } else {
-    const size = 512;
+    // Low-End: 256 statt 512 (−75 % Canvas-Pixel je Art, bis zu
+    // 6 Arten; die Spray-Schale ist Alpha-Detail in der Krone,
+    // bei Low-DPR nicht als Schärfeverlust lesbar).
+    const size =
+      getGraphicsCapabilities().deviceTier === 'low' ? 256 : 512;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
@@ -2268,9 +2210,23 @@ export function preloadProceduralTextureSets(
   return new Promise((resolve) => {
     let index = 0;
     let generated = 0;
-    const step = () => {
+    const step = (deadline?: IdleDeadline) => {
       if (isCancelled() || index >= missing.length) {
         resolve(generated);
+        return;
+      }
+      // Deadline-Guard (Perf-Pass 3, Paket B): Ein per Timeout
+      // erzwungener Slice ist kein Leerlauf — die Generierung
+      // (0,5–3 s/Set auf Mobilgeräten, Messungen 27.12.2026)
+      // würde mitten ins Gameplay blockieren. Dann lieber erneut
+      // auf echte Idle-Zeit warten; was bis zum Weltwechsel
+      // fehlt, entsteht synchron unter dem Übergangs-Schleier.
+      // Ebenso bei fast leerem Idle-Budget nicht anfangen.
+      if (
+        deadline &&
+        (deadline.didTimeout || deadline.timeRemaining() < 4)
+      ) {
+        schedule();
         return;
       }
       getProceduralTextureSet(missing[index]);
@@ -2282,7 +2238,7 @@ export function preloadProceduralTextureSets(
       const idle = (
         window as unknown as {
           requestIdleCallback?: (
-            cb: () => void,
+            cb: (deadline: IdleDeadline) => void,
             opts?: { timeout: number },
           ) => number;
         }
@@ -2290,7 +2246,7 @@ export function preloadProceduralTextureSets(
       if (idle) {
         idle(step, { timeout: idleTimeoutMs });
       } else {
-        window.setTimeout(step, 50);
+        window.setTimeout(() => step(), 50);
       }
     };
     schedule();
