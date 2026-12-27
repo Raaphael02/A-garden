@@ -6,6 +6,7 @@ import {
   stepAdaptiveDpr,
   type AdaptiveDprState,
 } from './adaptiveQuality';
+import { isPerfModeEnabled, perfStats } from './perfMode';
 import {
   createTierDemotionState,
   stepTierDemotion,
@@ -31,6 +32,14 @@ interface AdaptiveDprControllerProps {
   /** Boden der Leiter (Low-End-Profil 0,8, sonst 1). */
   minDpr?: number;
   /**
+   * Start-DPR unter dem Deckel (Low-End: 1,0 bei Deckel 1,25, damit
+   * die ersten Sekunden nicht mit der teuersten Stufe laufen und
+   * die Leiter erst ~11 s bis zum Boden braucht). Erholung bis zum
+   * Deckel bleibt über die Leiter möglich. Ohne Angabe: Deckel
+   * (High-End unverändert).
+   */
+  startDpr?: number;
+  /**
    * Laufzeit-Absenkung (deviceTier.ts): Feuert einmalig, wenn die
    * Leiter am Boden ist und Frames trotzdem anhaltend langsam
    * bleiben. Nur setzen, wenn das Tier automatisch als „high"
@@ -39,11 +48,21 @@ interface AdaptiveDprControllerProps {
   onSustainedSlowAtFloor?: () => void;
 }
 
-/** Start-DPR wie bisher: Geräte-DPR, geklemmt auf [1, maxDpr]. */
-export function initialAdaptiveDpr(maxDpr: number): number {
+/**
+ * Start-DPR: Geräte-DPR, geklemmt auf [1, maxDpr]; mit `startDpr`
+ * (Low-End) zusätzlich auf diese Stufe gedeckelt.
+ */
+export function initialAdaptiveDpr(
+  maxDpr: number,
+  startDpr?: number,
+): number {
   const deviceDpr =
     typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-  return Math.min(Math.max(1, deviceDpr), maxDpr);
+  const cap =
+    typeof startDpr === 'number' && startDpr > 0
+      ? Math.min(maxDpr, startDpr)
+      : maxDpr;
+  return Math.min(Math.max(1, deviceDpr), cap);
 }
 
 /**
@@ -56,6 +75,7 @@ export function AdaptiveDprController({
   maxDpr,
   onDprChange,
   minDpr,
+  startDpr,
   onSustainedSlowAtFloor,
 }: AdaptiveDprControllerProps) {
   const stateRef = useRef<AdaptiveDprState | null>(null);
@@ -71,10 +91,11 @@ export function AdaptiveDprController({
   // beim Umschalten, nur dass danach adaptiv abgesenkt werden kann.
   useEffect(() => {
     const cap = initialAdaptiveDpr(maxDpr);
-    stateRef.current = createAdaptiveDprState(cap, minDpr);
-    appliedRef.current = cap;
-    onDprChange(cap);
-  }, [maxDpr, minDpr, onDprChange]);
+    const start = initialAdaptiveDpr(maxDpr, startDpr);
+    stateRef.current = createAdaptiveDprState(cap, minDpr, start);
+    appliedRef.current = start;
+    onDprChange(start);
+  }, [maxDpr, minDpr, startDpr, onDprChange]);
 
   useFrame((_, delta) => {
     const state = stateRef.current;
@@ -84,6 +105,13 @@ export function AdaptiveDprController({
     if (dpr !== appliedRef.current) {
       appliedRef.current = dpr;
       onDprChange(dpr);
+    }
+    if (isPerfModeEnabled()) {
+      // Nur Perf-Pfad: Leiterstand fürs Overlay (vier Zahlen).
+      perfStats.dprLadderIndex = state.index;
+      perfStats.dprLadderLength = state.ladder.length;
+      perfStats.dprAtFloor = isAtDprFloor(state);
+      perfStats.dprEmaMs = state.emaMs ?? 0;
     }
     if (
       demotionCallbackRef.current &&

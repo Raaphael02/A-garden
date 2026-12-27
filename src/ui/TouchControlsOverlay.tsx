@@ -23,7 +23,12 @@ export function TouchControlsOverlay({
   houseMenuCollapsed?: boolean;
 }) {
   const [touchActive, setTouchActive] = useState<boolean>(detectInitialTouchDevice);
-  const [knobOffset, setKnobOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const knobRef = useRef<HTMLSpanElement | null>(null);
+  const setKnobOffset = (offset: { x: number; y: number }) => {
+    if (knobRef.current) {
+      knobRef.current.style.transform = `translate3d(${offset.x}px, ${offset.y}px, 0)`;
+    }
+  };
   const [joystickEngaged, setJoystickEngaged] = useState(false);
 
   const hudVisible = useGameStore((state) => state.hudVisible);
@@ -99,8 +104,8 @@ export function TouchControlsOverlay({
       characterVirtualInput.lookDeltaX = 0;
       characterVirtualInput.lookDeltaY = 0;
       // Reset joystick visuals when the overlay is hidden.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setKnobOffset({ x: 0, y: 0 });
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setJoystickEngaged(false);
     }
   }, [shouldRender]);
@@ -211,6 +216,7 @@ export function TouchControlsOverlay({
       >
         {/* Subtle cross-hair reference */}
         <span
+          ref={knobRef}
           aria-hidden="true"
           className="h-14 w-14 rounded-full border border-[#26332b]/12"
         />
@@ -220,9 +226,6 @@ export function TouchControlsOverlay({
           className={`absolute h-11 w-11 rounded-full border border-[#26332b]/20 shadow-sm transition-colors ${
             joystickEngaged ? 'bg-[#3b6b4c]' : 'bg-[#fbfaf6]'
           }`}
-          style={{
-            transform: `translate3d(${knobOffset.x}px, ${knobOffset.y}px, 0)`,
-          }}
         />
       </div>
 

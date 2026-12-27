@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { useGameStore } from '../state/useGameStore';
+import { getGraphicsCapabilities } from '../core/graphics';
 
 const GROWTH_TICK_INTERVAL_MS = 1000;
+const GROWTH_TICK_INTERVAL_LOW_MS = 5000;
 const PERIODIC_PERSIST_INTERVAL_MS = 10_000;
 
 /**
@@ -24,7 +26,9 @@ export function useGrowthSimulation(): void {
       if (persisted) {
         lastPersistTriggerRef.current = now;
       }
-    }, GROWTH_TICK_INTERVAL_MS);
+    }, getGraphicsCapabilities().deviceTier === 'low'
+      ? GROWTH_TICK_INTERVAL_LOW_MS
+      : GROWTH_TICK_INTERVAL_MS);
 
     return () => {
       window.clearInterval(intervalId);

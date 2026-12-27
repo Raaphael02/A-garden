@@ -59,10 +59,11 @@ const terrainCache = new AreaResourceCache<TerrainResources>(
 
 export function terrainSegments(): number {
   const capabilities = getGraphicsCapabilities();
-  // Low-End: 128 Segmente (16,6k statt 37,2k Vertices, 32k statt
-  // 73k Dreiecke je Gebiet) — Höhenfeld bleibt gleich, nur das
-  // Raster wird gröber.
-  if (capabilities.deviceTier === 'low') return 128;
+  // Low-End: 112 Segmente (25k statt 73k Dreiecke je Gebiet,
+  // Raster 1,9 m auf 210 m) — Höhenfeld bleibt gleich, nur das
+  // Raster wird gröber. 128→112 im zweiten Low-End-Pass
+  // (A05s-Export: 1,25 Mio. Dreiecke, Ziel ≤300k im Low-Tier).
+  if (capabilities.deviceTier === 'low') return 112;
   return capabilities.isMobile ? 192 : 224;
 }
 

@@ -77,6 +77,7 @@ import { perfStats, usePerfMode } from '../perf/perfMode';
 import { StaggeredMount } from '../perf/StaggeredMount';
 import { preloadProceduralTextureSets } from './proceduralTextures';
 import { LightPool } from './LightPool';
+import { ShadowBudget } from './ShadowBudget';
 import { lightPoolSyncer } from './lightPool';
 import { preloadTerrainResources } from './areas/terrainResources';
 
@@ -116,6 +117,8 @@ function AreaSwitchWarmup() {
   );
   const recompileCountdownsRef = useRef<number[]>([]);
   const firstRef = useRef(true);
+  /** Programmzahl nach dem letzten Compile (Tor für den 3. Compile). */
+  const programsAtLastCompileRef = useRef(-1);
 
   const runCompile = useCallback(() => {
     // Konstante Lichtzahl herstellen, bevor compile() die Lichter
@@ -138,6 +141,7 @@ function AreaSwitchWarmup() {
       .then(() => {
         perfStats.lastCompileMs = performance.now() - startedAt;
         perfStats.compileCount += 1;
+        programsAtLastCompileRef.current = gl.info.programs?.length ?? -1;
       })
       .catch(() => undefined);
   }, [gl, scene, camera]);
@@ -146,10 +150,15 @@ function AreaSwitchWarmup() {
     // Gestaffelte Layer mounten nach 2 bzw. 4 Frames; der
     // Zweit-Compile nach 6 Frames erfasst sie alle, ein dritter
     // nach weiteren 54 Frames fängt einen spät geladenen
-    // Expanded-Areas-Chunk ab.
+    // Expanded-Areas-Chunk ab (nur, wenn seitdem neue Programme
+    // entstanden sind, siehe useFrame unten).
     recompileCountdownsRef.current = [6, 54];
     if (firstRef.current) {
       firstRef.current = false;
+      // Auch der Erststart kompiliert sofort (statt erst Frame 6,
+      // also nach der Enthüllung): Der Lade-Schleier steht noch,
+      // compileAsync läuft parallel statt als Hänger im Gameplay.
+      runCompile();
       return;
     }
     pendingRef.current = { startedAt: performance.now(), frames: 0 };
@@ -170,8 +179,23 @@ function AreaSwitchWarmup() {
     if (countdowns.length > 0) {
       countdowns[0] -= 1;
       if (countdowns[0] <= 0) {
+        const isLateCompile = countdowns.length === 1;
         countdowns.shift();
-        runCompile();
+        // Spät-Compile (+54 Frames, mitten im Gameplay) nur, wenn
+        // seit dem letzten Compile neue Shader-Programme entstanden
+        // sind (spät geladener Chunk). Sonst wäre er reine
+        // Traverse-/Init-Arbeit ohne neue Varianten — auf Low-End
+        // ein selbstgemachter Hänger. Programmzahl ist ein Proxy:
+        // Neue Materialien mit bekanntem Programm initialisiert
+        // weiterhin ihr erster sichtbarer Frame.
+        const programsNow = gl.info.programs?.length ?? -1;
+        if (
+          !isLateCompile ||
+          programsAtLastCompileRef.current < 0 ||
+          programsNow > programsAtLastCompileRef.current
+        ) {
+          runCompile();
+        }
       }
     }
   }, 3);
@@ -377,14 +401,20 @@ export function GardenCanvas() {
   const activeDeviceTierReason = runtimeDemoted
     ? 'Laufzeit-Absenkung (anhaltend langsam am DPR-Boden)'
     : capabilities.deviceTierReason;
-  const [adaptiveDpr, setAdaptiveDpr] = useState(() =>
-    initialAdaptiveDpr(
+  const [adaptiveDpr, setAdaptiveDpr] = useState(() => {
+    const caps = getGraphicsCapabilities();
+    return initialAdaptiveDpr(
       resolveGraphicsQualityProfile(
-        getGraphicsCapabilities(),
+        caps,
         useGameStore.getState().highQuality,
       ).maxDpr,
-    ),
-  );
+      // Low-End und unsicher erkannte Geräte starten bei 1,0 statt
+      // am Deckel (adaptiveQuality.ts/deviceTier.ts).
+      caps.deviceTier === 'low' || caps.deviceTierUncertain
+        ? 1
+        : undefined,
+    );
+  });
   const handleAdaptiveDprChange = useCallback((dpr: number) => {
     setAdaptiveDpr((previous) => (previous === dpr ? previous : dpr));
   }, []);
@@ -399,16 +429,36 @@ export function GardenCanvas() {
   // Weltwechsel weder Chunk-Laden noch synchrone
   // Texturgenerierung bezahlen muss. Start erst nach kurzer
   // Anlaufzeit, damit der erste Frame nicht konkurriert.
+  //
+  // Low-End-Disziplin (Messung 27.12.2026: 25 Sets, 35 s kumulierte
+  // Generierung, ~1,4 s pro Set): Alle 25 Kinds fix 3 s nach Start
+  // ins Gameplay zu generieren ist auf schwachen Geräten eine
+  // Hänger-Serie, auch idle-gestaffelt (requestIdleCallback-Timeout
+  // erzwingt die Slices). Low-End generiert deshalb erst, wenn
+  // mehr als die Startwelt freigeschaltet ist, startet später und
+  // mit großzügigem Idle-Timeout (nur echte Leerlaufzeit); was bis
+  // zum Wechsel fehlt, entsteht dann synchron unter dem
+  // Übergangs-Schleier statt als Hänger im Gameplay.
+  const hasUnlockedBeyondStart = unlockedAreas.length > 1;
+  const isLowEndTier = activeDeviceTier === 'low';
   useEffect(() => {
+    if (isLowEndTier && !hasUnlockedBeyondStart) return;
     let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void preloadProceduralTextureSets(undefined, () => cancelled);
-    }, 3000);
+    const timer = window.setTimeout(
+      () => {
+        void preloadProceduralTextureSets(
+          undefined,
+          () => cancelled,
+          isLowEndTier ? 30_000 : undefined,
+        );
+      },
+      isLowEndTier ? 15_000 : 3000,
+    );
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [isLowEndTier, hasUnlockedBeyondStart]);
 
   // Terrain der freigeschalteten Gebiete idle vorbauen (ein Gebiet
   // pro Idle-Slice, terrainResources), damit auch der erste Wechsel
@@ -416,14 +466,18 @@ export function GardenCanvas() {
   // Läuft erneut, wenn ein neues Gebiet freigeschaltet wird.
   useEffect(() => {
     let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void preloadTerrainResources(unlockedAreas, () => cancelled);
-    }, 3000);
+    const timer = window.setTimeout(
+      () => {
+        void preloadTerrainResources(unlockedAreas, () => cancelled);
+      },
+      // Low-End: Terrain-Slices konkurrieren sonst mit dem Anlauf.
+      isLowEndTier ? 10_000 : 3000,
+    );
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [unlockedAreas]);
+  }, [unlockedAreas, isLowEndTier]);
 
   const initialCameraPosition = useMemo(
     () =>
@@ -443,12 +497,16 @@ export function GardenCanvas() {
         });
       }
     };
-    const timer = window.setTimeout(warm, 1400);
+    // Low-End: Chunk erst laden, wenn er gebraucht werden kann
+    // (mehr als Startwelt freigeschaltet) und deutlich später;
+    // ein Wechsel davor lädt ihn unter dem Schleier (lazyWithRetry).
+    if (isLowEndTier && !hasUnlockedBeyondStart) return;
+    const timer = window.setTimeout(warm, isLowEndTier ? 8000 : 1400);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [isLowEndTier, hasUnlockedBeyondStart]);
 
   const qualityProfile = resolveGraphicsQualityProfile(
     { ...capabilities, deviceTier: activeDeviceTier },
@@ -476,7 +534,21 @@ export function GardenCanvas() {
       resolveGraphicsQualityProfile(capabilities, true).bloomEnabled,
     [capabilities],
   );
-  const canvasAntialias = capabilities.antialias && !initialBloomEnabled;
+  // Der Composer läuft bei hoher Qualität immer — im Low-End-
+  // Profil ohne Bloom, aber mit Grading + MSAA-2-Target. Vorher
+  // hing das Canvas-AA nur am Bloom: Low-End startete mit
+  // Canvas-MSAA UND Composer-MSAA (doppelter multisampled
+  // Framebuffer, Canvas-AA wirkt nur auf das finale Fullscreen-
+  // Quad). Jetzt entscheidet der Composer-Start, nicht Bloom.
+  // Start in „Sparsam" (kein Composer) behält Canvas-AA wie
+  // bisher; Umschalten auf hohe Qualität nutzt dann den
+  // Composer, Umschalten zurück den AA-only-Composer.
+  const initialComposerEnabled = useMemo(
+    () =>
+      useGameStore.getState().highQuality && !capabilities.isSoftwareGl,
+    [capabilities],
+  );
+  const canvasAntialias = capabilities.antialias && !initialComposerEnabled;
   const maxDpr = qualityProfile.maxDpr;
   const shadowMapSize = qualityProfile.shadowMapSize;
   // Composer läuft bei hoher Qualität immer (Low-End: Grading+MSAA
@@ -490,11 +562,14 @@ export function GardenCanvas() {
     perfStats.deviceTier = activeDeviceTier;
     perfStats.deviceTierReason = activeDeviceTierReason;
     perfStats.qualityOverride = capabilities.qualityOverride;
+    perfStats.qualityOverrideExpiresAt =
+      capabilities.qualityOverrideExpiresAt ?? 0;
     perfStats.renderer = capabilities.renderer;
   }, [
     activeDeviceTier,
     activeDeviceTierReason,
     capabilities.qualityOverride,
+    capabilities.qualityOverrideExpiresAt,
     capabilities.renderer,
   ]);
 
@@ -557,7 +632,12 @@ export function GardenCanvas() {
         }}
         onCreated={({ gl }) => {
           gl.shadowMap.enabled = shadowsEnabled;
-          gl.shadowMap.type = THREE.PCFSoftShadowMap;
+          // PCFSoftShadowMap existiert in three 0.187 nicht mehr
+          // (entfernt in r186): Der Renderer warnte nur und fiel
+          // auf PCF zurück. Explizit PCF = bildgleich, ohne
+          // Warnung. shadowRadius bleibt damit wirkungslos wie
+          // bisher (er galt nur für PCFSoft).
+          gl.shadowMap.type = THREE.PCFShadowMap;
           const canvas = gl.domElement;
           canvas.addEventListener('webglcontextlost', (event) => {
             event.preventDefault();
@@ -598,6 +678,9 @@ export function GardenCanvas() {
         <ShadowUpdateThrottle
           intervalFrames={qualityProfile.shadowUpdateIntervalFrames}
         />
+        {/* Schatten-Caster-Budget (shadowBudget.ts): nur Low-Tier,
+            High/Medium unverändert. */}
+        <ShadowBudget enabled={activeDeviceTier === 'low'} />
         <AreaSwitchWarmup />
         <GardenCamera isSoftwareGl={capabilities.isSoftwareGl} />
         <FirstMeadowTerrain hoverTargetRef={hoverTargetRef} />
@@ -687,6 +770,11 @@ export function GardenCanvas() {
           <AdaptiveDprController
             maxDpr={maxDpr}
             minDpr={qualityProfile.minDpr}
+            startDpr={
+              activeDeviceTier === 'low' || capabilities.deviceTierUncertain
+                ? 1
+                : undefined
+            }
             onDprChange={handleAdaptiveDprChange}
             onSustainedSlowAtFloor={
               capabilities.qualityOverride === 'auto' &&

@@ -465,3 +465,32 @@ export function getGardenHouseWalkSurfaceHeight(
 
   return terrainY;
 }
+
+/**
+ * Interior-Sichtbarkeits-Gate für das Low-End-Profil (Paket A):
+ * Das Interior (136 Meshes, 113 Caster) war unbedingt gemountet
+ * und wurde auch aus der Ferne gezeichnet/gecastert, obwohl man
+ * von draußen durch die Fenster praktisch nichts davon sieht.
+ * Im Low-Tier wird die Interior-Gruppe unsichtbar, wenn die
+ * Spielfigur draußen ist UND die Kamera weit vom Haus steht.
+ * Nah am Haus oder drinnen bleibt alles wie bisher (Fenster-
+ * blicke, Dollhouse-Cutaway, Interaktionen). Hysterese
+ * (einblenden < 11 m, ausblenden > 13 m) gegen Flackern an der
+ * Schwelle. High/Medium: immer sichtbar (unverändert).
+ * Unsichtbare Interior-Lichter kompensiert der Lichtpool.
+ */
+export const HOUSE_INTERIOR_SHOW_DISTANCE_M = 11;
+export const HOUSE_INTERIOR_HIDE_DISTANCE_M = 13;
+
+export function resolveHouseInteriorVisible(options: {
+  lowTier: boolean;
+  playerInside: boolean;
+  cameraDistanceM: number;
+  wasVisible: boolean;
+}): boolean {
+  if (!options.lowTier || options.playerInside) return true;
+  if (options.wasVisible) {
+    return options.cameraDistanceM <= HOUSE_INTERIOR_HIDE_DISTANCE_M;
+  }
+  return options.cameraDistanceM < HOUSE_INTERIOR_SHOW_DISTANCE_M;
+}

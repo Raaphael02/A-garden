@@ -1,6 +1,6 @@
 import {
   classifyDeviceTier,
-  resolveQualityOverride,
+  resolveQualityOverrideInfo,
   type DeviceTier,
   type QualityOverride,
 } from './deviceTier';
@@ -28,6 +28,13 @@ export interface GraphicsCapabilities {
   deviceTierReason: string;
   /** Wirksame manuelle Übersteuerung (`auto` = Erkennung). */
   qualityOverride: QualityOverride;
+  /** Ablauf der Übersteuerung (epoch ms), null bei `auto`. */
+  qualityOverrideExpiresAt: number | null;
+  /**
+   * Tier nur aus schwachen Signalen geraten (maskierter Renderer):
+   * Start-DPR 1,0 + Laufzeit-Absenkung als Netz (deviceTier.ts).
+   */
+  deviceTierUncertain: boolean;
 }
 
 let cachedCapabilities: GraphicsCapabilities | null = null;
@@ -84,10 +91,11 @@ export function getGraphicsCapabilities(): GraphicsCapabilities {
   // (plus RAM/Kerne als Fallback), ob ein Handy das Low-End-Profil
   // bekommt. Manuelle Übersteuerung ?quality=low|high|auto gewinnt
   // und wird getrennt vom Spielstand persistiert.
-  const qualityOverride =
+  const overrideInfo =
     typeof window !== 'undefined'
-      ? resolveQualityOverride(window.location.search)
-      : 'auto';
+      ? resolveQualityOverrideInfo(window.location.search)
+      : { override: 'auto' as const, expiresAt: null };
+  const qualityOverride = overrideInfo.override;
   const nav =
     typeof navigator !== 'undefined'
       ? (navigator as Navigator & { deviceMemory?: number })
@@ -100,10 +108,17 @@ export function getGraphicsCapabilities(): GraphicsCapabilities {
     hardwareConcurrency: nav?.hardwareConcurrency,
     devicePixelRatio:
       typeof window !== 'undefined' ? window.devicePixelRatio : undefined,
+    // Bildschirm- statt Viewport-Größe: Browser-Chrome/Splitscreen
+    // darf die physische Display-Pixelzahl (Tier-Fallback bei
+    // maskiertem Renderer, deviceTier.ts) nicht verfälschen.
     screenCssWidth:
-      typeof window !== 'undefined' ? window.innerWidth : undefined,
+      typeof window !== 'undefined'
+        ? window.screen?.width || window.innerWidth
+        : undefined,
     screenCssHeight:
-      typeof window !== 'undefined' ? window.innerHeight : undefined,
+      typeof window !== 'undefined'
+        ? window.screen?.height || window.innerHeight
+        : undefined,
   });
   const deviceTier: DeviceTier =
     qualityOverride === 'auto' ? classification.tier : qualityOverride;
@@ -120,6 +135,9 @@ export function getGraphicsCapabilities(): GraphicsCapabilities {
     deviceTier,
     deviceTierReason,
     qualityOverride,
+    qualityOverrideExpiresAt: overrideInfo.expiresAt,
+    deviceTierUncertain:
+      qualityOverride === 'auto' && classification.uncertain === true,
     // Deckel 2,0 auf beiden Plattformen: Vorher mobil 1,5 ×
     // Composer-Skalierung 0,85 = effektiv 1,275 bei Geräte-DPR
     // ~2,6-3,0 — die Szene wurde auf weniger als der halben
@@ -317,7 +335,10 @@ export function resolveGraphicsQualityProfile(
       shadowCameraExtent: 12,
       contactShadowOpacity: 0.42,
       vegetationDensityScale: 0.35,
-      grassBladesPerCluster: 4,
+      // 3 statt 4 Halme je Büschel (zweiter Low-End-Pass,
+      // Dreieck-Ziel ≤300k): Gras ist instanziert, jeder Halm
+      // zählt tausendfach.
+      grassBladesPerCluster: 3,
       textureAnisotropy: 4,
       postSamples: 2,
       postSmaa: false,

@@ -5,8 +5,17 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(({command}) => {
+  // Build-ID fürs Perf-Overlay/JSON: GitHub-Actions-SHA (kurz),
+  // sonst dev+Datum. Damit ist jeder Mess-Export einem Deploy
+  // zuordenbar (siehe src/perf/perfMode.ts BUILD_ID).
+  const buildId = process.env.GITHUB_SHA
+    ? process.env.GITHUB_SHA.slice(0, 7)
+    : `dev-${new Date().toISOString().slice(0, 10)}`;
   return {
     base: command === 'build' ? './' : '/',
+    define: {
+      __BUILD_ID__: JSON.stringify(buildId),
+    },
     plugins: [
       react(),
       tailwindcss(),

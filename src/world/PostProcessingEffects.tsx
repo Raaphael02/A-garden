@@ -100,6 +100,82 @@ const COLOR_GRADE_SHADER = {
   `,
 };
 
+/**
+ * Output+Grade in einem Pass (nur Low-Kette: Grading ohne Bloom
+ * und ohne SMAA). Repliziert den OutputPass exakt (ACES-Filmic
+ * mit toneMappingExposure + sRGB-OETF aus den Three-Chunks,
+ * RawShaderMaterial wie OutputPass) und wendet danach dieselbe
+ * Grading-Mathematik wie COLOR_GRADE_SHADER an — Reihenfolge und
+ * Formeln identisch, einziger Unterschied: kein HalfFloat-
+ * Zwischenziel mehr (volle Float-Präzision statt ~3 Dezimalen).
+ *
+ * Warum: Mit getrennten Pässen alternieren beide Composer-
+ * RenderTargets als Szenenziel (RenderPass schreibt in den
+ * readBuffer, Output/Grade tauschen die Buffer), also mussten
+ * beide MSAA + Depth tragen und das Grading las ein zusätzliches
+ * Fullscreen-HalfFloat-Target. Gemerged (needsSwap=false)
+ * rendert die Szene immer in dasselbe Target, der Final-Pass
+ * geht direkt auf den Bildschirm, und das zweite Target braucht
+ * weder MSAA noch Depth und wird nie beschrieben. High/Medium
+ * (Bloom/SMAA-Kette) bleiben unverändert bei Output+Grade.
+ */
+const MERGED_OUTPUT_GRADE_VERTEX = /* glsl */ `
+  precision highp float;
+  uniform mat4 modelViewMatrix;
+  uniform mat4 projectionMatrix;
+  attribute vec3 position;
+  attribute vec2 uv;
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const MERGED_OUTPUT_GRADE_FRAGMENT = /* glsl */ `
+  precision highp float;
+  uniform sampler2D tDiffuse;
+  uniform float uVignetteStrength;
+  uniform float uSaturation;
+  uniform float uWarmth;
+  uniform float uContrast;
+  uniform float uContrastPivot;
+  uniform float uAspect;
+  #include <tonemapping_pars_fragment>
+  #include <colorspace_pars_fragment>
+  varying vec2 vUv;
+
+  void main() {
+    vec4 texel = texture2D(tDiffuse, vUv);
+    // Wie OutputShader: erst Tone Mapping, dann sRGB-OETF.
+    gl_FragColor = texel;
+    #ifdef ACES_FILMIC_TONE_MAPPING
+      gl_FragColor.rgb = ACESFilmicToneMapping(gl_FragColor.rgb);
+    #endif
+    #ifdef SRGB_TRANSFER
+      gl_FragColor = sRGBTransferOETF(gl_FragColor);
+    #endif
+    // Danach identisches Grading wie COLOR_GRADE_SHADER.
+    vec3 color = gl_FragColor.rgb;
+    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    color = mix(vec3(luma), color, uSaturation);
+    color = (color - uContrastPivot) * uContrast + uContrastPivot;
+    color.r *= 1.0 + 0.035 * uWarmth;
+    color.g *= 1.0 + 0.01 * uWarmth;
+    color.b *= 1.0 - 0.045 * uWarmth;
+    float hiLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    if (hiLuma > 0.85) {
+      float compressed = 0.85 + (hiLuma - 0.85) * 0.7;
+      color *= compressed / hiLuma;
+    }
+    vec2 centered = (vUv - 0.5) * vec2(uAspect, 1.0);
+    float dist = length(centered);
+    float vignette = smoothstep(0.42, 1.02, dist);
+    color *= 1.0 - uVignetteStrength * vignette;
+    gl_FragColor = vec4(clamp(color, 0.0, 1.0), texel.a);
+  }
+`;
+
 function applyColorGradeParams(
   gradePass: ShaderPass,
   params: ColorGradeParams,
@@ -288,7 +364,42 @@ export function PostProcessingEffects({
       // Im AA-only-Modus (bloom=false) kein Grading: „Sparsam" soll
       // günstig bleiben, der Composer liefert dort nur das AA, das
       // der ohne MSAA erstellte Canvas nicht mehr liefern kann.
-      const gradePass = (grading ?? bloom) ? new ShaderPass(COLOR_GRADE_SHADER) : null;
+      const gradingEnabled = grading ?? bloom;
+      // Output+Grade-Merge nur in der Low-Kette (Grading ohne
+      // Bloom/SMAA) und nur mit der fest verdrahteten Ausgabe
+      // (ACES + sRGB, GardenCanvas); sonst getrennte Pässe wie
+      // bisher. Begründung am MERGED_OUTPUT_GRADE_FRAGMENT.
+      const mergedOutputGrade =
+        gradingEnabled &&
+        !bloom &&
+        !smaaPass &&
+        gl.toneMapping === THREE.ACESFilmicToneMapping &&
+        gl.outputColorSpace === THREE.SRGBColorSpace;
+      const gradePass = gradingEnabled
+        ? mergedOutputGrade
+          ? new ShaderPass(
+              new THREE.RawShaderMaterial({
+                name: 'GardenMergedOutputGradeShader',
+                defines: {
+                  ACES_FILMIC_TONE_MAPPING: '',
+                  SRGB_TRANSFER: '',
+                },
+                uniforms: {
+                  tDiffuse: { value: null },
+                  toneMappingExposure: { value: gl.toneMappingExposure },
+                  uVignetteStrength: { value: 0 },
+                  uSaturation: { value: 1 },
+                  uWarmth: { value: 0 },
+                  uContrast: { value: 1 },
+                  uContrastPivot: { value: 0.5 },
+                  uAspect: { value: 1 },
+                },
+                vertexShader: MERGED_OUTPUT_GRADE_VERTEX,
+                fragmentShader: MERGED_OUTPUT_GRADE_FRAGMENT,
+              }),
+            )
+          : new ShaderPass(COLOR_GRADE_SHADER)
+        : null;
       // Start direkt auf dem aktuellen Zielwert, damit das Grading beim
       // Mounten nicht sichtbar einfadet; Wechsel danach dämpft useFrame.
       const gradeParams = currentColorGradeTarget();
@@ -304,8 +415,30 @@ export function PostProcessingEffects({
       // laufen (Three-Doku); vorher stand es dahinter und seine
       // Edge-Threshold war im Display-Raum falsch kalibriert.
       if (smaaPass) composer.addPass(smaaPass);
-      composer.addPass(outputPass);
-      if (gradePass) composer.addPass(gradePass);
+      if (mergedOutputGrade && gradePass) {
+        // Ein Final-Pass direkt auf den Bildschirm, kein
+        // Buffer-Tausch: Die Szene rendert immer in denselben
+        // readBuffer (renderTarget2-Klon mit MSAA+Depth), der
+        // writeBuffer (renderTarget1) wird nie beschrieben und
+        // braucht weder MSAA noch Depth.
+        gradePass.needsSwap = false;
+        composer.addPass(gradePass);
+        composer.renderTarget1.samples = 0;
+        composer.renderTarget1.depthBuffer = false;
+        composer.renderTarget1.dispose();
+      } else if (!bloom && !smaaPass && !gradePass) {
+        // AA-only-Kette (Render + Output auf den Bildschirm):
+        // ebenfalls kein Buffer-Tausch nötig, zweites Target
+        // ohne MSAA/Depth.
+        outputPass.needsSwap = false;
+        composer.addPass(outputPass);
+        composer.renderTarget1.samples = 0;
+        composer.renderTarget1.depthBuffer = false;
+        composer.renderTarget1.dispose();
+      } else {
+        composer.addPass(outputPass);
+        if (gradePass) composer.addPass(gradePass);
+      }
 
       return {
         composer,
@@ -399,6 +532,10 @@ export function PostProcessingEffects({
           composerBundle.gradePass,
           composerBundle.gradeParams,
         );
+        // Gemergter Output+Grade-Pass: Exposure wie OutputPass
+        // jeden Frame vom Renderer übernehmen.
+        const exposure = composerBundle.gradePass.uniforms.toneMappingExposure;
+        if (exposure) exposure.value = gl.toneMappingExposure;
       }
       composerBundle.composer.render();
     } else {

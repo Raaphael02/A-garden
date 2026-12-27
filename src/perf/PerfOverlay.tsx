@@ -3,6 +3,7 @@ import { useGameStore } from '../state/useGameStore';
 import { getProceduralTextureCacheStats } from '../world/proceduralTextures';
 import { getTerrainCacheStats } from '../world/areas/terrainResources';
 import {
+  BUILD_ID,
   installPerfModeShortcut,
   perfStats,
   profilerStats,
@@ -42,6 +43,18 @@ interface OverlaySnapshot {
   renderer: string;
   lastCompileMs: number;
   compileCount: number;
+  cpuAvgMs: number;
+  cpuP95Ms: number;
+  maxFrameMs: number;
+  hitchOver50Count: number;
+  hitchOver100Count: number;
+  dprLadderIndex: number;
+  dprLadderLength: number;
+  dprAtFloor: boolean;
+  dprEmaMs: number;
+  qualityOverrideExpiresAt: number;
+  deviceMemoryGb: number;
+  hardwareConcurrency: number;
   terrainCacheEntries: number;
   terrainCacheHits: number;
   terrainCacheMisses: number;
@@ -51,6 +64,8 @@ interface OverlaySnapshot {
 
 function takeSnapshot(): OverlaySnapshot {
   const summary = summarizeFrameTimes(perfStats.frameTimesMs);
+  const cpuSummary = summarizeFrameTimes(perfStats.cpuTimesMs);
+  const nav = navigator as Navigator & { deviceMemory?: number };
   const cache = getProceduralTextureCacheStats();
   const terrainCache = getTerrainCacheStats();
   return {
@@ -75,6 +90,18 @@ function takeSnapshot(): OverlaySnapshot {
     renderer: perfStats.renderer,
     lastCompileMs: perfStats.lastCompileMs,
     compileCount: perfStats.compileCount,
+    cpuAvgMs: cpuSummary.avgMs,
+    cpuP95Ms: cpuSummary.p95Ms,
+    maxFrameMs: perfStats.maxFrameMs,
+    hitchOver50Count: perfStats.hitchOver50Count,
+    hitchOver100Count: perfStats.hitchOver100Count,
+    dprLadderIndex: perfStats.dprLadderIndex,
+    dprLadderLength: perfStats.dprLadderLength,
+    dprAtFloor: perfStats.dprAtFloor,
+    dprEmaMs: perfStats.dprEmaMs,
+    qualityOverrideExpiresAt: perfStats.qualityOverrideExpiresAt,
+    deviceMemoryGb: nav.deviceMemory ?? 0,
+    hardwareConcurrency: nav.hardwareConcurrency ?? 0,
     terrainCacheEntries: terrainCache.entries,
     terrainCacheHits: terrainCache.hits,
     terrainCacheMisses: terrainCache.misses,
@@ -124,6 +151,7 @@ export function PerfOverlay() {
 
   const copySnapshot = async () => {
     const payload = {
+      buildId: BUILD_ID,
       area: currentArea,
       fps: Number(snapshot.fps.toFixed(1)),
       frameAvgMs: Number(snapshot.avgMs.toFixed(2)),
@@ -135,12 +163,32 @@ export function PerfOverlay() {
       textures: snapshot.textures,
       programs: snapshot.programs,
       dpr: Number(snapshot.dpr.toFixed(3)),
+      cpuAvgMs: Number(snapshot.cpuAvgMs.toFixed(2)),
+      cpuP95Ms: Number(snapshot.cpuP95Ms.toFixed(2)),
+      hitches: {
+        maxFrameMs: Number(snapshot.maxFrameMs.toFixed(1)),
+        over50: snapshot.hitchOver50Count,
+        over100: snapshot.hitchOver100Count,
+      },
+      dprLadder: {
+        index: snapshot.dprLadderIndex,
+        length: snapshot.dprLadderLength,
+        atFloor: snapshot.dprAtFloor,
+        emaMs: Number(snapshot.dprEmaMs.toFixed(1)),
+      },
       lastAreaSwitchMs: Number(snapshot.lastAreaSwitchMs.toFixed(1)),
       areaSwitchCount: snapshot.areaSwitchCount,
       deviceTier: snapshot.deviceTier,
       deviceTierReason: snapshot.deviceTierReason,
       qualityOverride: snapshot.qualityOverride,
+      qualityOverrideExpiresAt:
+        snapshot.qualityOverrideExpiresAt > 0
+          ? new Date(snapshot.qualityOverrideExpiresAt).toISOString()
+          : null,
       renderer: snapshot.renderer,
+      deviceMemoryGb: snapshot.deviceMemoryGb || null,
+      hardwareConcurrency: snapshot.hardwareConcurrency || null,
+      screen: [window.screen?.width ?? 0, window.screen?.height ?? 0],
       lights: {
         realPoint: snapshot.realPointLights,
         realSpot: snapshot.realSpotLights,
@@ -182,24 +230,58 @@ export function PerfOverlay() {
   const rows: Array<[string, string]> = snapshot.hasSample
     ? [
         ['Gebiet', currentArea],
+        ['Build', BUILD_ID],
         [
           'Geräteklasse',
           `${snapshot.deviceTier || '?'} (${snapshot.deviceTierReason || 'unbekannt'})${
             snapshot.qualityOverride !== 'auto'
-              ? ` Override=${snapshot.qualityOverride}`
+              ? ` ⚠ OVERRIDE=${snapshot.qualityOverride}${
+                  snapshot.qualityOverrideExpiresAt > 0
+                    ? ` bis ${new Date(
+                        snapshot.qualityOverrideExpiresAt,
+                      ).toLocaleDateString('de-DE')}`
+                    : ''
+                }`
               : ''
           }`,
+        ],
+        [
+          'Renderer',
+          `${snapshot.renderer || '—'} · RAM ${
+            snapshot.deviceMemoryGb > 0
+              ? `${snapshot.deviceMemoryGb} GiB`
+              : '?'
+          } · ${snapshot.hardwareConcurrency || '?'} Kerne`,
         ],
         ['FPS (avg)', snapshot.fps.toFixed(1)],
         ['Frame avg', `${snapshot.avgMs.toFixed(2)} ms`],
         ['Frame p95', `${snapshot.p95Ms.toFixed(2)} ms`],
+        [
+          'CPU avg/p95',
+          snapshot.cpuAvgMs > 0
+            ? `${snapshot.cpuAvgMs.toFixed(2)} / ${snapshot.cpuP95Ms.toFixed(2)} ms`
+            : '—',
+        ],
+        [
+          'Hänger >50/>100',
+          `${snapshot.hitchOver50Count} / ${snapshot.hitchOver100Count} (max ${snapshot.maxFrameMs.toFixed(0)} ms)`,
+        ],
         ['Samples', String(snapshot.sampleCount)],
         ['Draw Calls', String(snapshot.drawCalls)],
         ['Dreiecke', snapshot.triangles.toLocaleString('de-DE')],
         ['Geometrien', String(snapshot.geometries)],
         ['Texturen', String(snapshot.textures)],
         ['Programme', String(snapshot.programs)],
-        ['DPR (adaptiv)', snapshot.dpr.toFixed(3)],
+        [
+          'DPR (adaptiv)',
+          `${snapshot.dpr.toFixed(3)}${
+            snapshot.dprLadderLength > 0
+              ? ` Stufe ${snapshot.dprLadderIndex + 1}/${snapshot.dprLadderLength}${
+                  snapshot.dprAtFloor ? ' BODEN' : ''
+                } EMA ${snapshot.dprEmaMs.toFixed(0)} ms`
+              : ''
+          }`,
+        ],
         [
           'Weltwechsel',
           snapshot.areaSwitchCount > 0
@@ -235,6 +317,7 @@ export function PerfOverlay() {
         ],
       ]
     : [
+        ['Build', BUILD_ID],
         ['Gebiet', currentArea],
         [
           'Geräteklasse',

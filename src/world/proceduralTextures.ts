@@ -2252,6 +2252,11 @@ export function getBotanicalLeafSprayTextureSet(
 export function preloadProceduralTextureSets(
   kinds: readonly ProceduralSurfaceKind[] = ALL_PROCEDURAL_SURFACE_KINDS,
   isCancelled: () => boolean = () => false,
+  // Idle-Timeout: Nach dieser Zeit erzwingt requestIdleCallback den
+  // Slice auch ohne Leerlauf. Low-End übergibt einen großen Wert,
+  // damit die ~1,4 s/Set-Generierung (Messung 27.12.2026) nur in
+  // echter Leerlaufzeit läuft statt als Hänger im Gameplay.
+  idleTimeoutMs = 2000,
 ): Promise<number> {
   const missing = kinds.filter((kind) => {
     const size = resolveProceduralTextureSize(kind, getGraphicsCapabilities());
@@ -2283,7 +2288,7 @@ export function preloadProceduralTextureSets(
         }
       ).requestIdleCallback;
       if (idle) {
-        idle(step, { timeout: 2000 });
+        idle(step, { timeout: idleTimeoutMs });
       } else {
         window.setTimeout(step, 50);
       }

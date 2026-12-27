@@ -234,8 +234,16 @@ export function MeadowTree() {
   // Zwei Cluster-Formvarianten, abwechselnd instanziert
   const lobeGeos = useMemo(
     () => [
-      createOrganicFoliageLobeGeometry(0.4, 1, tier === 'high' ? 3 : 2),
-      createOrganicFoliageLobeGeometry(2.7, 1, tier === 'high' ? 3 : 2),
+      createOrganicFoliageLobeGeometry(
+        0.4,
+        1,
+        tier === 'high' ? 3 : tier === 'medium' ? 2 : 1,
+      ),
+      createOrganicFoliageLobeGeometry(
+        2.7,
+        1,
+        tier === 'high' ? 3 : tier === 'medium' ? 2 : 1,
+      ),
     ],
     [tier],
   );
@@ -244,7 +252,7 @@ export function MeadowTree() {
       createLeafShellGeometry(
         HERO_LOBES,
         7.3,
-        tier === 'high' ? 300 : tier === 'medium' ? 170 : 80,
+        tier === 'high' ? 300 : tier === 'medium' ? 170 : 48,
         0.21,
       ),
     [tier],
@@ -254,7 +262,7 @@ export function MeadowTree() {
       createCrownLeafSprayShellGeometry(
         HERO_LOBES,
         7.3,
-        tier === 'high' ? 88 : tier === 'medium' ? 54 : 30,
+        tier === 'high' ? 88 : tier === 'medium' ? 54 : 18,
         0.74,
       ),
     [tier],

@@ -23,6 +23,8 @@ import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { getGraphicsCapabilities } from '../core/graphics';
 import {
+  clampPhysicalFeaturesForTier,
+  isLowEndTier,
   materialRoughnessFor,
   repeatForSize,
   resolveSurfaceTextures,
@@ -128,7 +130,9 @@ export function createInstancedBoxMesh(
   mesh.computeBoundingSphere();
   mesh.castShadow = options.castShadow ?? true;
   mesh.receiveShadow = options.receiveShadow ?? true;
-  mesh.frustumCulled = false;
+  // Frustum-Culling bleibt an: Die Bounding Sphere umfasst alle
+  // Instanzen, außerhalb des Blickfelds kostet das Mesh dann
+  // keinen Draw Call mehr (vorher frustumCulled=false).
   return mesh;
 }
 
@@ -175,14 +179,19 @@ export function InstancedBoxes({
     };
     // Stoff-/Glasur-Oberflächen brauchen Sheen/Clearcoat (Physical),
     // alles andere bleibt beim günstigeren Standard-Shader.
+    // Low-Tier klemmt beides auf 0 (Physical→Standard).
+    const physicalFeatures = clampPhysicalFeaturesForTier(
+      { sheen: spec.sheen, clearcoat: spec.clearcoat, iridescence: 0 },
+      isLowEndTier(),
+    );
     const material =
-      spec.sheen > 0 || spec.clearcoat > 0
+      physicalFeatures.sheen > 0 || physicalFeatures.clearcoat > 0
         ? new THREE.MeshPhysicalMaterial({
             ...params,
-            sheen: spec.sheen,
+            sheen: physicalFeatures.sheen,
             sheenRoughness: spec.sheenRoughness,
             sheenColor: new THREE.Color('#efe7d6'),
-            clearcoat: spec.clearcoat,
+            clearcoat: physicalFeatures.clearcoat,
             clearcoatRoughness: spec.clearcoatRoughness,
           })
         : new THREE.MeshStandardMaterial(params);

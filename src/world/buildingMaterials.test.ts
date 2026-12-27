@@ -4,6 +4,7 @@ import {
   applyWorldUv,
   buildingTextureBudgetBytes,
   capSunlitAlbedo,
+  clampPhysicalFeaturesForTier,
   generateBuildingSurfaceBuffers,
   GLASS_SPECS,
   materialRoughnessFor,
@@ -297,5 +298,17 @@ describe('buildingMaterials: Welt-UVs', () => {
       // V wächst mit der Höhe.
       expect(uv.getY(i)).toBeCloseTo(pos.getY(i) / 1.2, 5);
     }
+  });
+});
+
+describe('clampPhysicalFeaturesForTier', () => {
+  it('zeroes sheen/clearcoat/iridescence on low tier only', () => {
+    const features = { sheen: 0.9, clearcoat: 0.6, iridescence: 0.35 };
+    expect(clampPhysicalFeaturesForTier(features, true)).toEqual({
+      sheen: 0,
+      clearcoat: 0,
+      iridescence: 0,
+    });
+    expect(clampPhysicalFeaturesForTier(features, false)).toBe(features);
   });
 });

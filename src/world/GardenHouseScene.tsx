@@ -18,6 +18,7 @@ import {
   GARDEN_HOUSE_WALL_HEIGHT,
   GARDEN_HOUSE_WALL_THICKNESS,
   isInsideGardenHouse,
+  resolveHouseInteriorVisible,
 } from './gardenHouseLayout';
 import { GardenHouseInterior } from './GardenHouseInterior';
 import { buildAtticDetailLayout } from './houseInteriorDetail';
@@ -60,6 +61,7 @@ import {
   SOUTH_WINDOW_CURTAIN,
 } from './gardenHouseDoorCabinet';
 import { getFirstMeadowHeight } from './terrainMath';
+import { getGraphicsCapabilities } from '../core/graphics';
 import { playGentleSurpriseSound } from '../audio/gentleSounds';
 import { TelescopeProp } from './props/TelescopeProp';
 import {
@@ -215,6 +217,7 @@ export function GardenHouseScene() {
   const atticWindowSpotRef = useRef<THREE.SpotLight>(null);
   const atticSpotTarget = useMemo(() => new THREE.Object3D(), []);
   const motesGroupRef = useRef<THREE.Group>(null);
+  const interiorGroupRef = useRef<THREE.Group>(null);
   const southWinLeftRef = useRef<THREE.Group>(null);
   const southWinRightRef = useRef<THREE.Group>(null);
   const eastWinNorthRef = useRef<THREE.Group>(null);
@@ -246,6 +249,10 @@ export function GardenHouseScene() {
   const lightPalette = LIGHT_WARMTH_PALETTE[houseInterior.lightingWarmth];
 
   const detailTier = useMemo(() => currentArchitectureDetailTier(), []);
+  const lowTier = useMemo(
+    () => getGraphicsCapabilities().deviceTier === 'low',
+    [],
+  );
   const foundationStones = useMemo(
     () =>
       buildFoundationStoneLayout({
@@ -375,6 +382,23 @@ export function GardenHouseScene() {
       );
     if (state.playerInsideGardenHouse !== inside) {
       state.setPlayerInsideGardenHouse(inside);
+    }
+
+    // Interior-Gate (nur Low-Tier, gardenHouseLayout): 136
+    // Interior-Meshes nicht zeichnen/castern, wenn die Figur
+    // draußen und die Kamera weit vom Haus ist. Nah/drin wie
+    // bisher; unsichtbare Interior-Lichter füllt der Lichtpool.
+    if (interiorGroupRef.current) {
+      const camPos = stateFrame.camera.position;
+      interiorGroupRef.current.visible = resolveHouseInteriorVisible({
+        lowTier,
+        playerInside: inside,
+        cameraDistanceM: Math.hypot(
+          camPos.x - GARDEN_HOUSE_CENTER.x,
+          camPos.z - GARDEN_HOUSE_CENTER.z,
+        ),
+        wasVisible: interiorGroupRef.current.visible,
+      });
     }
 
     // Tuer schwingt nach innen; Winkel so begrenzt, dass das Blatt
@@ -2228,7 +2252,9 @@ export function GardenHouseScene() {
         </group>
       ))}
 
-      <GardenHouseInterior />
+      <group ref={interiorGroupRef}>
+        <GardenHouseInterior />
+      </group>
     </group>
   );
 }

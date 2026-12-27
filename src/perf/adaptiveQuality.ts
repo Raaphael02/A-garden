@@ -33,6 +33,21 @@
  *   die Hysterese-Zone: Dort ändert sich nichts.
  * - Nach jeder Stufenänderung gilt eine Abkühlzeit
  *   ({@link CHANGE_COOLDOWN_SEC} s), in der nur gemessen wird.
+ *   Ausnahme Severe-EMA (> {@link SEVERE_COOLDOWN_FRAME_MS} ms, also
+ *   < 25 fps): verkürzte Abkühlzeit und bei
+ *   > {@link DOUBLE_STEP_FRAME_MS} ms eine Doppelstufe — gemessen
+ *   27.12.2026 brauchte die Leiter bei ~15 fps sonst ~11 s bis zum
+ *   Boden (Cooldown 2,5 s × 3 Stufen + Timer in gekappter Zeit).
+ * - Alle Timer (Warmup, Sustain, Cooldown, Backoff) laufen in
+ *   ECHTER Zeit (gedeckelt auf {@link MAX_TIMER_FRAME_MS} ms gegen
+ *   Tab-Wechsel-Sprünge); nur der EMA-Eingang bleibt auf 50 ms
+ *   gekappt, damit Einzelspitzen die EMA nicht sprengen. Vorher
+ *   lief die Regler-Uhr bei 66-ms-Frames mit 0,75×, bei
+ *   200-ms-Hängern mit 0,25× — die Leiter reagierte am langsamsten,
+ *   wenn es am schlimmsten war.
+ * - Low-End startet nicht am Deckel: `startDpr` (1,0 bei Deckel
+ *   1,25) wird als eigene Stufe in die Leiter eingefügt; Erholung
+ *   bis zum Deckel bleibt möglich.
  *
  * Der Zustand ist ein mutables Objekt (keine Allokation pro Frame);
  * `stepAdaptiveDpr` gibt die aktuell gültige DPR zurück.
@@ -46,6 +61,13 @@ export const SEVERE_SUSTAIN_SEC = 0.6;
 export const STABLE_FRAME_MS = 17.2;
 export const STABLE_SUSTAIN_SEC = 4;
 export const CHANGE_COOLDOWN_SEC = 2.5;
+/** Ab dieser EMA (< 25 fps) verkürzte Abkühlzeit nach Absenken. */
+export const SEVERE_COOLDOWN_FRAME_MS = 40;
+export const SEVERE_COOLDOWN_SEC = 0.8;
+/** Ab dieser EMA (< ~22 fps) zwei Stufen auf einmal absenken. */
+export const DOUBLE_STEP_FRAME_MS = 45;
+/** Timer-Deckung pro Frame (Tab-Wechsel zählt nicht als Spielzeit). */
+export const MAX_TIMER_FRAME_MS = 250;
 /** Untergrenze der Leiter: nie unter CSS-Auflösung (1,0) — darunter
  * wird es sichtbar matschig (früher 0,75 × Composer-Skalierung). */
 export const MIN_ADAPTIVE_DPR = 1;
@@ -66,6 +88,7 @@ const UP_FAILURE_WINDOW_SEC = 15;
 export function buildDprLadder(
   maxDpr: number,
   minDpr: number = MIN_ADAPTIVE_DPR,
+  startDpr?: number,
 ): number[] {
   const floor =
     Number.isFinite(minDpr) && minDpr > 0 ? minDpr : MIN_ADAPTIVE_DPR;
@@ -80,7 +103,32 @@ export function buildDprLadder(
       ladder.push(value);
     }
   }
+  // Start-DPR unter dem Deckel (Low-End: 1,0 bei Deckel 1,25) als
+  // eigene Stufe einfügen, damit Start, Absenken und Erholung
+  // dieselbe Leiter benutzen (kein Sonderzustand neben der Leiter).
+  if (
+    typeof startDpr === 'number' &&
+    Number.isFinite(startDpr) &&
+    startDpr > floor &&
+    startDpr < maxDpr &&
+    !ladder.some((value) => Math.abs(value - startDpr) < 1e-9)
+  ) {
+    ladder.push(Math.round(startDpr * 1000) / 1000);
+    ladder.sort((a, b) => b - a);
+  }
   return ladder;
+}
+
+/** Startindex in der Leiter: Stufe == startDpr, sonst 0 (Deckel). */
+export function ladderStartIndex(
+  ladder: readonly number[],
+  startDpr?: number,
+): number {
+  if (typeof startDpr !== 'number' || !Number.isFinite(startDpr)) return 0;
+  const index = ladder.findIndex(
+    (value) => Math.abs(value - startDpr) < 1e-9,
+  );
+  return index >= 0 ? index : 0;
 }
 
 export interface AdaptiveDprState {
@@ -102,10 +150,12 @@ export interface AdaptiveDprState {
 export function createAdaptiveDprState(
   maxDpr: number,
   minDpr: number = MIN_ADAPTIVE_DPR,
+  startDpr?: number,
 ): AdaptiveDprState {
+  const ladder = buildDprLadder(maxDpr, minDpr, startDpr);
   return {
-    ladder: buildDprLadder(maxDpr, minDpr),
-    index: 0,
+    ladder,
+    index: ladderStartIndex(ladder, startDpr),
     emaMs: null,
     elapsedSec: 0,
     slowSec: 0,
@@ -138,10 +188,12 @@ export function stepAdaptiveDpr(
     return currentAdaptiveDpr(state);
   }
   const countedMs = Math.min(frameMs, MAX_COUNTED_FRAME_MS);
-  const dtSec = countedMs / 1000;
+  // Timer in echter Zeit (siehe Kopfkommentar), EMA-Eingang und
+  // EMA-Zeitkonstante bleiben gekappt (Spitzenimmunität).
+  const dtSec = Math.min(frameMs, MAX_TIMER_FRAME_MS) / 1000;
   state.elapsedSec += dtSec;
 
-  const alpha = 1 - Math.exp(-dtSec / EMA_TAU_SEC);
+  const alpha = 1 - Math.exp(-countedMs / 1000 / EMA_TAU_SEC);
   state.emaMs =
     state.emaMs === null
       ? countedMs
@@ -176,9 +228,13 @@ export function stepAdaptiveDpr(
     const requiredSec =
       emaMs > SEVERE_FRAME_MS ? SEVERE_SUSTAIN_SEC : SLOW_SUSTAIN_SEC;
     if (state.slowSec >= requiredSec && state.index < state.ladder.length - 1) {
-      state.index += 1;
+      const steps = emaMs > DOUBLE_STEP_FRAME_MS ? 2 : 1;
+      state.index = Math.min(state.ladder.length - 1, state.index + steps);
       state.slowSec = 0;
-      state.cooldownSec = CHANGE_COOLDOWN_SEC;
+      state.cooldownSec =
+        emaMs > SEVERE_COOLDOWN_FRAME_MS
+          ? SEVERE_COOLDOWN_SEC
+          : CHANGE_COOLDOWN_SEC;
       if (state.secSinceUp !== null) {
         // Anhebe-Probe ist gescheitert: nächste Probe erst nach
         // wachsendem Backoff, damit es nicht pendelt.

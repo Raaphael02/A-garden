@@ -13,6 +13,18 @@ function initialPerfMode(): boolean {
   return new URLSearchParams(window.location.search).get('perf') === '1';
 }
 
+declare const __BUILD_ID__: string;
+
+/**
+ * Build-Kennung aus dem Vite-Define (GitHub-SHA kurz, sonst
+ * dev+Datum, siehe vite.config.ts). Steht im Overlay/JSON, damit
+ * ein Mess-Export eindeutig einem Deploy zugeordnet werden kann —
+ * ohne sie war am 27.12.2026 nicht belegbar, welcher Stand auf dem
+ * Handy lief. In Tests (kein Define) greift der Fallback.
+ */
+export const BUILD_ID: string =
+  typeof __BUILD_ID__ !== 'undefined' ? __BUILD_ID__ : 'dev (kein Define)';
+
 let perfEnabled = initialPerfMode();
 const listeners = new Set<() => void>();
 
@@ -106,6 +118,24 @@ export interface PerfStats {
   lastCompileMs: number;
   /** Anzahl compileAsync-Warmups seit Start. */
   compileCount: number;
+  /** Ringpuffer CPU-Zeit pro Frame (Sim+Render-Submit, PerfProbe). */
+  cpuTimesMs: number[];
+  /** Größte ungekappt gemessene Framezeit seit Reset, ms. */
+  maxFrameMs: number;
+  /** Frames > 50 ms (ungekappt) seit Reset. */
+  hitchOver50Count: number;
+  /** Frames > 100 ms (ungekappt) seit Reset. */
+  hitchOver100Count: number;
+  /** Index in der adaptiven DPR-Leiter (0 = Deckel), -1 unbekannt. */
+  dprLadderIndex: number;
+  /** Stufenzahl der DPR-Leiter, 0 unbekannt. */
+  dprLadderLength: number;
+  /** Leiter am Boden (weitere Entlastung nur per Tier). */
+  dprAtFloor: boolean;
+  /** Framezeit-EMA des DPR-Reglers, ms (0 unbekannt). */
+  dprEmaMs: number;
+  /** Ablauf der Quality-Übersteuerung (epoch ms), 0 = auto/keine. */
+  qualityOverrideExpiresAt: number;
 }
 
 export const perfStats: PerfStats = {
@@ -132,6 +162,15 @@ export const perfStats: PerfStats = {
   renderer: '',
   lastCompileMs: 0,
   compileCount: 0,
+  cpuTimesMs: [],
+  maxFrameMs: 0,
+  hitchOver50Count: 0,
+  hitchOver100Count: 0,
+  dprLadderIndex: -1,
+  dprLadderLength: 0,
+  dprAtFloor: false,
+  dprEmaMs: 0,
+  qualityOverrideExpiresAt: 0,
 };
 
 export function resetPerfStats(): void {
@@ -154,6 +193,31 @@ export function resetPerfStats(): void {
   perfStats.suppressedSpotLights = 0;
   perfStats.lastCompileMs = 0;
   perfStats.compileCount = 0;
+  perfStats.cpuTimesMs.length = 0;
+  perfStats.maxFrameMs = 0;
+  perfStats.hitchOver50Count = 0;
+  perfStats.hitchOver100Count = 0;
+  // Leiterstand/Tier/Override bleiben: Sie beschreiben den Zustand,
+  // nicht die Messperiode, und werden laufend neu geschrieben.
+}
+
+/**
+ * Ungekappte Hitch-Zählung (reine Logik, testbar): avg/p95 laufen
+ * über gekappte Samples (250 ms), aber ob es 80-ms- oder
+ * 800-ms-Hänger waren, entscheidet die Diagnose — deshalb Max und
+ * Schwellen-Zähler ohne Kappung, seit letztem Reset.
+ */
+export function recordHitchSample(
+  stats: Pick<
+    PerfStats,
+    'maxFrameMs' | 'hitchOver50Count' | 'hitchOver100Count'
+  >,
+  frameMs: number,
+): void {
+  if (!Number.isFinite(frameMs) || frameMs <= 0) return;
+  if (frameMs > stats.maxFrameMs) stats.maxFrameMs = frameMs;
+  if (frameMs > 50) stats.hitchOver50Count += 1;
+  if (frameMs > 100) stats.hitchOver100Count += 1;
 }
 
 export interface FrameTimeSummary {

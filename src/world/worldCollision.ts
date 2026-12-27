@@ -692,7 +692,19 @@ const EXPANDED_BENCH_OBBS: Partial<Record<AreaId, OrientedBoxCollider[]>> =
  * Dynamisch (nicht hier): Gartenhaus-Tür, Tore (offen/geschlossen),
  * Dekorationen, Wasserflächen, Deck-/Rampen-Containment.
  */
+const _staticObbCache = new Map<AreaId, readonly OrientedBoxCollider[]>();
+
 export function getAreaStaticObbColliders(
+  areaId: AreaId,
+): readonly OrientedBoxCollider[] {
+  const cached = _staticObbCache.get(areaId);
+  if (cached) return cached;
+  const built = buildAreaStaticObbColliders(areaId);
+  _staticObbCache.set(areaId, built);
+  return built;
+}
+
+function buildAreaStaticObbColliders(
   areaId: AreaId,
 ): readonly OrientedBoxCollider[] {
   switch (areaId) {

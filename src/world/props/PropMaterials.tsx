@@ -9,6 +9,10 @@ import {
 } from '../proceduralTextures';
 import { getGraphicsCapabilities } from '../../core/graphics';
 import {
+  clampPhysicalFeaturesForTier,
+  isLowEndTier,
+} from '../buildingMaterials';
+import {
   PROP_SURFACES,
   applyWeathering,
   clampPropEmissive,
@@ -275,8 +279,22 @@ export function createPropMaterial(
   const emissiveIntensity = options.glowKind
     ? clampPropEmissive(options.glowKind, options.emissiveIntensity ?? 0)
     : (options.emissiveIntensity ?? 0);
+  const glassLike =
+    surface === 'glass' || surface === 'crystal' || surface === 'lantern-glass';
+  // Low-Tier: Sheen/Clearcoat/Iridescence auf 0 klemmen
+  // (Physical→Standard, buildingMaterials.ts). Glas/Kristall/
+  // Laternenglas bleiben Physical (IOR/Specular), verlieren
+  // aber Clearcoat/Iridescence.
+  const physicalFeatures = clampPhysicalFeaturesForTier(
+    {
+      sheen: spec.sheen,
+      clearcoat: spec.clearcoat,
+      iridescence: surface === 'crystal' ? 0.35 : 0,
+    },
+    isLowEndTier(),
+  );
   const needsPhysical =
-    spec.clearcoat > 0 || spec.sheen > 0 || surface === 'glass' || surface === 'crystal' || surface === 'lantern-glass';
+    physicalFeatures.clearcoat > 0 || physicalFeatures.sheen > 0 || glassLike;
   const params: THREE.MeshPhysicalMaterialParameters = {
     color: options.color ?? spec.defaultColor,
     // Integration (Paket A): Skalar auf Map-Mittel normieren, sonst
@@ -311,9 +329,9 @@ export function createPropMaterial(
   if (!needsPhysical) return new THREE.MeshStandardMaterial(params);
   const physical = new THREE.MeshPhysicalMaterial({
     ...params,
-    clearcoat: spec.clearcoat,
+    clearcoat: physicalFeatures.clearcoat,
     clearcoatRoughness: spec.clearcoatRoughness,
-    sheen: spec.sheen,
+    sheen: physicalFeatures.sheen,
     sheenRoughness: 0.6,
     sheenColor: new THREE.Color(options.color ?? spec.defaultColor),
   });
@@ -321,7 +339,7 @@ export function createPropMaterial(
     physical.ior = surface === 'crystal' ? 1.55 : 1.5;
     physical.specularIntensity = 1;
     if (surface === 'crystal') {
-      physical.iridescence = 0.35;
+      physical.iridescence = physicalFeatures.iridescence;
       physical.iridescenceIOR = 1.3;
     }
   }
@@ -362,8 +380,18 @@ export function PropMaterial({
   const emissiveIntensity = options.glowKind
     ? clampPropEmissive(options.glowKind, options.emissiveIntensity ?? 0)
     : (options.emissiveIntensity ?? 0);
+  const glassLike =
+    surface === 'glass' || surface === 'crystal' || surface === 'lantern-glass';
+  const physicalFeatures = clampPhysicalFeaturesForTier(
+    {
+      sheen: spec.sheen,
+      clearcoat: spec.clearcoat,
+      iridescence: surface === 'crystal' ? 0.35 : 0,
+    },
+    isLowEndTier(),
+  );
   const needsPhysical =
-    spec.clearcoat > 0 || spec.sheen > 0 || surface === 'glass' || surface === 'crystal' || surface === 'lantern-glass';
+    physicalFeatures.clearcoat > 0 || physicalFeatures.sheen > 0 || glassLike;
   const common = {
     color: options.color ?? spec.defaultColor,
     roughness: tex
@@ -395,13 +423,13 @@ export function PropMaterial({
   return (
     <meshPhysicalMaterial
       {...common}
-      clearcoat={spec.clearcoat}
+      clearcoat={physicalFeatures.clearcoat}
       clearcoatRoughness={spec.clearcoatRoughness}
-      sheen={spec.sheen}
+      sheen={physicalFeatures.sheen}
       sheenRoughness={0.6}
       sheenColor={options.color ?? spec.defaultColor}
       ior={surface === 'crystal' ? 1.55 : 1.5}
-      iridescence={surface === 'crystal' ? 0.35 : 0}
+      iridescence={physicalFeatures.iridescence}
       iridescenceIOR={1.3}
     />
   );

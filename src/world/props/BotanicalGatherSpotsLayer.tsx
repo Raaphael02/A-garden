@@ -193,11 +193,22 @@ function GatherSpotMesh({ spot }: { spot: BotanicalGatherSpot }) {
         <group position={[0, 0.05, 0]}>
           <mesh position={[0, 0.075, 0]} castShadow>
             <cylinderGeometry args={[0.075, 0.085, 0.14, 12]} />
+            {/* Kein transmission: Das war die einzige
+                Transmission-Stelle der Szene und zwang Three,
+                die komplette opake Szene ein zweites Mal in ein
+                MSAA-HalfFloat-Target zu rendern, sobald das Glas
+                im Frustum war (first-meadow/whispering-brook).
+                Wie GlassMaterial (buildingMaterials.tsx):
+                Durchsicht über Opazität, Glanz über Clearcoat.
+                Bei 15 cm Glasgröße ist die Brechung am
+                Spielabstand nicht sichtbar, der Honigkörper
+                bleibt. Gilt für alle Tiers — auch Medium/High
+                zahlten den doppelten Opaque-Pass. */}
             <meshPhysicalMaterial
               color="#eab044"
               roughness={0.14}
-              transmission={0.35}
-              thickness={0.1}
+              transparent
+              opacity={0.86}
               ior={1.5}
               clearcoat={0.8}
               clearcoatRoughness={0.15}
