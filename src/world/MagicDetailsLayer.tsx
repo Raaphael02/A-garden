@@ -11,6 +11,7 @@ import {
   resolveAtmosphereFrame,
 } from './atmosphereCatalog';
 import { getAreaHeight } from './terrainMath';
+import { isLowEndTier } from './buildingMaterials';
 import { microHash } from './microMotion';
 import {
   buildSpiderwebDewPoints,
@@ -138,16 +139,19 @@ function Spiderwebs({ areaId }: { areaId: AreaId }) {
     };
   }, [webMaterial, dewMaterial]);
 
+  const lastUpdateRef = useRef(-1);
   useFrame(() => {
+    // Low: 10 Hz reichen (Opacity/Tau ändern sich über Minuten);
+    // High wie bisher jeden Frame.
+    const elapsed = getAtmosphereElapsedSec();
+    if (isLowEndTier() && elapsed - lastUpdateRef.current < 0.1) return;
+    lastUpdateRef.current = elapsed;
     const state = useGameStore.getState();
-    const modes = getEffectiveAtmosphereModes(
-      state,
-      getAtmosphereElapsedSec(),
-    );
+    const modes = getEffectiveAtmosphereModes(state, elapsed);
     resolveAtmosphereFrame(
       modes.rawTimeOfDay,
       modes.rawWeatherMode,
-      getAtmosphereElapsedSec(),
+      elapsed,
       frame,
       areaId,
     );
@@ -232,16 +236,18 @@ function GlowMushrooms({ areaId }: { areaId: AreaId }) {
     });
   }, [areaId]);
 
+  const lastUpdateRef = useRef(-1);
   useFrame(({ clock }) => {
+    // Low: 10 Hz (Puls-Periode ~9 s, Firefly-Faktor langsam).
+    const elapsed = getAtmosphereElapsedSec();
+    if (isLowEndTier() && elapsed - lastUpdateRef.current < 0.1) return;
+    lastUpdateRef.current = elapsed;
     const state = useGameStore.getState();
-    const modes = getEffectiveAtmosphereModes(
-      state,
-      getAtmosphereElapsedSec(),
-    );
+    const modes = getEffectiveAtmosphereModes(state, elapsed);
     resolveAtmosphereFrame(
       modes.rawTimeOfDay,
       modes.rawWeatherMode,
-      getAtmosphereElapsedSec(),
+      elapsed,
       frame,
       areaId,
     );

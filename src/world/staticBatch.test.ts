@@ -334,3 +334,35 @@ describe('materialBatchSignature', () => {
     ).toBeNull();
   });
 });
+
+describe('materialBatchSignature Default-Auslassung (Pass 5 B)', () => {
+  it('Physical-Defaults teilen die Signatur, Abweichungen trennen', () => {
+    const a = new THREE.MeshPhysicalMaterial({ roughness: 0.5 });
+    const b = new THREE.MeshPhysicalMaterial({
+      roughness: 0.5,
+      clearcoat: 0,
+      sheen: 0,
+      ior: 1.5,
+    });
+    expect(materialBatchSignature(a)).toBe(materialBatchSignature(b));
+    const clearcoat = new THREE.MeshPhysicalMaterial({
+      roughness: 0.5,
+      clearcoat: 0.4,
+    });
+    expect(materialBatchSignature(a)).not.toBe(
+      materialBatchSignature(clearcoat),
+    );
+    const emissive = new THREE.MeshPhysicalMaterial({
+      roughness: 0.5,
+      emissive: '#221100',
+    });
+    expect(materialBatchSignature(a)).not.toBe(
+      materialBatchSignature(emissive),
+    );
+    // Standard vs. Physical bleibt getrennt, auch bei gleichen Werten.
+    const standard = new THREE.MeshStandardMaterial({ roughness: 0.5 });
+    expect(materialBatchSignature(a)).not.toBe(
+      materialBatchSignature(standard),
+    );
+  });
+});

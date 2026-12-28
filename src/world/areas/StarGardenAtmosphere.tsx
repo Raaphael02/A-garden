@@ -26,6 +26,7 @@ import {
   STAR_GARDEN_BENCH_ROT_Y,
 } from '../placementGeometry';
 import { Cushion } from '../architectureDetail';
+import { isLowEndTier } from '../buildingMaterials';
 import {
   createCrystalLanternCradleGeometry,
   createLanternCageAssemblyGeometry,
@@ -334,7 +335,7 @@ export function StarGardenAtmosphere() {
   };
 
   return (
-    <StaticBatch batchKey="star-garden" cacheId="star-garden-atmosphere" cellSizeM={12}>
+    <StaticBatch batchKey="star-garden" cacheId="star-garden-atmosphere" cellSizeM={isLowEndTier() ? 24 : 12}>
       {/* Refined tapered Shooting Stars (Sternschnuppen) complementary to SkyDome meteors */}
       {SHOOTING_STARS.map((_, idx) => (
         <group

@@ -182,7 +182,9 @@ describe('Low-End-Profil (Galaxy-A05s-Klasse)', () => {
     expect(p.lightPoolSpotTarget).toBe(1);
     expect(p.enforceLightBudget).toBe(true);
     expect(p.shadowMapSize).toBe(512);
-    expect(p.shadowUpdateIntervalFrames).toBe(2);
+    expect(p.shadowUpdateIntervalFrames).toBe(3);
+    // Perf-Pass 5: engerer Schatten-Frustum (weniger Caster).
+    expect(p.shadowCameraExtent).toBe(9.5);
     expect(p.bloomEnabled).toBe(false);
     expect(p.textureAnisotropy).toBe(4);
     expect(p.vegetationDensityScale).toBeLessThan(0.55);
@@ -212,6 +214,11 @@ describe('Low-End-Profil (Galaxy-A05s-Klasse)', () => {
     const sparseHigh = resolveGraphicsQualityProfile(highEndPhone, false);
     expect(sparseHigh.lightPoolPointTarget).toBe(13);
     expect(sparseHigh.enforceLightBudget).toBe(false);
+    // „Sparsam" auf Low-End ist nicht teurer als das Low-Profil:
+    expect(p.shadowCameraExtent).toBe(9.5);
+    expect(p.shadowUpdateIntervalFrames).toBe(3);
+    expect(sparseHigh.shadowCameraExtent).toBe(15);
+    expect(sparseHigh.shadowUpdateIntervalFrames).toBe(1);
   });
 });
 
@@ -231,7 +238,7 @@ describe('applyRuntimeTierDemotion (wirksame Demotion, Pass 3 C)', () => {
     // Profil folgt dem abgesenkten Tier (Dichte/Lichter/Bloom):
     const profile = resolveGraphicsQualityProfile(after, true);
     expect(profile.tier).toBe('low');
-    expect(profile.vegetationDensityScale).toBe(0.35);
+    expect(profile.vegetationDensityScale).toBe(0.27);
     expect(profile.lightPoolPointTarget).toBe(4);
     expect(profile.bloomEnabled).toBe(false);
     resetRuntimeTierDemotionForTests();

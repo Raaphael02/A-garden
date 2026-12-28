@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import { noteBatchCacheEvent } from '../perf/areaSwitch';
 import { perfStats } from '../perf/perfMode';
 import type { StaticBatchResult, StaticBatchStats } from './staticBatch';
 
@@ -179,21 +180,40 @@ export function storeStaticBatchResult(
   result: StaticBatchResult,
   nowMs: number = performance.now(),
 ): StaticBatchCacheEntry | null {
-  if (entries.has(key)) return null;
+  if (entries.has(key)) {
+    noteBatchCacheEvent('store-key-exists');
+    return null;
+  }
+  if (result.mergedMeshes.length === 0) {
+    // Nichts gemergt (alle Gruppen ausgeschlossen/zu klein oder
+    // Teilbaum beim Backen unsichtbar): Ein leerer Eintrag würde
+    // als „Hit" späteres echtes Mergen für immer blockieren.
+    noteBatchCacheEvent('store-skipped-empty');
+    return null;
+  }
   const merged: CachedMergedMesh[] = [];
   let estimatedBytes = 0;
   for (const mesh of result.mergedMeshes) {
     const parent = mesh.parent;
-    if (!parent) return null;
+    if (!parent) {
+      noteBatchCacheEvent('store-path-failed');
+      return null;
+    }
     const parentPath = objectPath(root, parent);
-    if (!parentPath) return null;
+    if (!parentPath) {
+      noteBatchCacheEvent('store-path-failed');
+      return null;
+    }
     merged.push({ parentPath, mesh });
     estimatedBytes += geometryBytes(mesh.geometry);
   }
   const hidden: CachedHiddenMesh[] = [];
   for (const mesh of result.hiddenMeshes) {
     const path = objectPath(root, mesh);
-    if (!path) return null;
+    if (!path) {
+      noteBatchCacheEvent('store-path-failed');
+      return null;
+    }
     hidden.push({ path, triangles: triangleCount(mesh.geometry) });
   }
   const entry: StaticBatchCacheEntry = {
@@ -227,6 +247,9 @@ export function attachStaticBatchCacheEntry(
   const entry = entries.get(key);
   if (!entry || entry.inUse) {
     perfStats.batchCache.misses += 1;
+    // Grund unterscheiden: Erstbesuch (kein Eintrag) ist korrekt,
+    // in-use heißt Doppel-Mount desselben Keys oder Release-Leak.
+    noteBatchCacheEvent(entry ? 'miss-in-use' : 'miss-no-entry');
     return null;
   }
   // Validierung vor jeder Mutation: Struktur muss exakt passen.
@@ -246,6 +269,7 @@ export function attachStaticBatchCacheEntry(
   if (!valid) {
     perfStats.batchCache.invalidations += 1;
     perfStats.batchCache.misses += 1;
+    noteBatchCacheEvent('miss-invalid');
     disposeEntry(entry);
     return null;
   }
@@ -266,6 +290,7 @@ export function attachStaticBatchCacheEntry(
   entry.inUse = true;
   entry.lastUsedAt = nowMs;
   perfStats.batchCache.hits += 1;
+  noteBatchCacheEvent('hit');
   return entry;
 }
 

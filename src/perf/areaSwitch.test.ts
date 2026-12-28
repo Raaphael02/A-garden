@@ -23,6 +23,13 @@ import {
   whenBatchWorkIdle,
   whenCompileReady,
   BATCH_GATE_MIN_FRAMES,
+  computeSwitchSegments,
+  idleDeferReason,
+  lastSwitchPhaseDetail,
+  noteSwitchPhase,
+  pendingStaggerMountCount,
+  staggerMountFinished,
+  staggerMountStarted,
 } from './areaSwitch';
 import { perfStats } from './perfMode';
 
@@ -199,7 +206,7 @@ describe('runSlicedSteps (Slicing)', () => {
   });
 });
 
-describe('shouldRunIdleSlice (Deadline-/Last-Guard)', () => {
+describe('shouldRunIdleSlice (Deadline-/Last-Guard, Pass 5 B)', () => {
   const base = {
     deadline: { didTimeout: false, timeRemaining: () => 30 },
     frameEmaMs: 16,
@@ -213,28 +220,62 @@ describe('shouldRunIdleSlice (Deadline-/Last-Guard)', () => {
     expect(shouldRunIdleSlice({ ...base, deadline: null })).toBe(true);
   });
 
-  it('Timeout-erzwungener Slice ist kein Leerlauf (Kernursache Pass 4)', () => {
+  it('Messgerät-Realität: 26,5 FPS (37,7 ms EMA) blockiert nicht mehr alles', () => {
+    // Alte Schwelle EMA > 26 ms: Gate öffnete auf dem 14T Pro nie.
+    const device = { ...base, frameEmaMs: 37.7 };
+    expect(shouldRunIdleSlice({ ...device, stepKind: 'module' })).toBe(true);
+    expect(shouldRunIdleSlice({ ...device, stepKind: 'shader' })).toBe(true);
+    expect(shouldRunIdleSlice({ ...device, stepKind: 'terrain' })).toBe(true);
+    // Textur nur mit Standzeit.
     expect(
       shouldRunIdleSlice({
-        ...base,
-        deadline: { didTimeout: true, timeRemaining: () => 50 },
+        ...device,
+        stepKind: 'texture',
+        characterStillMs: 2000,
       }),
-    ).toBe(false);
+    ).toBe(true);
+    expect(
+      idleDeferReason({ ...device, stepKind: 'texture', characterStillMs: 0 }),
+    ).toBe('still-too-short');
+  });
+
+  it('Timeout-erzwungener Slice blockiert CPU-Schritte, nicht Async-Submits', () => {
+    const timeout = {
+      ...base,
+      deadline: { didTimeout: true, timeRemaining: () => 50 },
+    };
+    expect(shouldRunIdleSlice({ ...timeout, stepKind: 'terrain' })).toBe(false);
+    expect(shouldRunIdleSlice({ ...timeout, stepKind: 'shader' })).toBe(true);
     expect(
       shouldRunIdleSlice({
         ...base,
         deadline: { didTimeout: false, timeRemaining: () => 2 },
+        stepKind: 'terrain',
       }),
     ).toBe(false);
   });
 
-  it('Last, Veil, versteckter Tab und Bewegung schieben auf', () => {
-    expect(shouldRunIdleSlice({ ...base, frameEmaMs: 40 })).toBe(false);
-    expect(shouldRunIdleSlice({ ...base, flowActive: true })).toBe(false);
-    expect(shouldRunIdleSlice({ ...base, hidden: true })).toBe(false);
-    expect(shouldRunIdleSlice({ ...base, characterMoving: true })).toBe(
-      false,
-    );
+  it('Veil, versteckter Tab, Hintergrund-Compile und Überlast schieben auf', () => {
+    expect(idleDeferReason({ ...base, flowActive: true })).toBe('flow');
+    expect(idleDeferReason({ ...base, hidden: true })).toBe('hidden');
+    expect(
+      idleDeferReason({ ...base, backgroundCompileActive: true }),
+    ).toBe('background-compile');
+    expect(
+      idleDeferReason({ ...base, frameEmaMs: 80, stepKind: 'module' }),
+    ).toBe('frame-ema');
+    // Bewegung blockiert nur die monolithische Textur-Generierung.
+    expect(
+      idleDeferReason({
+        ...base,
+        characterMoving: true,
+        stepKind: 'texture',
+        characterStillMs: 5000,
+      }),
+    ).toBe('moving');
+    expect(
+      shouldRunIdleSlice({ ...base, characterMoving: true, stepKind: 'terrain' }),
+    ).toBe(true);
   });
 });
 
@@ -315,5 +356,68 @@ describe('Wechsel-Registry (Erstbesuch/Phasen/Gates)', () => {
     noteSceneCommitted();
     await Promise.resolve();
     expect(opened).toBe(true);
+  });
+});
+
+describe('Phasen-Detail + Segmente (Pass 5 B: kein unzugeordneter Rest)', () => {
+  beforeEach(() => {
+    resetAreaSwitchRegistryForTests();
+    perfStats.lastAreaSwitch = null;
+    perfStats.areaSwitchHistory.length = 0;
+  });
+
+  it('Segmente partitionieren die Gesamtzeit, Rest explizit ~0', () => {
+    beginAreaSwitchRecord('star-garden', 'switch', true, 1000);
+    noteSwitchPhase('veilDone', 1100);
+    noteSwitchPhase('moduleDone', 1200);
+    noteSwitchPhase('prepareDone', 5000);
+    markAreaSwitchApplied(5100);
+    noteSceneCommitted();
+    finishAreaSwitchRecord(9000);
+    const detail = lastSwitchPhaseDetail();
+    expect(detail).not.toBeNull();
+    const segments = computeSwitchSegments(detail!, 8000);
+    expect(segments.veilMs).toBe(100);
+    expect(segments.moduleMs).toBe(100);
+    expect(segments.prepareMs).toBe(3800);
+    // commitAtMs ist echte Uhr (noteSceneCommitted ohne now) — hier
+    // nur prüfen, dass fehlende/unplausible Stempel als Rest landen
+    // statt negative Segmente zu erfinden.
+    expect(segments.restMs).toBeGreaterThanOrEqual(0);
+    expect(detail!.revealAtMs).toBe(9000);
+    expect(detail!.appliedAtMs).toBe(5100);
+  });
+
+  it('fehlende Stempel (Teleport) landen im Rest, nicht als 0-Segment', () => {
+    beginAreaSwitchRecord('evening-field', 'teleport', false, 0);
+    noteSwitchPhase('prepareDone', 3000);
+    noteSwitchPhase('commit', 4000);
+    finishAreaSwitchRecord(5000);
+    const segments = computeSwitchSegments(lastSwitchPhaseDetail()!, 5000);
+    expect(segments.veilMs).toBe(-1);
+    expect(segments.moduleMs).toBe(-1);
+    expect(segments.prepareMs).toBe(3000);
+    expect(segments.applyToCommitMs).toBe(1000);
+    expect(segments.commitToRevealMs).toBe(1000);
+    expect(segments.restMs).toBe(0);
+  });
+
+  it('Batch-Gate wartet auf ausstehende Stagger-Layer (Race-Fix)', async () => {
+    beginAreaSwitchRecord('evening-field', 'switch', null, 0);
+    staggerMountStarted();
+    noteSceneCommitted();
+    for (let i = 0; i < BATCH_GATE_MIN_FRAMES; i++) noteSwitchFrame();
+    let opened = false;
+    void whenBatchWorkIdle().then(() => {
+      opened = true;
+    });
+    await Promise.resolve();
+    // Karenz erfüllt, aber Layer noch nicht gemountet: kein Öffnen.
+    expect(opened).toBe(false);
+    expect(pendingStaggerMountCount()).toBe(1);
+    staggerMountFinished();
+    await Promise.resolve();
+    expect(opened).toBe(true);
+    expect(pendingStaggerMountCount()).toBe(0);
   });
 });

@@ -2,7 +2,17 @@ import { useEffect, useState } from 'react';
 import { useGameStore } from '../state/useGameStore';
 import { getProceduralTextureCacheStats } from '../world/proceduralTextures';
 import { getTerrainCacheStats } from '../world/areas/terrainResources';
-import { areaLabel } from './areaSwitch';
+import {
+  areaLabel,
+  batchCacheEventsSnapshot,
+  computeSwitchSegments,
+  isBackgroundCompileActive,
+  lastSwitchPhaseDetail,
+  preloadDetailSnapshot,
+  switchPhaseDetailHistory,
+  type SwitchPhaseDetail,
+} from './areaSwitch';
+import { sanitizeDrawCallSplit } from './shadowEstimate';
 import type { AreaSwitchRecord } from './perfMode';
 import {
   BUILD_ID,
@@ -95,6 +105,10 @@ interface OverlaySnapshot {
   batchCacheHits: number;
   batchCacheMisses: number;
   batchCacheEvictions: number;
+  batchCacheEvents: ReturnType<typeof batchCacheEventsSnapshot>;
+  switchDetail: SwitchPhaseDetail | null;
+  preloadDetail: ReturnType<typeof preloadDetailSnapshot>;
+  backgroundCompileActive: boolean;
   hasSample: boolean;
   profilerLines: string[];
 }
@@ -174,6 +188,12 @@ function takeSnapshot(): OverlaySnapshot {
     batchCacheHits: perfStats.batchCache.hits,
     batchCacheMisses: perfStats.batchCache.misses,
     batchCacheEvictions: perfStats.batchCache.evictions,
+    batchCacheEvents: batchCacheEventsSnapshot(),
+    switchDetail: lastSwitchPhaseDetail()
+      ? { ...lastSwitchPhaseDetail()! }
+      : null,
+    preloadDetail: preloadDetailSnapshot(),
+    backgroundCompileActive: isBackgroundCompileActive(),
     drawCalls: perfStats.drawCalls,
     triangles: perfStats.triangles,
     geometries: perfStats.geometries,
@@ -275,17 +295,18 @@ export function PerfOverlay() {
         instancedMeshes: snapshot.sceneInstancedMeshes,
         instances: snapshot.sceneInstances,
       },
+      // Sanitisiert: Schätzung aus fremden Frames (größer als
+      // Gesamtzahl) wird null statt Schatten ~450/Main ~0.
       shadowDrawCallsEstimate:
-        snapshot.shadowDrawCallsEstimate >= 0
-          ? snapshot.shadowDrawCallsEstimate
-          : null,
+        sanitizeDrawCallSplit(
+          snapshot.drawCalls,
+          snapshot.shadowDrawCallsEstimate,
+        )?.shadow ?? null,
       mainDrawCallsEstimate:
-        snapshot.shadowDrawCallsEstimate >= 0
-          ? Math.max(
-              0,
-              snapshot.drawCalls - snapshot.shadowDrawCallsEstimate,
-            )
-          : null,
+        sanitizeDrawCallSplit(
+          snapshot.drawCalls,
+          snapshot.shadowDrawCallsEstimate,
+        )?.main ?? null,
       deviceTierSource: snapshot.deviceTierSource || null,
       learnedTier: snapshot.learnedTier || null,
       learnedTierSource: snapshot.learnedTierSource || null,
@@ -326,6 +347,12 @@ export function PerfOverlay() {
         generationMs: Number(snapshot.cacheGenerationMs.toFixed(1)),
         cachedSets: snapshot.cachedTextureSets,
         estimatedMb: Number(snapshot.estimatedTextureMb.toFixed(1)),
+      },
+      // Perf-Pass 5, Paket A (additiv): Prebake-Laden vs. Cache-Hit
+      // vs. Generierungs-Fallback.
+      texturePrebake: {
+        ...perfStats.texturePrebake,
+        loadMs: Math.round(perfStats.texturePrebake.loadMs),
       },
       // Perf-Pass 4, Paket A (additiv): letzter Wechsel mit
       // Phasen-Zeiten, Historie, Nachbar-Preload, Batch-Cache.
@@ -376,8 +403,57 @@ export function PerfOverlay() {
         estimatedMb: Number(snapshot.batchCacheMb.toFixed(1)),
         hits: snapshot.batchCacheHits,
         misses: snapshot.batchCacheMisses,
+        hitRate:
+          snapshot.batchCacheHits + snapshot.batchCacheMisses > 0
+            ? Number(
+                (
+                  snapshot.batchCacheHits /
+                  (snapshot.batchCacheHits + snapshot.batchCacheMisses)
+                ).toFixed(3),
+              )
+            : null,
         evictions: snapshot.batchCacheEvictions,
+        events: snapshot.batchCacheEvents,
       },
+      // Perf-Pass 5, Paket B (additiv): Phasen-Detail des letzten
+      // Wechsels mit Segmenten (Rest explizit), Compile-Split
+      // Sync/Warten, Batch-Wandzeit/Plan, Preload-Gründe.
+      switchDetail: snapshot.switchDetail
+        ? {
+            ...snapshot.switchDetail,
+            segments: snapshot.lastAreaSwitch
+              ? computeSwitchSegments(
+                  snapshot.switchDetail,
+                  snapshot.lastAreaSwitch.totalMs,
+                )
+              : null,
+            batchWallMs:
+              snapshot.switchDetail.batchFirstStartAtMs > 0 &&
+              snapshot.switchDetail.batchLastFinishAtMs > 0
+                ? Math.round(
+                    snapshot.switchDetail.batchLastFinishAtMs -
+                      snapshot.switchDetail.batchFirstStartAtMs,
+                  )
+                : null,
+          }
+        : null,
+      switchDetailHistory: switchPhaseDetailHistory().map((detail) => ({
+        areaId: detail.areaId,
+        kind: detail.kind,
+        compileSyncMs: Math.round(detail.compileSyncMs),
+        compileWaitMs: Math.round(detail.compileWaitMs),
+        compileCollectMs: Math.round(detail.compileCollectMs),
+        compileVariantsNew: detail.compileVariantsNew,
+        compileVariantsCritical: detail.compileVariantsCritical,
+        compileVariantsDeferred: detail.compileVariantsDeferred,
+        compileProgramsBefore: detail.compileProgramsBefore,
+        compileProgramsAfter: detail.compileProgramsAfter,
+        compileGateBudgetExceeded: detail.compileGateBudgetExceeded,
+        batchPlanMs: Math.round(detail.batchPlanMs),
+        gateTimeouts: detail.gateTimeouts,
+      })),
+      preloadDetail: snapshot.preloadDetail,
+      backgroundCompileActive: snapshot.backgroundCompileActive,
       userAgent: navigator.userAgent,
       devicePixelRatio: window.devicePixelRatio,
       viewport: [window.innerWidth, window.innerHeight],
@@ -435,14 +511,17 @@ export function PerfOverlay() {
         ['Samples', String(snapshot.sampleCount)],
         [
           'Draw Calls',
-          `${snapshot.drawCalls}${
-            snapshot.shadowDrawCallsEstimate >= 0
-              ? ` (Schatten ~${snapshot.shadowDrawCallsEstimate}, Main ~${Math.max(
-                  0,
-                  snapshot.drawCalls - snapshot.shadowDrawCallsEstimate,
-                )})`
-              : ''
-          }`,
+          (() => {
+            const split = sanitizeDrawCallSplit(
+              snapshot.drawCalls,
+              snapshot.shadowDrawCallsEstimate,
+            );
+            return `${snapshot.drawCalls}${
+              split
+                ? ` (Schatten ~${split.shadow}, Main ~${split.main})`
+                : ''
+            }`;
+          })(),
         ],
         [
           'Tier-Start/Wechsel',
@@ -516,13 +595,65 @@ export function PerfOverlay() {
             ? `Veil ${phaseText(lastSwitch.veilMs)} Modul ${phaseText(lastSwitch.moduleMs)} Textur ${phaseText(lastSwitch.textureMs)} Terrain ${phaseText(lastSwitch.terrainMs)} Mount ${phaseText(lastSwitch.mountMs)} Batch ${phaseText(lastSwitch.batchMs)} Compile ${phaseText(lastSwitch.compileMs)}`
             : '—',
         ],
+        ...(snapshot.switchDetail && lastSwitch
+          ? (() => {
+              const detail = snapshot.switchDetail;
+              const segments = computeSwitchSegments(
+                detail,
+                lastSwitch.totalMs,
+              );
+              const batchWall =
+                detail.batchFirstStartAtMs > 0 &&
+                detail.batchLastFinishAtMs > 0
+                  ? detail.batchLastFinishAtMs - detail.batchFirstStartAtMs
+                  : -1;
+              return [
+                [
+                  'Wechsel-Segmente ms',
+                  `Veil ${phaseText(segments.veilMs)} Modul ${phaseText(segments.moduleMs)} Prepare ${phaseText(segments.prepareMs)} Apply→Commit ${phaseText(segments.applyToCommitMs)} Commit→Reveal ${phaseText(segments.commitToRevealMs)} Rest ${phaseText(segments.restMs)}`,
+                ],
+                [
+                  'Compile-Split',
+                  `Sync ${detail.compileSyncMs.toFixed(0)} ms, Warten ${detail.compileWaitMs.toFixed(0)} ms, Sammeln ${detail.compileCollectMs.toFixed(0)} ms, Varianten neu ${detail.compileVariantsNew} (kritisch ${detail.compileVariantsCritical}, Hintergrund ${detail.compileVariantsDeferred}), Programme ${detail.compileProgramsBefore}→${detail.compileProgramsAfter}${
+                    detail.compileGateBudgetExceeded
+                      ? ' BUDGET-ABLAUF'
+                      : ''
+                  }${snapshot.backgroundCompileActive ? ' (Hintergrund läuft)' : ''}`,
+                ],
+                [
+                  'Batch-Wand/Plan',
+                  `Wand ${phaseText(batchWall)} ms, Plan ${detail.batchPlanMs.toFixed(0)} ms, CPU-Slices ${lastSwitch.batchMs.toFixed(0)} ms${
+                    detail.gateTimeouts.length > 0
+                      ? `, Gate-Timeout: ${detail.gateTimeouts.join(',')}`
+                      : ''
+                  }`,
+                ],
+              ] as Array<[string, string]>;
+            })()
+          : []),
         [
           'Preload (Nachbarn)',
-          `${snapshot.preloadAreasPrepared.length} Gebiete, ${snapshot.preloadTextureKinds} Texturen, ${snapshot.preloadTerrains} Terrain, ${snapshot.preloadShaderWarmups} Shader, Slices ${snapshot.preloadSlicesRun}/${snapshot.preloadSlicesDeferred} defer`,
+          `${snapshot.preloadAreasPrepared.length} Gebiete, ${snapshot.preloadTextureKinds} Texturen, ${snapshot.preloadTerrains} Terrain, ${snapshot.preloadShaderWarmups} Shader, Slices ${snapshot.preloadSlicesRun}/${snapshot.preloadSlicesDeferred} defer${
+            snapshot.preloadDetail.stepsTotal > 0
+              ? `, Schritt ${snapshot.preloadDetail.stepsDone}/${snapshot.preloadDetail.stepsTotal} ${snapshot.preloadDetail.currentStep}`
+              : ''
+          }${
+            snapshot.preloadDetail.lastDeferReason
+              ? `, wartet: ${snapshot.preloadDetail.lastDeferReason}`
+              : ''
+          }`,
         ],
         [
           'Batch-Cache',
-          `${snapshot.batchCacheEntries} Einträge, ${snapshot.batchCacheMb.toFixed(1)} MB, ${snapshot.batchCacheHits} Hits/${snapshot.batchCacheMisses} Misses`,
+          `${snapshot.batchCacheEntries} Einträge, ${snapshot.batchCacheMb.toFixed(1)} MB, ${snapshot.batchCacheHits} Hits/${snapshot.batchCacheMisses} Misses${
+            snapshot.batchCacheHits + snapshot.batchCacheMisses > 0
+              ? ` (${Math.round(
+                  (snapshot.batchCacheHits /
+                    (snapshot.batchCacheHits + snapshot.batchCacheMisses)) *
+                    100,
+                )} %)`
+              : ''
+          } (neu ${snapshot.batchCacheEvents['miss-no-entry']}, in-use ${snapshot.batchCacheEvents['miss-in-use']}, invalid ${snapshot.batchCacheEvents['miss-invalid']})`,
         ],
         [
           'Textur-Cache',

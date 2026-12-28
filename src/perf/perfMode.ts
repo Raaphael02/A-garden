@@ -198,6 +198,38 @@ export interface PerfStats {
   preload: PreloadStats;
   /** StaticBatch-Cache-Statistik (staticBatchCache.ts). */
   batchCache: BatchCacheStats;
+  /**
+   * Prebaked-Texturen (Perf-Pass 5, Paket A): Laden vs. Cache-Hit
+   * vs. Generierungs-Fallback getrennt gezählt (prebakedTextures.ts).
+   * Additiv: bestehende Felder unverändert.
+   */
+  texturePrebake: TexturePrebakeStats;
+}
+
+/**
+ * Zähler der Build-Zeit-Texturen. `setsLoaded` = Sets mit
+ * mindestens einem Netzwerk-Download, `setsFromCache` = Sets
+ * komplett aus der Cache API (zweiter Start ohne Download).
+ * Generierung zählt weiter über die bestehenden Cache-Stats
+ * (getProceduralTextureCacheStats.generations) plus
+ * `fallbackSetsGenerated` hier für beide Familien.
+ */
+export interface TexturePrebakeStats {
+  setsLoaded: number;
+  setsFromCache: number;
+  filesDownloaded: number;
+  filesFromCache: number;
+  bytesDownloaded: number;
+  /** Summe der Set-Ladezeiten (Wandzeit je Set, parallel überlappt). */
+  loadMs: number;
+  /** Sets, die trotz Prebake-Versuch synchron generiert wurden. */
+  fallbackSetsGenerated: number;
+  /** '' = noch nicht versucht, sonst loaded/missing/error/unavailable. */
+  manifestState: string;
+  /** Sets im geladenen Manifest (0 = keins). */
+  manifestSets: number;
+  /** Cache-API-Schreibfehler (z. B. Quota) — Laden lief weiter. */
+  cacheWriteErrors: number;
 }
 
 /**
@@ -350,7 +382,50 @@ export const perfStats: PerfStats = {
     evictions: 0,
     invalidations: 0,
   },
+  texturePrebake: {
+    setsLoaded: 0,
+    setsFromCache: 0,
+    filesDownloaded: 0,
+    filesFromCache: 0,
+    bytesDownloaded: 0,
+    loadMs: 0,
+    fallbackSetsGenerated: 0,
+    manifestState: '',
+    manifestSets: 0,
+    cacheWriteErrors: 0,
+  },
 };
+
+/** Ergebnis eines Prebaked-Sets für die Statistik (reine Logik). */
+export interface TexturePrebakeSetResult {
+  /** Dateien aus dem Netzwerk (0 = komplett Cache-Hit). */
+  filesDownloaded: number;
+  filesFromCache: number;
+  bytesDownloaded: number;
+  loadMs: number;
+}
+
+/**
+ * Ein geladenes Prebaked-Set eintragen: komplett aus dem Cache
+ * zählt als Cache-Hit-Set, sonst als geladenes Set — so ist im
+ * Export direkt ablesbar, ob der zweite Start ohne Download lief.
+ */
+export function recordTexturePrebakeSet(
+  stats: TexturePrebakeStats,
+  result: TexturePrebakeSetResult,
+): void {
+  if (result.filesDownloaded > 0) {
+    stats.setsLoaded += 1;
+  } else if (result.filesFromCache > 0) {
+    stats.setsFromCache += 1;
+  }
+  stats.filesDownloaded += Math.max(0, result.filesDownloaded);
+  stats.filesFromCache += Math.max(0, result.filesFromCache);
+  stats.bytesDownloaded += Math.max(0, result.bytesDownloaded);
+  if (Number.isFinite(result.loadMs) && result.loadMs > 0) {
+    stats.loadMs += result.loadMs;
+  }
+}
 
 /**
  * Tier-Wechsel protokollieren (reine Logik, testbar). Gleiches Tier

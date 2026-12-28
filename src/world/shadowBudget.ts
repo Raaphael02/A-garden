@@ -35,8 +35,49 @@ import * as THREE from 'three';
  * mit, das Budget senkt also Draw Calls und Dreiecke zugleich.
  */
 
-/** Kleinteile darunter werfen im Low-Tier keinen Schatten mehr. */
-export const SHADOW_BUDGET_MIN_WORLD_RADIUS_M = 0.1;
+/** Kleinteile darunter werfen im Low-Tier keinen Schatten mehr.
+ * Perf-Pass 5: 0,10 → 0,30 m (mit Höhen-Ausnahme für schlanke
+ * Pfosten). Bei 512er-Map über ±9,5 m ist ein Texel ~3,7 cm;
+ * Teile unter 60 cm Durchmesser werfen nur einen weichen
+ * PCF-Fleck, den Kontaktschatten/AO bereits andeuten.
+ * Gemessen Low: star-garden 146, first-meadow 389–443
+ * Schatten-Calls im Update-Frame = größter Einzelhebel. */
+export const SHADOW_BUDGET_MIN_WORLD_RADIUS_M = 0.3;
+/**
+ * Höhen-Ausnahme zur Tiny-Regel: Schlanke, hohe Teile
+ * (Laternenpfosten, Zaunpfähle, Stängel) werfen trotz kleinem
+ * Radius einen lesbaren Linienschatten und bleiben Caster.
+ */
+export const SHADOW_BUDGET_TINY_MAX_HEIGHT_M = 0.8;
+/**
+ * Einzel-Meshes (nicht instanziert), deren Zentrum weiter als
+ * das vom Weltursprung entfernt ist und die kleiner als
+ * {@link SHADOW_BUDGET_FAR_MAX_RADIUS_M} sind: Außen-Deko/
+ * Landmarken-Kleinteile. Die Schattenkarte folgt der Figur
+ * (±9,5 m Low); wer dort draußen steht, verliert in Low die
+ * Schatten dieser Kleinteile (große Bauteile behalten sie).
+ * Gemessen first-meadow Low: 389–443 Schatten-Calls im
+ * Update-Frame — das Budget muss drastisch sein, nicht
+ * kosmetisch.
+ */
+export const SHADOW_BUDGET_FAR_DISTANCE_M = 20;
+export const SHADOW_BUDGET_FAR_MAX_RADIUS_M = 2.5;
+/**
+ * Flache Kleinteile (Trittsteine, Matten, Platten, Schuh-/Hut-
+ * teile): Höhe unter 10 cm und Radius unter 0,5 m. Ihr Schatten
+ * ist ein schmaler Saum direkt am Objekt; größere Platten
+ * (Tisch-/Bankflächen, Radius ≥ 0,5 m) behalten ihren Schatten.
+ */
+export const SHADOW_BUDGET_FLAT_MAX_HEIGHT_M = 0.1;
+export const SHADOW_BUDGET_FLAT_MAX_RADIUS_M = 0.5;
+/**
+ * InstancedMeshes, deren größte Instanz (Geometrie-Radius ×
+ * Instanzskala) darunter bleibt: Kiesel, Fundamentsteine,
+ * Bücher/Baluster, Beckenkiesel. Bisher exemptierte die
+ * Instanz-Regel sie komplett (Radius der Gesamtmenge ist groß),
+ * obwohl jede Einzelinstanz ein Kleinteil ist.
+ */
+export const SHADOW_BUDGET_SMALL_INSTANCE_MAX_RADIUS_M = 0.45;
 /**
  * InstancedMeshes, deren nächste Instanz weiter als das vom
  * Weltursprung entfernt ist, sind Horizont-Kulisse (OuterWorld
@@ -80,6 +121,13 @@ export interface ShadowCasterDescriptor {
    * Kleinteil-Maß), deshalb greift die Radius-Regel dort nicht.
    */
   worldRadiusM: number;
+  /** Welthöhe der Bounding Box (nur normale Meshes, sonst ∞). */
+  worldHeightM: number;
+  /**
+   * Radius der größten Einzelinstanz in Weltmetern (nur
+   * InstancedMeshes, sonst ∞). Stichprobe über die Instanzen.
+   */
+  instanceWorldRadiusM: number;
   /**
    * Abstand der nächsten Instanz vom Weltursprung (XZ); bei
    * normalen Meshes Abstand des Bounding-Sphere-Zentrums.
@@ -89,6 +137,9 @@ export interface ShadowCasterDescriptor {
 
 export type ShadowSuppressionReason =
   | 'tiny'
+  | 'flat'
+  | 'small-instanced'
+  | 'far'
   | 'transparent'
   | 'leaf-spray-shell'
   | 'far-instanced'
@@ -125,10 +176,31 @@ export function classifyShadowSuppression(
     return 'far-instanced';
   }
   if (
-    !descriptor.isInstancedMesh &&
-    descriptor.worldRadiusM < SHADOW_BUDGET_MIN_WORLD_RADIUS_M
+    descriptor.isInstancedMesh &&
+    descriptor.instanceWorldRadiusM <
+      SHADOW_BUDGET_SMALL_INSTANCE_MAX_RADIUS_M
   ) {
-    return 'tiny';
+    return 'small-instanced';
+  }
+  if (!descriptor.isInstancedMesh) {
+    if (
+      descriptor.minDistanceM > SHADOW_BUDGET_FAR_DISTANCE_M &&
+      descriptor.worldRadiusM < SHADOW_BUDGET_FAR_MAX_RADIUS_M
+    ) {
+      return 'far';
+    }
+    if (
+      descriptor.worldRadiusM < SHADOW_BUDGET_MIN_WORLD_RADIUS_M &&
+      descriptor.worldHeightM < SHADOW_BUDGET_TINY_MAX_HEIGHT_M
+    ) {
+      return 'tiny';
+    }
+    if (
+      descriptor.worldHeightM < SHADOW_BUDGET_FLAT_MAX_HEIGHT_M &&
+      descriptor.worldRadiusM < SHADOW_BUDGET_FLAT_MAX_RADIUS_M
+    ) {
+      return 'flat';
+    }
   }
   return null;
 }
@@ -143,6 +215,9 @@ export interface ShadowBudgetSyncResult {
 
 const EMPTY_REASONS = (): Record<ShadowSuppressionReason, number> => ({
   tiny: 0,
+  flat: 0,
+  'small-instanced': 0,
+  far: 0,
   transparent: 0,
   'leaf-spray-shell': 0,
   'far-instanced': 0,
@@ -162,6 +237,8 @@ function describeCaster(
   );
   const geometry = mesh.geometry as THREE.BufferGeometry | undefined;
   let worldRadiusM = Number.POSITIVE_INFINITY;
+  let worldHeightM = Number.POSITIVE_INFINITY;
+  let instanceWorldRadiusM = Number.POSITIVE_INFINITY;
   let minDistanceM = 0;
   if (geometry) {
     if (!geometry.boundingSphere) geometry.computeBoundingSphere();
@@ -187,14 +264,25 @@ function describeCaster(
         // Nächste Instanz zum Ursprung (XZ): Instanzpositionen
         // stehen in der instanceMatrix (Translation in Spalte 4),
         // die Objektmatrix kommt noch dazu.
-        // Nächste-Instanz-Schleife nur im Low-Modus (Fern-Regel);
-        // im Safe-Modus ist sie reine Verschwendung (Horizont-
-        // InstancedMeshes haben tausende Instanzen).
+        // Nächste-Instanz-Schleife nur im Low-Modus (Fern- und
+        // Kleininstanz-Regel); im Safe-Modus ist sie reine
+        // Verschwendung (Horizont-InstancedMeshes haben tausende
+        // Instanzen). Die Instanzskala wird in einer Stichprobe
+        // (max. ~64 Instanzen, gleichmäßig gestreut) als Maximum
+        // der Spaltenlängen geschätzt — Platzierungsskalen streuen
+        // eng, ein einzelner Riese in der Stichprobe hält den
+        // Schatten (konservativ). Abbruch, sobald beide Regeln
+        // entschieden sind (nah genug UND groß genug).
         minDistanceM = Number.POSITIVE_INFINITY;
         const elements = instanced.instanceMatrix.array;
         if (mode !== 'low') {
           minDistanceM = 0;
         } else {
+          const sampleStride = Math.max(
+            1,
+            Math.floor(instanced.count / 64),
+          );
+          let maxInstanceScale = 0;
           for (let i = 0; i < instanced.count; i += 1) {
             scratchCenter
               .set(
@@ -205,16 +293,40 @@ function describeCaster(
               .applyMatrix4(object.matrixWorld);
             const dist = Math.hypot(scratchCenter.x, scratchCenter.z);
             if (dist < minDistanceM) minDistanceM = dist;
-            if (minDistanceM <= SHADOW_BUDGET_FAR_INSTANCED_MIN_DISTANCE_M) {
+            if (i % sampleStride === 0) {
+              const o = i * 16;
+              const sx = Math.hypot(elements[o], elements[o + 1], elements[o + 2]);
+              const sy = Math.hypot(elements[o + 4], elements[o + 5], elements[o + 6]);
+              const sz = Math.hypot(elements[o + 8], elements[o + 9], elements[o + 10]);
+              const scale = Math.max(sx, sy, sz);
+              if (scale > maxInstanceScale) maxInstanceScale = scale;
+            }
+            if (
+              minDistanceM <= SHADOW_BUDGET_FAR_INSTANCED_MIN_DISTANCE_M &&
+              sphere.radius * maxInstanceScale * maxScale >=
+                SHADOW_BUDGET_SMALL_INSTANCE_MAX_RADIUS_M
+            ) {
               break;
             }
           }
+          instanceWorldRadiusM =
+            sphere.radius * maxInstanceScale * maxScale;
         }
         if (!Number.isFinite(minDistanceM)) minDistanceM = 0;
       } else {
         scratchCenter.copy(sphere.center).applyMatrix4(object.matrixWorld);
         worldRadiusM = sphere.radius * maxScale;
         minDistanceM = Math.hypot(scratchCenter.x, scratchCenter.z);
+        if (!geometry.boundingBox) geometry.computeBoundingBox();
+        const box = geometry.boundingBox;
+        if (box) {
+          // Höhe ohne Rotation (flache Teile liegen praktisch
+          // achsparallel; eine stark gedrehte Platte bleibt
+          // konservativ Caster, weil ihre Box-Höhe klein bleibt,
+          // ihr Radius aber i. d. R. über der Flach-Schwelle liegt).
+          worldHeightM =
+            (box.max.y - box.min.y) * Math.abs(scratchScale.y);
+        }
       }
     }
   }
@@ -237,6 +349,8 @@ function describeCaster(
         (object as THREE.Line).isLine,
     ),
     worldRadiusM,
+    worldHeightM,
+    instanceWorldRadiusM,
     minDistanceM,
   };
 }

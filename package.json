@@ -5,11 +5,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit && vite build",
+    "build": "node scripts/prebake-textures.mjs && tsc --noEmit && vite build",
     "clean": "rm -rf dist",
     "dev": "vite --port=3000 --host=0.0.0.0",
     "lint": "eslint . && tsc --noEmit",
     "preview": "vite preview",
+    "prebake:textures": "node scripts/prebake-textures.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
@@ -34,6 +35,7 @@
     "eslint": "^10.16.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.15.0",
+    "sharp": "^0.35.6",
     "tailwindcss": "^4.3.3",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "^8.75.0",

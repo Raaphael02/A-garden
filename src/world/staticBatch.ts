@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { noteBatchPlanMs } from '../perf/areaSwitch';
 
 /**
  * Statisches Batching (Perf-Pass 3, Paket A): Mergt die statischen
@@ -206,14 +207,51 @@ export function materialBatchSignature(
   if (Object.keys(material.userData ?? {}).length > 0) return null;
   if ((mat.transmission ?? 0) > 0) return null;
 
+  // Nur gesetzte/abweichende Felder in die Signatur (Perf-Pass 5
+  // B): Vorher standen ~40 Felder inkl. leerer Platzhalter und
+  // toFixed-Werten in jedem String (~920 Zeichen bei Physical,
+  // Proxy: 45 ms/3000 Signaturen auf Desktop, auf dem Telefon ein
+  // Vielfaches — Teil der Mount-Zeit). Gleichheit bleibt exakt:
+  // Der Materialtyp steht vorn, innerhalb eines Typs unterscheidet
+  // „Feld fehlt" vs. „Feld gesetzt" weiterhin; Werte werden wie
+  // bisher auf 5 Dezimalen gerundet verglichen.
   const parts: string[] = [material.type];
   for (const prop of TEXTURE_PROPS) {
     const tex = (mat as unknown as Record<string, unknown>)[prop] as
       | THREE.Texture
       | null
       | undefined;
-    parts.push(tex ? tex.uuid : '');
+    if (tex) parts.push(`${prop}=${tex.uuid}`);
   }
+  const pushNum = (name: string, value: number | undefined) => {
+    if (value !== undefined) parts.push(`${name}=${num(value)}`);
+  };
+  // Default-Wert auslassen: Innerhalb eines Materialtyps haben
+  // beide Seiten dann denselben (fehlenden) Eintrag — Gleichheit
+  // bleibt exakt, der String wird nur kürzer.
+  const pushNumDefault = (
+    name: string,
+    value: number | undefined,
+    defaultValue: number,
+  ) => {
+    if (value !== undefined && value !== defaultValue) {
+      parts.push(`${name}=${num(value)}`);
+    }
+  };
+  const pushColor = (name: string, color: THREE.Color | undefined) => {
+    if (color) parts.push(`${name}=${colorKey(color)}`);
+  };
+  const pushColorDefault = (
+    name: string,
+    color: THREE.Color | undefined,
+    r: number,
+    g: number,
+    b: number,
+  ) => {
+    if (color && !(color.r === r && color.g === g && color.b === b)) {
+      parts.push(`${name}=${colorKey(color)}`);
+    }
+  };
   parts.push(
     `side=${material.side}`,
     `transparent=${material.transparent ? 1 : 0}`,
@@ -225,40 +263,51 @@ export function materialBatchSignature(
     `fog=${material.fog ? 1 : 0}`,
     `toneMapped=${material.toneMapped ? 1 : 0}`,
     `dithering=${material.dithering ? 1 : 0}`,
-    `shadowSide=${material.shadowSide ?? ''}`,
-    `clipShadows=${material.clipShadows ? 1 : 0}`,
-    `polygonOffset=${material.polygonOffset ? 1 : 0}/${num(material.polygonOffsetFactor)}/${num(material.polygonOffsetUnits)}`,
-    `flatShading=${mat.flatShading ? 1 : 0}`,
-    `roughness=${num(mat.roughness)}`,
-    `metalness=${num(mat.metalness)}`,
-    `emissive=${colorKey(mat.emissive)}`,
-    `emissiveIntensity=${num(mat.emissiveIntensity)}`,
-    `envMapIntensity=${num(mat.envMapIntensity)}`,
-    `aoMapIntensity=${num(mat.aoMapIntensity)}`,
-    `normalScale=${vec2Key(mat.normalScale)}`,
-    `bumpScale=${num(mat.bumpScale)}`,
-    `lightMapIntensity=${num(mat.lightMapIntensity)}`,
-    `wireframe=${mat.wireframe ? 1 : 0}`,
-    // Physical-Zusätze (undefined bei Standard/Basic → leer).
-    `clearcoat=${num(mat.clearcoat)}`,
-    `clearcoatRoughness=${num(mat.clearcoatRoughness)}`,
-    `sheen=${num(mat.sheen)}`,
-    `sheenRoughness=${num(mat.sheenRoughness)}`,
-    `sheenColor=${colorKey(mat.sheenColor)}`,
-    `ior=${num(mat.ior)}`,
-    `specularIntensity=${num(mat.specularIntensity)}`,
-    `specularColor=${colorKey(mat.specularColor)}`,
-    `iridescence=${num(mat.iridescence)}`,
-    `iridescenceIOR=${num(mat.iridescenceIOR)}`,
-    `thickness=${num(mat.thickness)}`,
-    `attenuationDistance=${num(mat.attenuationDistance)}`,
-    `attenuationColor=${colorKey(mat.attenuationColor)}`,
-    `anisotropy=${num(mat.anisotropy)}`,
-    // Phong/Lambert/Toon-Zusätze.
-    `shininess=${num(mat.shininess)}`,
-    `specular=${colorKey(mat.specular)}`,
-    `reflectivity=${num(mat.reflectivity)}`,
   );
+  if (material.shadowSide !== null && material.shadowSide !== undefined) {
+    parts.push(`shadowSide=${material.shadowSide}`);
+  }
+  if (material.clipShadows) parts.push('clipShadows=1');
+  if (material.polygonOffset) {
+    parts.push(
+      `polygonOffset=${num(material.polygonOffsetFactor)}/${num(material.polygonOffsetUnits)}`,
+    );
+  }
+  if (mat.flatShading) parts.push('flatShading=1');
+  pushNum('roughness', mat.roughness);
+  pushNum('metalness', mat.metalness);
+  pushColorDefault('emissive', mat.emissive, 0, 0, 0);
+  pushNumDefault('emissiveIntensity', mat.emissiveIntensity, 1);
+  pushNumDefault('envMapIntensity', mat.envMapIntensity, 1);
+  pushNumDefault('aoMapIntensity', mat.aoMapIntensity, 1);
+  if (
+    mat.normalScale &&
+    !(mat.normalScale.x === 1 && mat.normalScale.y === 1)
+  ) {
+    parts.push(`normalScale=${vec2Key(mat.normalScale)}`);
+  }
+  pushNumDefault('bumpScale', mat.bumpScale, 1);
+  pushNumDefault('lightMapIntensity', mat.lightMapIntensity, 1);
+  if (mat.wireframe) parts.push('wireframe=1');
+  // Physical-Zusätze (undefined bei Standard/Basic → fehlen).
+  pushNumDefault('clearcoat', mat.clearcoat, 0);
+  pushNumDefault('clearcoatRoughness', mat.clearcoatRoughness, 0);
+  pushNumDefault('sheen', mat.sheen, 0);
+  pushNumDefault('sheenRoughness', mat.sheenRoughness, 1);
+  pushColorDefault('sheenColor', mat.sheenColor, 0, 0, 0);
+  pushNumDefault('ior', mat.ior, 1.5);
+  pushNumDefault('specularIntensity', mat.specularIntensity, 1);
+  pushColorDefault('specularColor', mat.specularColor, 1, 1, 1);
+  pushNumDefault('iridescence', mat.iridescence, 0);
+  pushNumDefault('iridescenceIOR', mat.iridescenceIOR, 1.3);
+  pushNumDefault('thickness', mat.thickness, 0);
+  pushNumDefault('attenuationDistance', mat.attenuationDistance, Number.POSITIVE_INFINITY);
+  pushColorDefault('attenuationColor', mat.attenuationColor, 1, 1, 1);
+  pushNumDefault('anisotropy', mat.anisotropy, 0);
+  // Phong/Lambert/Toon-Zusätze.
+  pushNum('shininess', mat.shininess);
+  pushColor('specular', mat.specular);
+  pushNum('reflectivity', mat.reflectivity);
   return parts.join('|');
 }
 
@@ -385,7 +434,29 @@ function flipWinding(geometry: THREE.BufferGeometry): void {
  * Originale je Gruppe unsichtbar geschaltet, sobald ihre Gruppe
  * gemergt ist. `dispose()` stellt den Ausgangszustand wieder her.
  */
+let planDepth = 0;
+
 export function planStaticBatch(
+  root: THREE.Object3D,
+  options: StaticBatchOptions = {},
+): StaticBatchPlan {
+  // Synchrone Plan-Zeit (Traverse + Signaturen) ins Phasen-Detail:
+  // Sie lief bisher ungemessen im Mount-Commit und war Teil der
+  // nicht zugeordneten Wechselzeit. Nur äußerster Plan zählt
+  // (Sub-Pläne sind in seiner Zeit enthalten).
+  const planStartedAt = planDepth === 0 ? performance.now() : 0;
+  planDepth += 1;
+  try {
+    return planStaticBatchInner(root, options);
+  } finally {
+    planDepth -= 1;
+    if (planStartedAt > 0) {
+      noteBatchPlanMs(performance.now() - planStartedAt);
+    }
+  }
+}
+
+function planStaticBatchInner(
   root: THREE.Object3D,
   options: StaticBatchOptions = {},
 ): StaticBatchPlan {

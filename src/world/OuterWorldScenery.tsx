@@ -1063,38 +1063,52 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
             leafCount: lowTier ? 7 : 30,
           },
         ),
-        spray: createCrownLeafSprayShellGeometry(
-          resolveCrownLobeLayout(crownSeed, kind, 1.05),
-          crownSeed,
-          lowTier ? 16 : 44,
-          kind === 'birch' ? 0.56 : 0.64,
-        ),
+        // Perf-Pass 5 Low: keine Spray-Schale am Horizont (12
+        // InstancedMeshes = 3 Arten × 4 Sektoren für 32 Dreiecke
+        // je Baum im Nebel); die Krone trägt die Silhouette.
+        spray: lowTier
+          ? null
+          : createCrownLeafSprayShellGeometry(
+              resolveCrownLobeLayout(crownSeed, kind, 1.05),
+              crownSeed,
+              44,
+              kind === 'birch' ? 0.56 : 0.64,
+            ),
       };
     });
   }, [areaId, lowTier]);
+  // Perf-Pass 5 Low: eine Formvariante statt zwei bei Busch/
+  // Blume/Farn am Horizont (je Variante × 4 Sektoren ein Call;
+  // spart 12 InstancedMeshes, Silhouetten-Vielfalt sinkt im
+  // Nebel, Instanzen/Farben bleiben). High unverändert.
   const shrubGeos = useMemo(
-    () => [
-      createOrganicShrubGeometry(47, lowTier ? 0 : 2, {
-        leafCount: lowTier ? 5 : 26,
-      }),
-      createOrganicShrubGeometry(59.4, lowTier ? 0 : 2, {
-        leafCount: lowTier ? 5 : 26,
-      }),
-    ],
+    () =>
+      lowTier
+        ? [createOrganicShrubGeometry(47, 0, { leafCount: 5 })]
+        : [
+            createOrganicShrubGeometry(47, 2, { leafCount: 26 }),
+            createOrganicShrubGeometry(59.4, 2, { leafCount: 26 }),
+          ],
     [lowTier],
   );
   const flowerGeos = useMemo(
-    () => [
-      createWildflowerSprayGeometry(1, lowTier ? 0 : 1),
-      createWildflowerSprayGeometry(8.6, lowTier ? 0 : 1),
-    ],
+    () =>
+      lowTier
+        ? [createWildflowerSprayGeometry(1, 0)]
+        : [
+            createWildflowerSprayGeometry(1, 1),
+            createWildflowerSprayGeometry(8.6, 1),
+          ],
     [lowTier],
   );
   const fernGeos = useMemo(
-    () => [
-      createOrganicFernGeometry(lowTier ? 4 : 6, 2.2),
-      createOrganicFernGeometry(lowTier ? 5 : 8, 7.9),
-    ],
+    () =>
+      lowTier
+        ? [createOrganicFernGeometry(4, 2.2)]
+        : [
+            createOrganicFernGeometry(6, 2.2),
+            createOrganicFernGeometry(8, 7.9),
+          ],
     [lowTier],
   );
 
@@ -1103,7 +1117,7 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
       treeGeos.forEach(({ trunk, crown, spray }) => {
         trunk.dispose();
         crown.dispose();
-        spray.dispose();
+        spray?.dispose();
       });
       shrubGeos.forEach((geo) => geo.dispose());
       flowerGeos.forEach((geo) => geo.dispose());
@@ -1191,9 +1205,16 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         color.offsetHSL(0, 0.02, 0.04);
         sprayMesh?.setColorAt(i, color);
       });
-      finish(trunkMesh);
-      finish(crownMesh);
-      finish(sprayMesh ?? null);
+      // Low-Dichte Horizontwald: 85 % der Bäume (Platzierungs-
+      // Reihenfolge ist zufällig, die Kürzung dünnt gleichmäßig
+      // aus). Bäume sind mit ~1,1k Dreiecken je Stück der größte
+      // Main-Tris-Posten der Außenwelt.
+      const drawnTrees = lowTier
+        ? Math.ceil(trees.length * 0.85)
+        : undefined;
+      finish(trunkMesh, drawnTrees);
+      finish(crownMesh, drawnTrees);
+      finish(sprayMesh ?? null, drawnTrees);
       });
     });
 
@@ -1220,7 +1241,7 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
       });
       // Low-Dichte: Büsche/Blumen/Farne am Horizont (22–66 m, Nebel)
       // nur anteilig zeichnen; Bäume (Silhouette) bleiben voll.
-      finish(mesh, lowTier ? Math.ceil(shrubs.length * 0.7) : undefined);
+      finish(mesh, lowTier ? Math.ceil(shrubs.length * 0.55) : undefined);
       });
     });
 
@@ -1237,7 +1258,7 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         color.set(f.color);
         mesh.setColorAt(i, color);
       });
-      finish(mesh, lowTier ? Math.ceil(flowers.length * 0.6) : undefined);
+      finish(mesh, lowTier ? Math.ceil(flowers.length * 0.45) : undefined);
       });
     });
 
@@ -1254,7 +1275,7 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         color.set(f.color);
         mesh.setColorAt(i, color);
       });
-      finish(mesh, lowTier ? Math.ceil(ferns.length * 0.7) : undefined);
+      finish(mesh, lowTier ? Math.ceil(ferns.length * 0.55) : undefined);
       });
     });
   }, [sectors, palette.trunkA, lowTier]);
@@ -1276,15 +1297,17 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
                   crownRefs.current[idx * SECTOR_COUNT + sectorIdx] = el;
                 }}
                 args={[geos.crown, sharedCanopyMaterial(areaId, '#ffffff'), trees.length]} castShadow receiveShadow />
-              <instancedMesh
-                ref={(el) => {
-                  sprayRefs.current[idx * SECTOR_COUNT + sectorIdx] = el;
-                }}
-                args={[geos.spray, sharedLeafSprayMaterial(areaId, geos.species, '#ffffff'), trees.length]}
-                customDepthMaterial={sharedLeafSprayDepthMaterial(geos.species, 1.6, 4.6)}
-                castShadow
-                receiveShadow
-              />
+              {geos.spray && (
+                <instancedMesh
+                  ref={(el) => {
+                    sprayRefs.current[idx * SECTOR_COUNT + sectorIdx] = el;
+                  }}
+                  args={[geos.spray, sharedLeafSprayMaterial(areaId, geos.species, '#ffffff'), trees.length]}
+                  customDepthMaterial={sharedLeafSprayDepthMaterial(geos.species, 1.6, 4.6)}
+                  castShadow
+                  receiveShadow
+                />
+              )}
             </group>
           ) : null,
         ),
@@ -1337,7 +1360,7 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         kind={rockKindForArea(areaId)}
         radius={0.62}
         seedBase={53 + palette.seed / 100}
-        variantCount={6}
+        variantCount={lowTier ? 3 : 6}
         detail={lowTier ? 1 : 2}
         form="cluster"
         sectorSplit
@@ -1368,7 +1391,7 @@ export function OuterWorldScenery({ areaId }: { areaId: AreaId }) {
         kind={rockKindForArea(areaId)}
         radius={0.34}
         seedBase={59}
-        variantCount={4}
+        variantCount={lowTier ? 2 : 4}
         detail={lowTier ? 1 : 2}
         form="pebble"
         castShadow={false}

@@ -138,17 +138,27 @@ export function AdaptiveDprController({
     onDprChange(start);
   }, [maxDpr, minDpr, startDpr, onDprChange]);
 
+  // Low-Profil (Leiterboden unter CSS-Auflösung): CPU-Bindungs-
+  // Logik der Leiter aktiv (adaptiveQuality.ts). High/Medium/
+  // Sparsam haben minDpr 1 und bekommen keine CPU-Werte —
+  // Verhalten dort exakt wie bisher, ohne GardenCanvas-Änderung.
+  const cpuBoundLogic = (minDpr ?? 1) < 1;
   useFrame((_, delta) => {
     const state = stateRef.current;
     if (!state) return;
-    // CPU-Messstart nur, wenn die Demotion scharf ist (Callback
-    // gesetzt); sonst bleibt der Controller bei wenigen
-    // Rechenoperationen pro Frame.
-    if (demotionCallbackRef.current) {
+    // CPU-Messstart nur, wenn Demotion scharf ist oder die
+    // Low-Leiter CPU-Werte braucht (zwei performance.now()/Frame).
+    if (demotionCallbackRef.current || cpuBoundLogic) {
       cpuStartRef.current = performance.now();
     }
     const frameMs = delta * 1000;
-    const dpr = stepAdaptiveDpr(state, frameMs);
+    const dpr = stepAdaptiveDpr(
+      state,
+      frameMs,
+      cpuBoundLogic && lastCpuMsRef.current > 0
+        ? lastCpuMsRef.current
+        : undefined,
+    );
     if (dpr !== appliedRef.current) {
       appliedRef.current = dpr;
       onDprChange(dpr);
@@ -182,7 +192,7 @@ export function AdaptiveDprController({
   // PostProcessingEffects). Ein Priorität->0-Subscriber schaltet
   // R3Fs Auto-Render ab — der Composer-Pfad rendert selbst (wie
   // PerfProbe, die dieselbe Priorität nutzt), also kein
-  // Verhaltenswechsel. Ohne scharfe Demotion ist das ein No-op.
+  // Verhaltenswechsel. Ohne Demotion/Low-Logik ist das ein No-op.
   useFrame(() => {
     if (cpuStartRef.current > 0) {
       const cpuMs = performance.now() - cpuStartRef.current;
