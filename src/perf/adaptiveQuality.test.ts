@@ -12,11 +12,12 @@ function runFrames(
   state: AdaptiveDprState,
   frameMs: number,
   seconds: number,
+  cpuMs?: number,
 ): number {
   const frames = Math.round((seconds * 1000) / frameMs);
   let dpr = currentAdaptiveDpr(state);
   for (let i = 0; i < frames; i++) {
-    dpr = stepAdaptiveDpr(state, frameMs);
+    dpr = stepAdaptiveDpr(state, frameMs, cpuMs);
   }
   return dpr;
 }
@@ -195,5 +196,46 @@ describe('Severe-EMA-Beschleunigung und Low-Start (27.12.2026)', () => {
     const state = createAdaptiveDprState(1.25, 0.8, 1);
     expect(runFrames(state, 16.7, 40)).toBe(1.25);
     expect(state.index).toBe(0);
+  });
+});
+
+describe('CPU-Bindung (Perf-Pass 5, Low)', () => {
+  // Low-Leiter [1,25, 1,1, 1,0, 0,95, 0,813], Startindex 2.
+  it('senkt einmal unter Start, erholt sich dann und pendelt nicht', () => {
+    const state = createAdaptiveDprState(1.25, 0.8, 1.0);
+    // Messfall star-garden: Frame 38 ms, CPU 31 ms (Anteil 0,82).
+    runFrames(state, 38, 20, 31);
+    // Erholungs-Probe zurück auf Startstufe, nie Boden.
+    expect(state.index).toBe(2);
+    expect(currentAdaptiveDpr(state)).toBe(1.0);
+    // Weiter CPU-gebunden langsam: Latch hält die Startstufe.
+    runFrames(state, 38, 30, 31);
+    expect(state.index).toBe(2);
+  });
+
+  it('GPU-gebunden (CPU-Anteil klein) senkt wie bisher bis zum Boden', () => {
+    const state = createAdaptiveDprState(1.25, 0.8, 1.0);
+    runFrames(state, 38, 30, 10);
+    expect(currentAdaptiveDpr(state)).toBe(0.813);
+  });
+
+  it('nimmt die Erholungs-Probe bei deutlicher Verschlechterung zurück', () => {
+    const state = createAdaptiveDprState(1.25, 0.8, 1.0);
+    state.index = 4; // Boden
+    runFrames(state, 38, 12, 31);
+    expect(state.index).toBe(3); // Probe: eine Stufe rauf
+    // Frame-EMA steigt deutlich über Probe-Niveau: Rücknahme.
+    runFrames(state, 55, 6, 31);
+    expect(state.index).toBe(4);
+    expect(state.upBlockedSec).toBeGreaterThan(0);
+    // Backoff: keine sofortige neue Probe.
+    runFrames(state, 38, 8, 31);
+    expect(state.index).toBe(4);
+  });
+
+  it('ignoriert ungültige CPU-Werte (altes Verhalten)', () => {
+    const state = createAdaptiveDprState(1.25, 0.8, 1.0);
+    runFrames(state, 38, 30, Number.NaN);
+    expect(currentAdaptiveDpr(state)).toBe(0.813);
   });
 });

@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Build-Zeit-Prebake (scripts/prebake-textures.mjs, wird bei jedem Build erzeugt)
+public/textures-prebaked/

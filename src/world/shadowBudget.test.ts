@@ -13,6 +13,8 @@ const base: ShadowCasterDescriptor = {
   isTransparentMaterial: false,
   isNonMeshCaster: false,
   worldRadiusM: 1,
+  worldHeightM: 1,
+  instanceWorldRadiusM: Number.POSITIVE_INFINITY,
   minDistanceM: 5,
 };
 
@@ -27,18 +29,93 @@ describe('classifyShadowSuppression', () => {
     ).toBeNull();
   });
 
-  it('suppresses tiny casters below 10 cm world radius', () => {
-    expect(classifyShadowSuppression({ ...base, worldRadiusM: 0.09 })).toBe('tiny');
-    expect(classifyShadowSuppression({ ...base, worldRadiusM: 0.1 })).toBeNull();
+  it('suppresses tiny casters below 30 cm radius unless tall (Perf-Pass 5)', () => {
+    expect(
+      classifyShadowSuppression({ ...base, worldRadiusM: 0.29, worldHeightM: 0.4 }),
+    ).toBe('tiny');
+    expect(
+      classifyShadowSuppression({ ...base, worldRadiusM: 0.3, worldHeightM: 0.4 }),
+    ).toBeNull();
+    // Schlanker Pfosten: kleiner Radius, aber hoher Linienschatten.
+    expect(
+      classifyShadowSuppression({ ...base, worldRadiusM: 0.12, worldHeightM: 1.1 }),
+    ).toBeNull();
   });
 
-  it('does not apply the radius rule to instanced meshes', () => {
+  it('suppresses far small single meshes, keeps far large parts', () => {
+    expect(
+      classifyShadowSuppression({ ...base, worldRadiusM: 1, minDistanceM: 24 }),
+    ).toBe('far');
+    expect(
+      classifyShadowSuppression({ ...base, worldRadiusM: 3, minDistanceM: 24 }),
+    ).toBeNull();
+    expect(
+      classifyShadowSuppression({ ...base, worldRadiusM: 1, minDistanceM: 19 }),
+    ).toBeNull();
+    // Safe/High: Fern-Regel gilt nicht.
+    expect(
+      classifyShadowSuppression(
+        { ...base, worldRadiusM: 1, minDistanceM: 24 },
+        'safe',
+      ),
+    ).toBeNull();
+  });
+
+  it('suppresses flat small casters, keeps large flat surfaces', () => {
+    // Trittstein/Matte: 6 cm hoch, Radius 0,4 m → nur Schattensaum.
+    expect(
+      classifyShadowSuppression({ ...base, worldRadiusM: 0.4, worldHeightM: 0.06 }),
+    ).toBe('flat');
+    // Tisch-/Bankfläche (Radius ≥ 0,5 m) behält ihren Schatten.
+    expect(
+      classifyShadowSuppression({ ...base, worldRadiusM: 0.8, worldHeightM: 0.06 }),
+    ).toBeNull();
+    // Kleine, aber hohe Teile (Laternenpfosten) bleiben Caster.
+    expect(
+      classifyShadowSuppression({ ...base, worldRadiusM: 0.3, worldHeightM: 1.1 }),
+    ).toBeNull();
+  });
+
+  it('suppresses instanced meshes whose largest instance is a small part', () => {
+    expect(
+      classifyShadowSuppression({
+        ...base,
+        isInstancedMesh: true,
+        worldRadiusM: 18,
+        instanceWorldRadiusM: 0.44,
+      }),
+    ).toBe('small-instanced');
+    // Fels-Cluster (Instanzradius 0,62 m) bleibt Caster; die
+    // Gesamtmengen-Radius-Regel gilt weiter nicht für Instanzen.
     expect(
       classifyShadowSuppression({
         ...base,
         isInstancedMesh: true,
         worldRadiusM: 0.05,
+        instanceWorldRadiusM: 0.62,
       }),
+    ).toBeNull();
+  });
+
+  it('safe mode keeps flat/small-instanced casters (High unverändert)', () => {
+    expect(
+      classifyShadowSuppression(
+        { ...base, worldRadiusM: 0.4, worldHeightM: 0.06 },
+        'safe',
+      ),
+    ).toBeNull();
+    expect(
+      classifyShadowSuppression(
+        { ...base, isInstancedMesh: true, instanceWorldRadiusM: 0.1 },
+        'safe',
+      ),
+    ).toBeNull();
+    // 12 cm: Low tiny, Safe sichtbarer Schatten.
+    expect(
+      classifyShadowSuppression(
+        { ...base, worldRadiusM: 0.12, worldHeightM: 0.2 },
+        'safe',
+      ),
     ).toBeNull();
   });
 
@@ -69,8 +146,10 @@ describe('classifyShadowSuppression', () => {
         minDistanceM: 20,
       }),
     ).toBeNull();
-    // Normales Mesh weit draußen (Landmark) behält seinen Schatten.
-    expect(classifyShadowSuppression({ ...base, minDistanceM: 40 })).toBeNull();
+    // Großes normales Mesh weit draußen (Landmark) behält Schatten.
+    expect(
+      classifyShadowSuppression({ ...base, worldRadiusM: 4, minDistanceM: 40 }),
+    ).toBeNull();
   });
 });
 
@@ -160,13 +239,68 @@ describe('ShadowBudgetSyncer', () => {
     expect(result.suppressedByReason['far-instanced']).toBe(1);
   });
 
+  it('suppresses small-instance and flat casters in a real scene', () => {
+    const scene = new THREE.Scene();
+    const mat = new THREE.MeshStandardMaterial();
+    // Kiesel-Instanzen: Geometrie-Radius 0,085 × Skala ≤ 1,8.
+    const pebbles = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(0.085, 6, 5),
+      mat,
+      3,
+    );
+    const rocks = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(0.62, 6, 5),
+      mat,
+      2,
+    );
+    const dummy = new THREE.Object3D();
+    [1, 1.8, 0.6].forEach((scale, i) => {
+      dummy.position.set(i * 2, 0, 0);
+      dummy.scale.setScalar(scale);
+      dummy.updateMatrix();
+      pebbles.setMatrixAt(i, dummy.matrix);
+    });
+    [1, 1.4].forEach((scale, i) => {
+      dummy.position.set(i * 3, 0, 4);
+      dummy.scale.setScalar(scale);
+      dummy.updateMatrix();
+      rocks.setMatrixAt(i, dummy.matrix);
+    });
+    pebbles.castShadow = true;
+    rocks.castShadow = true;
+    const steppingStone = mesh(
+      new THREE.BoxGeometry(0.7, 0.06, 0.5),
+      mat,
+      [0, 0.03, -4],
+    );
+    const tableTop = mesh(
+      new THREE.BoxGeometry(1.6, 0.06, 0.9),
+      mat,
+      [4, 0.75, -4],
+    );
+    scene.add(pebbles, rocks, steppingStone, tableTop);
+
+    const syncer = new ShadowBudgetSyncer();
+    const result = syncer.sync(scene, true);
+    expect(pebbles.castShadow).toBe(false);
+    expect(rocks.castShadow).toBe(true);
+    expect(steppingStone.castShadow).toBe(false);
+    expect(tableTop.castShadow).toBe(true);
+    expect(result.suppressedByReason['small-instanced']).toBe(1);
+    expect(result.suppressedByReason.flat).toBe(1);
+
+    syncer.sync(scene, false);
+    expect(pebbles.castShadow).toBe(true);
+    expect(steppingStone.castShadow).toBe(true);
+  });
+
   it('accounts world scale for the tiny rule and prunes removed objects', () => {
     const scene = new THREE.Scene();
     const scaled = mesh(
       new THREE.SphereGeometry(0.05, 8, 6),
       new THREE.MeshStandardMaterial(),
     );
-    scaled.scale.setScalar(4); // Weltradius 0,2 m → bleibt Caster.
+    scaled.scale.setScalar(8); // Weltradius 0,4 m → bleibt Caster.
     const tiny = mesh(
       new THREE.SphereGeometry(0.05, 8, 6),
       new THREE.MeshStandardMaterial(),

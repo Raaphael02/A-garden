@@ -19,10 +19,9 @@ import {
   sharedLeafSprayMaterial,
 } from '../vegetationMaterials';
 import {
-  createAtmosphereFrameState,
   getAtmosphereElapsedSec,
-  getEffectiveAtmosphereModes,
-  resolveAtmosphereFrame,
+  getRawTimeOfDayMode,
+  getLanternGlowFactor,
 } from '../atmosphereCatalog';
 import {
   GARDEN_HOUSE_CENTER,
@@ -203,7 +202,6 @@ export function MeadowPerimeterScenery() {
   const mushroomStemRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const mushroomCapRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const rockRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
-  const atmosphereStateRef = useRef(createAtmosphereFrameState());
 
   const capabilities = useMemo(() => getGraphicsCapabilities(), []);
   const highQuality = useGameStore((state) => state.highQuality);
@@ -273,7 +271,10 @@ export function MeadowPerimeterScenery() {
       ),
     [bushBuckets, tier],
   );
-  const bushDotsGeo = useMemo(() => createShrubAccentClusterGeometry(4.2), []);
+  const bushDotsGeo = useMemo(
+    () => createShrubAccentClusterGeometry(4.2, tier === 'low' ? 5 : 11),
+    [tier],
+  );
   // Zwei Pilz-Formvarianten (gebogener Stiel mit Ring/Lamellen,
   // gewellter Hut mit Flocken) statt eines Lathe-Modells für alle
   const mushroomGeos = useMemo(
@@ -781,17 +782,8 @@ export function MeadowPerimeterScenery() {
     const elapsed = getAtmosphereElapsedSec();
     const state = useGameStore.getState();
     refreshSharedFoliageUniforms(state, clock.getElapsedTime());
-    const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
-      state,
-      elapsed,
-    );
-    resolveAtmosphereFrame(
-      rawTimeOfDay,
-      rawWeatherMode,
-      elapsed,
-      atmosphereStateRef.current,
-    );
-    const glow = atmosphereStateRef.current.lanternGlowFactor;
+    const rawTimeOfDay = getRawTimeOfDayMode(state);
+    const glow = getLanternGlowFactor(rawTimeOfDay, elapsed);
     // Gedeckeltes Laternen-Budget (lightingCalibration) statt eigener Formel:
     // tagsüber fast aus, nachts warm ohne Überstrahlen.
     sharedPropResources.lanternGlassMat.emissiveIntensity =
@@ -799,7 +791,11 @@ export function MeadowPerimeterScenery() {
   });
 
   return (
-    <StaticBatch batchKey={tier} cacheId="meadow-perimeter" cellSizeM={12}>
+    <StaticBatch
+      batchKey={tier}
+      cacheId="meadow-perimeter"
+      cellSizeM={tier === 'low' ? 24 : 12}
+    >
       {/* Bäume je Art instanziert: Stamm mit Ästen/Wurzeln und
           Krone mit Blatt-Hülle, Wind/Gegenlicht im Shader */}
       {treeBuckets.map((bucket, bucketIdx) =>
@@ -858,7 +854,7 @@ export function MeadowPerimeterScenery() {
                   bushDotRefs.current[bucketIdx * SECTOR_COUNT + sectorIdx] = el;
                 }}
                 args={[bushDotsGeo, bushDotsMaterial, bushesInBucket.length]}
-                castShadow
+                castShadow={tier !== 'low'}
               />
             </group>
           ) : null,
@@ -874,14 +870,14 @@ export function MeadowPerimeterScenery() {
               mushroomStemRefs.current[variant] = el;
             }}
             args={[geos.stem, mushroomStemMaterial, mushroomInstances.length]}
-            castShadow
+            castShadow={tier !== 'low'}
           />
           <instancedMesh
             ref={(el) => {
               mushroomCapRefs.current[variant] = el;
             }}
             args={[geos.cap, mushroomCapMaterial, mushroomInstances.length]}
-            castShadow
+            castShadow={tier !== 'low'}
           />
         </group>
       ))}

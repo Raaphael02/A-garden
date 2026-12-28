@@ -11,6 +11,10 @@ import {
   storeStaticBatchResult,
 } from './staticBatchCache';
 import { perfStats } from '../perf/perfMode';
+import {
+  batchCacheEventsSnapshot,
+  resetAreaSwitchRegistryForTests,
+} from '../perf/areaSwitch';
 
 function box(
   color: string,
@@ -195,5 +199,45 @@ describe('planStaticBatch (geslicetes Backen)', () => {
     // dispose danach ist No-op (Besitz abgegeben).
     result.dispose();
     expect(disposed).toBe(false);
+  });
+});
+
+describe('staticBatchCache Gründe + Leer-Ergebnisse (Pass 5 B)', () => {
+  beforeEach(() => {
+    clearStaticBatchCacheForTests();
+    resetAreaSwitchRegistryForTests();
+  });
+
+  it('Miss-Gründe: kein Eintrag vs. in Benutzung vs. invalid', () => {
+    const first = buildTree();
+    // Erstbesuch: kein Eintrag (korrekter Miss).
+    expect(attachStaticBatchCacheEntry('k', first.root)).toBeNull();
+    const result = buildStaticBatch(first.root);
+    const entry = storeStaticBatchResult('k', first.root, result);
+    // Doppel-Mount desselben Keys: in Benutzung.
+    const second = buildTree();
+    expect(attachStaticBatchCacheEntry('k', second.root)).toBeNull();
+    releaseStaticBatchCacheEntry(entry!, first.root);
+    // Struktur geändert: invalid.
+    second.root.add(box('#123456', [9, 0, 0]));
+    expect(attachStaticBatchCacheEntry('k', second.root)).toBeNull();
+    const events = batchCacheEventsSnapshot();
+    expect(events['miss-no-entry']).toBe(1);
+    expect(events['miss-in-use']).toBe(1);
+    expect(events['miss-invalid']).toBe(1);
+    expect(events.hit).toBe(0);
+  });
+
+  it('leeres Ergebnis wird nicht gecacht (blockiert sonst Mergen)', () => {
+    const root = new THREE.Group();
+    const single = box('#ff0000', [0, 0, 0]);
+    root.add(single);
+    const result = buildStaticBatch(root);
+    // Einzel-Mesh: Gruppe zu klein, nichts gemergt.
+    expect(result.mergedMeshes).toHaveLength(0);
+    expect(storeStaticBatchResult('leer', root, result)).toBeNull();
+    expect(staticBatchCacheStats().entries).toBe(0);
+    expect(batchCacheEventsSnapshot()['store-skipped-empty']).toBe(1);
+    result.dispose();
   });
 });

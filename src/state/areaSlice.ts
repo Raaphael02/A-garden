@@ -18,6 +18,7 @@ import {
   beginAreaSwitchRecord,
   discardAreaSwitchRecord,
   markAreaSwitchApplied,
+  noteSwitchPhase,
 } from '../perf/areaSwitch';
 import { prepareAreaResources } from '../world/areaPrepare';
 import { loadExpandedAreasModule, useLoadingStore } from './loadingStore';
@@ -201,6 +202,7 @@ function scheduleAreaSwitch(
     await afterNextPaint();
     if (token !== pendingAreaSwitchToken) return;
     record.veilMs = performance.now() - veilStart;
+    noteSwitchPhase('veilDone');
     loading.complete('veil');
     const moduleStart = performance.now();
     try {
@@ -225,6 +227,7 @@ function scheduleAreaSwitch(
     }
     if (token !== pendingAreaSwitchToken) return;
     record.moduleMs = performance.now() - moduleStart;
+    noteSwitchPhase('moduleDone');
     loading.complete('world-module');
     // Prepare-Phase: fehlende Texturen/Terrain gesliced hinter dem
     // Veil erzeugen, bevor die Welt wechselt (areaPrepare.ts).
@@ -245,6 +248,7 @@ function scheduleAreaSwitch(
       ...prepared.textureKindsGenerated,
       ...prepared.buildingKindsGenerated,
     ];
+    noteSwitchPhase('prepareDone');
     loading.complete('prepare');
     pendingAreaSwitchTarget = null;
     markAreaSwitchApplied();
@@ -405,6 +409,7 @@ export const createAreaSlice: AreaSliceCreator = (set, get) => ({
         ...prepared.textureKindsGenerated,
         ...prepared.buildingKindsGenerated,
       ];
+      noteSwitchPhase('prepareDone');
       loading.complete('prepare');
       markAreaSwitchApplied();
       const latest = get();

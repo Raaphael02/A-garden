@@ -362,11 +362,10 @@ interface Placement {
   variant?: number;
 }
 
-function splitBuckets<T>(items: T[]): T[][] {
-  return [
-    items.filter((_, idx) => idx % 2 === 0),
-    items.filter((_, idx) => idx % 2 === 1),
-  ];
+function splitBuckets<T>(items: T[], count = 2): T[][] {
+  return Array.from({ length: count }, (_, bucket) =>
+    items.filter((_, idx) => idx % count === bucket),
+  );
 }
 
 export function MeadowFoliage() {
@@ -376,6 +375,9 @@ export function MeadowFoliage() {
     capabilities,
     highQuality,
   );
+  // Low: weniger Formvarianten (jede Variante = 1 InstancedMesh-
+  // Call; first-meadow Low gemessen Main bis ~494 Calls).
+  const lowTier = qualityProfile.tier === 'low';
 
   const grassRefs = useRef<Array<THREE.InstancedMesh | null>>([]);
   const stemRef = useRef<THREE.InstancedMesh>(null);
@@ -389,41 +391,55 @@ export function MeadowFoliage() {
 
   // Drei Gras-Formvarianten gegen sichtbare Wiederholung
   const grassGeos = useMemo(
-    () => [
-      createOrganicGrassClusterGeometry(qualityProfile.grassBladesPerCluster, 3.1),
-      createOrganicGrassClusterGeometry(qualityProfile.grassBladesPerCluster, 11.7),
-      createOrganicGrassClusterGeometry(qualityProfile.grassBladesPerCluster, 23.9),
-    ],
-    [qualityProfile.grassBladesPerCluster],
+    () =>
+      (lowTier ? [3.1, 11.7] : [3.1, 11.7, 23.9]).map((seed) =>
+        createOrganicGrassClusterGeometry(
+          qualityProfile.grassBladesPerCluster,
+          seed,
+        ),
+      ),
+    [qualityProfile.grassBladesPerCluster, lowTier],
   );
   const stemGeo = useMemo(() => createWildflowerStemGeometry(), []);
   const blossomGeo = useMemo(() => createWildflowerBlossomGeometry(), []);
   const reedGeo = useMemo(() => createPondReedGeometry(), []);
   const mossGeos = useMemo(
-    () => [createMossCushionGeometry(6.1), createMossCushionGeometry(14.8)],
-    [],
+    () =>
+      lowTier
+        ? [createMossCushionGeometry(6.1)]
+        : [createMossCushionGeometry(6.1), createMossCushionGeometry(14.8)],
+    [lowTier],
   );
   const pebbleGeos = useMemo(
-    () => [0, 1, 2].map((variant) => createPebbleClusterGeometry(variant)),
-    [],
+    () =>
+      (lowTier ? [0, 1] : [0, 1, 2]).map((variant) =>
+        createPebbleClusterGeometry(variant),
+      ),
+    [lowTier],
   );
   const cloverGeo = useMemo(() => createCloverRosetteGeometry(), []);
   const leafGeos = useMemo(
-    () => [createFallenLeafGeometry(8.3), createFallenLeafGeometry(17.6)],
-    [],
+    () =>
+      lowTier
+        ? [createFallenLeafGeometry(8.3)]
+        : [createFallenLeafGeometry(8.3), createFallenLeafGeometry(17.6)],
+    [lowTier],
   );
   const fernGeos = useMemo(
-    () => [
-      createOrganicFernGeometry(
-        qualityProfile.tier === 'high' ? 9 : qualityProfile.tier === 'medium' ? 7 : 5,
-        5.9,
-      ),
-      createOrganicFernGeometry(
-        qualityProfile.tier === 'high' ? 8 : qualityProfile.tier === 'medium' ? 6 : 5,
-        15.2,
-      ),
-    ],
-    [qualityProfile.tier],
+    () =>
+      lowTier
+        ? [createOrganicFernGeometry(5, 5.9)]
+        : [
+            createOrganicFernGeometry(
+              qualityProfile.tier === 'high' ? 9 : 7,
+              5.9,
+            ),
+            createOrganicFernGeometry(
+              qualityProfile.tier === 'high' ? 8 : 6,
+              15.2,
+            ),
+          ],
+    [qualityProfile.tier, lowTier],
   );
 
   const grassMaterial = useMemo(
@@ -611,10 +627,12 @@ export function MeadowFoliage() {
 
   const grassBuckets = useMemo(
     () =>
-      [0, 1, 2].map((variant) =>
-        grassPlacements.filter((g) => (g.variant ?? 0) === variant),
+      grassGeos.map((_, variant) =>
+        grassPlacements.filter(
+          (g) => (g.variant ?? 0) % grassGeos.length === variant,
+        ),
       ),
-    [grassPlacements],
+    [grassPlacements, grassGeos],
   );
 
   const wildflowerPlacements = useMemo<Placement[]>(() => {
@@ -970,9 +988,18 @@ export function MeadowFoliage() {
   // Zwei Formvarianten je Bodenvegetation, per Index-Parität
   // verteilt (Platzierungen sind hash-sortiert, also räumlich
   // gemischt statt in zwei Hälften getrennt).
-  const mossBuckets = useMemo(() => splitBuckets(mossPlacements), [mossPlacements]);
-  const leafBuckets = useMemo(() => splitBuckets(leafPlacements), [leafPlacements]);
-  const fernBuckets = useMemo(() => splitBuckets(fernPlacements), [fernPlacements]);
+  const mossBuckets = useMemo(
+    () => splitBuckets(mossPlacements, mossGeos.length),
+    [mossPlacements, mossGeos],
+  );
+  const leafBuckets = useMemo(
+    () => splitBuckets(leafPlacements, leafGeos.length),
+    [leafPlacements, leafGeos],
+  );
+  const fernBuckets = useMemo(
+    () => splitBuckets(fernPlacements, fernGeos.length),
+    [fernPlacements, fernGeos],
+  );
 
   useEffect(() => {
     const dummy = new THREE.Object3D();
@@ -1244,7 +1271,7 @@ export function MeadowFoliage() {
       <instancedMesh
         ref={reedsRef}
         args={[reedGeo, reedMaterial, pondReedPlacements.length]}
-        castShadow
+        castShadow={!lowTier}
       />
 
       {/* Farne im Schatten an Baum-Nordseiten und Teichrand */}

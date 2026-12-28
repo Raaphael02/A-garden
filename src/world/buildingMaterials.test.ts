@@ -5,6 +5,7 @@ import {
   buildingTextureBudgetBytes,
   capSunlitAlbedo,
   clampPhysicalFeaturesForTier,
+  buildBuildingTextureRgba,
   generateBuildingSurfaceBuffers,
   GLASS_SPECS,
   materialRoughnessFor,
@@ -310,5 +311,19 @@ describe('clampPhysicalFeaturesForTier', () => {
       iridescence: 0,
     });
     expect(clampPhysicalFeaturesForTier(features, false)).toBe(features);
+  });
+});
+
+describe('buildBuildingTextureRgba (Prebake-Quelle, Pass 5 A)', () => {
+  it('liefert Albedo/Normal/ORM-Bytes, ORM-B opak (Metalness 1)', () => {
+    const buf = generateBuildingSurfaceBuffers('brick', 128);
+    const rgba = buildBuildingTextureRgba('brick', buf);
+    for (const channel of [rgba.albedo, rgba.normal, rgba.orm]) {
+      expect(channel).toHaveLength(128 * 128 * 4);
+    }
+    for (let i = 0; i < rgba.orm.length; i += 4) {
+      expect(rgba.orm[i + 2]).toBe(255);
+      expect(rgba.orm[i + 3]).toBe(255);
+    }
   });
 });

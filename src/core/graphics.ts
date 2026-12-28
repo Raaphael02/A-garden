@@ -438,8 +438,9 @@ export interface GraphicsQualityProfile {
   bloomEnabled: boolean;
   /**
    * Schattenkarte nur jeden n-ten Frame neu rendern (1 = bisher).
-   * Low-End 2: halbiert den Schatten-Pass (1116 castShadow-
-   * Stellen), Schatten hinkt maximal einen Frame hinterher.
+   * Low-End 3 (Perf-Pass 5, vorher 2): drittelt den Schatten-
+   * Pass gegenüber jedem Frame, Schatten bewegter Caster hinkt
+   * maximal zwei Frames hinterher.
    */
   shadowUpdateIntervalFrames: number;
   /** Anteil der Wetter-Partikel (Regen/Schnee/Blätter). */
@@ -460,7 +461,10 @@ export function resolveGraphicsQualityProfile(
       shadowMapSize: Math.min(1024, capabilities.shadowMapSize),
       shadowRadius: 2.4,
       shadowNormalBias: 0.03,
-      shadowCameraExtent: 15,
+      // „Sparsam" auf Low-End darf nicht teurer sein als das
+      // Low-End-Profil selbst (vorher Extent 15/Intervall 1 gegen
+      // 9,5/3 — mehr Schatten-Calls bei weniger Qualität).
+      shadowCameraExtent: isLowEndDevice ? 9.5 : 15,
       contactShadowOpacity: 0.44,
       vegetationDensityScale: 0.5,
       grassBladesPerCluster: 5,
@@ -480,7 +484,7 @@ export function resolveGraphicsQualityProfile(
       lightPoolSpotTarget: 1,
       enforceLightBudget: isLowEndDevice,
       bloomEnabled: false,
-      shadowUpdateIntervalFrames: 1,
+      shadowUpdateIntervalFrames: isLowEndDevice ? 3 : 1,
       particleDensityScale: 0.62,
     };
   }
@@ -497,10 +501,17 @@ export function resolveGraphicsQualityProfile(
       shadowRadius: 2.4,
       shadowNormalBias: 0.03,
       // Engerer Frustum: feinere Texel bei 512er-Map und weniger
-      // Caster im Schatten-Pass.
-      shadowCameraExtent: 12,
+      // Caster im Schatten-Pass. Perf-Pass 5: 12 → 9,5 m
+      // (Fläche −37 %; gemessen star-garden Low 146 Schatten-Calls
+      // im Update-Frame bei ±12 m). Sichtbar: Cast-Schatten
+      // beginnen/enden ~9,5 m um die Spielfigur statt 12 m,
+      // dafür schärfere Texel (3,7 statt 4,7 cm) im Nahbereich,
+      // wo Schatten gelesen werden. Kontaktschatten bleiben.
+      shadowCameraExtent: 9.5,
       contactShadowOpacity: 0.42,
-      vegetationDensityScale: 0.35,
+      // Perf-Pass 5: 0,35 → 0,27 (first-meadow Low gemessen
+      // 5.871 Instanzen/859k Dreiecke — Low war keine Low-Dichte).
+      vegetationDensityScale: 0.27,
       // 3 statt 4 Halme je Büschel (zweiter Low-End-Pass,
       // Dreieck-Ziel ≤300k): Gras ist instanziert, jeder Halm
       // zählt tausendfach.
@@ -516,8 +527,13 @@ export function resolveGraphicsQualityProfile(
       lightPoolSpotTarget: 1,
       enforceLightBudget: true,
       bloomEnabled: false,
-      shadowUpdateIntervalFrames: 2,
-      particleDensityScale: 0.4,
+      // Perf-Pass 5: 2 → 3 (Schatten-Pass nur jeder 3. Frame,
+      // amortisiert −33 % Schatten-Calls/-Dreiecke gegenüber
+      // Intervall 2). Bewegte Caster (Figur/Pets/Fauna) hinken
+      // bis zu 2 Frames hinterher; der Kontaktschatten der Figur
+      // folgt jeden Frame und trägt die Bodenhaftung.
+      shadowUpdateIntervalFrames: 3,
+      particleDensityScale: 0.3,
     };
   }
   if (capabilities.isMobile) {

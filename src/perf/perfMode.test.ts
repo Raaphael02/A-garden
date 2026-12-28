@@ -7,6 +7,8 @@ import {
   recordTierTransition,
   resolveHitchPhase,
   recordHitchSample,
+  recordTexturePrebakeSet,
+  type TexturePrebakeStats,
   resetPerfStats,
   summarizeFrameTimes,
 } from './perfMode';
@@ -175,5 +177,46 @@ describe('Hitch-Max Zeitpunkt/Phase (A05s 22,7-s-Blocker)', () => {
     expect(stats.maxFrameAtSec).toBeCloseTo(31.2);
     expect(stats.maxFramePhase).toBe('start');
     expect(stats.maxFramePhaseDetail).toBe('initial:first-frames');
+  });
+});
+
+describe('recordTexturePrebakeSet (Pass 5 A)', () => {
+  it('zählt Laden vs. Cache-Hit getrennt', () => {
+    const stats: TexturePrebakeStats = {
+      setsLoaded: 0,
+      setsFromCache: 0,
+      filesDownloaded: 0,
+      filesFromCache: 0,
+      bytesDownloaded: 0,
+      loadMs: 0,
+      fallbackSetsGenerated: 0,
+      manifestState: '',
+      manifestSets: 0,
+      cacheWriteErrors: 0,
+    };
+    recordTexturePrebakeSet(stats, {
+      filesDownloaded: 3,
+      filesFromCache: 0,
+      bytesDownloaded: 300,
+      loadMs: 50,
+    });
+    recordTexturePrebakeSet(stats, {
+      filesDownloaded: 0,
+      filesFromCache: 3,
+      bytesDownloaded: 0,
+      loadMs: 5,
+    });
+    recordTexturePrebakeSet(stats, {
+      filesDownloaded: 1,
+      filesFromCache: 2,
+      bytesDownloaded: 100,
+      loadMs: Number.NaN,
+    });
+    expect(stats.setsLoaded).toBe(2);
+    expect(stats.setsFromCache).toBe(1);
+    expect(stats.filesDownloaded).toBe(4);
+    expect(stats.filesFromCache).toBe(5);
+    expect(stats.bytesDownloaded).toBe(400);
+    expect(stats.loadMs).toBe(55);
   });
 });

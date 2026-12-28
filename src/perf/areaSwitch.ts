@@ -355,6 +355,8 @@ export function runSlicedSteps(
 // Idle-Gate für den Nachbar-Preload (reine Logik)
 // ---------------------------------------------------------------------------
 
+export type PreloadStepKind = 'module' | 'terrain' | 'shader' | 'texture';
+
 export interface IdleGateInput {
   /** requestIdleCallback-Deadline, falls vorhanden. */
   deadline?: { didTimeout: boolean; timeRemaining: () => number } | null;
@@ -366,32 +368,412 @@ export interface IdleGateInput {
   hidden: boolean;
   /** Figur bewegt sich: kein Generierungs-Slice ins Gameplay. */
   characterMoving: boolean;
+  /**
+   * Art des nächsten Schritts (Perf-Pass 5, Paket B). Die alte
+   * Einheits-Schwelle (EMA > 26 ms = nie) machte den Preload auf
+   * dem Messgerät strukturell wirkungslos: 26,5 FPS sind 37,7 ms
+   * Framezeit, das Gate öffnete nie (Slices 0/0 im Export).
+   * Jetzt gilt je Schrittart, was sie wirklich kostet:
+   * - module/shader: asynchroner Submit, Sync-Anteil klein —
+   *   auch bei Bewegung und langsamen Frames erlaubt.
+   * - terrain: vertex-gesliceter CPU-Schritt mit festem Budget.
+   * - texture: monolithische Generierung (0,5–5 s) — nur bei
+   *   stehender Figur und nicht überlasteten Frames, sonst wäre
+   *   der Preload selbst der Hänger, den er verhindern soll.
+   */
+  stepKind?: PreloadStepKind;
+  /** Wie lange die Figur schon steht (ms), für Textur-Schritte. */
+  characterStillMs?: number;
+  /**
+   * Hintergrund-Compile der aktuellen Welt läuft (nach Enthüllung):
+   * Er hat Vorrang vor dem Nachbar-Preload (aktuelle Welt zuerst).
+   */
+  backgroundCompileActive?: boolean;
 }
 
-/**
- * Ob ein Idle-Slice jetzt laufen darf. Regeln (Auftrag Pass 4 A):
- * keine erzwungenen Slices ins Gameplay — ein per Timeout
- * erzwungener Idle-Callback ist kein Leerlauf, bei hoher
- * Frame-Last, aktivem Veil, verstecktem Tab oder laufender Figur
- * wird aufgeschoben statt blockiert.
- */
+/** EMA-Schwellen je Schrittart (ms Framezeit). */
+export const IDLE_EMA_LIMIT_MS: Record<PreloadStepKind, number> = {
+  module: 60,
+  shader: 60,
+  terrain: 50,
+  texture: 45,
+};
+
+/** Mindest-Standzeit der Figur, bevor ein Textur-Kind generiert wird. */
+export const PRELOAD_TEXTURE_STILL_MS = 1500;
+
+export type IdleDeferReason =
+  | 'flow'
+  | 'hidden'
+  | 'background-compile'
+  | 'moving'
+  | 'still-too-short'
+  | 'frame-ema'
+  | 'deadline';
+
+/** Warum ein Idle-Slice aufgeschoben wird (null = darf laufen). */
+export function idleDeferReason(input: IdleGateInput): IdleDeferReason | null {
+  const kind = input.stepKind ?? 'terrain';
+  if (input.flowActive) return 'flow';
+  if (input.hidden) return 'hidden';
+  if (input.backgroundCompileActive) return 'background-compile';
+  if (kind === 'texture') {
+    if (input.characterMoving) return 'moving';
+    if ((input.characterStillMs ?? 0) < PRELOAD_TEXTURE_STILL_MS) {
+      return 'still-too-short';
+    }
+  }
+  if (input.deadline && (kind === 'texture' || kind === 'terrain')) {
+    // Ein per Timeout erzwungener Idle-Callback ist kein Leerlauf;
+    // für asynchrone Submits (module/shader) ist er dagegen egal.
+    if (input.deadline.didTimeout) return 'deadline';
+    if (input.deadline.timeRemaining() < 4) return 'deadline';
+  }
+  if (input.frameEmaMs > IDLE_EMA_LIMIT_MS[kind]) return 'frame-ema';
+  return null;
+}
+
+/** Ob ein Idle-Slice jetzt laufen darf (siehe idleDeferReason). */
 export function shouldRunIdleSlice(input: IdleGateInput): boolean {
-  if (input.flowActive || input.hidden || input.characterMoving) {
-    return false;
-  }
-  if (input.deadline) {
-    if (input.deadline.didTimeout) return false;
-    if (input.deadline.timeRemaining() < 4) return false;
-  }
-  // Anhaltend langsame Frames (> ~38 fps EMA): Gerät ist schon am
-  // Limit, Preload würde Hänger addieren statt sie zu verhindern.
-  if (input.frameEmaMs > 26) return false;
-  return true;
+  return idleDeferReason(input) === null;
 }
 
 // ---------------------------------------------------------------------------
 // Sitzungs-Registry: Besuchsstand, Wechsel-Phasen, Gates
 // ---------------------------------------------------------------------------
+
+/**
+ * Phasen-Detail eines Wechsels (Perf-Pass 5, Paket B): Zeitstempel
+ * aller Wechsel-Meilensteine plus Compile-/Batch-Aufschlüsselung.
+ * Liegt bewusst hier statt in perfMode.ts (Paket A besitzt die
+ * Record-Form); das Overlay liest Record + Detail zusammen.
+ * Hintergrund: Im Star-Garden-Export (63,1 s gesamt) summierten
+ * sich die alten Phasen auf ~50,8 s — 12,3 s waren nirgends
+ * zugeordnet (Batch-Wandzeit statt CPU-Summe, Frames-Gate,
+ * Stagger-Mounts während Compile-Stalls). Mit Zeitstempeln
+ * partitionieren die Segmente die Gesamtzeit lückenlos, der Rest
+ * wird explizit ausgewiesen statt versteckt.
+ */
+export interface SwitchPhaseDetail {
+  areaId: string;
+  kind: AreaSwitchRecord['kind'];
+  /** performance.now()-Zeitstempel, 0 = Meilenstein nicht erreicht. */
+  beginAtMs: number;
+  veilDoneAtMs: number;
+  moduleDoneAtMs: number;
+  prepareDoneAtMs: number;
+  appliedAtMs: number;
+  commitAtMs: number;
+  staggerDoneAtMs: number;
+  batchIdleAtMs: number;
+  compileGateAtMs: number;
+  revealAtMs: number;
+  /** Erster Batch-Start / letztes Batch-Ende dieses Wechsels. */
+  batchFirstStartAtMs: number;
+  batchLastFinishAtMs: number;
+  /** Synchrone Plan-Traverse aller Batches summiert (staticBatch.ts). */
+  batchPlanMs: number;
+  /** Compile: Sammeln der Varianten (Traverse+Signaturen), summiert. */
+  compileCollectMs: number;
+  /** Compile: synchroner Anteil der compileAsync-Aufrufe, summiert. */
+  compileSyncMs: number;
+  /** Compile: Wartezeit auf Programm-Fertigstellung (Gate-Tranche). */
+  compileWaitMs: number;
+  /** Neue Programmvarianten dieses Wechsels (Gate + Hintergrund). */
+  compileVariantsNew: number;
+  compileVariantsCritical: number;
+  compileVariantsDeferred: number;
+  compileProgramsBefore: number;
+  compileProgramsAfter: number;
+  /** true, wenn das Compile-Gate per Budget statt Fertigstellung öffnete. */
+  compileGateBudgetExceeded: boolean;
+  /** Gates, die per Sicherheits-Timeout öffneten ('batch'/'compile'). */
+  gateTimeouts: string[];
+}
+
+export type SwitchPhaseName =
+  | 'veilDone'
+  | 'moduleDone'
+  | 'prepareDone'
+  | 'applied'
+  | 'commit'
+  | 'staggerDone'
+  | 'batchIdle'
+  | 'compileGate'
+  | 'reveal';
+
+const PHASE_FIELD: Record<SwitchPhaseName, keyof SwitchPhaseDetail> = {
+  veilDone: 'veilDoneAtMs',
+  moduleDone: 'moduleDoneAtMs',
+  prepareDone: 'prepareDoneAtMs',
+  applied: 'appliedAtMs',
+  commit: 'commitAtMs',
+  staggerDone: 'staggerDoneAtMs',
+  batchIdle: 'batchIdleAtMs',
+  compileGate: 'compileGateAtMs',
+  reveal: 'revealAtMs',
+};
+
+let currentDetail: SwitchPhaseDetail | null = null;
+let lastDetail: SwitchPhaseDetail | null = null;
+const detailHistory: SwitchPhaseDetail[] = [];
+
+function newPhaseDetail(
+  areaId: AreaId,
+  kind: AreaSwitchRecord['kind'],
+  nowMs: number,
+): SwitchPhaseDetail {
+  return {
+    areaId,
+    kind,
+    beginAtMs: nowMs,
+    veilDoneAtMs: 0,
+    moduleDoneAtMs: 0,
+    prepareDoneAtMs: 0,
+    appliedAtMs: 0,
+    commitAtMs: 0,
+    staggerDoneAtMs: 0,
+    batchIdleAtMs: 0,
+    compileGateAtMs: 0,
+    revealAtMs: 0,
+    batchFirstStartAtMs: 0,
+    batchLastFinishAtMs: 0,
+    batchPlanMs: 0,
+    compileCollectMs: 0,
+    compileSyncMs: 0,
+    compileWaitMs: 0,
+    compileVariantsNew: 0,
+    compileVariantsCritical: 0,
+    compileVariantsDeferred: 0,
+    compileProgramsBefore: -1,
+    compileProgramsAfter: -1,
+    compileGateBudgetExceeded: false,
+    gateTimeouts: [],
+  };
+}
+
+/** Meilenstein-Zeitstempel des laufenden Wechsels setzen (erster gewinnt). */
+export function noteSwitchPhase(
+  phase: SwitchPhaseName,
+  nowMs: number = performance.now(),
+): void {
+  if (!currentDetail) return;
+  const field = PHASE_FIELD[phase] as
+    | 'veilDoneAtMs'
+    | 'moduleDoneAtMs'
+    | 'prepareDoneAtMs'
+    | 'appliedAtMs'
+    | 'commitAtMs'
+    | 'staggerDoneAtMs'
+    | 'batchIdleAtMs'
+    | 'compileGateAtMs'
+    | 'revealAtMs';
+  if (currentDetail[field] === 0) currentDetail[field] = nowMs;
+}
+
+export function currentSwitchPhaseDetail(): SwitchPhaseDetail | null {
+  return currentDetail;
+}
+
+export function lastSwitchPhaseDetail(): SwitchPhaseDetail | null {
+  return lastDetail;
+}
+
+export function switchPhaseDetailHistory(): readonly SwitchPhaseDetail[] {
+  return detailHistory;
+}
+
+/** Compile-Aufschlüsselung des laufenden Wechsels ergänzen. */
+export function noteCompileDetail(
+  patch: Partial<
+    Pick<
+      SwitchPhaseDetail,
+      | 'compileCollectMs'
+      | 'compileSyncMs'
+      | 'compileWaitMs'
+      | 'compileVariantsNew'
+      | 'compileVariantsCritical'
+      | 'compileVariantsDeferred'
+      | 'compileProgramsBefore'
+      | 'compileProgramsAfter'
+      | 'compileGateBudgetExceeded'
+    >
+  >,
+  mode: 'add' | 'set' = 'add',
+): void {
+  if (!currentDetail) return;
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    const field = key as keyof SwitchPhaseDetail;
+    if (typeof value === 'number' && mode === 'add' && field !== 'compileProgramsBefore' && field !== 'compileProgramsAfter') {
+      (currentDetail[field] as number) += value;
+    } else {
+      (currentDetail[field] as typeof value) = value;
+    }
+  }
+}
+
+/** Synchrone Batch-Plan-Zeit (Traverse/Signaturen) zum Wechsel addieren. */
+export function noteBatchPlanMs(ms: number): void {
+  if (currentDetail && Number.isFinite(ms) && ms > 0) {
+    currentDetail.batchPlanMs += ms;
+  }
+}
+
+/** Gate-Timeout ehrlich vermerken (statt Bereitschaft zu erfinden). */
+export function noteGateTimeout(gate: string): void {
+  if (currentDetail && !currentDetail.gateTimeouts.includes(gate)) {
+    currentDetail.gateTimeouts.push(gate);
+  }
+}
+
+export interface SwitchSegments {
+  veilMs: number;
+  moduleMs: number;
+  prepareMs: number;
+  /** Prepare-Ende bis Szenen-Commit (Apply + Render + Commit). */
+  applyToCommitMs: number;
+  commitToRevealMs: number;
+  /** Gesamt minus bekannte Segmente; ~0 bei vollständigen Stempeln. */
+  restMs: number;
+}
+
+/**
+ * Sequentielle Segmente aus den Zeitstempeln: Sie partitionieren
+ * [Beginn, Enthüllung] lückenlos, solange alle Stempel gesetzt
+ * sind; fehlende Stempel (z. B. Teleport ohne Veil/Modul-Phase)
+ * machen ihr Segment -1 und der Rest enthält es explizit.
+ * Parallele Arbeit (Batch/Compile hinter dem Veil) ist bewusst
+ * kein Segment, sondern steht als eigene Felder im Detail.
+ */
+export function computeSwitchSegments(
+  detail: SwitchPhaseDetail,
+  totalMs: number,
+): SwitchSegments {
+  const seg = (from: number, to: number, fromValid = true): number =>
+    fromValid && to > 0 && to >= from ? to - from : -1;
+  const veilMs = seg(detail.beginAtMs, detail.veilDoneAtMs);
+  const moduleMs = seg(
+    detail.veilDoneAtMs,
+    detail.moduleDoneAtMs,
+    detail.veilDoneAtMs > 0,
+  );
+  const prepareMs = seg(
+    detail.moduleDoneAtMs > 0 ? detail.moduleDoneAtMs : detail.beginAtMs,
+    detail.prepareDoneAtMs,
+  );
+  const applyToCommitMs = seg(
+    detail.prepareDoneAtMs,
+    detail.commitAtMs,
+    detail.prepareDoneAtMs > 0,
+  );
+  const commitToRevealMs = seg(
+    detail.commitAtMs,
+    detail.revealAtMs,
+    detail.commitAtMs > 0,
+  );
+  const known = [veilMs, moduleMs, prepareMs, applyToCommitMs, commitToRevealMs]
+    .filter((value) => value >= 0)
+    .reduce((sum, value) => sum + value, 0);
+  return {
+    veilMs,
+    moduleMs,
+    prepareMs,
+    applyToCommitMs,
+    commitToRevealMs,
+    restMs: Math.max(0, totalMs - known),
+  };
+}
+
+// --- Preload-/Batch-Cache-Detail (Sitzung, Overlay) -------------------------
+
+export interface PreloadDetail {
+  deferReasons: Partial<Record<IdleDeferReason, number>>;
+  lastDeferReason: string;
+  stepsDone: number;
+  stepsTotal: number;
+  currentStep: string;
+  /** Letzter ausgeführter Slice, s seit Seitenstart (-1 = keiner). */
+  lastSliceAtSec: number;
+}
+
+const preloadDetail: PreloadDetail = {
+  deferReasons: {},
+  lastDeferReason: '',
+  stepsDone: 0,
+  stepsTotal: 0,
+  currentStep: '',
+  lastSliceAtSec: -1,
+};
+
+export function notePreloadDefer(reason: IdleDeferReason): void {
+  preloadDetail.deferReasons[reason] =
+    (preloadDetail.deferReasons[reason] ?? 0) + 1;
+  preloadDetail.lastDeferReason = reason;
+}
+
+export function setPreloadProgress(
+  stepsDone: number,
+  stepsTotal: number,
+  currentStep: string,
+): void {
+  preloadDetail.stepsDone = stepsDone;
+  preloadDetail.stepsTotal = stepsTotal;
+  preloadDetail.currentStep = currentStep;
+}
+
+export function notePreloadSliceRun(nowMs: number = performance.now()): void {
+  preloadDetail.lastSliceAtSec = nowMs / 1000;
+  preloadDetail.lastDeferReason = '';
+}
+
+export function preloadDetailSnapshot(): PreloadDetail {
+  return { ...preloadDetail, deferReasons: { ...preloadDetail.deferReasons } };
+}
+
+export type BatchCacheEventKind =
+  | 'hit'
+  | 'miss-no-entry'
+  | 'miss-in-use'
+  | 'miss-invalid'
+  | 'store-skipped-empty'
+  | 'store-key-exists'
+  | 'store-path-failed';
+
+const batchCacheEvents: Record<BatchCacheEventKind, number> = {
+  hit: 0,
+  'miss-no-entry': 0,
+  'miss-in-use': 0,
+  'miss-invalid': 0,
+  'store-skipped-empty': 0,
+  'store-key-exists': 0,
+  'store-path-failed': 0,
+};
+
+/**
+ * Batch-Cache-Ereignisse mit Grund (Perf-Pass 5, Paket B): Der
+ * Export zeigte 0 Hits/15 Misses ohne Grund — beim Erstbesuch
+ * sind Misses korrekt (kein Eintrag), erst miss-in-use/invalid
+ * wären echte Fehler. Ohne Gründe war das nicht unterscheidbar.
+ */
+export function noteBatchCacheEvent(kind: BatchCacheEventKind): void {
+  batchCacheEvents[kind] += 1;
+}
+
+export function batchCacheEventsSnapshot(): Record<BatchCacheEventKind, number> {
+  return { ...batchCacheEvents };
+}
+
+/** Hintergrund-Compile der aktuellen Welt (Preload-Priorität). */
+let backgroundCompileActive = false;
+
+export function setBackgroundCompileActive(active: boolean): void {
+  backgroundCompileActive = active;
+}
+
+export function isBackgroundCompileActive(): boolean {
+  return backgroundCompileActive;
+}
 
 const visitedThisSession = new Set<AreaId>();
 
@@ -442,6 +824,7 @@ export function beginAreaSwitchRecord(
     atSec: nowMs / 1000,
   };
   currentRecord = record;
+  currentDetail = newPhaseDetail(areaId, kind, nowMs);
   recordStartedAtMs = nowMs;
   recordAppliedAtMs = 0;
   // Neuer Wechsel: Batch-/Compile-Gates gehören zu diesem Wechsel.
@@ -456,6 +839,7 @@ export function currentAreaSwitchRecord(): AreaSwitchRecord | null {
 /** Store-Wechsel angewendet (Mount beginnt) — Anker für mount/reveal. */
 export function markAreaSwitchApplied(nowMs: number = performance.now()): void {
   recordAppliedAtMs = nowMs;
+  noteSwitchPhase('applied', nowMs);
   if (currentRecord) {
     markAreaVisitedThisSession(currentRecord.areaId as AreaId);
   }
@@ -477,6 +861,12 @@ export function finishAreaSwitchRecord(
   }
   perfStats.lastAreaSwitch = record;
   perfStats.areaSwitchHistory.push(record);
+  if (currentDetail) {
+    noteSwitchPhase('reveal', nowMs);
+    lastDetail = currentDetail;
+    detailHistory.push(currentDetail);
+    currentDetail = null;
+  }
   currentRecord = null;
   return record;
 }
@@ -484,6 +874,7 @@ export function finishAreaSwitchRecord(
 /** Wechsel abgebrochen/fehlgeschlagen: Record verwerfen. */
 export function discardAreaSwitchRecord(): void {
   currentRecord = null;
+  currentDetail = null;
   recordAppliedAtMs = 0;
 }
 
@@ -496,6 +887,16 @@ export function discardAreaSwitchRecord(): void {
 
 let sceneCommitted = false;
 let framesSinceCommit = 0;
+/**
+ * Noch nicht gemountete StaggeredMount-Layer (Perf-Pass 5, Paket B).
+ * Vorher ersetzte eine Frame-Karenz (5) dieses Wissen — ein Rennen:
+ * Mountete ein Layer erst nach Frame 5 (Compile-Stalls dehnen
+ * Frames auf Sekunden, der Fallback-Timer mountet dann zeitbasiert),
+ * konnte das Batch-Gate öffnen, bevor der Layer seine Batches
+ * registriert hatte; das Backen lief dann im Gameplay weiter.
+ * Jetzt zählt die Registry echte ausstehende Layer.
+ */
+let pendingStaggerMounts = 0;
 let pendingBatchWork = 0;
 let batchWaiters: Array<() => void> = [];
 let compilePromise: Promise<void> | null = null;
@@ -503,12 +904,12 @@ let compileDone = false;
 let compileWaiters: Array<() => void> = [];
 
 /**
- * Frames nach dem Commit, bevor „Batch idle" gelten darf:
- * StaggeredMount-Layer mounten nach 2 bzw. 4 Frames und registrieren
- * ihre Batches erst dann — ohne diese Karenz würde das Gate öffnen,
- * bevor die Sekundär-Layer überhaupt angefangen haben.
+ * Frames nach dem Commit, bevor „Batch idle" gelten darf. Die
+ * eigentliche Absicherung ist die Stagger-Registry (ausstehende
+ * Layer), diese Karenz fängt nur noch Layout-Effekte des
+ * Commit-Frames selbst ab.
  */
-export const BATCH_GATE_MIN_FRAMES = 5;
+export const BATCH_GATE_MIN_FRAMES = 2;
 
 function resetSwitchGates(): void {
   sceneCommitted = false;
@@ -523,6 +924,7 @@ function checkCompileGate(): void {
   // Erst nach dem Commit kann der Warmup überhaupt registriert
   // sein; vorher zu lösen wäre eine erfundene Bereitschaft.
   if (sceneCommitted && compileDone) {
+    noteSwitchPhase('compileGate');
     const waiters = compileWaiters;
     compileWaiters = [];
     for (const resolve of waiters) resolve();
@@ -533,8 +935,10 @@ function checkBatchGate(): void {
   if (
     sceneCommitted &&
     framesSinceCommit >= BATCH_GATE_MIN_FRAMES &&
+    pendingStaggerMounts <= 0 &&
     pendingBatchWork <= 0
   ) {
+    noteSwitchPhase('batchIdle');
     const waiters = batchWaiters;
     batchWaiters = [];
     for (const resolve of waiters) resolve();
@@ -545,6 +949,8 @@ function checkBatchGate(): void {
 export function noteSceneCommitted(): void {
   sceneCommitted = true;
   framesSinceCommit = 0;
+  noteSwitchPhase('commit');
+  if (pendingStaggerMounts <= 0) noteSwitchPhase('staggerDone');
   checkBatchGate();
   checkCompileGate();
 }
@@ -556,14 +962,42 @@ export function noteSwitchFrame(): void {
   checkBatchGate();
 }
 
+/** StaggeredMount-Layer wartet noch auf seinen Mount-Frame. */
+export function staggerMountStarted(): void {
+  pendingStaggerMounts += 1;
+}
+
+/**
+ * StaggeredMount-Layer ist gemountet (oder unmountet vor dem
+ * Mount): Kinder-Layout-Effekte laufen vor dem Eltern-Effekt,
+ * ihre Batches sind zu diesem Zeitpunkt bereits registriert.
+ */
+export function staggerMountFinished(): void {
+  pendingStaggerMounts = Math.max(0, pendingStaggerMounts - 1);
+  if (pendingStaggerMounts <= 0 && sceneCommitted) {
+    noteSwitchPhase('staggerDone');
+  }
+  checkBatchGate();
+}
+
+export function pendingStaggerMountCount(): number {
+  return pendingStaggerMounts;
+}
+
 /** StaticBatch-Backen gestartet (StaticBatch-Komponente). */
 export function batchWorkStarted(): void {
   pendingBatchWork += 1;
+  if (currentDetail && currentDetail.batchFirstStartAtMs === 0) {
+    currentDetail.batchFirstStartAtMs = performance.now();
+  }
 }
 
 /** StaticBatch-Backen fertig oder abgebrochen. */
 export function batchWorkFinished(bakeMs: number): void {
   pendingBatchWork = Math.max(0, pendingBatchWork - 1);
+  if (currentDetail) {
+    currentDetail.batchLastFinishAtMs = performance.now();
+  }
   if (currentRecord && Number.isFinite(bakeMs) && bakeMs > 0) {
     currentRecord.batchMs += bakeMs;
   }
@@ -618,7 +1052,21 @@ export function resetAreaSwitchRegistryForTests(): void {
   recordAppliedAtMs = 0;
   sceneCommitted = false;
   framesSinceCommit = 0;
+  pendingStaggerMounts = 0;
   pendingBatchWork = 0;
+  currentDetail = null;
+  lastDetail = null;
+  detailHistory.length = 0;
+  backgroundCompileActive = false;
+  preloadDetail.deferReasons = {};
+  preloadDetail.lastDeferReason = '';
+  preloadDetail.stepsDone = 0;
+  preloadDetail.stepsTotal = 0;
+  preloadDetail.currentStep = '';
+  preloadDetail.lastSliceAtSec = -1;
+  for (const key of Object.keys(batchCacheEvents) as BatchCacheEventKind[]) {
+    batchCacheEvents[key] = 0;
+  }
   batchWaiters = [];
   compilePromise = null;
   compileDone = false;

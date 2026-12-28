@@ -88,10 +88,19 @@ import { StaggeredMount } from '../perf/StaggeredMount';
 import {
   areaSwitchAppliedAtMs,
   currentAreaSwitchRecord,
+  noteCompileDetail,
   noteSceneCommitted,
   noteSwitchFrame,
   registerCompilePromise,
+  setBackgroundCompileActive,
 } from '../perf/areaSwitch';
+import {
+  collectLightSignature,
+  collectSceneVariants,
+  shaderVariantRegistry,
+  submitVariantCompile,
+  type ShaderVariantEntry,
+} from '../perf/shaderWarmup';
 import { LightPool } from './LightPool';
 import { ShadowBudget } from './ShadowBudget';
 import { lightPoolSyncer } from './lightPool';
@@ -110,31 +119,53 @@ const loadExpandedAreasScenery = async () => {
 };
 
 /**
- * Weltwechsel-Warmup + Messung: Nach jedem Gebietswechsel werden die
- * Shader der neuen Szene asynchron vorkompiliert (compileAsync nutzt
- * KHR_parallel_shader_compile, wo verfügbar), statt beim ersten
- * sichtbaren Frame synchron zu blockieren. Gleichzeitig wird die
- * Wechseldauer (Store-Wechsel bis zum zweiten gerenderten Frame) für
- * das Perf-Overlay gemessen.
+ * Weltwechsel-Warmup + Messung (Perf-Pass 5, Paket B).
  *
- * Wichtig seit dem Lichtpool (lightPool.ts): Vor jedem compileAsync
- * wird der Pool synchronisiert, damit der Warmup für die konstante
- * Gesamt-Lichtzahl kompiliert und nicht für die zufällige Summe aus
- * neuer Szene + Füller-Stand der alten Welt. Ein zweiter Compile
- * läuft wenige Frames später, wenn die gestaffelt gemounteten
- * Sekundär-Layer (StaggeredMount) da sind; derselbe Zweit-Compile
- * läuft auch nach dem allerersten Mount, damit Materialien in
- * anfangs unsichtbaren Gruppen (ZoneStreaming, Cutaways) schon
- * kompiliert sind, bevor sie sichtbar werden.
+ * Vorher: compileAsync auf die GESAMTE Szene bei Commit, Frame 6
+ * (Gate) und ggf. Frame 54. compileAsync ruft synchron compile()
+ * (Traverse + prepareMaterial für jedes Material), also bezahlte
+ * jeder Wechsel — auch der Wiederbesuch ohne neue Texturen —
+ * 13–24 s Compile-Wandzeit (Messungen 28.12.2026: memory-forest
+ * Erstbesuch Compile 13,1 s, first-meadow Wiederbesuch 13,2 s,
+ * Programme wuchsen 246 → 321 über die Gebiete). Die Programme
+ * selbst sind in three parameter-gecacht; teuer waren das
+ * wiederholte Vorbereiten tausender Materialinstanzen, das
+ * Warten auf ALLE Varianten inkl. unsichtbarer Layer und die
+ * Frames, die währenddessen mit unfertigen Programmen renderten.
+ *
+ * Jetzt (shaderWarmup.ts): Varianten per Signatur dedupliziert
+ * und sitzungsweit registriert (Scope = Lichtzahl/Schatten/Fog/
+ * Env; Lichtpool-Konstanz je Tier bleibt unberührt und macht den
+ * Scope stabil). Kompiliert wird nur Neues, in Tranchen über eine
+ * Dummy-Szene mit targetScene = echte Szene (exakte Lichtzahl).
+ * - Reveal-kritisch (sichtbar im Frustum, Hauptlayer beim Commit)
+ *   gatet die Enthüllung, aber mit hartem Budget: Läuft es ab,
+ *   wird enthüllt und der Rest kompiliert im Hintergrund weiter
+ *   (ehrlich als Budget-Überschreitung im Overlay).
+ * - Alles andere (unsichtbar, außerhalb Frustum, Stagger-Layer
+ *   nach Frame 5, spät geladener Chunk nach Frame 60) läuft in
+ *   Hintergrund-Tranchen nach der Enthüllung, mit Vorrang vor
+ *   dem Nachbar-Preload (Registry-Flag).
+ * - Wiederbesuch ohne neue Varianten: kein Compile-Aufruf, Gate
+ *   öffnet nach dem Commit sofort.
+ *
+ * Sync-Anteil, Wartezeit, Sammelzeit und Variantenzahlen stehen
+ * getrennt im Phasen-Detail (areaSwitch.ts), damit der nächste
+ * Export Compile-Arbeit von Compile-Warten unterscheiden kann.
  */
+
+/** Budget für das reveal-kritische Compile-Gate (ms Wandzeit). */
+const COMPILE_GATE_BUDGET_MS = 3000;
+/** Varianten je Hintergrund-Tranche (Sync-Anteil bleibt klein). */
+const BACKGROUND_COMPILE_TRANCHE = 8;
+
 function AreaSwitchWarmup({
   densityTier,
 }: {
   /**
    * Aktives Geräte-Tier: Ein Tier-Wechsel (Demotion) baut die
-   * Szene in Low-Dichte neu und ändert die Lichtzahl — er braucht
-   * denselben compileAsync-Warmup wie ein Gebietswechsel, sonst
-   * kompiliert der erste Low-Frame die neuen Shader synchron.
+   * Szene in Low-Dichte neu und ändert die Lichtzahl — der
+   * Varianten-Scope wechselt, die Registry startet neu.
    */
   densityTier: string;
 }) {
@@ -143,44 +174,13 @@ function AreaSwitchWarmup({
   const pendingRef = useRef<{ startedAt: number; frames: number } | null>(
     null,
   );
-  const recompileCountdownsRef = useRef<number[]>([]);
+  const collectCountdownsRef = useRef<number[]>([]);
   const firstRef = useRef(true);
-  /** Programmzahl nach dem letzten Compile (Tor für den 3. Compile). */
-  const programsAtLastCompileRef = useRef(-1);
-  /**
-   * Enthüllungs-Gate (Perf-Pass 4, Paket A): Löst erst, wenn der
-   * Zweit-Compile (Frame 6, erfasst Stagger-Layer) fertig ist —
-   * vorher wurde nach 3/7 Frames enthüllt, egal ob Shader bereit
-   * waren, und der Rest kompilierte als Hänger im Gameplay.
-   */
   const compileGateResolveRef = useRef<(() => void) | null>(null);
   const compileGateStartedAtRef = useRef(0);
-
-  const runCompile = useCallback((): Promise<void> => {
-    // Konstante Lichtzahl herstellen, bevor compile() die Lichter
-    // einsammelt (traverseVisible) – sonst entstehen Programm-
-    // Varianten für eine Lichtzahl, die nie gerendert wird.
-    lightPoolSyncer.invalidate();
-    lightPoolSyncer.sync(scene);
-    const compile = (
-      gl as unknown as {
-        compileAsync?: (
-          scene: THREE.Scene,
-          camera: THREE.Camera,
-        ) => Promise<unknown>;
-      }
-    ).compileAsync;
-    if (!compile) return Promise.resolve();
-    const startedAt = performance.now();
-    return compile
-      .call(gl, scene, camera)
-      .then(() => {
-        perfStats.lastCompileMs = performance.now() - startedAt;
-        perfStats.compileCount += 1;
-        programsAtLastCompileRef.current = gl.info.programs?.length ?? -1;
-      })
-      .catch(() => undefined);
-  }, [gl, scene, camera]);
+  const backgroundQueueRef = useRef<ShaderVariantEntry[]>([]);
+  const backgroundRunningRef = useRef(false);
+  const generationRef = useRef(0);
 
   const resolveCompileGate = useCallback(() => {
     const resolve = compileGateResolveRef.current;
@@ -194,15 +194,167 @@ function AreaSwitchWarmup({
     resolve();
   }, []);
 
+  /**
+   * Hintergrund-Tranchen einreichen: Nur der Sync-Anteil
+   * (prepareMaterial je Variante) wird gesliced — die Tranchen
+   * werden eingereicht, ohne auf Fertigstellung zu warten, damit
+   * der Treiber parallel kompilieren kann (KHR_parallel_shader_
+   * compile). Auf Fertigstellung zu warten würde die Queue
+   * serialisieren und den Compile künstlich strecken.
+   */
+  const drainBackgroundQueue = useCallback(() => {
+    if (backgroundRunningRef.current) return;
+    const generation = generationRef.current;
+    backgroundRunningRef.current = true;
+    setBackgroundCompileActive(true);
+    let pendingSubmits = 0;
+    const maybeFinish = () => {
+      if (
+        backgroundQueueRef.current.length === 0 &&
+        pendingSubmits === 0 &&
+        generation === generationRef.current
+      ) {
+        backgroundRunningRef.current = false;
+        setBackgroundCompileActive(false);
+        noteCompileDetail(
+          { compileProgramsAfter: gl.info.programs?.length ?? -1 },
+          'set',
+        );
+      }
+    };
+    const step = () => {
+      if (generation !== generationRef.current) {
+        backgroundRunningRef.current = false;
+        setBackgroundCompileActive(false);
+        return;
+      }
+      const tranche = backgroundQueueRef.current.splice(
+        0,
+        BACKGROUND_COMPILE_TRANCHE,
+      );
+      const submitScope = shaderVariantRegistry.currentScope;
+      if (tranche.length === 0) {
+        maybeFinish();
+        return;
+      }
+      const submitted = submitVariantCompile(gl, tranche, scene, camera);
+      perfStats.compileCount += 1;
+      noteCompileDetail({
+        compileSyncMs: submitted.syncMs,
+        compileVariantsNew: tranche.length,
+        compileVariantsDeferred: tranche.length,
+      });
+      pendingSubmits += 1;
+      void submitted.done.then(() => {
+        // Scope-Wechsel (Tier) während des Compiles: Varianten
+        // gehören zum alten Scope, nicht als fertig markieren.
+        if (shaderVariantRegistry.currentScope === submitScope) {
+          shaderVariantRegistry.markCompiled(tranche);
+        }
+        pendingSubmits -= 1;
+        maybeFinish();
+      });
+      // Nächste Tranche im nächsten Task einreichen: Sync-Arbeit
+      // bleibt gesliced, Compile läuft parallel weiter.
+      window.setTimeout(step, 0);
+    };
+    step();
+  }, [gl, scene, camera]);
+
+  /**
+   * Neue Varianten der Szene sammeln und einreihen. Kritische
+   * Varianten des ersten Sammelns gaten (mit Budget), alles
+   * andere geht in die Hintergrund-Warteschlange.
+   */
+  const collectAndCompile = useCallback(
+    (gateCritical: boolean) => {
+      // Konstante Lichtzahl herstellen, bevor Scope/Varianten
+      // bestimmt werden — sonst entstünden Varianten für eine
+      // Lichtzahl, die nie gerendert wird (Lichtpool).
+      lightPoolSyncer.invalidate();
+      lightPoolSyncer.sync(scene);
+      const scope = [
+        collectLightSignature(scene),
+        `tier=${densityTier}`,
+        `shadow=${gl.shadowMap.enabled ? gl.shadowMap.type : 'off'}`,
+        `tone=${gl.toneMapping}`,
+      ].join('|');
+      shaderVariantRegistry.setScope(scope);
+
+      const collectStart = performance.now();
+      const variants = collectSceneVariants(scene, camera);
+      const fresh = shaderVariantRegistry.filterNew(variants);
+      noteCompileDetail({
+        compileCollectMs: performance.now() - collectStart,
+      });
+      if (fresh.length === 0) {
+        if (gateCritical) resolveCompileGate();
+        return;
+      }
+      const critical = gateCritical
+        ? fresh.filter((entry) => entry.critical)
+        : [];
+      const deferred = gateCritical
+        ? fresh.filter((entry) => !entry.critical)
+        : fresh;
+
+      if (critical.length > 0) {
+        const generation = generationRef.current;
+        const submitScope = shaderVariantRegistry.currentScope;
+        const submitted = submitVariantCompile(gl, critical, scene, camera);
+        perfStats.compileCount += 1;
+        const waitStart = performance.now();
+        noteCompileDetail({
+          compileSyncMs: submitted.syncMs,
+          compileVariantsNew: critical.length,
+          compileVariantsCritical: critical.length,
+        });
+        let gateOpened = false;
+        const openGate = (budgetExceeded: boolean) => {
+          if (gateOpened) return;
+          // Neuer Wechsel hat ein eigenes Gate; ein alter
+          // Budget-Timer darf es nicht öffnen.
+          if (generation !== generationRef.current) return;
+          gateOpened = true;
+          noteCompileDetail({
+            compileWaitMs: performance.now() - waitStart,
+            ...(budgetExceeded
+              ? { compileGateBudgetExceeded: true }
+              : {}),
+          });
+          resolveCompileGate();
+        };
+        void submitted.done.then(() => {
+          if (shaderVariantRegistry.currentScope === submitScope) {
+            shaderVariantRegistry.markCompiled(critical);
+          }
+          perfStats.lastCompileMs = performance.now() - waitStart;
+          openGate(false);
+        });
+        // Hartes Budget: Enthüllung wartet nie wieder 13–24 s auf
+        // alle Programme. Rest läuft als Hintergrund weiter; ein
+        // noch unfertiges kritisches Programm stallt höchstens
+        // seinen ersten Draw, statt den ganzen Wechsel zu halten.
+        window.setTimeout(() => openGate(true), COMPILE_GATE_BUDGET_MS);
+      } else if (gateCritical) {
+        resolveCompileGate();
+      }
+
+      if (deferred.length > 0) {
+        backgroundQueueRef.current.push(...deferred);
+        drainBackgroundQueue();
+      }
+    },
+    [gl, scene, camera, densityTier, resolveCompileGate, drainBackgroundQueue],
+  );
+
   useEffect(() => {
-    // Gestaffelte Layer mounten nach 2 bzw. 4 Frames; der
-    // Zweit-Compile nach 6 Frames erfasst sie alle, ein dritter
-    // nach weiteren 54 Frames fängt einen spät geladenen
-    // Expanded-Areas-Chunk ab (nur, wenn seitdem neue Programme
-    // entstanden sind, siehe useFrame unten).
-    recompileCountdownsRef.current = [6, 54];
-    // Commit der neuen Szene an die Registry melden (Batch-Gate-
-    // Karenz + Mount-Zeit des Wechsel-Records).
+    generationRef.current += 1;
+    backgroundQueueRef.current = [];
+    // Stagger-Layer mounten über die ersten Frames; Sammeln bei
+    // Frame 8 erfasst sie, Frame 60 einen spät geladenen Chunk.
+    // Beides Hintergrund — das Gate hängt nur am Commit-Sammeln.
+    collectCountdownsRef.current = [8, 60];
     noteSceneCommitted();
     const record = currentAreaSwitchRecord();
     const appliedAt = areaSwitchAppliedAtMs();
@@ -210,6 +362,10 @@ function AreaSwitchWarmup({
       record.mountMs = Math.max(0, performance.now() - appliedAt);
     }
     compileGateStartedAtRef.current = performance.now();
+    noteCompileDetail(
+      { compileProgramsBefore: gl.info.programs?.length ?? -1 },
+      'set',
+    );
     registerCompilePromise(
       new Promise<void>((resolve) => {
         compileGateResolveRef.current = resolve;
@@ -217,15 +373,11 @@ function AreaSwitchWarmup({
     );
     if (firstRef.current) {
       firstRef.current = false;
-      // Auch der Erststart kompiliert sofort (statt erst Frame 6,
-      // also nach der Enthüllung): Der Lade-Schleier steht noch,
-      // compileAsync läuft parallel statt als Hänger im Gameplay.
-      void runCompile();
-      return;
+    } else {
+      pendingRef.current = { startedAt: performance.now(), frames: 0 };
     }
-    pendingRef.current = { startedAt: performance.now(), frames: 0 };
-    void runCompile();
-  }, [currentArea, densityTier, runCompile]);
+    collectAndCompile(true);
+  }, [currentArea, densityTier, collectAndCompile, gl]);
 
   useFrame(() => {
     noteSwitchFrame();
@@ -238,32 +390,12 @@ function AreaSwitchWarmup({
         pendingRef.current = null;
       }
     }
-    const countdowns = recompileCountdownsRef.current;
+    const countdowns = collectCountdownsRef.current;
     if (countdowns.length > 0) {
       countdowns[0] -= 1;
       if (countdowns[0] <= 0) {
-        const isLateCompile = countdowns.length === 1;
         countdowns.shift();
-        // Spät-Compile (+54 Frames, mitten im Gameplay) nur, wenn
-        // seit dem letzten Compile neue Shader-Programme entstanden
-        // sind (spät geladener Chunk). Sonst wäre er reine
-        // Traverse-/Init-Arbeit ohne neue Varianten — auf Low-End
-        // ein selbstgemachter Hänger. Programmzahl ist ein Proxy:
-        // Neue Materialien mit bekanntem Programm initialisiert
-        // weiterhin ihr erster sichtbarer Frame.
-        const programsNow = gl.info.programs?.length ?? -1;
-        const shouldCompile =
-          !isLateCompile ||
-          programsAtLastCompileRef.current < 0 ||
-          programsNow > programsAtLastCompileRef.current;
-        if (shouldCompile) {
-          const compileDone = runCompile();
-          if (!isLateCompile) {
-            // Zweit-Compile fertig = Shader der neuen Welt bereit,
-            // Enthüllungs-Gate öffnen.
-            void compileDone.then(resolveCompileGate);
-          }
-        }
+        collectAndCompile(false);
       }
     }
   }, 3);
@@ -792,31 +924,42 @@ export function GardenCanvas() {
           )}
           {/*
             Gestaffeltes Mounten (StaggeredMount): Hauptszenerie
-            sofort, Interaktions-Layer 1 Frame, Kulissen/Ambient
-            2 bzw. 4 Frames später (Perf-Pass 4 A: Interaktions-
-            Layer waren Teil des synchronen Mount-Commits; Portal-
+            sofort, Interaktions-Layer zuerst, Kulissen/Ambient
+            danach — seit Perf-Pass 5 B in kleineren Gruppen über
+            7 Frames statt 3 Blöcken (jeder Block war ein eigener
+            Mount-Commit mit Geometrie-/Batch-Plan-Arbeit; Portal-
             Trigger sind datengetrieben in GardenCharacter3D, die
             Layer selbst nur Darstellung/Klickziele hinter dem Veil).
             Dieselbe Szene am Ende, Arbeit über Frames verteilt.
+            Das Enthüllungs-Gate kennt ausstehende Layer über die
+            Registry statt über eine Frame-Karenz.
           */}
           <StaggeredMount delayFrames={1}>
             <AreaPortalsLayer />
             <TeleportWaystonesLayer />
-            <GardenPlantsLayer />
-            <GardenDecorationsLayer />
-            <WorldThemedDecorAndInteractions areaId={currentArea} />
           </StaggeredMount>
           <StaggeredMount delayFrames={2}>
+            <GardenPlantsLayer />
+            <GardenDecorationsLayer />
+          </StaggeredMount>
+          <StaggeredMount delayFrames={3}>
+            <WorldThemedDecorAndInteractions areaId={currentArea} />
+          </StaggeredMount>
+          <StaggeredMount delayFrames={4}>
             {currentArea === 'whispering-brook' && <BrookWaterLife />}
             <OuterWorldScenery areaId={currentArea} />
             <HiddenSidePathsLayer areaId={currentArea} />
+          </StaggeredMount>
+          <StaggeredMount delayFrames={5}>
             <MemorySpotsLayer />
             <CustomMomentsLayer />
             <SurprisesLayer />
           </StaggeredMount>
-          <StaggeredMount delayFrames={4}>
+          <StaggeredMount delayFrames={6}>
             <MagicDetailsLayer areaId={currentArea} />
             <SpecialContentsLayer areaId={currentArea} />
+          </StaggeredMount>
+          <StaggeredMount delayFrames={7}>
             <HiddenEasterEggsLayer />
             <BotanicalGatherSpotsLayer />
             <WorldAmbientThemedProps areaId={currentArea} />
@@ -825,7 +968,7 @@ export function GardenCanvas() {
         <GardenCharacter3D />
         {/* Second keyed fragment only to preserve the original render order. */}
         <Fragment key={`${densityRemountKey(currentArea, activeDeviceTier)}-habitats`}>
-          <StaggeredMount delayFrames={4}>
+          <StaggeredMount delayFrames={7}>
             <PetHabitatsAndBowls areaId={currentArea} />
           </StaggeredMount>
         </Fragment>

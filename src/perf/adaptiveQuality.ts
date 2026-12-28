@@ -79,6 +79,26 @@ const UP_BACKOFF_INITIAL_SEC = 10;
 const UP_BACKOFF_MAX_SEC = 120;
 /** Absenken innerhalb dieser Zeit nach einem Anheben = Probe gescheitert. */
 const UP_FAILURE_WINDOW_SEC = 15;
+/**
+ * CPU-Bindung (Perf-Pass 5, nur wenn der Controller CPU-Zeiten
+ * übergibt — Low-Profil): CPU-EMA über dieser Schwelle und
+ * mindestens {@link CPU_BOUND_RATIO} der Frame-EMA. Gemessen
+ * star-garden Low: CPU-Ø 31,0 ms bei Frame-Ø 37,8 ms (0,82),
+ * DPR klebte am Boden 0,813 — Bild weich, kein FPS-Gewinn,
+ * weil Render-Submit/Schatten/Calls (CPU) der Engpass sind,
+ * nicht die Fragmentlast. Caveat: cpuAvg enthält GPU-
+ * Backpressure, CPU≈Frame allein beweist keine CPU-Bindung.
+ * Deshalb darf die Leiter von der Startstufe aus einmal
+ * absenken (GPU-Hypothese testen); erst darunter blockiert
+ * das Signal weiteres Absenken und erlaubt nach
+ * {@link CPU_RECOVERY_SUSTAIN_SEC} s eine Erholungs-Probe
+ * zurück Richtung Startstufe (nie darüber). Verschlechtert
+ * sich die Frame-EMA danach deutlich, wird die Probe über
+ * den bestehenden Up-Backoff zurückgenommen (kein Pendeln).
+ */
+export const CPU_BOUND_MIN_MS = 24;
+export const CPU_BOUND_RATIO = 0.8;
+export const CPU_RECOVERY_SUSTAIN_SEC = 6;
 
 /**
  * DPR-Leiter für eine Maximal-DPR, absteigend, ohne Duplikate und nie
@@ -145,6 +165,19 @@ export interface AdaptiveDprState {
   upBackoffSec: number;
   /** Sekunden seit dem letzten Anheben, `null` = keins offen. */
   secSinceUp: number | null;
+  /** Startindex der Leiter (Erholungs-Proben nie darüber hinaus). */
+  readonly startIndex: number;
+  cpuEmaMs: number | null;
+  cpuBoundSec: number;
+  /** Frame-EMA vor einer CPU-Erholungs-Probe, `null` = keine offen. */
+  recoveryEmaBeforeMs: number | null;
+  /**
+   * Erholungs-Probe hat gehalten: Solange CPU-Bindung anhält,
+   * nicht wieder unter die Startstufe absenken (sonst langsames
+   * Pendeln Startstufe ↔ eine darunter). Fällt die CPU-Bindung
+   * weg, wird der Latch gelöst.
+   */
+  cpuBoundLatched: boolean;
 }
 
 export function createAdaptiveDprState(
@@ -153,9 +186,15 @@ export function createAdaptiveDprState(
   startDpr?: number,
 ): AdaptiveDprState {
   const ladder = buildDprLadder(maxDpr, minDpr, startDpr);
+  const startIndex = ladderStartIndex(ladder, startDpr);
   return {
     ladder,
-    index: ladderStartIndex(ladder, startDpr),
+    index: startIndex,
+    startIndex,
+    cpuEmaMs: null,
+    cpuBoundSec: 0,
+    recoveryEmaBeforeMs: null,
+    cpuBoundLatched: false,
     emaMs: null,
     elapsedSec: 0,
     slowSec: 0,
@@ -183,6 +222,7 @@ export function isAtDprFloor(state: AdaptiveDprState): boolean {
 export function stepAdaptiveDpr(
   state: AdaptiveDprState,
   frameMs: number,
+  cpuMs?: number,
 ): number {
   if (!Number.isFinite(frameMs) || frameMs <= 0) {
     return currentAdaptiveDpr(state);
@@ -199,12 +239,27 @@ export function stepAdaptiveDpr(
       ? countedMs
       : state.emaMs + (countedMs - state.emaMs) * alpha;
   const emaMs = state.emaMs;
+  if (typeof cpuMs === 'number' && Number.isFinite(cpuMs) && cpuMs > 0) {
+    const countedCpuMs = Math.min(cpuMs, MAX_COUNTED_FRAME_MS);
+    state.cpuEmaMs =
+      state.cpuEmaMs === null
+        ? countedCpuMs
+        : state.cpuEmaMs + (countedCpuMs - state.cpuEmaMs) * alpha;
+  }
+  const cpuBound =
+    state.cpuEmaMs !== null &&
+    state.cpuEmaMs > CPU_BOUND_MIN_MS &&
+    state.cpuEmaMs >= CPU_BOUND_RATIO * emaMs;
 
   if (state.secSinceUp !== null) {
     state.secSinceUp += dtSec;
     if (state.secSinceUp > UP_FAILURE_WINDOW_SEC) {
       // Probe hat gehalten: Backoff zurücksetzen.
       state.secSinceUp = null;
+      if (state.recoveryEmaBeforeMs !== null) {
+        state.cpuBoundLatched = true;
+      }
+      state.recoveryEmaBeforeMs = null;
       state.upBackoffSec = UP_BACKOFF_INITIAL_SEC;
     }
   }
@@ -227,7 +282,48 @@ export function stepAdaptiveDpr(
     state.stableSec = 0;
     const requiredSec =
       emaMs > SEVERE_FRAME_MS ? SEVERE_SUSTAIN_SEC : SLOW_SUSTAIN_SEC;
-    if (state.slowSec >= requiredSec && state.index < state.ladder.length - 1) {
+    // CPU-Erholungs-Probe: unter der Startstufe, anhaltend
+    // CPU-gebunden und langsam → eine Stufe zurück Richtung
+    // Start (Schärfe zurück, FPS waren DPR-unabhängig).
+    if (
+      cpuBound &&
+      state.index > state.startIndex &&
+      state.upBlockedSec <= 0 &&
+      state.recoveryEmaBeforeMs === null
+    ) {
+      state.cpuBoundSec += dtSec;
+      if (state.cpuBoundSec >= CPU_RECOVERY_SUSTAIN_SEC) {
+        state.index -= 1;
+        state.cpuBoundSec = 0;
+        state.slowSec = 0;
+        state.cooldownSec = CHANGE_COOLDOWN_SEC;
+        state.secSinceUp = 0;
+        state.recoveryEmaBeforeMs = emaMs;
+        return currentAdaptiveDpr(state);
+      }
+    } else {
+      state.cpuBoundSec = 0;
+    }
+    // Absenken blockieren, wenn CPU-gebunden und schon unter
+    // der Startstufe (GPU-Hypothese wurde getestet) — außer
+    // eine Erholungs-Probe hat die Frame-EMA deutlich
+    // verschlechtert, dann Probe zurücknehmen (Backoff unten).
+    const recoveryFailed =
+      state.recoveryEmaBeforeMs !== null &&
+      emaMs > state.recoveryEmaBeforeMs * 1.15 + 2;
+    if (!cpuBound) state.cpuBoundLatched = false;
+    const cpuBlocksDown =
+      cpuBound &&
+      (state.index > state.startIndex || state.cpuBoundLatched) &&
+      !recoveryFailed;
+    const recoveryHolds =
+      state.recoveryEmaBeforeMs !== null && !recoveryFailed;
+    if (
+      state.slowSec >= requiredSec &&
+      state.index < state.ladder.length - 1 &&
+      !cpuBlocksDown &&
+      !recoveryHolds
+    ) {
       const steps = emaMs > DOUBLE_STEP_FRAME_MS ? 2 : 1;
       state.index = Math.min(state.ladder.length - 1, state.index + steps);
       state.slowSec = 0;
@@ -238,6 +334,7 @@ export function stepAdaptiveDpr(
       if (state.secSinceUp !== null) {
         // Anhebe-Probe ist gescheitert: nächste Probe erst nach
         // wachsendem Backoff, damit es nicht pendelt.
+        state.recoveryEmaBeforeMs = null;
         state.upBlockedSec = state.upBackoffSec;
         state.upBackoffSec = Math.min(
           UP_BACKOFF_MAX_SEC,
@@ -247,6 +344,8 @@ export function stepAdaptiveDpr(
       }
     }
   } else if (emaMs <= STABLE_FRAME_MS) {
+    state.cpuBoundSec = 0;
+    state.cpuBoundLatched = false;
     // Während der Backoff-Sperre zählt die Stabilphase nicht mit,
     // sonst würde die Probe sofort bei Sperrende feuern.
     if (state.upBlockedSec <= 0) state.stableSec += dtSec;
@@ -263,6 +362,8 @@ export function stepAdaptiveDpr(
     }
   } else {
     // Hysterese-Zone: weder langsam noch stabil genug.
+    state.cpuBoundSec = 0;
+    state.cpuBoundLatched = false;
     state.slowSec = 0;
     state.stableSec = 0;
   }

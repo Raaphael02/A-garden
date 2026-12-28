@@ -54,6 +54,8 @@ import {
   shareTextureSource,
   getProceduralTextureSet,
   resolveProceduralTextureAnisotropy,
+  textureFromDecodedImage,
+  type PrebakedTextureImages,
   type ProceduralSurfaceKind,
 } from './proceduralTextures';
 
@@ -209,6 +211,11 @@ const BUILDING_KINDS = new Set<string>([
 export function isBuildingSurface(kind: AnySurfaceKind): kind is BuildingSurfaceKind {
   return BUILDING_KINDS.has(kind);
 }
+
+/** Alle eigenen Oberflächen (Prebake-Skript, Perf-Pass 5 Paket A). */
+export const ALL_BUILDING_SURFACE_KINDS = [
+  ...BUILDING_KINDS,
+] as BuildingSurfaceKind[];
 
 /**
  * Physical→Standard im Low-End-Tier (Paket A, zweiter Low-End-
@@ -1466,62 +1473,141 @@ function canvasTexture(
   return tex;
 }
 
+/**
+ * RGBA-Bytes der drei Maps einer eigenen Oberfläche (Albedo,
+ * Normal, ORM mit B=255). Eine Quelle für Runtime-Generierung UND
+ * Build-Zeit-Prebake (scripts/prebake-textures.mjs, Perf-Pass 5
+ * Paket A) — kein Drift zwischen beiden Wegen.
+ */
+export interface BuildingTextureRgba {
+  albedo: Uint8ClampedArray;
+  normal: Uint8ClampedArray;
+  orm: Uint8ClampedArray;
+}
+
+export function buildBuildingTextureRgba(
+  kind: BuildingSurfaceKind,
+  buf: BuildingSurfaceBuffers,
+): BuildingTextureRgba {
+  const { size } = buf;
+  const specForKind = SURFACE_SPECS[kind];
+  const count = size * size;
+  const albedo = new Uint8ClampedArray(count * 4);
+  for (let i = 0; i < count; i++) {
+    albedo[i * 4] = Math.round(clamp01(buf.r[i]) * 255);
+    albedo[i * 4 + 1] = Math.round(clamp01(buf.g[i]) * 255);
+    albedo[i * 4 + 2] = Math.round(clamp01(buf.b[i]) * 255);
+    albedo[i * 4 + 3] = 255;
+  }
+  const normal = new Uint8ClampedArray(count * 4);
+  // normalStrength ist auf die Desktop-Auflösung normiert.
+  const strength =
+    buf.normalStrength * (size / specForKind.textureSize);
+  for (let y = 0; y < size; y++) {
+    const rowUp = ((y - 1 + size) % size) * size;
+    const rowMid = y * size;
+    const rowDown = ((y + 1) % size) * size;
+    for (let x = 0; x < size; x++) {
+      const xl = x === 0 ? size - 1 : x - 1;
+      const xr = x === size - 1 ? 0 : x + 1;
+      const dX =
+        buf.height[rowUp + xr] + 2 * buf.height[rowMid + xr] + buf.height[rowDown + xr] -
+        (buf.height[rowUp + xl] + 2 * buf.height[rowMid + xl] + buf.height[rowDown + xl]);
+      const dY =
+        buf.height[rowDown + xl] + 2 * buf.height[rowDown + x] + buf.height[rowDown + xr] -
+        (buf.height[rowUp + xl] + 2 * buf.height[rowUp + x] + buf.height[rowUp + xr]);
+      let nx = -dX * strength;
+      // Integration (Paket A): Grünkanal-Vorzeichen wie in
+      // proceduralTextures.computeNormalField (OpenGL-Konvention).
+      let ny = dY * strength;
+      let nz = 1;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len; ny /= len; nz /= len;
+      const idx = (y * size + x) * 4;
+      normal[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      normal[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      normal[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      normal[idx + 3] = 255;
+    }
+  }
+  const orm = new Uint8ClampedArray(count * 4);
+  for (let i = 0; i < count; i++) {
+    const rough = lerp(specForKind.roughMin, specForKind.roughMax, clamp01(buf.rough[i]));
+    orm[i * 4] = Math.round(clamp01(buf.ao[i]) * 255);
+    orm[i * 4 + 1] = Math.round(clamp01(rough) * 255);
+    orm[i * 4 + 2] = 255;
+    orm[i * 4 + 3] = 255;
+  }
+  return { albedo, normal, orm };
+}
+
+const buildingCacheCounters = {
+  generations: 0,
+  generationMs: 0,
+  prebakedSets: 0,
+  prebakedCacheHitSets: 0,
+};
+
+/** Generierung vs. Prebake-Laden getrennt (Perf-Pass 5, Paket A). */
+export interface BuildingTextureCacheStats {
+  generations: number;
+  generationMs: number;
+  prebakedSets: number;
+  prebakedCacheHitSets: number;
+}
+
+export function getBuildingTextureCacheStats(): BuildingTextureCacheStats {
+  return { ...buildingCacheCounters };
+}
+
 function buildBaseSet(
   kind: BuildingSurfaceKind,
   size: number,
 ): BuildingTextureSet {
-  const buf = generateBuildingSurfaceBuffers(kind, size);
-  const specForKind = SURFACE_SPECS[kind];
-  const map = canvasTexture(size, 1, 1, (d) => {
-    for (let i = 0; i < size * size; i++) {
-      d[i * 4] = Math.round(clamp01(buf.r[i]) * 255);
-      d[i * 4 + 1] = Math.round(clamp01(buf.g[i]) * 255);
-      d[i * 4 + 2] = Math.round(clamp01(buf.b[i]) * 255);
-      d[i * 4 + 3] = 255;
-    }
-  }, true);
-  const normalMap = canvasTexture(size, 1, 1, (d) => {
-    // normalStrength ist auf die Desktop-Auflösung normiert.
-    const strength =
-      buf.normalStrength * (size / specForKind.textureSize);
-    for (let y = 0; y < size; y++) {
-      const rowUp = ((y - 1 + size) % size) * size;
-      const rowMid = y * size;
-      const rowDown = ((y + 1) % size) * size;
-      for (let x = 0; x < size; x++) {
-        const xl = x === 0 ? size - 1 : x - 1;
-        const xr = x === size - 1 ? 0 : x + 1;
-        const dX =
-          buf.height[rowUp + xr] + 2 * buf.height[rowMid + xr] + buf.height[rowDown + xr] -
-          (buf.height[rowUp + xl] + 2 * buf.height[rowMid + xl] + buf.height[rowDown + xl]);
-        const dY =
-          buf.height[rowDown + xl] + 2 * buf.height[rowDown + x] + buf.height[rowDown + xr] -
-          (buf.height[rowUp + xl] + 2 * buf.height[rowUp + x] + buf.height[rowUp + xr]);
-        let nx = -dX * strength;
-        // Integration (Paket A): Grünkanal-Vorzeichen wie in
-        // proceduralTextures.computeNormalField (OpenGL-Konvention).
-        let ny = dY * strength;
-        let nz = 1;
-        const len = Math.hypot(nx, ny, nz) || 1;
-        nx /= len; ny /= len; nz /= len;
-        const idx = (y * size + x) * 4;
-        d[idx] = Math.round((nx * 0.5 + 0.5) * 255);
-        d[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-        d[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
-        d[idx + 3] = 255;
-      }
-    }
-  }, false);
-  const ormMap = canvasTexture(size, 1, 1, (d) => {
-    for (let i = 0; i < size * size; i++) {
-      const rough = lerp(specForKind.roughMin, specForKind.roughMax, clamp01(buf.rough[i]));
-      d[i * 4] = Math.round(clamp01(buf.ao[i]) * 255);
-      d[i * 4 + 1] = Math.round(clamp01(rough) * 255);
-      d[i * 4 + 2] = 255;
-      d[i * 4 + 3] = 255;
-    }
-  }, false);
+  const startedAt =
+    typeof performance !== 'undefined' ? performance.now() : 0;
+  const rgba = buildBuildingTextureRgba(
+    kind,
+    generateBuildingSurfaceBuffers(kind, size),
+  );
+  const map = canvasTexture(size, 1, 1, (d) => d.set(rgba.albedo), true);
+  const normalMap = canvasTexture(
+    size,
+    1,
+    1,
+    (d) => d.set(rgba.normal),
+    false,
+  );
+  const ormMap = canvasTexture(size, 1, 1, (d) => d.set(rgba.orm), false);
+  buildingCacheCounters.generations += 1;
+  if (startedAt > 0) {
+    buildingCacheCounters.generationMs += performance.now() - startedAt;
+  }
   return { map, normalMap, ormMap };
+}
+
+/**
+ * Geladenes Prebake-Set in den Cache installieren (synchroner
+ * Zugriff danach wie bisher über getBuildingTextureSet).
+ * false = Basis-Set existierte schon; Aufrufer schließt Bitmaps.
+ */
+export function installPrebakedBuildingTextureSet(
+  kind: BuildingSurfaceKind,
+  size: number,
+  images: PrebakedTextureImages,
+  source: 'network' | 'cache',
+): boolean {
+  const baseKey = `${kind}:${size}:1x1`;
+  if (TEXTURE_CACHE.has(baseKey)) return false;
+  const set: BuildingTextureSet = {
+    map: textureFromDecodedImage(images.albedo, true),
+    normalMap: textureFromDecodedImage(images.normal, false),
+    ormMap: textureFromDecodedImage(images.orm, false),
+  };
+  TEXTURE_CACHE.set(baseKey, set);
+  buildingCacheCounters.prebakedSets += 1;
+  if (source === 'cache') buildingCacheCounters.prebakedCacheHitSets += 1;
+  return true;
 }
 
 /**

@@ -107,8 +107,13 @@ export interface ProceduralTextureSet {
   aoMap: THREE.CanvasTexture;
   metalnessMap: THREE.CanvasTexture;
   /**
-   * Height in halber Auflösung (Displacement-Kanal, Werte = Höhe).
-   * Wird erst auf die GPU geladen, wenn ein Material sie bindet.
+   * Height-Kanal (Displacement). Perf-Pass 5, Paket A: Kein
+   * Material bindet je displacementMap/bumpMap (Repo-weite Prüfung
+   * 28.12.2026), deshalb wird die Height-Map weder generiert noch
+   * prebaked — das Feld zeigt als Alias auf die ORM-Textur (wie
+   * beim Leaf-Spray-Set), damit die Set-Form für Konsumenten
+   * stabil bleibt. Wer Displacement einführt, muss den Kanal hier
+   * und im Prebake wieder echt erzeugen.
    */
   heightMap: THREE.CanvasTexture;
 }
@@ -203,18 +208,17 @@ export function resolveProceduralTextureSize(
 
 /**
  * Geschätzter GPU-Speicher eines Sets in Bytes (RGBA + Mip-Kette,
- * ORM einmal, Height halbe Kante). Repeat-Klone teilen sich in
- * Three (0.187) denselben GPU-Upload, solange Sampling-Parameter
- * (Filter/Anisotropie/Wrap/Farbraum) identisch sind — Repeat/Offset
- * gehören nicht zum GPU-Cache-Key. Wer die Anisotropie eines Klons
- * nachträglich ändert, erzeugt dagegen einen zweiten Upload.
- * Height zählt nur, wenn ein Material sie bindet (derzeit nie);
- * die Schätzung ist damit eine Obergrenze.
+ * ORM einmal; Height ist seit Perf-Pass 5 nur noch ein Alias auf
+ * ORM und kostet keinen eigenen Upload). Repeat-Klone teilen sich
+ * in Three (0.187) denselben GPU-Upload, solange Sampling-
+ * Parameter (Filter/Anisotropie/Wrap/Farbraum) identisch sind —
+ * Repeat/Offset gehören nicht zum GPU-Cache-Key. Wer die
+ * Anisotropie eines Klons nachträglich ändert, erzeugt dagegen
+ * einen zweiten Upload.
  */
 export function estimateProceduralTextureSetBytes(size: number): number {
   const full = size * size * 4 * (4 / 3);
-  const height = (size / 2) * (size / 2) * 4 * (4 / 3);
-  return Math.round(full * 3 + height);
+  return Math.round(full * 3);
 }
 
 /**
@@ -300,9 +304,19 @@ export interface ProceduralTextureCacheStats {
   generations: number;
   /** Summe der synchronen Generierungszeit in ms. */
   generationMs: number;
+  /** Basis-Sets aus Prebake-Dateien (Perf-Pass 5, Paket A). */
+  prebakedSets: number;
+  /** Davon komplett aus der Cache API (kein Download). */
+  prebakedCacheHitSets: number;
 }
 
-const cacheCounters = { hits: 0, generations: 0, generationMs: 0 };
+const cacheCounters = {
+  hits: 0,
+  generations: 0,
+  generationMs: 0,
+  prebakedSets: 0,
+  prebakedCacheHitSets: 0,
+};
 
 export function getProceduralTextureCacheStats(): ProceduralTextureCacheStats {
   let estimatedGpuBytes = 0;
@@ -324,6 +338,8 @@ export function getProceduralTextureCacheStats(): ProceduralTextureCacheStats {
     hits: cacheCounters.hits,
     generations: cacheCounters.generations,
     generationMs: cacheCounters.generationMs,
+    prebakedSets: cacheCounters.prebakedSets,
+    prebakedCacheHitSets: cacheCounters.prebakedCacheHitSets,
   };
 }
 
@@ -1939,24 +1955,34 @@ export function generateSurfaceBuffers(
   };
 }
 
-function buildTextureSetFromBuffers(
+/**
+ * RGBA-Bytes der drei Maps eines Sets (Albedo, Normal, ORM).
+ * Eine Quelle für Runtime-Generierung UND Build-Zeit-Prebake
+ * (scripts/prebake-textures.mjs, Perf-Pass 5 Paket A): Das
+ * Prebake kodiert exakt diese Bytes als WebP, die Runtime
+ * generiert im Fallback exakt dieselben — kein Drift zwischen
+ * beiden Wegen. Height wird nicht erzeugt (s. ProceduralTextureSet).
+ */
+export interface ProceduralTextureRgba {
+  albedo: Uint8ClampedArray;
+  normal: Uint8ClampedArray;
+  orm: Uint8ClampedArray;
+}
+
+export function buildProceduralTextureRgba(
   buf: ProceduralSurfaceBuffers,
-): ProceduralTextureSet {
+): ProceduralTextureRgba {
   const { size } = buf;
-  const map = makeCanvasTexture(
-    size,
-    (d) => {
-      for (let i = 0; i < size * size; i++) {
-        const idx = i * 4;
-        d[idx] = toByte(buf.r[i]);
-        d[idx + 1] = toByte(buf.g[i]);
-        d[idx + 2] = toByte(buf.b[i]);
-        d[idx + 3] = 255;
-      }
-    },
-    true,
-  );
-// normalStrength ist auf die Desktop-Auflösung normiert; der
+  const count = size * size;
+  const albedo = new Uint8ClampedArray(count * 4);
+  for (let i = 0; i < count; i++) {
+    const idx = i * 4;
+    albedo[idx] = toByte(buf.r[i]);
+    albedo[idx + 1] = toByte(buf.g[i]);
+    albedo[idx + 2] = toByte(buf.b[i]);
+    albedo[idx + 3] = 255;
+  }
+  // normalStrength ist auf die Desktop-Auflösung normiert; der
   // Höhen-Gradient pro Texel skaliert mit 1/size, also muss die
   // Stärke mit size/desktopSize wachsen, damit das Relief auf
   // Mobil (halbe Größe) und Desktop gleich steil wirkt.
@@ -1966,74 +1992,118 @@ function buildTextureSetFromBuffers(
     buf.normalStrength *
       (size / PROCEDURAL_SURFACE_CATALOG[buf.kind].desktopSize),
   );
+  const normal = new Uint8ClampedArray(count * 4);
+  for (let i = 0; i < count; i++) {
+    const idx = i * 4;
+    const nIdx = i * 3;
+    normal[idx] = toByte(normals[nIdx] * 0.5 + 0.5);
+    normal[idx + 1] = toByte(normals[nIdx + 1] * 0.5 + 0.5);
+    normal[idx + 2] = toByte(normals[nIdx + 2] * 0.5 + 0.5);
+    normal[idx + 3] = 255;
+  }
+  // ORM: R=AO, G=Roughness (exakt roughMin..roughMax), B=Metalness.
+  const orm = new Uint8ClampedArray(count * 4);
+  for (let i = 0; i < count; i++) {
+    const idx = i * 4;
+    orm[idx] = toByte(buf.ao[i]);
+    orm[idx + 1] = toByte(
+      buf.roughMin + (buf.roughMax - buf.roughMin) * buf.rough[i],
+    );
+    orm[idx + 2] = toByte(buf.metal[i]);
+    orm[idx + 3] = 255;
+  }
+  return { albedo, normal, orm };
+}
+
+function buildTextureSetFromBuffers(
+  buf: ProceduralSurfaceBuffers,
+): ProceduralTextureSet {
+  const { size } = buf;
+  const rgba = buildProceduralTextureRgba(buf);
+  const map = makeCanvasTexture(
+    size,
+    (d) => d.set(rgba.albedo),
+    true,
+  );
   const normalMap = makeCanvasTexture(
     size,
-    (d) => {
-      for (let i = 0; i < size * size; i++) {
-        const idx = i * 4;
-        const nIdx = i * 3;
-        d[idx] = toByte(normals[nIdx] * 0.5 + 0.5);
-        d[idx + 1] = toByte(normals[nIdx + 1] * 0.5 + 0.5);
-        d[idx + 2] = toByte(normals[nIdx + 2] * 0.5 + 0.5);
-        d[idx + 3] = 255;
-      }
-    },
+    (d) => d.set(rgba.normal),
     false,
   );
-  // ORM: R=AO, G=Roughness (exakt roughMin..roughMax), B=Metalness.
-  const orm = makeCanvasTexture(
-    size,
-    (d) => {
-      for (let i = 0; i < size * size; i++) {
-        const idx = i * 4;
-        d[idx] = toByte(buf.ao[i]);
-        d[idx + 1] = toByte(
-          buf.roughMin + (buf.roughMax - buf.roughMin) * buf.rough[i],
-        );
-        d[idx + 2] = toByte(buf.metal[i]);
-        d[idx + 3] = 255;
-      }
-    },
-    false,
-  );
-  // Height in halber Auflösung (Box-Downsample, wrap-sicher weil
-  // gerade Kantenlänge): Displacement braucht keine Pixel-Details.
-  const heightSize = Math.max(64, Math.floor(size / 2));
-  const step = size / heightSize;
-  const heightMap = makeCanvasTexture(
-    heightSize,
-    (d) => {
-      for (let y = 0; y < heightSize; y++) {
-        for (let x = 0; x < heightSize; x++) {
-          let sum = 0;
-          let count = 0;
-          const y0 = Math.floor(y * step);
-          const x0 = Math.floor(x * step);
-          for (let oy = 0; oy < step; oy++) {
-            for (let ox = 0; ox < step; ox++) {
-              sum += buf.height[(y0 + oy) * size + (x0 + ox)];
-              count++;
-            }
-          }
-          const v = toByte(sum / count);
-          const idx = (y * heightSize + x) * 4;
-          d[idx] = v;
-          d[idx + 1] = v;
-          d[idx + 2] = v;
-          d[idx + 3] = 255;
-        }
-      }
-    },
-    false,
-  );
+  const orm = makeCanvasTexture(size, (d) => d.set(rgba.orm), false);
   return {
     map,
     normalMap,
     roughnessMap: orm,
     aoMap: orm,
     metalnessMap: orm,
-    heightMap,
+    // Alias statt eigener Height-Textur (s. ProceduralTextureSet).
+    heightMap: orm,
   };
+}
+
+/**
+ * Dekodiertes Prebake-Bild (Perf-Pass 5, Paket A): ImageBitmap
+ * (flipY bereits beim Dekodieren angewendet, Textur-flipY=false)
+ * oder Canvas-Fallback (flipY=true wie generierte Canvas-Texturen).
+ * Der Loader (prebakedTextures.ts) entscheidet per Feature-Probe,
+ * welcher Weg auf dem Gerät korrekt orientiert.
+ */
+export interface DecodedTextureImage {
+  image: CanvasImageSource;
+  flipY: boolean;
+}
+
+export interface PrebakedTextureImages {
+  albedo: DecodedTextureImage;
+  normal: DecodedTextureImage;
+  orm: DecodedTextureImage;
+}
+
+/** Textur aus einem dekodierten Prebake-Bild (Sampling wie generiert). */
+export function textureFromDecodedImage(
+  decoded: DecodedTextureImage,
+  isColor: boolean,
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(
+    decoded.image as HTMLCanvasElement,
+  );
+  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.flipY = decoded.flipY;
+  applyTextureSampling(tex);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Geladenes Prebake-Set in den Cache installieren (synchroner
+ * Zugriff danach wie bisher über getProceduralTextureSet).
+ * false = Basis-Set existierte schon (z. B. parallel generiert);
+ * der Aufrufer schließt dann die Bitmaps. `source` nur für Stats.
+ */
+export function installPrebakedProceduralTextureSet(
+  kind: ProceduralSurfaceKind,
+  size: number,
+  images: PrebakedTextureImages,
+  source: 'network' | 'cache',
+): boolean {
+  const baseKey = `${kind}:${size}:1x1`;
+  if (TEXTURE_CACHE.has(baseKey)) return false;
+  const orm = textureFromDecodedImage(images.orm, false);
+  const set: ProceduralTextureSet = {
+    map: textureFromDecodedImage(images.albedo, true),
+    normalMap: textureFromDecodedImage(images.normal, false),
+    roughnessMap: orm,
+    aoMap: orm,
+    metalnessMap: orm,
+    heightMap: orm,
+  };
+  TEXTURE_CACHE.set(baseKey, { set, kind, size });
+  cacheCounters.prebakedSets += 1;
+  if (source === 'cache') cacheCounters.prebakedCacheHitSets += 1;
+  return true;
 }
 
 export interface ProceduralTextureSetOptions {
@@ -2277,19 +2347,68 @@ export function hasProceduralTextureSet(
   kind: ProceduralSurfaceKind,
 ): boolean {
   const size = resolveProceduralTextureSize(kind, getGraphicsCapabilities());
-  return TEXTURE_CACHE.has(`${kind}:${size}:1x1`);
+  if (TEXTURE_CACHE.has(`${kind}:${size}:1x1`)) return true;
+  // Sticky (s. resolveReusableTextureBaseSize): Ein größeres
+  // vorhandenes Set wird von getProceduralTextureSet wiederverwendet,
+  // also darf Prepare/Preload es nicht kleiner nachladen/-generieren.
+  return (
+    resolveReusableTextureBaseSize(
+      [...TEXTURE_CACHE.values()]
+        .filter((entry) => entry.kind === kind)
+        .map((entry) => entry.size),
+      size,
+    ) !== null
+  );
 }
 
 /**
- * Erzeugt fehlende Basis-Textursets gestaffelt in Idle-Zeiten, damit
- * ein späterer Weltwechsel keine synchrone Generierung mehr auslöst
- * (GPU-Upload passiert weiterhin beim ersten Rendern). Ein Set pro
- * Idle-Slice; bricht ab, wenn `isCancelled` wahr wird. Gibt die
- * Anzahl vorab erzeugter Sets zurück (Promise für Tests/Overlay).
+ * Stellt fehlende Basis-Textursets vorab bereit, damit ein späterer
+ * Weltwechsel keine synchrone Generierung mehr auslöst (GPU-Upload
+ * passiert weiterhin beim ersten Rendern). Perf-Pass 5, Paket A:
+ * zuerst Prebake-Dateien laden (parallel, Cache API), nur der Rest
+ * wird wie bisher gestaffelt in Idle-Zeiten generiert (ein Set pro
+ * Idle-Slice). Bricht ab, wenn `isCancelled` wahr wird. Gibt die
+ * Anzahl bereitgestellter Sets zurück (geladen + generiert).
  */
 export function preloadProceduralTextureSets(
   kinds: readonly ProceduralSurfaceKind[] = ALL_PROCEDURAL_SURFACE_KINDS,
   isCancelled: () => boolean = () => false,
+  idleTimeoutMs = 2000,
+): Promise<number> {
+  const missing = kinds.filter((kind) => !hasProceduralTextureSet(kind));
+  if (missing.length === 0 || typeof window === 'undefined') {
+    return Promise.resolve(0);
+  }
+  return (async () => {
+    // Perf-Pass 5, Paket A: Prebake-Dateien laden statt generieren
+    // (dynamischer Import bricht den Zyklus zum Loader). Was das
+    // Manifest nicht hergibt (Dev ohne Prebake, Offline), erzeugt
+    // danach die bisherige Idle-Generierung.
+    let loaded: number;
+    try {
+      const { loadPrebakedProceduralKinds } = await import(
+        './prebakedTextures'
+      );
+      loaded = await loadPrebakedProceduralKinds(missing, isCancelled);
+    } catch {
+      loaded = 0;
+    }
+    const stillMissing = missing.filter(
+      (kind) => !hasProceduralTextureSet(kind),
+    );
+    if (stillMissing.length === 0 || isCancelled()) return loaded;
+    const generated = await generateProceduralTextureSetsIdle(
+      stillMissing,
+      isCancelled,
+      idleTimeoutMs,
+    );
+    return loaded + generated;
+  })();
+}
+
+function generateProceduralTextureSetsIdle(
+  kinds: readonly ProceduralSurfaceKind[],
+  isCancelled: () => boolean,
   // Idle-Timeout: Nach dieser Zeit erzwingt requestIdleCallback den
   // Slice auch ohne Leerlauf. Low-End übergibt einen großen Wert,
   // damit die ~1,4 s/Set-Generierung (Messung 27.12.2026) nur in

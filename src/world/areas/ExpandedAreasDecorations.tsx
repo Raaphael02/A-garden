@@ -188,7 +188,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
     [lowTier],
   );
   const shrubBloomGeo = useMemo(
-    () => createShrubAccentClusterGeometry(11, lowTier ? 6 : 11),
+    () => createShrubAccentClusterGeometry(11, lowTier ? 4 : 11),
     [lowTier],
   );
   // Paket B: drei unterschiedliche Trittstein-Modelle statt A/B-Wechsel.
@@ -699,7 +699,7 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       mesh.count = groundScatterDrawCount(
         bucket.length,
         capabilities.deviceTier === 'low'
-          ? 0.4
+          ? 0.32
           : highQuality && !capabilities.isMobile
             ? 1
             : 0.65,
@@ -725,10 +725,13 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       color.set(m.color);
       mesh.setColorAt(idx, color);
     });
+    // Low-Dichte: Pilze 252 Dreiecke × ~48 Instanzen halbieren
+    // (Spot-Reihenfolge zufällig → gleichmäßige Ausdünnung).
+    if (lowTier) mesh.count = Math.ceil(mushroomSpots.length * 0.5);
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
-  }, [mushroomSpots]);
+  }, [mushroomSpots, lowTier]);
 
   useEffect(() => {
     const mesh = flowerRef.current;
@@ -744,10 +747,11 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       color.set(f.color);
       mesh.setColorAt(idx, color);
     });
+    if (lowTier) mesh.count = Math.ceil(flowerSpots.length * 0.5);
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
-  }, [flowerSpots]);
+  }, [flowerSpots, lowTier]);
 
   useEffect(() => {
     const mesh = mossRef.current;
@@ -763,10 +767,11 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
       color.set(m.color);
       mesh.setColorAt(idx, color);
     });
+    if (lowTier) mesh.count = Math.ceil(mossSpots.length * 0.6);
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
-  }, [mossSpots]);
+  }, [mossSpots, lowTier]);
 
   useEffect(() => {
     return () => {
@@ -861,17 +866,21 @@ export function ExpandedAreasDecorations({ areaId }: { areaId: AreaId }) {
         kind={rockKindForArea(areaId)}
         radius={0.34}
         seedBase={getAreaSeedOffset(areaId) / 100}
-        variantCount={5}
+        variantCount={lowTier ? 3 : 5}
         detail={lowTier ? 2 : 3}
       />
 
       {/* Kies-Bodendetail in der Gesteinsart der Welt */}
       <RockInstances
-        placements={pebbleSpots}
+        placements={
+          lowTier
+            ? pebbleSpots.slice(0, Math.ceil(pebbleSpots.length * 0.55))
+            : pebbleSpots
+        }
         kind={rockKindForArea(areaId)}
         radius={0.085}
         seedBase={getAreaSeedOffset(areaId) / 100 + 4.49}
-        variantCount={4}
+        variantCount={lowTier ? 2 : 4}
         detail={1}
         form="pebble"
         wet={areaId === 'whispering-brook' || areaId === 'secret-grove'}

@@ -5,10 +5,9 @@ import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useGameStore } from '../../state/useGameStore';
 import {
-  createAtmosphereFrameState,
   getAtmosphereElapsedSec,
-  getEffectiveAtmosphereModes,
-  resolveAtmosphereFrame,
+  getRawTimeOfDayMode,
+  getLanternGlowFactor,
 } from '../atmosphereCatalog';
 import {
   lanternPointLightIntensity,
@@ -85,6 +84,7 @@ import {
   type BoxTransform,
 } from '../architectureDetail';
 import { BuildingMaterial } from '../buildingMaterials.tsx';
+import { isLowEndTier } from '../buildingMaterials';
 
 const SHARED_WOOD_N = new THREE.Vector2(0.45, 0.45);
 const SHARED_STONE_N = new THREE.Vector2(0.75, 0.75);
@@ -101,10 +101,10 @@ function seededRand(seedStart: number) {
 }
 
 export function SunlitGladeScenery() {
+  const lowTier = useMemo(() => isLowEndTier(), []);
   const flowerMeshRef = useRef<THREE.InstancedMesh>(null);
   const lanternMatRef = useRef<THREE.MeshStandardMaterial>(null);
   const lanternLightRef = useRef<THREE.PointLight>(null);
-  const atmosphereState = useMemo(() => createAtmosphereFrameState(), []);
 
   // Positionen aus sceneryTreeLayout (dieselbe Quelle wie die
   // Collider – vorher fehlte der Außenring in der Kollision).
@@ -119,26 +119,37 @@ export function SunlitGladeScenery() {
 
   const woodTex = useMemo(() => getProceduralTextureSet('wood', 2, 2), []);
 
-  const flowerGeo = useMemo(() => createWildflowerSprayGeometry(), []);
+  const flowerGeo = useMemo(
+    () => createWildflowerSprayGeometry(1, lowTier ? 0 : 1),
+    [lowTier],
+  );
   // 2 Stamm- × 3 Kronen-Varianten mit Blatt-Hülle statt eines
   // Modells für alle 13 Birken (deterministisch kombiniert).
+  // Low-LOD (Perf-Pass 5): Birken hatten keine Tier-Stufe
+  // (Stamm/Krone detail 2, leafCount 64 wie High).
   const birchTrunkGeos = useMemo(
     () => [
-      createSculptedTreeTrunkGeometry(23, { species: 'birch' }),
-      createSculptedTreeTrunkGeometry(41.6, { species: 'birch' }),
+      createSculptedTreeTrunkGeometry(23, {
+        species: 'birch',
+        detail: lowTier ? -1 : 2,
+      }),
+      createSculptedTreeTrunkGeometry(41.6, {
+        species: 'birch',
+        detail: lowTier ? -1 : 2,
+      }),
     ],
-    [],
+    [lowTier],
   );
   const birchCrownGeos = useMemo(
     () =>
       [29, 37.4, 47.9].map((seed) =>
-        createSculptedTreeCrownGeometry(seed, 0.98, 2, {
+        createSculptedTreeCrownGeometry(seed, 0.98, lowTier ? 0 : 2, {
           species: 'birch',
-          leafCount: 64,
+          leafCount: lowTier ? 12 : 64,
           leafLength: 0.15,
         }),
       ),
-    [],
+    [lowTier],
   );
   // Blattspray je Kronen-Variante (gleicher Seed wie die Krone,
   // damit die Spray-Hülle auf deren Loben-Layout sitzt).
@@ -148,11 +159,11 @@ export function SunlitGladeScenery() {
         createCrownLeafSprayShellGeometry(
           resolveCrownLobeLayout(seed, 'birch', 0.98),
           seed,
-          46,
+          lowTier ? 16 : 46,
           0.56,
         ),
       ),
-    [],
+    [lowTier],
   );
 
   const flowerMat = sharedPetalMaterial('sunlit-glade', '#f2efe8');
@@ -184,6 +195,7 @@ export function SunlitGladeScenery() {
       color.copy(palette[i % palette.length]);
       mesh.setColorAt(i, color);
     }
+    if (lowTier) mesh.count = 40;
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
@@ -196,16 +208,12 @@ export function SunlitGladeScenery() {
       birchCrownGeos.forEach((geo) => geo.dispose());
       birchSprayGeos.forEach((geo) => geo.dispose());
     };
-  }, [flowerGeo, birchTrunkGeos, birchCrownGeos, birchSprayGeos]);
+  }, [flowerGeo, birchTrunkGeos, birchCrownGeos, birchSprayGeos, lowTier]);
 
   useFrame(() => {
     const elapsed = getAtmosphereElapsedSec();
-    const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
-      useGameStore.getState(),
-      elapsed,
-    );
-    resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, elapsed, atmosphereState);
-    const glow = Math.max(0.28, atmosphereState.lanternGlowFactor);
+    const rawTimeOfDay = getRawTimeOfDayMode(useGameStore.getState());
+    const glow = Math.max(0.28, getLanternGlowFactor(rawTimeOfDay, elapsed));
     if (lanternMatRef.current) lanternMatRef.current.emissiveIntensity = scaledLanternEmissive(1.55, glow);
     if (lanternLightRef.current) lanternLightRef.current.intensity = lanternPointLightIntensity(glow);
   });
@@ -502,11 +510,13 @@ export function SunlitGladeScenery() {
 
       <InstancedBoxes items={overlookPathStones} surface="stone" tint="#9a958a" roughness={0.92} />
 
-      {/* Instanced Sunlit Wildflower Clusters */}
+      {/* Instanced Sunlit Wildflower Clusters. Low: kein
+          Schatten (Ring-Bounding-Sphere erzwingt sonst jeden
+          Schatten-Pass mit allen Instanzen). */}
       <instancedMesh
         ref={flowerMeshRef} name={STATIC_BATCH_ROOT_NAME}
         args={[flowerGeo, flowerMat, 64]}
-        castShadow
+        castShadow={!lowTier}
         receiveShadow
       />
     </group>
@@ -514,6 +524,7 @@ export function SunlitGladeScenery() {
 }
 
 export function WhisperingBrookScenery() {
+  const lowTier = useMemo(() => isLowEndTier(), []);
   const splashDropsRef = useRef<THREE.InstancedMesh>(null);
   const mistPuffsRef = useRef<THREE.InstancedMesh>(null);
   const splashRingRefs = useRef<Array<THREE.Mesh | null>>([]);
@@ -554,7 +565,6 @@ export function WhisperingBrookScenery() {
   const launchHeldPaperBoatAt = useGameStore(
     (state) => state.launchHeldPaperBoatAt,
   );
-  const atmosphereState = useMemo(() => createAtmosphereFrameState(), []);
   const mossTex = useMemo(() => getProceduralTextureSet('moss', 1, 1), []);
   // Each water body scrolls its normal map at its own rate, so each needs an
   // independent clone — the cached set is shared with the waterwheel flume
@@ -1101,24 +1111,24 @@ export function WhisperingBrookScenery() {
   const cliffBoulderGeos = useMemo(
     () =>
       [21, 27.4, 33.9, 40.2, 46.8, 53.1].map((seed, idx) =>
-        createOrganicBoulderGeometry(seed, 1.55, 3, {
+        createOrganicBoulderGeometry(seed, 1.55, lowTier ? 1 : 3, {
           kind: 'slate',
           archetype: (['shard', 'blocky', 'slab', 'tooth', 'dome', 'shard'] as const)[idx],
           wetBase: true,
         }),
       ),
-    [],
+    [lowTier],
   );
   const cliffBoulderGeosLarge = useMemo(
     () =>
       [14, 19.6, 25.3].map((seed, idx) =>
-        createOrganicBoulderGeometry(seed, 2.35, 3, {
+        createOrganicBoulderGeometry(seed, 2.35, lowTier ? 1 : 3, {
           kind: 'slate',
           archetype: (['blocky', 'shard', 'dome'] as const)[idx],
           wetBase: true,
         }),
       ),
-    [],
+    [lowTier],
   );
   const slateTex = useMemo(() => getProceduralTextureSet('slate', 1, 1), []);
   const brookPebbles = useMemo(
@@ -1143,18 +1153,31 @@ export function WhisperingBrookScenery() {
   // aller Arten = 0,24, Collider bleiben exakt gültig. Blattspray-
   // Hülle je Art mit demselben Seed/Layout wie die Krone.
   const valleyTreeGeos = useMemo(() => {
+    // Low-LOD (Perf-Pass 5): Talbäume hatten keine Tier-Stufe.
     const make = (species: TreeSpeciesKind, seed: number) => ({
       species,
-      trunk: createSculptedTreeTrunkGeometry(seed, { species }),
-      crown: createSculptedTreeCrownGeometry(seed + 6.3, 1.02, 2, {
+      trunk: createSculptedTreeTrunkGeometry(seed, {
         species,
-        leafCount: species === 'conifer' ? 48 : 76,
-        leafLength: species === 'willow' ? 0.15 : 0.18,
+        detail: lowTier ? -1 : 2,
       }),
+      crown: createSculptedTreeCrownGeometry(
+        seed + 6.3,
+        1.02,
+        lowTier ? 0 : 2,
+        {
+          species,
+          leafCount: lowTier
+            ? 12
+            : species === 'conifer'
+              ? 48
+              : 76,
+          leafLength: species === 'willow' ? 0.15 : 0.18,
+        },
+      ),
       spray: createCrownLeafSprayShellGeometry(
         resolveCrownLobeLayout(seed + 6.3, species, 1.02),
         seed + 6.3,
-        48,
+        lowTier ? 16 : 48,
         0.62,
       ),
     });
@@ -1165,7 +1188,7 @@ export function WhisperingBrookScenery() {
       conifer: make('conifer', 61.9),
       coniferB: make('conifer', 71.4),
     };
-  }, []);
+  }, [lowTier]);
 
 
   const waterfallCurtainMat = useMemo(() => {
@@ -1916,12 +1939,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
     }
 
     const atmosphereElapsed = getAtmosphereElapsedSec();
-    const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
-      useGameStore.getState(),
-      atmosphereElapsed,
-    );
-    resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, atmosphereElapsed, atmosphereState);
-    const glow = Math.max(0.3, atmosphereState.lanternGlowFactor);
+    const rawTimeOfDay = getRawTimeOfDayMode(useGameStore.getState());
+    const glow = Math.max(0.3, getLanternGlowFactor(rawTimeOfDay, atmosphereElapsed));
     bridgeLanternMat.emissiveIntensity = scaledLanternEmissive(1.6, glow);
   });
 
@@ -1942,8 +1961,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, mistFoam, clamp(southFlow * eddyStreak 
         kind="river"
         radius={0.19}
         seedBase={12}
-        variantCount={5}
-        detail={2}
+        variantCount={lowTier ? 3 : 5}
+        detail={lowTier ? 1 : 2}
         form="pebble"
         wet
       />

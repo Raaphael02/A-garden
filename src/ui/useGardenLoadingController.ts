@@ -13,6 +13,8 @@ import {
   currentAreaSwitchRecord,
   finishAreaSwitchRecord,
   markAreaSwitchApplied,
+  noteGateTimeout,
+  noteSwitchPhase,
   whenBatchWorkIdle,
   whenCompileReady,
 } from '../perf/areaSwitch';
@@ -70,19 +72,28 @@ function requiredFrames(): number {
 const VEIL_FADE_MS = 560;
 
 /**
- * Sicherheits-Timeout für Batch-/Compile-Gates (Perf-Pass 4, Paket
- * A): Die Enthüllung wartet auf echte Bereitschaft, aber ein
- * verlorenes Signal darf den Veil nie dauerhaft blockieren. Läuft
- * der Timeout, wird enthüllt und der Wechsel-Record markiert das
- * ehrlich (gateTimedOut) statt Bereitschaft zu erfinden.
+ * Gate-Budgets (Perf-Pass 5, Paket B): Die Enthüllung wartet auf
+ * Bereitschaft, aber nie wieder unbegrenzt — Compile kostete
+ * 13–24 s je Wechsel, weil das Gate auf alle Programme wartete.
+ * Jetzt gatet nur die reveal-kritische Tranche mit eigenem Budget
+ * (GardenCanvas), hier stehen die Rückfall-Budgets: Batch-Backen
+ * darf nach der Enthüllung in kleinen Slices weiterlaufen (Bild
+ * ist jederzeit korrekt, Originale sichtbar bis zum Merge), ein
+ * verlorenes Signal darf den Veil nie blockieren. Timeout wird
+ * ehrlich markiert (gateTimedOut + Gate-Name im Phasen-Detail)
+ * statt Bereitschaft zu erfinden.
  */
-const GATE_TIMEOUT_MS = 25_000;
+const BATCH_GATE_TIMEOUT_MS = 4_000;
+const COMPILE_GATE_TIMEOUT_MS = 6_000;
 
-function withGateTimeout(promise: Promise<void>): Promise<boolean> {
+function withGateTimeout(
+  promise: Promise<void>,
+  timeoutMs: number,
+): Promise<boolean> {
   return Promise.race([
     promise.then(() => false),
     new Promise<boolean>((resolve) => {
-      window.setTimeout(() => resolve(true), GATE_TIMEOUT_MS);
+      window.setTimeout(() => resolve(true), timeoutMs);
     }),
   ]);
 }
@@ -156,14 +167,15 @@ export function useGardenLoadingController(): GardenLoadingController {
       if (timedOut) {
         const record = currentAreaSwitchRecord();
         if (record) record.gateTimedOut = true;
+        noteGateTimeout(milestoneId);
       }
       complete(milestoneId);
     };
-    void withGateTimeout(whenBatchWorkIdle()).then((timedOut) =>
-      finishGate('batch', timedOut),
+    void withGateTimeout(whenBatchWorkIdle(), BATCH_GATE_TIMEOUT_MS).then(
+      (timedOut) => finishGate('batch', timedOut),
     );
-    void withGateTimeout(whenCompileReady()).then((timedOut) =>
-      finishGate('compile', timedOut),
+    void withGateTimeout(whenCompileReady(), COMPILE_GATE_TIMEOUT_MS).then(
+      (timedOut) => finishGate('compile', timedOut),
     );
   }, [complete]);
 
@@ -297,6 +309,7 @@ export function useGardenLoadingController(): GardenLoadingController {
           ...prepared.textureKindsGenerated,
           ...prepared.buildingKindsGenerated,
         ];
+        noteSwitchPhase('prepareDone');
         markAreaSwitchApplied();
         complete('prepare');
         const component = pendingCanvasComponentRef.current;

@@ -8,10 +8,10 @@ import type { AreaId } from '../../storage/saveSchema';
 import { useGameStore } from '../../state/useGameStore';
 import { characterMotionState } from '../../character/characterState';
 import {
-  createAtmosphereFrameState,
   getAtmosphereElapsedSec,
   getEffectiveAtmosphereModes,
-  resolveAtmosphereFrame,
+  getRawTimeOfDayMode,
+  getLanternGlowFactor,
 } from '../atmosphereCatalog';
 import {
   lanternPointLightIntensity,
@@ -498,12 +498,12 @@ function MemoryForestScenery() {
 }
 
 function EveningFieldScenery() {
+  const lowTier = useMemo(() => isLowEndTier(), []);
   const lavenderMeshRef = useRef<THREE.InstancedMesh>(null);
   const lanternLightARef = useRef<THREE.PointLight>(null);
   const lanternLightBRef = useRef<THREE.PointLight>(null);
   const lanternGlassARef = useRef<THREE.MeshStandardMaterial>(null);
   const lanternGlassBRef = useRef<THREE.MeshStandardMaterial>(null);
-  const atmosphereState = useMemo(() => createAtmosphereFrameState(), []);
 
   const pergolaLeftY = useMemo(() => getAreaHeight('evening-field', -1.8, -3.8), []);
   const pergolaRightY = useMemo(() => getAreaHeight('evening-field', 1.8, -3.8), []);
@@ -591,6 +591,10 @@ function EveningFieldScenery() {
       c.copy(violet).lerp(plum, rand());
       mesh.setColorAt(i, c);
     }
+    // Low-Dichte: Lavendel-Cluster ~1,56k Dreiecke × 64 =
+    // ~100k Main-Dreiecke; 40 Instanzen (Zufallsreihenfolge →
+    // gleichmäßige Ausdünnung) sparen ~37k.
+    if (lowTier) mesh.count = 40;
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
@@ -602,16 +606,12 @@ function EveningFieldScenery() {
       vineBlossomGeo.dispose();
       vineStemGeos.forEach((g) => g.dispose());
     };
-  }, [lavenderGeo, lavenderMat, vineIvyGeo, vineBlossomGeo, vineStemGeos]);
+  }, [lavenderGeo, lavenderMat, vineIvyGeo, vineBlossomGeo, vineStemGeos, lowTier]);
 
   useFrame(() => {
     const elapsed = getAtmosphereElapsedSec();
-    const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
-      useGameStore.getState(),
-      elapsed,
-    );
-    resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, elapsed, atmosphereState);
-    const glow = Math.max(0.2, atmosphereState.lanternGlowFactor);
+    const rawTimeOfDay = getRawTimeOfDayMode(useGameStore.getState());
+    const glow = Math.max(0.2, getLanternGlowFactor(rawTimeOfDay, elapsed));
 
     if (lanternLightARef.current) lanternLightARef.current.intensity = lanternPointLightIntensity(glow);
     if (lanternLightBRef.current) lanternLightBRef.current.intensity = lanternPointLightIntensity(glow);
@@ -691,11 +691,15 @@ function EveningFieldScenery() {
         ))}
       </group>
 
-      {/* Instanced Lavender Tufts along the Expanded Hills */}
+      {/* Instanced Lavender Tufts along the Expanded Hills.
+          Low: kein Schatten — Ring r 10,5–25 m liegt außerhalb
+          der ±9,5-m-Schattenkarte, die Ring-Bounding-Sphere
+          erzwingt aber jeden Schatten-Pass mit allen Instanzen
+          (~100k Dreiecke je Update). */}
       <instancedMesh
         ref={lavenderMeshRef} name={STATIC_BATCH_ROOT_NAME}
         args={[lavenderGeo, lavenderMat, 64]}
-        castShadow
+        castShadow={!lowTier}
         receiveShadow
       />
     </group>
@@ -703,6 +707,7 @@ function EveningFieldScenery() {
 }
 
 function StarGardenScenery() {
+  const lowTier = useMemo(() => isLowEndTier(), []);
   const waterMatRef = useRef<THREE.MeshPhysicalMaterial>(null);
   const basinWaterMeshRef = useRef<THREE.Mesh>(null);
   const stoneTex = useMemo(() => getProceduralTextureSet('stone', 1, 1), []);
@@ -799,7 +804,7 @@ function StarGardenScenery() {
     <group>
       {/* Circular Sandstone Reflection Basin Rim */}
       <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <ringGeometry args={[2.05, 2.38, 48]} />
+        <ringGeometry args={[2.05, 2.38, lowTier ? 32 : 48]} />
         <meshStandardMaterial
           color="#c0c8cc"
           map={stoneTex.map}
@@ -809,7 +814,7 @@ function StarGardenScenery() {
         />
       </mesh>
       <mesh position={[0, -0.06, 0]} castShadow receiveShadow>
-        <torusGeometry args={[2.16, 0.13, 14, 48]} />
+        <torusGeometry args={[2.16, 0.13, lowTier ? 10 : 14, lowTier ? 32 : 48]} />
         <meshStandardMaterial
           color="#aeb8be"
           map={stoneTex.map}
@@ -821,7 +826,7 @@ function StarGardenScenery() {
 
       {/* Luminous Moon Mirror Water Disc with Animated Ripples */}
       <mesh ref={basinWaterMeshRef} name={STATIC_BATCH_ROOT_NAME} position={[0, -0.075, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <circleGeometry args={[2.12, 48]} />
+        <circleGeometry args={[2.12, lowTier ? 32 : 48]} />
         <meshPhysicalMaterial
           ref={waterMatRef}
           color="#264359"
@@ -919,8 +924,8 @@ function StarGardenScenery() {
         kind="slate"
         radius={0.16}
         seedBase={5}
-        variantCount={4}
-        detail={2}
+        variantCount={lowTier ? 2 : 4}
+        detail={lowTier ? 1 : 2}
         form="pebble"
       />
 
@@ -1426,7 +1431,6 @@ function TreehouseScenery() {
     geo.computeVertexNormals();
     return geo;
   }, []);
-  const atmosphereState = useMemo(() => createAtmosphereFrameState(), []);
   const barkTex = useMemo(() => getProceduralTextureSet('bark', 1, 1), []);
 
 
@@ -1744,12 +1748,8 @@ function TreehouseScenery() {
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.08);
     const elapsed = getAtmosphereElapsedSec();
-    const { rawTimeOfDay, rawWeatherMode } = getEffectiveAtmosphereModes(
-      useGameStore.getState(),
-      elapsed,
-    );
-    resolveAtmosphereFrame(rawTimeOfDay, rawWeatherMode, elapsed, atmosphereState);
-    const glow = Math.max(0.32, atmosphereState.lanternGlowFactor);
+    const rawTimeOfDay = getRawTimeOfDayMode(useGameStore.getState());
+    const glow = Math.max(0.32, getLanternGlowFactor(rawTimeOfDay, elapsed));
     if (lanternARef.current) lanternARef.current.emissiveIntensity = scaledLanternEmissive(1.65, glow);
     if (lanternBRef.current) lanternBRef.current.emissiveIntensity = scaledLanternEmissive(1.65, glow);
     if (lightRef.current) lightRef.current.intensity = lanternPointLightIntensity(glow);
@@ -2889,7 +2889,13 @@ export function ExpandedAreasScenery({
     <StaticBatch
       batchKey={`${areaId}|${isSoftwareGl}|${highQuality}|${shutterOpen ? 1 : 0}${floorboardOpen ? 1 : 0}${springActive ? 1 : 0}`}
       cacheId="expanded-scenery"
-      cellSizeM={12}
+      // Low: 24-m-Zellen statt 12 m. Gruppen = Material-Signatur
+      // × Zelle × Schatten-Flags; gemessen memory-forest Low
+      // Main ~592 Calls (CPU-Treiber). Größere Zellen = weniger
+      // Gruppen/Calls, dafür mehr Dreiecke je gezeichneter
+      // Gruppe (Culling gröber) — bei DPR-Boden ist CPU der
+      // Engpass, nicht Fragmentlast. High unverändert 12 m.
+      cellSizeM={isLowEndTier() ? 24 : 12}
     >
       {areaId === 'memory-forest' && <MemoryForestScenery />}
       {areaId === 'evening-field' && <EveningFieldScenery />}

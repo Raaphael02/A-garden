@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ALL_PROCEDURAL_SURFACE_KINDS,
   applyTextureSampling,
+  buildProceduralTextureRgba,
   cloneProceduralTextureSet,
   computeNormalField,
   createPeriodicNearestField,
@@ -369,10 +370,10 @@ describe('texture catalog + sizes (Paket A)', () => {
     expect(all).not.toContain('sand');
   });
 
-  it('estimates GPU bytes with ORM packing (3 full + half height)', () => {
+  it('estimates GPU bytes with ORM packing (3 full, height is alias)', () => {
     const bytes512 = estimateProceduralTextureSetBytes(512);
-    // 3 × 512²×4×4/3 + 256²×4×4/3 ≈ 4,54 MB; vor ORM-Packing waren
-    // es 4 volle Kanäle ohne Height/Metalness.
+    // 3 × 512²×4×4/3 ≈ 4,19 MB; Height ist seit Perf-Pass 5 nur
+    // noch ein Alias auf ORM (kein eigener Upload).
     expect(bytes512).toBeGreaterThan(4_000_000);
     expect(bytes512).toBeLessThan(5_000_000);
     expect(estimateProceduralTextureSetBytes(256)).toBeLessThan(bytes512 / 3.5);
@@ -600,5 +601,31 @@ describe('sharpness pass (Paket C): contrast, AO, relief consistency', () => {
     const ratio = tilt(512) / tilt(256);
     expect(ratio).toBeGreaterThan(0.75);
     expect(ratio).toBeLessThan(1.33);
+  });
+});
+
+describe('buildProceduralTextureRgba (Prebake-Quelle, Pass 5 A)', () => {
+  it('liefert Albedo/Normal/ORM-Bytes in Set-Größe, Alpha opak', () => {
+    const buf = generateSurfaceBuffers('stone', 128);
+    const rgba = buildProceduralTextureRgba(buf);
+    for (const channel of [rgba.albedo, rgba.normal, rgba.orm]) {
+      expect(channel).toHaveLength(128 * 128 * 4);
+      for (let i = 3; i < channel.length; i += 4) {
+        expect(channel[i]).toBe(255);
+      }
+    }
+    // ORM-G-Kanal deckt exakt [roughMin, roughMax] ab.
+    let roughLo = 255;
+    let roughHi = 0;
+    for (let i = 1; i < rgba.orm.length; i += 4) {
+      roughLo = Math.min(roughLo, rgba.orm[i]);
+      roughHi = Math.max(roughHi, rgba.orm[i]);
+    }
+    expect(roughLo).toBe(Math.round(buf.roughMin * 255));
+    expect(roughHi).toBe(Math.round(buf.roughMax * 255));
+    // Normal-Z zeigt nach außen (B-Kanal hoch).
+    let zSum = 0;
+    for (let i = 2; i < rgba.normal.length; i += 4) zSum += rgba.normal[i];
+    expect(zSum / (128 * 128)).toBeGreaterThan(180);
   });
 });
